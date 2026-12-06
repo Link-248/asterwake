@@ -45,7 +45,8 @@ int nvn_deswizzle_geom(const nvn_texdesc *d, unsigned level, unsigned layer,
     return 0;
 }
 
-static int move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_t *bl, uint8_t *lin, size_t pitch, int to_linear, uint32_t y0, uint32_t y1) {
+// box: slices [z0, z1) and block rows [y0, y1) only, packed in lin (the box's first row of its first slice at lin); else every slice, each row at its place in the level
+static int move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_t *bl, uint8_t *lin, size_t pitch, int to_linear, uint32_t y0, uint32_t y1, uint32_t z0, uint32_t z1, int box) {
     uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td;
     if (nvn_deswizzle_geom(d, level, layer, &row_bytes, &rows, &slices, &base, &th, &td, &bpb)) return -1;
     if (pitch < row_bytes) return -1;
@@ -61,11 +62,12 @@ static int move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_t *b
     const uint16_t *kox = nvn_gob_switch2 ? kox2 : kox1, *koy = nvn_gob_switch2 ? koy2 : koy1;
     uint32_t bh = 1u << th, bd = 1u << td;
     uint64_t block = 512ull * bh * bd, gobs_x = (uint64_t)(lb + 63) >> 6, blocks_y = ((uint64_t)rows + 8 * bh - 1) >> (3 + th);
-    for (uint32_t z = 0; z < slices; z++) {
+    uint32_t ye = y1 < rows ? y1 : rows, brows = ye > y0 ? ye - y0 : 0;
+    for (uint32_t z = z0; z < slices && z < z1; z++) {
         uint64_t zb = (uint64_t)(z >> td) * gobs_x * blocks_y * block + (uint64_t)(z & (bd - 1)) * bh * 512;
         for (uint32_t y = y0; y < rows && y < y1; y++) {
             uint64_t p = (uint64_t)(y >> (3 + th)) * gobs_x * block + (uint64_t)((y & (8 * bh - 1)) >> 3) * 512 + koy[y & 7];
-            uint8_t *row = lin + ((size_t)z * rows + y) * pitch;
+            uint8_t *row = box ? lin + ((size_t)(z - z0) * brows + (y - y0)) * pitch : lin + ((size_t)z * rows + y) * pitch;
             uint64_t yb = zb + p;   // the row's segments: block column (j >> 2) at yb + j>>2 times block + kox[j & 3]
             uint32_t nfull = row_bytes >> 4, tail = row_bytes & 15;
             // The full 16-byte segments take a constant-size copy (a memcpy of a runtime length is a call per segment);
@@ -83,10 +85,13 @@ static int move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_t *b
 }
 
 int nvn_deswizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src, void *dst, size_t dst_pitch) {
-    return move(d, level, layer, (uint8_t *)src, (uint8_t *)dst, dst_pitch, 1, 0, UINT32_MAX);
+    return move(d, level, layer, (uint8_t *)src, (uint8_t *)dst, dst_pitch, 1, 0, UINT32_MAX, 0, UINT32_MAX, 0);
 }
 int nvn_deswizzle_rows(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src, void *dst, size_t dst_pitch, uint32_t y0, uint32_t y1) {
-    return move(d, level, layer, (uint8_t *)src, (uint8_t *)dst, dst_pitch, 1, y0, y1);
+    return move(d, level, layer, (uint8_t *)src, (uint8_t *)dst, dst_pitch, 1, y0, y1, 0, UINT32_MAX, 0);
+}
+int nvn_deswizzle_box(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src, void *dst, size_t dst_pitch, uint32_t y0, uint32_t y1, uint32_t z0, uint32_t z1) {
+    return move(d, level, layer, (uint8_t *)src, (uint8_t *)dst, dst_pitch, 1, y0, y1, z0, z1, 1);
 }
 int nvn_deswizzle_block_rows(const nvn_texdesc *d, unsigned level) {
     uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td;
@@ -99,6 +104,13 @@ int nvn_deswizzle_bands(const nvn_texdesc *d, unsigned level, uint32_t *band_row
     *band_rows = 8u << th; *band_bytes = (uint64_t)((lb + 63) / 64) * (512ull << th);
     return 0;
 }
+int nvn_deswizzle_bands3d(const nvn_texdesc *d, unsigned level, uint32_t *band_rows, uint32_t *band_slices, uint64_t *band_bytes) {
+    uint32_t row_bytes, rows, slices, bpb; uint64_t base; unsigned th, td;
+    if (d->target != 2 || nvn_deswizzle_geom(d, level, 0, &row_bytes, &rows, &slices, &base, &th, &td, &bpb)) return -1;
+    uint32_t lb = nvn_tex_level_gobs(d, level) * 64; if (lb < row_bytes) lb = row_bytes;   // as move() lays rows out
+    *band_rows = 8u << th; *band_slices = 1u << td; *band_bytes = (uint64_t)((lb + 63) / 64) * (512ull << th << td);
+    return 0;
+}
 int nvn_swizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src, size_t src_pitch, void *dst) {
-    return move(d, level, layer, (uint8_t *)dst, (uint8_t *)src, src_pitch, 0, 0, UINT32_MAX);
+    return move(d, level, layer, (uint8_t *)dst, (uint8_t *)src, src_pitch, 0, 0, UINT32_MAX, 0, UINT32_MAX, 0);
 }

@@ -16,6 +16,13 @@ int nvn_deswizzle_block_rows(const nvn_texdesc *d, unsigned level);
 // A level's bands (not 3D): band k is block rows [k * band_rows, (k + 1) * band_rows) (one row of GOB blocks), stored in bytes [k * band_bytes, (k + 1) * band_bytes) from the level
 // and layer's start, so nvn_deswizzle_rows over a band reads only those bytes (the Vulkan replay uploads a sparse texture's mapped bands only). -1 where nvn_deswizzle refuses it or for 3D
 int nvn_deswizzle_bands(const nvn_texdesc *d, unsigned level, uint32_t *band_rows, uint64_t *band_bytes);
+// A 3D level's bands: slab s is slices [s * band_slices, (s + 1) * band_slices) (one layer of blocks), and band k = s * bands_y + r (bands_y = block rows / band_rows, rounded
+// up) is block rows [r * band_rows, (r + 1) * band_rows) of those slices, stored in bytes [k * band_bytes, (k + 1) * band_bytes) from the level's start. -1 where nvn_deswizzle
+// refuses the texture or it is not 3D
+int nvn_deswizzle_bands3d(const nvn_texdesc *d, unsigned level, uint32_t *band_rows, uint32_t *band_slices, uint64_t *band_bytes);
+// Block rows [y0, y1) of slices [z0, z1) only, packed: slice z's row y at dst_linear + ((z - z0) * (y1 - y0) + (y - y0)) * dst_pitch (y1 and z1 within the level). Over a band
+// (or bands of one slab) it reads only their bytes
+int nvn_deswizzle_box(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src_storage, void *dst_linear, size_t dst_pitch, uint32_t y0, uint32_t y1, uint32_t z0, uint32_t z1);
 // Reverse (for unit test round trips): linear src_linear → written into the corresponding level / layer of the whole-texture storage dst_storage
 int nvn_swizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src_linear, size_t src_pitch, void *dst_storage);
 // Single-point address: within this level and layer, linear (x byte, y block row, z slice) → block-linear byte offset relative to the start of this level and layer (unit tests verify against hand calculation).
