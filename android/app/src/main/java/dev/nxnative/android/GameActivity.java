@@ -1715,6 +1715,18 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         c.hide(android.view.WindowInsets.Type.systemBars());
     }
 
+    // Keys (Back, a keyboard's; the Thor's pad goes to the top screen either way) go to the screen in front. Touching a window over the lower one that is no activity, as
+    // AYN's assistant is, puts that screen in front; when it closes only ThorLowerScreen is left there, whose window takes no key: the game runs on, and the first key ends
+    // in "isn't responding" (issue 19). Android says so at the touch, by the cover becoming the top resumed activity: the game's screen comes to the front again
+    private static final int KEYS_BACK_MS = 500;   // well under the 5 s a key waits before Android says the app is not responding
+    private final Runnable keysBack = () -> { if (this.resumedNow) ThorLowerScreen.returnKeys(this); };
+
+    @Override public void onTopResumedActivityChanged(boolean isTop) {
+        super.onTopResumedActivityChanged(isTop);
+        ui.removeCallbacks(keysBack);
+        if (!isTop) ui.postDelayed(keysBack, KEYS_BACK_MS);
+    }
+
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) updatePlayTime(); else trackPlayTime(false);

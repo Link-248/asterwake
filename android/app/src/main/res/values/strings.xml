@@ -218,6 +218,7 @@
     <string name="lower_screen_celsius">%1$d °C</string>
     <string name="lower_screen_cpu_cap">CPU clock cap %1$s</string>
     <string name="lower_screen_driver">GPU driver %1$s</string>
+    <string name="lower_screen_hold">Hold to open an app</string>
     <string name="lower_screen_unknown">—</string>
     <string name="settings_picture_from_the_release_notes">Picture from the release notes</string>
     <string name="settings_update_channel">Update channel</string>

@@ -203,6 +203,7 @@
     <string name="lower_screen_celsius">%1$d °C</string>
     <string name="lower_screen_cpu_cap">Обмеження частоти CPU: %1$s</string>
     <string name="lower_screen_driver">Драйвер GPU: %1$s</string>
+    <string name="lower_screen_hold">Утримуйте, щоб відкрити застосунок</string>
     <string name="lower_screen_unknown">—</string>
     <string name="settings_picture_from_the_release_notes">Зображення з приміток до релізу</string>
     <string name="settings_update_channel">Канал оновлень</string>

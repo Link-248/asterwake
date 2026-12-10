@@ -41,7 +41,8 @@ Adreno 740) with The Legend of Zelda: Ocarina of Time and Kirby Air Riders.
   need it. On an Adreno 740 each tested game shows its measured settings as **Recommended** options: one tap applies
   them, and your own choices stay.
 - **The second screen.** **Lower screen** shows live stats (game and presented frame rate, frame and GPU time, a
-  60-second frame-time graph, temperatures, battery and driver), the game's cover, its companion, or nothing.
+  60-second frame-time graph, temperatures, battery and driver), the game's cover, its companion, or nothing. Hold
+  the screen to open another app there (not over a companion); the page returns when you close it.
 - **Frame rate.** Caps of 20 to 60 fps, and 90 or 120 on screens that have them, for games that pick their own rate.
   A cap is a ceiling, and a game whose rate the host limits but does not pace can also run **Uncapped**.
   **Frame clock** keeps Super Mario Bros. Wonder 1.2.1 and The Hundred Line 1.2.1 at the right speed at any rate.

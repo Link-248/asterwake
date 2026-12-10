@@ -203,6 +203,7 @@
     <string name="lower_screen_celsius">%1$d °C</string>
     <string name="lower_screen_cpu_cap">CPU-Taktlimit: %1$s</string>
     <string name="lower_screen_driver">GPU-Treiber: %1$s</string>
+    <string name="lower_screen_hold">Gedrückt halten, um eine App zu öffnen</string>
     <string name="lower_screen_unknown">—</string>
     <string name="settings_picture_from_the_release_notes">Bild aus den Versionshinweisen</string>
     <string name="settings_update_channel">Update-Kanal</string>

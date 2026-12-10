@@ -203,6 +203,7 @@
     <string name="lower_screen_celsius">%1$d °C</string>
     <string name="lower_screen_cpu_cap">Limit taktowania CPU: %1$s</string>
     <string name="lower_screen_driver">Sterownik GPU: %1$s</string>
+    <string name="lower_screen_hold">Przytrzymaj, aby otworzyć aplikację</string>
     <string name="lower_screen_unknown">—</string>
     <string name="settings_picture_from_the_release_notes">Obraz z notatek wydania</string>
     <string name="settings_update_channel">Kanał aktualizacji</string>
