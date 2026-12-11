@@ -68,6 +68,19 @@ A change that cannot change the libraries (a cache, progress, how a tool is call
 
 ### Delta updates
 
+Android Prepare also keeps a private per-build index under `shader-index/<title ID>`.
+Each row ties a shader key to a fingerprint of its translation inputs and the hash of the output entry.
+This works for generated profiles as well as bundled ones. The fingerprint covers the full package record,
+stage, toolchain, game settings, shader facts, dual-source and mesh requirements, and paired pixel inputs.
+Moving the same record to another slot leaves its fingerprint intact. A vertex built without a failed pixel
+partner gets no index row. When the input fingerprint matches, the builder checks the actual entry in the
+installed library before using it. A published hash or explicit `-` takes precedence.
+
+The index stores no shader code. An old library with no supporting records can still play if compatible.
+For an on-device profile, the launcher requires the exact build's completed scan, matching input digest
+and count, same ABI, and an intact library. It leaves the original library in place. A full update can
+still be needed when evidence is unavailable or the compiler changes.
+
 A tools change moves `DMSH_VK_CHAIN`, and a phone then needs the library of the new version. Most shaders come out the same (the upstream translator change of 2026-11-03 changed 2,322 of DKB's 22,852), so the phone keeps those and translates only the rest (`dm/gfx/tools/vk_android_delta.py`, used by `vk_android_build.py`):
 
 - **Entry hash.** One shader's library entry as the library stores it: its 64-byte entry with its positions in the file (first module, first binding, c1 offset) zeroed, its binding records, its c1 bytes, and each module's variant, SPIR-V size and SPIR-V words. Not the header (versions), not the codec or the stored bytes, so a zstd of another version gives the same hash. 16 hex digits.

@@ -5,6 +5,7 @@ DMSH_VK_KEEP	switch	`0` makes `vk_android_build.py` delete its result folder onc
 DMSH_VK_LIVE	switch	`1` publishes the run-time shader layer after each group of requested programs (`shader_layer.py --live`)
 DMSH_VK_LIVE_GROUP	switch	maximum new shaders per live layer publish, fixed (default: twice the worker count, minimum 2, doubling after each publish up to four times that)
 DMSH_VK_LOOSE	diagnostic	`1` makes `vk_android_build.py` also write each module as `spv/<key>[_<variant>].spv` beside the library (for spirv-dis)
+DMSH_VK_PREPARE_INDEX	path	Path to the per-shader input and output hashes used by `prepare_shaders.py` to check saved results across builds. Defaults to `entries.tsv` in the results folder.
 DMSH_VK_PROCS	switch	`=<n>` worker interpreters for `vk_android_build.py` (default 1; `concurrent.interpreters` sub-interpreters of the build's own process, each with its own GIL and J / n threads; only with the library forms of the translator and the validator; the library is byte-identical for any n); the Android app sets min(big + mid cores, 4), android/SHADERS.md#build
 DMSH_VK_PROGRESS	path	a file `vk_android_build.py` also writes its progress to (JSON `done`, `total`, `stage`, replaced by rename)
 DMSH_VK_RAW	diagnostic	`1` stores the Android shader library's modules without zstd (`vk_android_build.py`; no delta update then)

@@ -645,7 +645,7 @@ public final class PackService extends Service {
             }
             dropOtherSplitScans(j);
             if (j.apkChanged()) {
-                stepLog(j, "the job's shaders are from another app version: translating them again");
+                stepLog(j, "checking the previous version’s shaders for reuse");
                 j.resetChainSteps();
                 j.deleteResults(this);
                 Job.deleteTree(new File(j.dir(), "lib"));
@@ -1096,7 +1096,15 @@ public final class PackService extends Service {
             PackEngine.setenv("DM_SPLIT_TARGETED", "0");
             PackEngine.setenv("DM_SPLIT_SELECTED", "0");
             PackEngine.setenv("DMSH_VK_REQUIRE_ALL", "1");
-            PackEngine.setenv("DMSH_VK_DELTA_FROM", "");
+            // Previously prepared builds of this title can supply individual entries.
+            // The builder checks the game, the full dependency proof and the entry hash.
+            StringBuilder roots = new StringBuilder(new File(pack, "shaders").getPath());
+            File parent = pack.getParentFile();
+            File[] builds = parent == null ? null : parent.listFiles(f -> f.isDirectory()
+                    && !f.equals(pack) && f.getName().startsWith(j.titleId() + "-"));
+            if (builds != null) for (File other : builds)
+                roots.append(File.pathSeparator).append(new File(other, "shaders").getPath());
+            PackEngine.setenv("DMSH_VK_DELTA_FROM", roots.toString());
         }
         if (!j.codeOnly() && !engine.simulated()) {
             File cache = new File(new File(getCacheDir(), "prepare"), splitScan.getName());
@@ -1123,6 +1131,8 @@ public final class PackService extends Service {
                     tool = "dm/gfx/tools/prepare_split.py";
                 }
             } else if (s.equals("shaders")) {
+                File index = new File(getNoBackupFilesDir(), "shader-index/" + j.titleId() + "/" + splitScan.getName() + ".tsv");
+                PackEngine.setenv("DMSH_VK_PREPARE_INDEX", index.getPath());
                 argv = prepend(argv, prepareReuse.equals("1") ? new File(cache, "shaders").getPath() : "", getApplicationInfo().sourceDir);
                 tool = "dm/gfx/tools/prepare_shaders.py";
             } else if (s.equals("rewrite")) {
