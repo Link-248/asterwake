@@ -2155,26 +2155,37 @@ void vka_tex_soft_copy(vka_img *im, int dst_level, VkCommandBuffer cb) {
 // The calls are made by a thread of their own, vk-ahead: they take their pages from memory first, which under pressure held the replay thread 10-90 ms a texture (Ocarina
 // of Time with a 12 GB device's memory, 2026-12-10). A hint: more than RA_N waiting are dropped, and a range the game gave back meanwhile is refused by the kernel.
 // DM_VK_TEX_WILLNEED=0 (live): not asked
+// A layered texture keeps every level in each layer (nvn_tex_layout: size = layers × layer_size, level offsets within a layer), so its range is asked for layer by layer:
+// from the first level uploaded to the layer's end. One range to the texture's end also read the skipped levels of layers 1 up (Ocarina's 90-layer ASTC arrays at Zora
+// River, uploaded from level 1: ~79 MiB of read-ahead a pair that nothing uploads, 2026-12-11). One queue entry a texture: n ranges step bytes apart
 enum { RA_N = 256 };
-static struct { pthread_mutex_t mu; pthread_cond_t cv; struct { uintptr_t a, e; } q[RA_N]; unsigned at, n; int up; } g_ra = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
+static struct { pthread_mutex_t mu; pthread_cond_t cv; struct { uintptr_t a, e, step; uint32_t n; } q[RA_N]; unsigned at, n; int up; uintptr_t pg; } g_ra = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
 static void *ra_main(void *x) {
     (void)x; pthread_setname_np(pthread_self(), "vk-ahead");
     enum { PIECE = 128 << 10 };
+    const uintptr_t pg = g_ra.pg;   // (set before the thread is made)
     for (;;) {
         pthread_mutex_lock(&g_ra.mu); while (!g_ra.n) pthread_cond_wait(&g_ra.cv, &g_ra.mu);
-        uintptr_t a = g_ra.q[g_ra.at].a, e = g_ra.q[g_ra.at].e; g_ra.at = (g_ra.at + 1) % RA_N; g_ra.n--;
+        uintptr_t a0 = g_ra.q[g_ra.at].a, e0 = g_ra.q[g_ra.at].e, step = g_ra.q[g_ra.at].step; uint32_t n = g_ra.q[g_ra.at].n; g_ra.at = (g_ra.at + 1) % RA_N; g_ra.n--;
         pthread_mutex_unlock(&g_ra.mu);
-        for (; a < e; a += PIECE) madvise((void *)a, e - a < PIECE ? e - a : PIECE, MADV_WILLNEED);   // (the reads are queued, not waited for)
+        for (uint32_t i = 0; i < n; i++) {
+            uintptr_t a = (a0 + i * step) & ~(pg - 1), e = (e0 + i * step + pg - 1) & ~(pg - 1);
+            for (; a < e; a += PIECE) madvise((void *)a, e - a < PIECE ? e - a : PIECE, MADV_WILLNEED);   // (the reads are queued, not waited for)
+        }
     }
     return NULL;
 }
 static void src_willneed(const tex_t *t, uint64_t from) {
     if (!t->mem || from >= t->L.size || (t->pool && pool_sparse(t->pool)) || !VKA_ENV("DM_VK_TEX_WILLNEED", 1)) return;   // (a sparse pool's storage is read through its page table)
-    static uintptr_t pg; if (!pg) pg = (uintptr_t)sysconf(_SC_PAGESIZE);
-    uintptr_t a = ((uintptr_t)t->mem + from) & ~(pg - 1), e = ((uintptr_t)t->mem + t->L.size + pg - 1) & ~(pg - 1);
+    uint64_t ls = t->L.layer_size, end = t->L.size, step = 0; uint32_t n = 1;
+    if (from && ls && ls < t->L.size) { n = (uint32_t)(t->L.size / ls); end = step = ls; }   // layered, levels skipped: each layer's own (above)
     pthread_mutex_lock(&g_ra.mu);
+    if (!g_ra.pg) g_ra.pg = (uintptr_t)sysconf(_SC_PAGESIZE);
     if (!g_ra.up) { pthread_t th; g_ra.up = !pthread_create(&th, NULL, ra_main, NULL); if (g_ra.up) pthread_detach(th); }
-    if (g_ra.up && g_ra.n < RA_N) { unsigned k = (g_ra.at + g_ra.n++) % RA_N; g_ra.q[k].a = a; g_ra.q[k].e = e; pthread_cond_signal(&g_ra.cv); }
+    if (g_ra.up && g_ra.n < RA_N) {
+        unsigned k = (g_ra.at + g_ra.n++) % RA_N;
+        g_ra.q[k].a = (uintptr_t)t->mem + from; g_ra.q[k].e = (uintptr_t)t->mem + end; g_ra.q[k].step = (uintptr_t)step; g_ra.q[k].n = n; pthread_cond_signal(&g_ra.cv);
+    }
     pthread_mutex_unlock(&g_ra.mu);
 }
 // The content a new image of t starts with (storage_mode), decided before the image is made (vka_tex_get: a zero-shared image is made only for ST_ZERO)
