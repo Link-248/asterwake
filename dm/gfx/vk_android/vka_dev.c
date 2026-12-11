@@ -389,6 +389,13 @@ static int init_once(void) {
     V.guest_type = vka_mem_type(~0u, HV | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV, 0);
+    // Background give-backs (DM_VK_UNPLACE_ASYNC, vka_mem.c) run only on the exported alias: with them asked for, the alias goes ahead of a driver's placed maps when it
+    // works. On placed maps every give-back ran on the frame (Turnip c5ef4bd: 19 s of long frames in a 12-minute Ocarina route, against 0.4 s on the alias)
+    if (placed && V.placed && VKA_ENV("DM_VK_UNPLACE_ASYNC", 0) && x_fd && vka_fd_enabled()) {
+        char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
+        VLOGQ(dev, "exported guest memory alias: %s (%s), ahead of placed maps for background give-backs", V.fd_alias ? "on" : "unavailable", why);
+        if (V.fd_alias) V.placed = V.placed_range = V.unmap_reserve = 0;
+    }
     // An advertised placed-map feature can still refuse the guest pools' remaps (vka_remap_probe.h): then the tested exported-memory alias, if it works
     if (placed && V.placed) {
         char why[160]; V.placed = vka_guest_remap_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);

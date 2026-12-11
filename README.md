@@ -37,8 +37,8 @@ Adreno 740) with The Legend of Zelda: Ocarina of Time and Kirby Air Riders.
 - **Background pipelines** (on by default). A pipeline a game needs and the cache lacks is built on background
   threads, so a first sight gives a brief pop-in instead of a freeze; a pass into a texture the game keeps still waits.
   Turn it off for a game to wait for every pipeline.
-- **Tuned for the Thor.** A Turnip driver built for the Thor (Mesa 944ddb8) is bundled and picked for the games that
-  need it. On an Adreno 740 each tested game shows its measured settings as **Recommended** options: one tap applies
+- **Tuned for the Thor.** A Turnip driver tuned on the Thor (Mesa c5ef4bd) is bundled and every game's default until
+  you pick another. On an Adreno 740 each tested game shows its measured settings as **Recommended** options: one tap applies
   them, and your own choices stay.
 - **The second screen.** **Lower screen** shows live stats (game and presented frame rate, frame and GPU time, a
   60-second frame-time graph, temperatures, battery and driver), the game's cover, its companion, or nothing. Hold
@@ -174,6 +174,8 @@ Some guides were written for the upstream app: where they name its APK or releas
 
 ## Releases
 
+- **[1.1.0](https://github.com/Link-248/asterwake/releases/tag/v1.1.0)**: Ocarina of Time on 12 GB and (on the edge) 8 GB devices, fewer hitches,
+  far fewer writes to storage on 16 GB, the Turnip c5ef4bd driver for Adreno 6xx to 8xx, and apps on the Thor's lower screen.
 - **[1.0.13](https://github.com/Link-248/asterwake/releases/tag/v1.0.13)**: lower memory in Ocarina of Time with no climb over
   long sessions, a Texture detail setting, RAM saver as one switch, and setting sliders that keep your pick.
 - **[1.0.12](https://github.com/Link-248/asterwake/releases/tag/v1.0.12)**: large textures kept out of RAM in every game, more shaders
@@ -244,7 +246,7 @@ by igawa6 (with the [companion packages](https://github.com/igawa6/eden-duo-comp
 [dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp), [Recompia](https://github.com/Dittobyte/Recompia),
 Qualcomm's [Snapdragon GSR](https://github.com/SnapdragonStudios/snapdragon-gsr), AMD's
 [FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and [Mesa](https://gitlab.freedesktop.org/mesa/mesa)
-(the bundled Turnip is Asterwake's own [build](android/tools/thor-turnip/build.sh)).
+(the bundled Turnip is Asterwake's own [build](android/tools/thor-turnip/universal/build-universal.sh)).
 
 **Bundled libraries:** CPython, Capstone, LZ4, Zstandard, SPIRV-Tools, the .NET runtime, libvpx, dav1d, stb, JSON for
 Modern C++, unordered_dense, BC and ASTC decoders, Noto Sans, the Vulkan headers and the

@@ -77,7 +77,7 @@ public final class GpuPrepareService extends Service {
                 if (Prefs.fp16(this, title)) { env.add("TU_DEBUG=fp16"); env.add("FD_MESA_DEBUG=fp16"); }
                 Native.selftestEnv(env.toArray(new String[0]));
                 int rc = Native.prepareCompute();
-                outcome = rc == 0 ? "complete" : "failed";
+                outcome = rc == 0 ? "complete" : rc == 1 ? "again" : "failed";   // (1: over the memory or map limit)
                 result = "GPU import preparation returned " + rc + "; graphics pipelines require recorded draw state; log: " + log;
             } catch (Exception | LinkageError e) {
                 result = (capture ? "Shader capture unavailable: " : "GPU import preparation unavailable: ") + e.getMessage();
@@ -235,11 +235,12 @@ public final class GpuPrepareService extends Service {
 
     static final class Result {
         final String message;
-        final boolean cancelled, complete;
+        final boolean cancelled, complete, again;   // again: the process ended, or stopped at its memory limit: a new one goes on
         Result(String message, String outcome) {
             this.message = message;
             cancelled = "cancelled".equals(outcome) || "busy".equals(outcome);
             complete = "complete".equals(outcome);
+            again = "again".equals(outcome);
         }
     }
 
@@ -258,7 +259,7 @@ public final class GpuPrepareService extends Service {
         CountDownLatch exited = new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicReference<IBinder> remote = new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.atomic.AtomicInteger capturePid = new java.util.concurrent.atomic.AtomicInteger();
-        Result[] result = {new Result("GPU preparation service disconnected", "failed")};
+        Result[] result = {new Result("GPU preparation service disconnected", "again")};
         Messenger reply = new Messenger(new Handler(Looper.getMainLooper(), message -> {
             Bundle data = message.getData();
             result[0] = new Result(data.getString("result"), data.getString("outcome"));

@@ -275,7 +275,7 @@ public class Handoff {
         static Found now=new Found(); static Found find(File f) { return now; } static Found find(File f, boolean anyBuild, int program) { return now; }
     }
     static class GpuPrepareService {
-        static class Result { boolean complete, cancelled; String message="test result"; }
+        static class Result { boolean complete, cancelled, again; String message="test result"; }
         static String mode; static int calls;
         static Result run(Handoff h, Job j, BooleanSupplier interrupted) {
             calls++; Result r=new Result();
@@ -285,6 +285,8 @@ public class Handoff {
                 case "play": Ondevice.game=true; r.cancelled=interrupted.getAsBoolean(); break;
                 case "succeed": r.complete=true; break;
                 case "partial": break;
+                case "dies": r.again=true; break;
+                case "dies once": mode="succeed"; r.again=true; break;
                 default: throw new AssertionError(mode);
             }
             return r;
@@ -309,6 +311,12 @@ public class Handoff {
         check(!service.finishGpu(j) && j.state().equals("failed") && !j.completed && service.ready(j));
         j.stage="running"; GpuPrepareService.mode="busy";
         check(service.finishGpu(j) && j.completed && GpuPrepareService.calls==4);
+        // a compile that ends the process (issue 28): the next process goes on, and a driver that ends every one fails the job after GPU_AGAIN more
+        j = new Job(); j.stage="running"; GpuPrepareService.mode="dies once"; GpuPrepareService.calls=0;
+        check(service.finishGpu(j) && j.completed && GpuPrepareService.calls==2);
+        j = new Job(); j.stage="running"; GpuPrepareService.mode="dies"; GpuPrepareService.calls=0;
+        check(!service.finishGpu(j) && j.state().equals("failed") && !j.completed && GpuPrepareService.calls==1+GPU_AGAIN);
+        GpuPrepareService.calls=4;
         j = new Job(); j.stage="done"; check(service.acceptGpuRecheck(j));
         Ondevice.game=true; check(!service.acceptGpuRecheck(j) && service.gameNeedsGpu(j, j.file));
         j.recheck=true; check(service.gameNeedsGpu(j, j.file)); j.recheck=false; Ondevice.game=false;

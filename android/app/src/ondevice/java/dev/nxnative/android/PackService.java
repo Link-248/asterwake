@@ -746,8 +746,12 @@ public final class PackService extends Service {
         save(j, true);
     }
 
+    /** New GPU preparation processes after one that ended or ran out of room, before the job says it did not finish */
+    private static final int GPU_AGAIN = 24;
+
     /** Only an acknowledged native success completes the optional pass. The published pack stays playable through every outcome. */
     private boolean finishGpu(Job j) throws InterruptedException {
+        int again = 0;
         File scope = GpuCacheLease.scope(getNoBackupFilesDir(), j.titleId(), j.buildKey());
         while (waitWhileAuto(j)) {
             if (gameNeedsGpu(j, scope)) {
@@ -764,6 +768,7 @@ public final class PackService extends Service {
             stepLog(j, gpu.message);
             if (stopReason != null) break;
             if (gpu.complete) { j.finishGpu(); return true; }
+            if (gpu.again && again++ < GPU_AGAIN) continue;   // (a shader whose compile ended the process is left out by the next one)
             if (!gpu.cancelled) {
                 j.fail(new PrepareText.Failure(getString(R.string.prepare_gpu_failed), gpu.message, PrepareText.FIX_RETRY));
                 return false;

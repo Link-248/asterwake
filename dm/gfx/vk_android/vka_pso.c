@@ -16,6 +16,7 @@
 #include "vka_psoguard.h"
 #include "vka_libsahead.h"
 #include "vka_predict.h"
+#include "vka_lowram.h"
 #include "vk_prewarm_seed.h"   // the profile's seed list (dm/games/<id>/vk_prewarm.bin; dm/games/game.py seed): dm_vk_prewarm_seed, dm_vk_prewarm_seed_len (0: none)
 #include "../nvn/nvn_mtl.h"
 #include <stdlib.h>
@@ -707,6 +708,10 @@ static void spec_begin(uint64_t k) {   // a speculative build of shader k starts
     if (!k || !g_busy_path[0]) return;
     pthread_mutex_lock(&g_unf_mu); if (!g_spec_exiting && vkpg_busy_begin(&g_busy, g_busy_owners, k)) unf_write(g_busy_path, &g_busy); pthread_mutex_unlock(&g_unf_mu);
 }
+static void spec_end(uint64_t k);
+// The import's GPU preparation (vka_shader.c nxhost_vk_prepare_compute), around each compile: 0 = this shader's compile ended the process before, leave it out
+int vka_pso_prep_begin(uint64_t k) { if (unf_has(k)) return 0; spec_begin(k); return 1; }
+void vka_pso_prep_end(uint64_t k) { spec_end(k); }
 static void spec_end(uint64_t k) {
     if (!k || !g_busy_path[0]) return;
     pthread_mutex_lock(&g_unf_mu);
@@ -1173,12 +1178,16 @@ static int gate_cap(void) {
                                                            : VKA_ENV("DM_VK_PSO_SLOTS", vkpg_cap_default(V.driver_id == VK_DRIVER_ID_MESA_TURNIP));
     return vkpg_hold_cap(cap, holding, VKA_ENV("DM_VK_PREPARE_SLOTS", VKPG_CAP_MAX));
 }
+// Compute pipelines during the boot hold with RAM saver on: fewer at once (vkpg_saver_avail); the graphics ones, a quarter of the memory each, keep the plain count
+static _Atomic int g_gate_slots_cs = 1; static _Thread_local int g_gate_cs;
 static int gate_slots(void) {
     uint64_t t = now_ns(), last = atomic_load(&g_gate_t);
     if ((!last || t - last >= 500000000ull) && atomic_compare_exchange_strong(&g_gate_t, &last, t)) {
         int mx = 0, maps = plat_maps_count(&mx);
         uint64_t av = mem_avail_mb();
+        int saver = atomic_load(&g_prep) && VKA_ENV("DM_VK_RAM_SAVER", 0) > 0;
         int cap = gate_cap(), n = vkpg_slots(av, maps, mx, cap), was = atomic_exchange(&g_gate_slots, n);
+        atomic_store(&g_gate_slots_cs, saver ? vkpg_slots(vkpg_saver_avail(av), maps, mx, cap) : n);
         atomic_store(&g_gate_maps, maps); atomic_store(&g_gate_mx, mx);
         if ((n != was || !last) && atomic_fetch_add(&g_gate_slots_logged, 1) < 32)
             VLOGQ(pso, "background pipeline compiles: %d at once (was %d): MemAvailable %llu MiB, memory maps %d of %d (DM_VK_PSO_SLOTS at most %d%s)", n, was, (unsigned long long)av, maps, mx,
@@ -1198,6 +1207,7 @@ static int gate_enter(int frame, int heavy, int *cached) {
     uint64_t t0 = now_ns(); int waited = 0, mode;
     for (;;) {
         int slots = gate_slots();   // (outside the lock: a refresh reads /proc/self/maps)
+        if (g_gate_cs) slots = atomic_load(&g_gate_slots_cs);
         pthread_mutex_lock(&g_gate_mu);
         vkpg_state o = g_gate;   // the others: this thread's own wait left out
         if (waited) { if (frame) { if (heavy) o.frame_heavy_wait--; else o.frame_wait--; } else { if (heavy) o.spec_heavy_wait--; else o.spec_wait--; } }
@@ -1896,7 +1906,7 @@ static int pw_order(int saver) {
     if (saver) {
         for (size_t i = 0; i < g_pw_setcap; i++)
             if (g_pw_set[i].cost.sessions > max_sessions) max_sessions = g_pw_set[i].cost.sessions;
-        min_sessions = vka_pw_min_sessions(max_sessions, VKA_ENV("DM_VK_RAM_SAVER_PREWARM_PCT", 12));
+        min_sessions = vka_pw_min_sessions(max_sessions, VKA_ENV("DM_VK_RAM_SAVER_PREWARM_PCT", vklr_prewarm_pct(VKA_ENV("DM_VK_RAM_SAVER", 0))));
         int ms = VKA_ENV("DM_VK_RAM_SAVER_PREWARM_MS", 50);
         min_ms = ms > 0 ? (uint32_t)ms : 0;
     }
@@ -2041,9 +2051,10 @@ void vka_pso_prepare_hold(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, prep_arm);
     if (!atomic_load_explicit(&g_prep, memory_order_acquire)) return;
-    int awake = 0;
+    int awake = 0; uint64_t purged = now_ns();
     pthread_mutex_lock(&g_prep_mu);
     while (atomic_load(&g_prep)) {
+        if (now_ns() - purged >= 5000000000ull) { mallopt(M_PURGE, 0); purged = now_ns(); }   // (as hold_give_back: the compiles' freed heap, 0.5-0.7 GB, also while more compile)
         int st = prep_state(1);
         if (st != VKPG_HOLD_ON || atomic_load(&g_pred_stop)) {
             pthread_mutex_unlock(&g_prep_mu); prep_end(st != VKPG_HOLD_ON ? PREP_WHY[st] : NULL); pthread_mutex_lock(&g_prep_mu);
@@ -2111,6 +2122,7 @@ static int hc_one(uint64_t key) {   // 1 made, 0 one this renderer skips, -1 fai
     pred_leave();
     if (!ok) return -1;
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(key)) return 0;
+    g_gate_cs = 1;
     int cached = 0, tok = hw_enter(gate_heavy(sh[5], NULL), &cached);
     if (!hw_hold(tok, key) || !pred_enter()) { hw_leave(tok); return -2; }
     int r = -1;
@@ -2219,6 +2231,7 @@ static void *pw_main(void *a) {
                 continue;
             }
             heavy = gate_heavy(pre, vka_pw_is_compute(r.kind) ? NULL : sh[1]);
+            g_gate_cs = vka_pw_is_compute(r.kind);
             tok = gate_enter(0, heavy, &cached);
             atomic_fetch_add(&g_pw_heavywait_ns, gate_hold(tok, key));
             if (prep_low_memory(g_prep_floor ? mem_avail_mb() : 0)) { gate_leave(tok); break; }

@@ -114,9 +114,8 @@
     <string name="home_keep_both">全部保留</string>
     <string name="home_added_to_name">已添加到 %1$s</string>
     <string name="home_companion_added">%1$s 作为游戏的更新和 DLC，以独立文件保留在游戏旁边。重新准备之前，游戏运行已准备好的版本；重新准备会构建最新版本的代码，并复用已转换的着色器。存档保留。</string>
-    <string name="thor_driver_stock">Turnip 944ddb8 · 原版 Mesa</string>
     <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake，不等待查询</string>
-    <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake，稀疏纹理（测试）</string>
+    <string name="thor_driver_default">Turnip c5ef4bd · Asterwake，Adreno 6xx–8xx，不等待查询</string>
     <string name="home_lossless_dll_installed">已安装 Lossless.dll</string>
     <string name="home_more">更多</string>
     <string name="home_needed_to_read_a_dump">用于在原位置读取转储文件夹。.nup 文件无需此权限，也可以改为将转储文件夹复制到应用中。</string>
@@ -381,6 +380,10 @@
     <string name="game_position_this_screen">位置（此屏幕）</string>
     <string name="game_press_l_r">按 L + R</string>
     <string name="game_ram_saver">内存节省</string>
+    <string name="game_ram_saver_off">关</string>
+    <string name="game_ram_saver_on">开</string>
+    <string name="game_ram_saver_strong">强</string>
+    <string name="game_ram_saver_note">“开”让游戏占用保持在手机内存的约 70 % 以下，代价是更频繁地加载纹理。“强”适合 8 GB 手机：另外使用最柔和的纹理、部分游戏中更短的视距，并减少预先准备的管线</string>
     <string name="game_recommended_for_this_phone">此手机推荐</string>
     <string name="game_remove_picked">移除所选…</string>
     <string name="game_remove_ticked">移除已勾选项</string>

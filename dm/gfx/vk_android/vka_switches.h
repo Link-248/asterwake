@@ -41,8 +41,9 @@
     X(DM_LSFG_STILL,             1, live, present, "", 0, "0: frame generation keeps generating between identical game frames; by default after three identical game...") \
     X(DM_LSFG_TARGET,            VKS_AT_USE, live, present, "", 0, "=<fps>: a target frame rate for frame generation instead of the fixed multiplier (the multiplier follows it);...") \
     X(DM_MEM_FILEBACK,           VKS_AT_USE, restart, mem, "", 0, "0: memory pools of the kinds DM_MEM_FILEBACK_KINDS names become, at nvnMemoryPoolInitialize, a shared mapping...") \
+    X(DM_MEM_FILEBACK_FRESH,     VKS_AT_USE, restart, mem, "", 0, "0: the game's memcpy over file-backed pool pages that are not in memory reads their old bytes back from flash first") \
     X(DM_MEM_FILEBACK_KEEP_MB,   VKS_AT_USE, restart, mem, "", 0, "=<MiB>: with DM_MEM_FILEBACK: a pool moved to the file at nvnMemoryPoolInitialize keeps its pages in memory...") \
-    X(DM_MEM_FILEBACK_KINDS,     VKS_AT_USE, env, mem, "", 0, "=shader,texture (default, every game), shader (shader code only): shader = SHADER_CODE pools, texture = large pools that...") \
+    X(DM_MEM_FILEBACK_KINDS,     VKS_AT_USE, env, mem, "", 0, "=shader,texture (default with RAM saver or 12 GB or less), shader (shader code only; default on more RAM without RAM saver): shader = SHADER_CODE pools, texture = large pools that...") \
     X(DM_MEM_FILEBACK_MB,        VKS_AT_USE, env, mem, "", 0, "=<MiB>: with DM_MEM_FILEBACK_KINDS holding texture: smaller pools of that kind stay anonymous") \
     X(DM_MEM_KEEP,               VKS_AT_USE, restart, mem, "", 0, "0: no resident keeper: by default one thread, vk-keep, looks every 250 ms at up to 256 MiB of the file-backed...") \
     X(DM_MEM_KEEP_FLOOR_MB,      VKS_AT_USE, restart, mem, "", 0, "=<MiB>: with DM_MEM_KEEP: while MemAvailable (/proc/meminfo, read at most once a second) is under it the...") \
@@ -83,6 +84,7 @@
     X(DM_VK_CS_ASYNC,            1, live, pso, "", 0, "0: the frame waits for a compute pipeline a dispatch needs; 1 a compute pipeline the map lacks is made on the...") \
     X(DM_VK_CS_SHARED_OVER,      0, live, shader, "", 0, "1: makes compute programs whose shared memory exceeds the device's maxComputeSharedMemorySize anyway (by...") \
     X(DM_VK_CS_WAIT_MS,          150, live, pso, "", 0, "=<ms>: how long a dispatch waits for a compute pipeline that neither the map nor the pipeline cache has...") \
+    X(DM_VK_DEAD_DRAWS,          1, live, draw, "", 0, "0: draws that change nothing (no colour, depth, stencil or memory write, no query counting) are drawn all the same...") \
     X(DM_VK_DEPTH_BOUNDS,        1, restart, dev, "", 0, "0: ignores NVN's depth bounds (nvnCommandBufferSetDepthBounds), as before they were applied; by default a...") \
     X(DM_VK_DEVICE_FAULT,        VKS_AT_USE, restart, sync, "", 0, "0: leaves VK_EXT_device_fault off; by default, on a device that has it, a lost device's fault report (the...") \
     X(DM_VK_DIRECT_POOLS,        1, live, tex, "", 0, "Resolve direct descriptors against the pools selected by the executing queue") \
@@ -182,14 +184,21 @@
     X(DM_VK_ID_LOG,              0, live, tex, "", 0, "=<first texture ID>: id log: lines for that texture ID and the DM_VK_ID_LOG_N - 1 after it: each registration...") \
     X(DM_VK_ID_LOG_N,            16, live, tex, "", 0, "=<n>: with DM_VK_ID_LOG, how many texture IDs from the first one are logged") \
     X(DM_VK_IMGMEM,              1, live, tex, "", 0, "images under 4 MiB that the driver does not want dedicated share 64 MiB blocks of their memory type...") \
-    X(DM_VK_IMGMEM_BLOCK_MB,     VKS_AT_USE, restart, tex, "", 0, "=<MiB>: the size of the blocks small images share, 8 to 64 (a power of two; default 64): a smaller block empties sooner...") \
+    X(DM_VK_IMGMEM_BLOCK_MB,     VKS_AT_USE, restart, tex, "", 0, "=<MiB>: the size of the blocks small images share, 8 to 64 (a power of two; default 64, 8 with RAM saver): a smaller block empties sooner...") \
     X(DM_VK_IMGMEM_FIT,          1, restart, tex, "", 0, "1: an image takes the fullest block it fits, so blocks drain and are freed; 0: the newest block first (before 2026-12-08)") \
+    X(DM_VK_IMGMEM_SPLIT,        -1, live, tex, "", 0, "1: image memory blocks hold either textures or images the GPU writes, never both; 0: one list of blocks; -1: 1...") \
     X(DM_VK_IMG_AGE,             0, live, tex, "", 0, "=<frames>: at most every 60 frames the texture cache evicts uploadable images unused for that many frames") \
+    X(DM_VK_IMG_SPARE_MB,       320, live, tex, "", 0, "=<MiB>: the most memory of freed images of 128 MiB or more kept for the next ones; 0 none") \
+    X(DM_VK_IMG_SPARE_S,        30, live, tex, "", 0, "=<s>: how long a freed large image's memory is kept for the next one (DM_VK_IMG_SPARE_MB)") \
+    X(DM_VK_IMG_SPARE_SMALL_S,   10, live, tex, "", 0, "=<s>: how long such memory is kept unused...") \
+    X(DM_VK_IMG_SPARE_SMALL_MB,  96, live, tex, "", 0, "=<MiB>: the most memory of freed images of 4 to 128 MiB kept for the next image of the same size; 0 none...") \
+    X(DM_VK_IMG_ANON,           -1, live, tex, "", 0, "1: the bundled driver makes new image memory of the app's own pages (RAM a 12 GB Snapdragon 8 Gen 2 keeps for them); 0 off; -1: with RAM saver on a 12 GB device") \
     X(DM_VK_IMG_DRAIN_MB,      256, live, tex, "", 0, "=<MiB>: while the image blocks hold more free space than this, the blocks whose every image may be uploaded again are emptied and freed; 0: off") \
     X(DM_VK_IMG_MOVE_MB,        32, live, tex, "", 0, "=<MiB>: the block drain also empties blocks over half free by moving their images in use or GPU-written, with their content, up to that much a pass, when nothing earlier is on the GPU; 0: evictions only") \
     X(DM_VK_IMG_DEFICIT,         -1, live, tex, "", 0, "1: under the reserve, half of what MemAvailable lacks comes off the texture cache's limit at each update (never under the working set); 0 off; default -1: on while file-backed pools are counted out") \
     X(DM_VK_IMG_DIAG,            0.0, live, tex, "", 0, "=<s>: the image cache pressure line every s seconds: the cache's limit, its images and working set,...") \
     X(DM_VK_IMG_FB_AVAIL,        1, live, tex, "", 0, "0: the file-backed pools' bytes count as free memory in the texture cache's RAM rule, as before (default 1: counted out of MemAvailable once at least the reserve)") \
+    X(DM_VK_IMG_LOAD_DROP,       1, live, tex, "", 0, "0: with RAM saver, a loading screen does not drop the last area's images early") \
     X(DM_VK_IMG_GPU_AVAIL_MB,    0, live, tex, "", 0, "=<MiB>: GPU-written images unused for 120 frames may be evicted while MemAvailable is under this many MiB") \
     X(DM_VK_IMG_GPU_REDRAWN,     1, live, tex, "", 0, "=0: under memory pressure any GPU-written image unused 120 frames may go, also one drawn once (its content is lost: Ocarina's plaid floor); default 1: only one the game draws again before reading") \
     X(DM_VK_IMG_HOLD,            0, live, tex, "", 0, "1: while MemAvailable is under the reserve the texture cache's limit does not rise above the last one") \
@@ -205,7 +214,7 @@
     X(DM_VK_IMG_RETYPE,          1, live, tex, "", 0, "0: a compute shader's float storage images bound to integer textures (an R32_UINT view of an RGB9E5 target)...") \
     X(DM_VK_IMG_SAMP_MEMO,       0, restart, tex, "", 0, "Reuse combined sampled image and sampler descriptors during recording.") \
     X(DM_VK_IMG_SPV,             VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<file>:<binding>[,…]: SPIR-V modules and the set 0 binding of a float storage image in each that...") \
-    X(DM_VK_IMG_SUPERSEDE,       0, live, tex, "", 0, "1: GPU-written images whose storage a texture of another size took are evicted like uploadable ones after 30 unused frames") \
+    X(DM_VK_IMG_SUPERSEDE,       0, live, tex, "", 0, "1 (default with RAM saver): a GPU-written image goes once the GPU drew over its storage after its last use. 0: kept") \
     X(DM_VK_IMG_UPDATE_MS,       0, live, tex, "", 0, "=<ms>: the texture cache limit is measured again once that much time went by, not only every 60 frames") \
     X(DM_VK_IMG_UPGRADE,         1, live, tex, "", 0, "0: a texture bound as a shader image without NVN's IMAGE flag is no longer remade with storage use, and an...") \
     X(DM_VK_IMG_WATCH,           VKS_AT_USE, live, tex, "", 1, "=<serial>[,...]: logs where those images are written each frame (img watch lines)") \
@@ -232,10 +241,12 @@
     X(DM_VK_MAPS_COMPACT,        1, live, mem, "", 0, "0: placed segments are not compacted past DM_VK_MAPS_BUDGET (the dirty tracker's blocks still get coarser as...") \
     X(DM_VK_MAPS_COMPACT_N,      8, live, mem, "", 0, "=<n>: placed segments compacted in one round (a round at most every 20 s)") \
     X(DM_VK_MAPS_HIST,           40, live, mem, "", 0, "=<percent>: from this share of vm.max_map_count the memory maps thread logs the 10 largest groups of maps...") \
+    X(DM_VK_MAPS_KNOWN,          1, restart, mem, "", 0, "0: a memory pool placed or given back after its protections changed reads /proc/self/maps again") \
     X(DM_VK_MAPS_PERIOD_S,       5, live, mem, "", 0, "=<s>: seconds between two counts of the process's memory maps") \
-    X(DM_VK_MAPS_SUBBLOCK,       VKS_AT_USE, restart, mem, "", 0, "Track 16 KiB protection changes within 256 KiB map snapshot blocks") \
+    X(DM_VK_MAPS_SUBBLOCK,       VKS_AT_USE, restart, mem, "", 0, "Track 4 KiB protection changes within 64 KiB map snapshot blocks") \
     X(DM_VK_MDI_GPU,             1, live, draw, "", 0, "0: reads an indirect-count multi-draw's count on the CPU while recording and makes each record a draw of its...") \
     X(DM_VK_MEMLOG,              VKS_AT_USE, env, mem, "", 0, "=<MiB>: a memory: log line each time the replay's placed pools, images and scratch memory have taken that...") \
+    X(DM_VK_MEMU_ARG_ALIGN,      1, live, shader, "", 0, "0: a mesh dispatch through compute reads its indirect arguments from the record's words 3-5, as before: not at a 16-byte boundary...") \
     X(DM_VK_MEMU_BENCH,          VKS_AT_USE, restart, shader, "", 0, "1: runs a compute benchmark once the Vulkan device is made and logs mesh bench: lines: first the invocations...") \
     X(DM_VK_MEMU_LIB,            VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dmsh_vk.lib> t_android_memu: converts every task and mesh module of that library to compute (both GL depth...") \
     X(DM_VK_MEMU_OUT,            VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dir>: with DM_VK_MEMU_LIB, t_android_memu writes each module (folded) and its converted forms there (keep...") \
@@ -367,7 +378,8 @@
     X(DM_VK_QS_TRACE,            VKS_AT_USE, restart, sync, "", 0, "=<n>: keeps the last n events of the GPU-wait scheduler and the submissions (each submission taken, park,...") \
     X(DM_VK_QUAD_IND,            1, live, sync, "", 0, "0: converts non-indexed indirect QUADS draws (nvnCommandBufferDrawArraysIndirect) on compute before the...") \
     X(DM_VK_RAM_BUDGET_MB,       0, live, mem, "", 0, "=<MiB>: override the RAM saver's process budget at the next texture limit update. 0 uses the level's default.") \
-    X(DM_VK_RAM_SAVER,           0, live, mem, "", 0, "1 targets 70% of MemTotal for the process (DM_VK_RAM_BUDGET_MB overrides) with one background compile in play. 2 (older settings) is the same with two soft texture levels.") \
+    X(DM_VK_RAM_BUDGET_PLACED,   1, live, tex, "", 0, "0: the RAM saver's total leaves out the placed pools, as before 2026-12-11...") \
+    X(DM_VK_RAM_SAVER,           0, live, mem, "", 0, "1 targets 70% of MemTotal for the process (DM_VK_RAM_BUDGET_MB overrides) with one background compile in play. 2 (Strong) targets 63% and adds softest textures, pools from 64 MiB placed by parts, the prewarm pick at 40% of sessions and Ocarina of Time plant and model detail distances.") \
     X(DM_VK_RAM_SAVER_KEEP_FRAMES, 300, live, mem, "", 0, "=<frames>: RAM saver protects images used within this window. Default 300, minimum 9.") \
     X(DM_VK_PREWARM_PICK,        1, restart, pso, "", 0, "0 / 1: the prewarm pick (recipes by sessions, build time, heavy shaders); 0 prewarms every recipe. Default 1.") \
     X(DM_VK_RAM_SAVER_PREWARM_MS, 50, restart, pso, "", 0, "=<ms>: the prewarm pick (DM_VK_PREWARM_PICK) takes recipes whose measured peak build time reaches this threshold.") \
@@ -471,7 +483,7 @@
     X(DM_VK_UB_PEEK,             VKS_AT_USE, restart, draw, "", 0, "=<hex key>[,…]: logs the uniform buffers (constant buffers) those shaders' draws and dispatches bind from...") \
     X(DM_VK_UB_PEEK_AT,          VKS_AT_USE, live, draw, "", 0, "=<word>[,<word>…]: with DM_VK_UB_PEEK, the first of the 16 words each line shows (default 0); a list (at most...") \
     X(DM_VK_UB_SHADOWS,          0, restart, draw, "", 0, "Reuse up to eight uniform buffer shadows until their contents change.") \
-    X(DM_VK_UNPLACE_ASYNC,        0, restart, mem, "", 0, "1: the give-back worker waits for the GPU fence, then returns detached heap/alias pool pages to anonymous memory") \
+    X(DM_VK_UNPLACE_ASYNC,        0, restart, mem, "", 0, "1: the give-back worker waits for the GPU fence, then returns detached heap/alias pool pages to anonymous memory; also puts the exported alias ahead of a driver's placed maps when it works (vka_dev.c)") \
     X(DM_VK_UNPLACE_REMAP,       0, live, mem, "", 0, "1: giving back a memory pool maps its Vulkan memory again where the driver likes before moving the anonymous...") \
     X(DM_VK_UNPLACE_SPARSE,      0, live, mem, "", 0, "Copy back only populated pages when returning pool memory.") \
     X(DM_VK_UPLOAD_BATCH,        1, live, tex, "", 0, "=0: records a new image's first content into the submission being recorded instead of an upload batch whose...") \

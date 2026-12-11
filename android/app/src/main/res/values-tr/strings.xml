@@ -114,9 +114,8 @@
     <string name="home_keep_both">İkisini de tut</string>
     <string name="home_added_to_name">%1$s oyununa eklendi</string>
     <string name="home_companion_added">%1$s, oyunun güncellemesi ve DLC’si olarak oyunun yanında ayrı bir dosya olarak kalır. Oyun, yeniden hazırlayana kadar hazırlandığı sürümle çalışır: yeniden hazırlama en yeni sürümün kodunu oluşturur ve zaten çevrilmiş gölgelendiricileri yeniden kullanır. Kayıtlar korunur.</string>
-    <string name="thor_driver_stock">Turnip 944ddb8 · değiştirilmemiş Mesa</string>
     <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, sorgu beklemesi yok</string>
-    <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake, seyrek dokular (test)</string>
+    <string name="thor_driver_default">Turnip c5ef4bd · Asterwake, Adreno 6xx–8xx, sorgu beklemesi yok</string>
     <string name="home_lossless_dll_installed">Lossless.dll kuruldu</string>
     <string name="home_more">Daha fazla</string>
     <string name="home_needed_to_read_a_dump">Dökümü bulunduğu yerde okumak için gerekir. .nup dosyası bunsuz çalışır, döküm klasörü de uygulamaya kopyalanabilir.</string>
@@ -382,6 +381,10 @@
     <string name="game_position_this_screen">Konum (bu ekran)</string>
     <string name="game_press_l_r">L + R\'ye bas</string>
     <string name="game_ram_saver">RAM tasarrufu</string>
+    <string name="game_ram_saver_off">Kapalı</string>
+    <string name="game_ram_saver_on">Açık</string>
+    <string name="game_ram_saver_strong">Güçlü</string>
+    <string name="game_ram_saver_note">Açık, oyunu telefon RAM\'inin yaklaşık %70\'inin altında tutar; dokular daha sık yüklenir. Güçlü, 8 GB\'lık telefonlar içindir: ayrıca en yumuşak dokular, bazı oyunlarda daha kısa görüş mesafesi ve önceden hazırlanan daha az pipeline</string>
     <string name="game_recommended_for_this_phone">Bu telefon için önerilen</string>
     <string name="game_remove_picked">Seçileni kaldır…</string>
     <string name="game_remove_ticked">İşaretlileri kaldır</string>

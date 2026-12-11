@@ -58,6 +58,9 @@ static uint64_t pso_heavy_ns(void) { return 1000000000ull; }
 static int heavy_has(uint64_t k) { (void)k; return 0; }
 static int slots = 1;   // (one compile at a time: Turnip's default in play)
 static int gate_slots(void) { return slots; }
+static _Atomic int g_gate_slots_cs = 1; static _Thread_local int g_gate_cs;   // (the slots of compute compiles)
+#define M_PURGE 0
+static int mallopt(int what, int v) { (void)what; (void)v; return 1; }   // (bionic's, not on the Mac)
 static int pso_overlap(void) { return 0; }
 static struct { int cache_ctl; } V;
 static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;

@@ -442,6 +442,7 @@ static int pred_one(uint32_t i) {
     uint64_t key = r.key[0];
     if (unf_has(key) || pred_unf_has(key)) return pred_drop(PRED_WHY_LISTED);
     int heavy = compute ? heavy_has(key) : gate_heavy(sh[0], sh[1]);
+    g_gate_cs = compute;
     int cached = 0, tok = hw_enter(0, &cached);   // (a .heavy one too in an ordinary slot: pred_heavy_take below)
     if (cached || !hw_hold(tok, key)) { hw_leave(tok); return cached ? 0 : -1; }   // (over the maps' share: no compile, left for a later hold; none past a stop)
     while (!pred_busy_take(key)) {   // (another prediction builds it now)

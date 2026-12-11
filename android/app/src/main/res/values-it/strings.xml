@@ -114,9 +114,8 @@
     <string name="home_keep_both">Tieni entrambi</string>
     <string name="home_added_to_name">Aggiunto a %1$s</string>
     <string name="home_companion_added">%1$s resta un file a sé accanto al gioco, come suo aggiornamento e DLC. Il gioco usa la versione per cui è preparato finché non lo prepari di nuovo: così si crea il codice della versione più recente e si riutilizzano gli shader già tradotti. I salvataggi restano.</string>
-    <string name="thor_driver_stock">Turnip 944ddb8 · Mesa originale</string>
     <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, senza attese delle query</string>
-    <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake, texture sparse (test)</string>
+    <string name="thor_driver_default">Turnip c5ef4bd · Asterwake, Adreno 6xx–8xx, senza attese delle query</string>
     <string name="home_lossless_dll_installed">Lossless.dll installata</string>
     <string name="home_more">Altro</string>
     <string name="home_needed_to_read_a_dump">Serve per leggere una cartella di dump dov\'è. Un file .nup funziona anche senza, e una cartella di dump può invece essere copiata nell\'app.</string>
@@ -383,6 +382,10 @@
     <string name="game_position_this_screen">Posizione (questo schermo)</string>
     <string name="game_press_l_r">Premi L + R</string>
     <string name="game_ram_saver">Risparmio RAM</string>
+    <string name="game_ram_saver_off">Disattivato</string>
+    <string name="game_ram_saver_on">Attivato</string>
+    <string name="game_ram_saver_strong">Forte</string>
+    <string name="game_ram_saver_note">Attivato tiene il gioco sotto circa il 70 % della RAM del telefono, caricando le texture più spesso. Forte è per i telefoni con 8 GB: in più, le texture più morbide, distanza visiva più corta in alcuni giochi e meno pipeline preparate in anticipo</string>
     <string name="game_recommended_for_this_phone">Consigliato per questo telefono</string>
     <string name="game_remove_picked">Rimuovi selezionati…</string>
     <string name="game_remove_ticked">Rimuovi spuntati</string>

@@ -34,7 +34,7 @@ class ReplaySwitches(unittest.TestCase):
 #include "nvn_obj.h"
 #include "vka_t2tpath.h"
 typedef struct { VkFormat vk, view; unsigned kind, srgb, bpb, bw, bh; } vka_fmt;
-typedef struct { VkImage img; nvn_texdesc d; vka_fmt f; unsigned aspect, depth, layers, samples, block_wrote, block_writer; } vka_img;
+typedef struct { VkImage img; nvn_texdesc d; vka_fmt f; unsigned aspect, depth, layers, samples, block_wrote, block_writer; uint8_t half; } vka_img;
 typedef int vka_imem;
 static vka_img images[2];
 static tex_t src_tex, dst_tex;

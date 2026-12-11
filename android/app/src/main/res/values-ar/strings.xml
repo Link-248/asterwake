@@ -114,9 +114,8 @@
     <string name="home_keep_both">الاحتفاظ بالاثنين</string>
     <string name="home_added_to_name">أضيف إلى %1$s</string>
     <string name="home_companion_added">يبقى %1$s ملفًا مستقلًا بجانب اللعبة، كتحديث ومحتوى إضافي لها. تعمل اللعبة بالإصدار المجهّز لها حتى تجهّزها من جديد: يبني ذلك كود أحدث إصدار ويعيد استخدام المظلّلات المترجمة سابقًا. تبقى الحفظات.</string>
-    <string name="thor_driver_stock">Turnip 944ddb8 · Mesa الأصلي</string>
     <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake، بلا انتظار للاستعلامات</string>
-    <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake، خامات متفرقة (تجريبي)</string>
+    <string name="thor_driver_default">Turnip c5ef4bd · Asterwake، Adreno 6xx–8xx، بلا انتظار للاستعلامات</string>
     <string name="home_lossless_dll_installed">تم تثبيت Lossless.dll</string>
     <string name="home_more">المزيد</string>
     <string name="home_needed_to_read_a_dump">مطلوب لقراءة مجلد التفريغ في مكانه. يعمل ملف .nup بدونه، ويمكن بدلًا من ذلك نسخ مجلد التفريغ إلى التطبيق.</string>
@@ -386,6 +385,10 @@
     <string name="game_position_this_screen">الموضع (هذه الشاشة)</string>
     <string name="game_press_l_r">اضغط L + R</string>
     <string name="game_ram_saver">توفير الذاكرة</string>
+    <string name="game_ram_saver_off">إيقاف</string>
+    <string name="game_ram_saver_on">تشغيل</string>
+    <string name="game_ram_saver_strong">قوي</string>
+    <string name="game_ram_saver_note">«تشغيل» يُبقي اللعبة تحت نحو 70 % من ذاكرة الهاتف مقابل تحميل الخامات مرات أكثر. «قوي» للهواتف ذات 8 غيغابايت: يضيف أنعم الخامات ومسافة رؤية أقصر في بعض الألعاب وعددًا أقل من خطوط الرسم المجهزة مسبقًا</string>
     <string name="game_recommended_for_this_phone">موصى به لهذا الهاتف</string>
     <string name="game_remove_picked">إزالة المحدد…</string>
     <string name="game_remove_ticked">إزالة المعلَّم</string>

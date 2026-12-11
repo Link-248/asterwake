@@ -114,9 +114,8 @@
     <string name="home_keep_both">Zachowaj oba</string>
     <string name="home_added_to_name">Dodano do %1$s</string>
     <string name="home_companion_added">%1$s pozostaje osobnym plikiem obok gry, jako jej aktualizacja i DLC. Gra działa w przygotowanej wersji, dopóki nie przygotujesz jej ponownie: to zbuduje kod najnowszej wersji i ponownie użyje już przetłumaczonych shaderów. Zapisy zostają.</string>
-    <string name="thor_driver_stock">Turnip 944ddb8 · niezmieniona Mesa</string>
     <string name="thor_driver_oq">Turnip 944ddb8 · Asterwake, bez oczekiwania na zapytania</string>
-    <string name="thor_driver_sparse">Turnip 944ddb8 · Asterwake, tekstury rzadkie (test)</string>
+    <string name="thor_driver_default">Turnip c5ef4bd · Asterwake, Adreno 6xx–8xx, bez oczekiwania na zapytania</string>
     <string name="home_lossless_dll_installed">Lossless.dll zainstalowany</string>
     <string name="home_more">Więcej</string>
     <string name="home_needed_to_read_a_dump">Potrzebne, by odczytać folder zrzutu tam, gdzie leży. Plik .nup działa bez tego, a folder zrzutu można skopiować do aplikacji.</string>
@@ -384,6 +383,10 @@
     <string name="game_position_this_screen">Położenie (ten ekran)</string>
     <string name="game_press_l_r">Naciśnij L + R</string>
     <string name="game_ram_saver">Oszczędzanie RAM</string>
+    <string name="game_ram_saver_off">Wyłączone</string>
+    <string name="game_ram_saver_on">Włączone</string>
+    <string name="game_ram_saver_strong">Mocne</string>
+    <string name="game_ram_saver_note">Włączone utrzymuje grę poniżej około 70 % pamięci RAM telefonu kosztem częstszego wczytywania tekstur. Mocne jest dla telefonów z 8 GB: dodatkowo najbardziej miękkie tekstury, krótszy zasięg widzenia w niektórych grach i mniej potoków przygotowanych z wyprzedzeniem</string>
     <string name="game_recommended_for_this_phone">Zalecane dla tego telefonu</string>
     <string name="game_remove_picked">Usuń wybrane…</string>
     <string name="game_remove_ticked">Usuń zaznaczone</string>

@@ -1145,7 +1145,7 @@ static int import_has_room(void) {
     if (f) fclose(f);
     int max = 0, maps = plat_maps_count(&max);
     // Import has no waiting frame: leave the same memory reserve as background prewarm.
-    return kb >= (unsigned long long)VKA_ENV("DM_VK_PREWARM_MEM_MB", 2048) * 1024 && max > 0 && maps < max * 3 / 4;
+    return kb >= (unsigned long long)VKA_ENV("DM_VK_PREWARM_MEM_MB", 2048) * 1024 && max > 0 && maps < max / 2;   // (half: one compile on Qualcomm's took 58,000 of 65,530, vka_pwbusy.h)
 }
 // Publish the cursor only after the corresponding driver cache is durable. The play
 // lease may end this process between any two shaders, including during a checkpoint.
@@ -1181,7 +1181,10 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(void) {
         if (!import_has_room()) { partial = 1; break; }
         vka_shader *sh[VKA_NSTAGE] = {0}; sh[5] = vka_shader_make(&g_lib, e->key);
         vka_layout layout;
-        int result = sh[5] && vka_layout_of(sh, 1, &layout) ? vka_prepare_compute_pipeline(sh[5], &layout) : -1;
+        // A driver's compiler can end this process on one shader (std::bad_alloc past vm.max_map_count on Qualcomm's, issue 28), and a retry met the same one again.
+        // Its key is noted before the compile (vka_pwbusy.h); the next start finds it and leaves that shader to play
+        int result = sh[5] && vka_layout_of(sh, 1, &layout) ? 1 : -1;
+        if (result > 0 && (result = vka_pso_prep_begin(e->key)) > 0) { result = vka_prepare_compute_pipeline(sh[5], &layout); vka_pso_prep_end(e->key); }
         if (result > 0) made++;
         else if (result < 0) failed++;
         else skipped++;
