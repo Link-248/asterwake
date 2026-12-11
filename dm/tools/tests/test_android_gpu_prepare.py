@@ -155,19 +155,25 @@ METHOD
         cancel.set(false); c.binder.die(); r = f.get(3, TimeUnit.SECONDS);
         check(r.cancelled, "forgot cancellation when policy cleared");
 
-        for (String mode : new String[]{"busy", "failed"}) {
+        for (String mode : new String[]{"busy", "failed", "again"}) {
             c = new Context(); f = start(c, new AtomicBoolean());
             await(c.binder.requested); c.binder.finish(mode); await(c.unbound);
             c.binder.die(); r = f.get(3, TimeUnit.SECONDS);
             check(!r.complete && r.cancelled == mode.equals("busy"), "wrong resume/failure semantics for " + mode);
+            check(r.again == mode.equals("again"), "lost retry policy for " + mode);
         }
         c = new Context(); f = start(c, new AtomicBoolean());
         await(c.binder.requested); c.binder.die();
-        check(!f.get(3, TimeUnit.SECONDS).cancelled, "crash is not a policy pause");
+        r = f.get(3, TimeUnit.SECONDS);
+        check(!r.cancelled && !r.complete && r.again, "compiler death must retry the pass");
+        check(r.message.contains("process exited before returning a result"), "missing compiler exit reason");
+        check(r.message.contains(new File("job/logs/gpu.log").getPath()), "missing GPU log path");
         await(c.unbound);
         for (String mode : new String[]{"null", "refused"}) {
             c = new Context(); c.mode = mode; f = start(c, new AtomicBoolean());
-            f.get(3, TimeUnit.SECONDS); await(c.unbound);
+            r = f.get(3, TimeUnit.SECONDS); await(c.unbound);
+            String reason = mode.equals("null") ? "empty binding" : "could not bind";
+            check(!r.again && r.message.contains(reason), "wrong failure reason for " + mode);
         }
         c = new Context(); c.mode="delayed"; cancel=new AtomicBoolean(); f=start(c,cancel);
         while (c.delayed == null) Thread.sleep(2);
