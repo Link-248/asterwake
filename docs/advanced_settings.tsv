@@ -7,6 +7,7 @@ DMSH_VK_KEEP	developer	Packing			text			both
 DMSH_VK_LIVE	developer	Packing			text			both							
 DMSH_VK_LIVE_GROUP	developer	Packing			text			both							
 DMSH_VK_LOOSE	developer	Diagnostics			text			both							
+DMSH_VK_PREPARE_INDEX	internal	Packing			text			both						set by the packer	
 DMSH_VK_PROCS	developer	Packing			text			both							
 DMSH_VK_PROGRESS	developer	Diagnostics			text			both							
 DMSH_VK_RAW	developer	Diagnostics			text			both							
@@ -870,6 +871,7 @@ DM_VK_SB_PEEK_AT	developer	Diagnostics			text			both
 DM_VK_SB_PEEK_FROM	developer	Diagnostics			text			both							
 DM_VK_SB_PEEK_LINES	developer	Diagnostics			text			both							
 DM_VK_SB_WATCH	developer	Diagnostics			text			both							
+DM_VK_SCRATCH_IDLE_MB	developer	Graphics			text			both							
 DM_VK_SCRATCH_KEEP_MS	developer	Graphics			text			both							
 DM_VK_SCRATCH_READY	developer	Graphics			text			both							
 DM_VK_SET_NULLS	developer	Diagnostics			text			both							
