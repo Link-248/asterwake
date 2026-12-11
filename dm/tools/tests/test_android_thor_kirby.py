@@ -23,7 +23,6 @@ class Context {
     Context getAssets() { return this; }
     InputStream open(String ignored) { return new java.io.ByteArrayInputStream(new byte[0]); }
 }
-class Build { static String MODEL = "AYN Thor", SOC_MODEL = "QCS8550"; }
 class R { static class string { static final int thor_driver_default = 1, thor_driver_oq = 2; } }
 class Tx { static String s(int id) { return "label" + id; } }
 class BuildConfig { static boolean NX_THOR_DRIVER = true, NX_THOR_DRIVER_OQ = true, NX_THOR_DRIVER_R3 = true; static int VERSION_CODE = 391; }
@@ -85,10 +84,13 @@ class Fixture {
         check("label1".equals(ThorProfile.label(ThorProfile.DRIVER)) && "label2".equals(ThorProfile.label(ThorProfile.OQ)) && ThorProfile.label(ThorProfile.R3) == null);   // r3 keeps its own name
         check(!ThorProfile.staleBundled(c)); BuildConfig.VERSION_CODE = 392; check(ThorProfile.staleBundled(c));   // an update: the bundled builds are an older APK's
         ThorProfile.ensureBundled(c); check(GpuDriver.installs==6 && !ThorProfile.staleBundled(c));   // all three installed again, once
-        check(ThorProfile.mainDefault().equals(ThorProfile.DRIVER));   // every other game's, until the main screen has a pick
-        Build.MODEL = "Retroid Pocket 6"; check(ThorProfile.bundledSelected(c,o) && ThorProfile.mainDefault().equals(ThorProfile.DRIVER));   // the same chip: the same defaults
-        Build.MODEL = "Retroid Pocket 5"; check(!ThorProfile.bundledSelected(c,o) && ThorProfile.mainDefault().isEmpty());
-        Build.MODEL = "other"; check(!ThorProfile.bundledSelected(c,o) && ThorProfile.mainDefault().isEmpty());   // another Adreno phone: no default
+        check(ThorProfile.mainDefault().equals(ThorProfile.DRIVER));   // every other game's, until the main screen has a pick (no gpu_model file: unreadable counts)
+        File model = new File(c.dir, "gpu_model"); ThorProfile.gpuModel = model.getPath();
+        for (String g : new String[] {"Adreno740v2", "Adreno610v1", "Adreno830v2", "Adreno 650"}) {   // any Adreno 6xx-8xx phone, whatever its model name: the same defaults
+            java.nio.file.Files.write(model.toPath(), g.getBytes()); check(ThorProfile.bundledSelected(c,o) && ThorProfile.mainDefault().equals(ThorProfile.DRIVER));
+        }
+        java.nio.file.Files.write(model.toPath(), "Adreno506v1".getBytes()); check(!ThorProfile.bundledSelected(c,o) && ThorProfile.mainDefault().isEmpty());   // no Turnip for a 5xx: the phone's own
+        java.nio.file.Files.write(model.toPath(), "garbage".getBytes()); check(ThorProfile.mainDefault().equals(ThorProfile.DRIVER)); model.delete();   // a name it cannot read counts
         File meta = new File(new File(c.dir, ThorProfile.OQ), "meta.json");
         meta.delete(); ThorProfile.ensureBundled(c); check(GpuDriver.installs==7);   // but the picker's builds, a removed one back
         kgsl.delete(); meta.delete(); ThorProfile.ensureBundled(c); check(GpuDriver.installs==7 && !ThorProfile.staleBundled(c));   // phones without an Adreno get none

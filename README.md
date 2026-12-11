@@ -175,7 +175,7 @@ Some guides were written for the upstream app: where they name its APK or releas
 ## Releases
 
 - **[1.1.0](https://github.com/Link-248/asterwake/releases/tag/v1.1.0)**: Ocarina of Time on 12 GB and (on the edge) 8 GB devices, fewer hitches,
-  far fewer writes to storage on 16 GB, the Turnip c5ef4bd driver for Adreno 6xx to 8xx, and apps on the Thor's lower screen.
+  far fewer writes to storage on 16 GB, the Turnip c5ef4bd driver as every game's default on Adreno 6xx to 8xx, and apps on the Thor's lower screen.
 - **[1.0.13](https://github.com/Link-248/asterwake/releases/tag/v1.0.13)**: lower memory in Ocarina of Time with no climb over
   long sessions, a Texture detail setting, RAM saver as one switch, and setting sliders that keep your pick.
 - **[1.0.12](https://github.com/Link-248/asterwake/releases/tag/v1.0.12)**: large textures kept out of RAM in every game, more shaders

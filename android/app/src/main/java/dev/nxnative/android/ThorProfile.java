@@ -1,7 +1,6 @@
 package dev.nxnative.android;
 
 import android.content.Context;
-import android.os.Build;
 import android.util.Log;
 import java.io.File;
 import java.io.IOException;
@@ -9,7 +8,7 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileLock;
 
-/** Bundled driver selection for the Snapdragon 8 Gen 2 Thor. The per-game settings it used to add (addOotDefaults, addKirbyDefaults, until 0.3.51-aw208) are each game's
+/** Bundled driver selection: the default on every Adreno 6xx-8xx phone (startsOnBundled), first tuned on the Snapdragon 8 Gen 2 Thor. The per-game settings it used to add (addOotDefaults, addKirbyDefaults, until 0.3.51-aw208) are each game's
  *  profile options now, recommended on the Adreno 740 by game.tsv recommend rows and shown in Game settings */
 final class ThorProfile {
     static final String OOT = "0400486024DEC000";
@@ -32,16 +31,19 @@ final class ThorProfile {
     static String label(String folder) {
         return DRIVER.equals(folder) ? Tx.s(R.string.thor_driver_default) : OQ.equals(folder) ? Tx.s(R.string.thor_driver_oq) : null;
     }
-    private static boolean onThor() {
-        return "AYN Thor".equals(Build.MODEL) && ("QCS8550".equalsIgnoreCase(Build.SOC_MODEL) || "SM8550".equalsIgnoreCase(Build.SOC_MODEL));
-    }
-    /** The devices that start on a bundled driver: the Thor, and the Retroid Pocket 6, whose same chip with 12 GB runs out of memory in Ocarina on its own driver
-     *  (docs/reference/memory.md: RAM saver's image memory needs DRIVER) */
-    private static boolean startsOnBundled() { return onThor() || Build.MODEL.toLowerCase(java.util.Locale.ROOT).contains("retroid pocket 6"); }
-    /** An Adreno GPU behind Qualcomm's KGSL kernel driver, the interface the bundled builds open. Tested and tuned on the Thor only; an Adreno that this Mesa
-     *  does not know fails at the driver's readiness check. kgsl is its device node, a field so the tests can point it at a file of their own */
-    static String kgsl = "/dev/kgsl-3d0";
+    /** An Adreno GPU behind Qualcomm's KGSL kernel driver, the interface the bundled builds open. kgsl is its device node and gpuModel the kernel's name for the GPU
+     *  ("Adreno740v2", vka_driver.c reads it too), fields so the tests can point them at files of their own */
+    static String kgsl = "/dev/kgsl-3d0", gpuModel = "/sys/class/kgsl/kgsl-3d0/gpu_model";
     private static boolean onAdreno() { return new File(kgsl).exists(); }
+    /** The phones every game starts on DRIVER (since 2026-12-11; before, the Thor and the Retroid Pocket 6 only): any Adreno of the 6xx, 7xx and 8xx families the build
+     *  supports. Turnip has no Adreno 5xx or older, so those keep the phone's own driver; a model that cannot be read counts as supported. Tested on the Thor's 740 */
+    private static boolean startsOnBundled() {
+        if (!onAdreno()) return false;
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("Adreno\\D*(\\d{3})").matcher(new String(java.nio.file.Files.readAllBytes(new File(gpuModel).toPath()), java.nio.charset.StandardCharsets.UTF_8));
+            return !m.find() || Integer.parseInt(m.group(1)) >= 600;
+        } catch (IOException | RuntimeException e) { return true; }
+    }
     private static boolean supportsBundledDriver(String title) {
         return (OOT.equals(title) || KIRBY_AIR_RIDERS.equals(title)) && startsOnBundled();
     }
@@ -62,7 +64,7 @@ final class ThorProfile {
     static synchronized void ensureDriver(Context c, String title) throws IOException {
         if (needsDriver(c, title)) installOnce(c, driverFor(title), assetOf(driverFor(title)));
     }
-    /** The bundled builds on any Adreno phone, so every game's driver picker lists them (only on the Thor is one the default); a
+    /** The bundled builds on any Adreno phone, so every game's driver picker lists them (DRIVER is the default on the 6xx, 7xx and 8xx: startsOnBundled); a
      *  removed one comes back at the next start, as the bundled companions do. Reads files: off the UI thread */
     static synchronized void ensureBundled(Context c) throws IOException {
         if (!onAdreno()) return;
