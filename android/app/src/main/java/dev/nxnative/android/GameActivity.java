@@ -968,12 +968,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
+    private static NxPlayback.Selection runNx;  // the descriptor stays open for the host process
+
     private void start() {
         String id = getIntent().getStringExtra("title_id"), name = getIntent().getStringExtra("name");
         bootName = name != null && !name.isEmpty() ? name : String.valueOf(id);
         File game = new File(getIntent().getStringExtra("game")), packDir = new File(getIntent().getStringExtra("pack"));
         OrigFill.startIfNeeded(this, id, game, packDir);   // a companion needs main's original code at the rewriter's runs: older packs lack the file
         File files = getExternalFilesDir(null);
+        NxPlayback.Selection nx = null;
         try {
             Pack pack = Pack.read(packDir);
             runProfileKey = Native.configure(pack);
@@ -987,6 +990,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // it stays open for this process's life, and the host duplicates it for each image it opens (nup_image.h)
             int nupFd = PickedNup.is(this, game.getPath()) ? PickedNup.detachedFd(this, game) : -1;
             if (nupFd >= 0) romfs = PickedPath.forHost(romfs, game, nupFd);
+            nx = NxPlayback.selection(this, id, game, pack);
+            if (nx != null) romfs = nx.spec();
             // The user's lines, read first: the paths the launcher sets cannot be changed by them (guard), but the test app's env-<id>.txt may name a test save folder (one game's file only: a global DM_SAVE would point every game at one save)
             List<String> user = new ArrayList<>(guard(AdvancedSettings.lines(this, id, PROTECTED), "Advanced", false));   // Settings > Advanced and the game's Advanced switches: before env.txt, so its lines and the game's own win
             List<String> envTxt = guard(userEnv(new File(files, "env.txt")), "env.txt", false);
@@ -1111,6 +1116,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // Whether this game picks its own frame rate (the host's cap status: no rate it can hold), remembered for its Game settings, which then offer no cap.
             // Read once the game has run a while (the host finds the game's limiter after it starts); the in-game panel updates it too
             ui.postDelayed(this::noteOwnRate, 30000);
+            runNx = nx;
+            nx = null;
             hostRunning = true;
             Companion.start(this, id, pack, game);
             HomeKeeper.start(this);
@@ -1154,6 +1161,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             ui.postDelayed(this::fpsTick, 500);
         } catch (IOException | RuntimeException e) {
             fail(String.valueOf(e.getMessage()));
+        } finally {
+            if (nx != null) try { nx.close(); } catch (IOException ignored) {}
         }
     }
 

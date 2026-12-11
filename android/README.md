@@ -74,6 +74,8 @@ micromamba create -p <dump drive>\bananative-env -f android\environment.yml
 
 ## Build the APK
 
+Install Rust with Cargo and the Android arm64 standard library (`rustup target add aarch64-linux-android`). The build compiles the NX converter from the same pinned source as the reader. The first build needs access to the source archive and the crates in its lockfile. The converter runs only when you choose to convert a game.
+
 ```sh
 android/ondevice/build.sh <work dir>                                   # once (and after a change to dm_pack.c, the translator or the pins): <work dir>/stage
 cd android/app && ./gradlew -PnxPackStage=<work dir>/stage apk         # → android/app/out/nxnative-android.apk

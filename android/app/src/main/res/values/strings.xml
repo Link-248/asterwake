@@ -440,7 +440,7 @@
     <string name="game_the_game_will_follow_global">The game will follow global settings. Extra environment lines are kept.</string>
     <string name="game_the_settings_you_changed_for">The settings you changed for this game that have a recommendation for this phone take it again. Your other settings stay.</string>
     <string name="game_this_game_picks_its_own">This game picks its own frame rate</string>
-    <string name="game_this_makes_the_whole_shader">This makes the whole shader set again with this version. It takes a while: keep the phone charging. The game keeps playing on its older shaders until it is done.</string>
+    <string name="game_this_makes_the_whole_shader">Only missing shaders and those that can’t be verified are rebuilt. You can keep playing during the update.</string>
     <string name="game_update_shaders">Update shaders</string>
     <string name="game_update_shaders_2">Update shaders?</string>
     <string name="game_use_recommended">Use recommended</string>
@@ -510,6 +510,34 @@
     <!-- more of the same, found by a second pass over array and list items -->
     <string name="game_performance">Performance</string>
     <string name="game_storage">Storage</string>
+    <string name="nx_playback">Game data source</string>
+    <string name="nx_using_archive">Next launch uses NX.</string>
+    <string name="nx_using_original">Next launch uses the original format.</string>
+    <string name="nx_original">Original format</string>
+    <string name="nx_play_original">Play original format</string>
+    <string name="nx_play_archive">Play NX</string>
+    <string name="nx_stay">Original format recommended</string>
+    <string name="nx_try">NX is worth testing</string>
+    <string name="nx_uncertain">No clear NX advantage</string>
+    <string name="nx_raw">Game data is already uncompressed. NX would add decoding work.</string>
+    <string name="nx_big_file">A compressed file expands to %1$d MiB. NX may load small parts faster.</string>
+    <string name="nx_small">Only small files are compressed. A speedup is unlikely.</string>
+    <string name="nx_unavailable">Couldn’t check the game files. The source is unchanged.</string>
+    <string name="nx_manage">Manage NX archive…</string>
+    <string name="nx_pick">Choose NX archive…</string>
+    <string name="nx_convert_action">Convert to NX on this device</string>
+    <string name="nx_convert_confirm">Asterwake will create an NX copy and switch this game to it after validation. Keep the original NUP. You can switch back at any time. Leave room for temporary files and keep the app open.</string>
+    <string name="nx_convert_running">Converting game data… Keep Asterwake open.</string>
+    <string name="nx_convert_space">Leave enough free storage for the converted archive and temporary files.</string>
+    <string name="nx_convert_failed">NX conversion did not complete.</string>
+    <string name="nx_remove_action">Remove NX selection</string>
+    <string name="nx_remove_confirm">Use the original game files and remove any NX copy made by Asterwake. An archive you selected from the file picker stays where it is.</string>
+    <string name="nx_checking">Checking the NX archive…</string>
+    <string name="nx_pick_again">Choose the matching NX archive again in the game’s Storage settings.</string>
+    <string name="nx_single_program">NX playback currently supports single-program packs.</string>
+    <string name="nx_build_ids">NX playback needs a prepared pack with a build ID for every module. Prepare this game again if needed.</string>
+    <string name="nx_read_failed">Could not use this NX archive. %1$s</string>
+    <string name="nx_file_missing">The NX archive could not be opened.</string>
     <string name="game_recommended">Recommended</string>
     <string name="game_custom">Custom</string>
     <string name="game_per_submission">Per submission</string>
@@ -644,7 +672,7 @@
     <string name="game_title_for">%1$s · %2$s</string>
 
     <!-- placeholders and long explanations (GameSettings) -->
-    <string name="game_older_shaders_update_text">The game plays now on its older shaders. This version makes shaders with an updated translator. Update shaders builds the whole set now, which takes a while: keep the phone charging. Later: the game page › Storage › Prepare again.</string>
+    <string name="game_older_shaders_update_text">You can play now. Update shaders checks the saved shaders and keeps matching ones. You can also update later under Storage › Prepare again.</string>
     <string name="game_show_n">Show %1$d</string>
     <plurals name="game_show_advanced_n_settings">
         <item quantity="one">Show Advanced, %1$d setting</item>
