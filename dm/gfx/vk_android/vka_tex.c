@@ -2424,6 +2424,7 @@ static void img_limit_update(uint64_t cur_frame, vktl_cfg cfg) {   // caller hol
     }
     if (env > 0) g_psi.pressed = 0;   // (DM_VK_IMG_LIMIT_MB replaces the limit: pressure is not measured, so its state must not stay pressed: 15-frame updates, no margin)
     int was = g_psi.pressed, pressed = env <= 0 ? vktl_psi_update(&g_psi, &cfg, in.psi_some10, in.mem_total, in.mem_avail) : 0;
+    vka_scratch_pressure(vklr_strong(cfg.saver) && pressed);
     uint64_t lim = env > 0 ? (uint64_t)env << 20 : vktl_limit(&in, &cfg, pressed), old = g_img_lim;
     // DM_VK_IMG_HOLD=1 (live, default 0 = off): while MemAvailable is under the reserve the limit does not rise above the last one (never under the working set). Under the
     // reserve the limit is the cache's own bytes (less half the shortfall with DM_VK_IMG_DEFICIT=1), so a cache that grew by a scene's load grew its limit with it: Ocarina of

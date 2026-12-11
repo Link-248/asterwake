@@ -415,6 +415,7 @@
     X(DM_VK_SB_PEEK_LINES,       200, live, draw, "", 0, "=<n>: with DM_VK_SB_PEEK, the most lines logged in a run (default 200); only logged lines count, so raising...") \
     X(DM_VK_SB_WATCH,            0, live, draw, "", 0, "1: with DM_VK_SB_PEEK, watches the storage buffers the peeked shaders may write and logs once each other...") \
     X(DM_VK_SCRATCH_KEEP_MS,     2000.0, live, mem, "", 0, "=<ms>: idle staging blocks are kept up to the peak in use over that span (at least 64 MiB); 0: only the 64 MiB, as through 1.0.8") \
+    X(DM_VK_SCRATCH_IDLE_MB,       -1, live, mem, "", 0, "=<MiB>: cap retired staging blocks under memory pressure with RAM saver Strong. Ready blocks are separate. -1 keeps the usual limit") \
     X(DM_VK_SCRATCH_READY,       2, live, mem, "", 0, "=<n>: 16 MiB staging blocks a helper (vk-stage) makes and maps ahead, taken when no idle block fits; 0: none") \
     X(DM_VK_SET_NULLS,           0, restart, draw, "", 0, "1: writes null descriptors into descriptor sets written with vkUpdateDescriptorSets as before; by default an...") \
     X(DM_VK_SHADER_STATS,        0, live, shader, "1", 0, "1: counts draws and vertices per vertex / pixel / geometry shader set and logs the top 14 every 2 s as shader...") \

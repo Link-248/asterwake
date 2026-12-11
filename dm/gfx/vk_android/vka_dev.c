@@ -1090,7 +1090,11 @@ static double keep_ms(void) { return VKA_ENVF("DM_VK_SCRATCH_KEEP_MS", 2000.0); 
 static void sblk_free(sblk *b) { vk.vkUnmapMemory(V.dev, b->mem); vk.vkDestroyBuffer(V.dev, b->buf, NULL); vk.vkFreeMemory(V.dev, b->mem, NULL);
                                  atomic_fetch_sub(&g_scratch_bytes, b->size); atomic_fetch_sub(&g_scratch_n, 1); free(b); }
 static sblk *g_ready; static VkDeviceSize g_ready_bytes;   // ready blocks (below; under g_smu)
+static _Atomic int g_scr_pressed;
+void vka_scratch_pressure(int strong_pressed) { atomic_store_explicit(&g_scr_pressed, strong_pressed, memory_order_relaxed); }
 static void sblk_trim(uint64_t done, uint64_t udone) {
+    // Cap retired blocks only. A ready block has its own budget and is not on g_busy.
+    int cap_mb = atomic_load_explicit(&g_scr_pressed, memory_order_relaxed) ? VKA_ENV("DM_VK_SCRATCH_IDLE_MB", -1) : -1;
     VkDeviceSize idle = 0, all = 0, room = 0; double ms = keep_ms();
     if (ms > 0) {
         for (sblk *b = g_busy; b; b = b->next) if (sblk_idle(b, done, udone)) all += b->size;
@@ -1099,8 +1103,9 @@ static void sblk_trim(uint64_t done, uint64_t udone) {
     }
     for (sblk **pp = &g_busy; *pp;) {
         sblk *b = *pp;
-        int id = sblk_idle(b, done, udone);
-        if (id && idle + b->size > room && (b->size > (16u << 20) || idle + b->size > (64u << 20))) { *pp = b->next; sblk_free(b); } else { if (id) idle += b->size; pp = &b->next; }
+        if (!sblk_idle(b, done, udone)) { pp = &b->next; continue; }
+        if (vkhw_keep(idle, b->size, room, cap_mb)) { idle += b->size; pp = &b->next; }
+        else { *pp = b->next; sblk_free(b); }
     }
 }
 // Ready blocks: DM_VK_SCRATCH_READY (live, default 2) blocks of 16 MiB made and written page by page on a helper thread (vk-stage), so a miss that finds no idle block
