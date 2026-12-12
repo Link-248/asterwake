@@ -209,6 +209,10 @@ static int occ_bind(const memu_ent *E) {
     return 1;
 }
 // A compute form's dispatch: its stage's bindings walked with the replay state of its draw, the arena and the records, its record's index, its indirect arguments
+// The arguments' place matters on Turnip: its compute shaders take gl_NumWorkGroups as constants loaded from the indirect buffer, which the GPU can only load from a
+// 16-byte boundary. From any other address (the record's words 3-5, 12 bytes in: every mesh dispatch) the driver waits for an idle GPU, copies the three words, waits
+// again and invalidates its caches, so no two mesh dispatches ran at once and each cost its own drain of the pipeline, whatever its size. The mesh arguments are
+// read from the record's copy at words 28-30 (DM_VK_MEMU_ARG_ALIGN, default 1; 0: words 3-5 as before). The records' buffer offset is a multiple of 64 or more
 static void memu_dispatch(const vka_dstate *d, int st, vka_shader *cs, const vka_layout *lay, VkPipeline p, int idx, uint32_t argw) {
     vka_res *r = g_wk.r[5]; int pool = 0; char why[200];
     int n = vka_walk(&d->b, st, cs->e, cs->b, cs->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, r, 512, &pool, why, sizeof why);
@@ -347,7 +351,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
     case MEMU_SETUP: memu_restart(); occ_prepare(); vka_barrier(g_cb); occ_build(); memu_helper(0); memu_bar(0); break;
     case MEMU_TASK: if (idx < MB.o.n && MB.e[idx].ok && MB.e[idx].tcs && !hollow) memu_dispatch(d, 6, MB.e[idx].tcs, &MB.e[idx].tl, MB.e[idx].tp, idx, VKA_MEMU_R_TASK_X); break;
     case MEMU_DIST: if (MB.ntask) { memu_bar(0); memu_helper(1); memu_bar(0); } break;
-    case MEMU_MESH: if (idx < MB.o.n && MB.e[idx].ok && !hollow) memu_dispatch(d, 7, MB.e[idx].mcs, &MB.e[idx].ml, MB.e[idx].mp, idx, VKA_MEMU_R_MESH_X); break;
+    case MEMU_MESH: if (idx < MB.o.n && MB.e[idx].ok && !hollow) memu_dispatch(d, 7, MB.e[idx].mcs, &MB.e[idx].ml, MB.e[idx].mp, idx, VKA_ENV("DM_VK_MEMU_ARG_ALIGN", 1) ? VKA_MEMU_R_MESH_XA : VKA_MEMU_R_MESH_X); break;
     case MEMU_END: memu_bar(1); vka_memu_n_batches++; vka_memu_n_draws += (uint64_t)MB.o.n; break;
     }
     return 1;

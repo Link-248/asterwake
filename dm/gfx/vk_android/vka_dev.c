@@ -389,6 +389,13 @@ static int init_once(void) {
     V.guest_type = vka_mem_type(~0u, HV | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV, 0);
+    // Background give-backs (DM_VK_UNPLACE_ASYNC, vka_mem.c) run only on the exported alias: with them asked for, the alias goes ahead of a driver's placed maps when it
+    // works. On placed maps every give-back ran on the frame (Turnip c5ef4bd: 19 s of long frames in a 12-minute Ocarina route, against 0.4 s on the alias)
+    if (placed && V.placed && VKA_ENV("DM_VK_UNPLACE_ASYNC", 0) && x_fd && vka_fd_enabled()) {
+        char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
+        VLOGQ(dev, "exported guest memory alias: %s (%s), ahead of placed maps for background give-backs", V.fd_alias ? "on" : "unavailable", why);
+        if (V.fd_alias) V.placed = V.placed_range = V.unmap_reserve = 0;
+    }
     // An advertised placed-map feature can still refuse the guest pools' remaps (vka_remap_probe.h): then the tested exported-memory alias, if it works
     if (placed && V.placed) {
         char why[160]; V.placed = vka_guest_remap_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);
@@ -1083,7 +1090,11 @@ static double keep_ms(void) { return VKA_ENVF("DM_VK_SCRATCH_KEEP_MS", 2000.0); 
 static void sblk_free(sblk *b) { vk.vkUnmapMemory(V.dev, b->mem); vk.vkDestroyBuffer(V.dev, b->buf, NULL); vk.vkFreeMemory(V.dev, b->mem, NULL);
                                  atomic_fetch_sub(&g_scratch_bytes, b->size); atomic_fetch_sub(&g_scratch_n, 1); free(b); }
 static sblk *g_ready; static VkDeviceSize g_ready_bytes;   // ready blocks (below; under g_smu)
+static _Atomic int g_scr_pressed;
+void vka_scratch_pressure(int strong_pressed) { atomic_store_explicit(&g_scr_pressed, strong_pressed, memory_order_relaxed); }
 static void sblk_trim(uint64_t done, uint64_t udone) {
+    // Cap retired blocks only. A ready block has its own budget and is not on g_busy.
+    int cap_mb = atomic_load_explicit(&g_scr_pressed, memory_order_relaxed) ? VKA_ENV("DM_VK_SCRATCH_IDLE_MB", -1) : -1;
     VkDeviceSize idle = 0, all = 0, room = 0; double ms = keep_ms();
     if (ms > 0) {
         for (sblk *b = g_busy; b; b = b->next) if (sblk_idle(b, done, udone)) all += b->size;
@@ -1092,8 +1103,9 @@ static void sblk_trim(uint64_t done, uint64_t udone) {
     }
     for (sblk **pp = &g_busy; *pp;) {
         sblk *b = *pp;
-        int id = sblk_idle(b, done, udone);
-        if (id && idle + b->size > room && (b->size > (16u << 20) || idle + b->size > (64u << 20))) { *pp = b->next; sblk_free(b); } else { if (id) idle += b->size; pp = &b->next; }
+        if (!sblk_idle(b, done, udone)) { pp = &b->next; continue; }
+        if (vkhw_keep(idle, b->size, room, cap_mb)) { idle += b->size; pp = &b->next; }
+        else { *pp = b->next; sblk_free(b); }
     }
 }
 // Ready blocks: DM_VK_SCRATCH_READY (live, default 2) blocks of 16 MiB made and written page by page on a helper thread (vk-stage), so a miss that finds no idle block

@@ -58,6 +58,9 @@ static uint64_t pso_heavy_ns(void) { return 1000000000ull; }
 static int heavy_has(uint64_t k) { (void)k; return 0; }
 static int slots = 1;   // (one compile at a time: Turnip's default in play)
 static int gate_slots(void) { return slots; }
+static _Atomic int g_gate_slots_cs = 1; static _Thread_local int g_gate_cs;   // (the slots of compute compiles)
+#define M_PURGE 0
+static int mallopt(int what, int v) { (void)what; (void)v; return 1; }   // (bionic's, not on the Mac)
 static int pso_overlap(void) { return 0; }
 static struct { int cache_ctl; } V;
 static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;
@@ -147,6 +150,7 @@ static void destroy_cache(VkDevice d, VkPipelineCache c, const void *a) { (void)
 static struct { VkResult (*vkCreatePipelineCache)(VkDevice, const VkPipelineCacheCreateInfo *, const void *, VkPipelineCache *); void (*vkDestroyPipelineCache)(VkDevice, VkPipelineCache, const void *); } vk = {create_cache, destroy_cache};
 static struct { VkDevice dev; struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t maxDrawIndexedIndexValue; } limits; } props; } V;
 static uint64_t g_pc_lib = 77;
+static uint64_t g_pc_carried_from;
 static int g_pred_fresh;
 static char g_ps_path[1100];
 static void blob_for(vka_shader *const sh[VKA_NSTAGE], const vka_gkey *k, uint8_t out[32]) {   // the driver's cache data for this create info
@@ -263,6 +267,14 @@ int main(int argc, char **argv) {
     reopen(); assert(atomic_load(&g_ps_n) == 2);
     pred_store_uncache(); reopen(); assert(atomic_load(&g_ps_n) == 2);   // (the hold's end: written out and dropped from the page cache, the entries all there)
     assert(ps_has(A, &k0, LEN) && ps_has(B, &k1, LEN) && !ps_has(A, &k1, LEN));
+    // A library update kept the driver's stamped cache. Retain predictions as candidates
+    // without reading blobs at boot. A new process sees the new stamp. A changed shader
+    // with the same recipe keys (B below) still has to pass the driver's cache-only test.
+    long stored = size();
+    g_pc_carried_from = g_pc_lib; g_pc_lib++;
+    reopen(); assert(atomic_load(&g_ps_n) == 2 && size() == stored && !fromcache);
+    g_pc_carried_from = 0;
+    reopen(); assert(atomic_load(&g_ps_n) == 2 && size() == stored && !fromcache);
     assert(ps_holds(g_ps[0].h, sizeof(pwrec) + sizeof k0));
     // A load: the pipeline from that blob alone with FAIL_ON, the small cache destroyed, published, recorded as a frame-path pipeline (promotion), counted
     assert(obtain(A, &k0, &g) && g.p == (VkPipeline)0x1234 && !g.busy && caches == 0 && made_flags == VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
@@ -293,10 +305,18 @@ int main(int argc, char **argv) {
       for (uint32_t i = n; i < n + 3; i++) { g_ps[i].h = VKPR_SLOTS - 1; g_ps[i].rlen = 99; ps_slot_put(i); }
       while (ps_next(VKPR_SLOTS - 1, 99, &s)) found++;
       assert(found == 3 && ps_holds(VKPR_SLOTS - 1, 99) && !ps_holds(2 * VKPR_SLOTS - 1, 99) && ps_has(A, &k0, LEN)); }
-    // Another driver cache UUID, or a driver cache that started empty: the store starts again
+    // No linked cache stamp, a different prior library, changed layout, UUID, or a cold driver must start empty.
+    g_pc_lib++; reopen(); assert(!atomic_load(&g_ps_n) && size() == sizeof(vkps_hdr));
+    put(A, &k0, 1); g_pc_carried_from = 1234; g_pc_lib++;
+    reopen(); assert(!atomic_load(&g_ps_n) && size() == sizeof(vkps_hdr));
+    put(A, &k0, 1); g_pc_carried_from = g_pc_lib++;
+    { vkps_hdr h; assert(pread(g_ps_fd, &h, sizeof h, 0) == sizeof h); h.layout++;
+      assert(pwrite(g_ps_fd, &h, sizeof h, 0) == sizeof h); }
+    reopen(); assert(!atomic_load(&g_ps_n) && size() == sizeof(vkps_hdr));
+    put(A, &k0, 1); g_pc_carried_from = g_pc_lib++;
     V.props.pipelineCacheUUID[0] = 2; reopen(); assert(atomic_load(&g_ps_n) == 0 && size() == sizeof(vkps_hdr));
     put(A, &k0, 1); reopen(); assert(atomic_load(&g_ps_n) == 1);
-    g_pred_fresh = 1; reopen(); assert(atomic_load(&g_ps_n) == 0 && size() == sizeof(vkps_hdr));
+    g_pc_carried_from = g_pc_lib++; g_pred_fresh = 1; reopen(); assert(atomic_load(&g_ps_n) == 0 && size() == sizeof(vkps_hdr));
     g_pred_fresh = 0;
     V.props.limits.maxDrawIndexedIndexValue = 1024; assert(vka_memu_orders(&parents[0]) == 2);
     V.props.limits.maxDrawIndexedIndexValue = 100; assert(vka_memu_orders(&parents[0]) == 3);
@@ -414,6 +434,42 @@ int main(void) {
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wno-unused-function', '-Wno-unused-variable', '-fsanitize=address,undefined', '-x', 'c', '-', '-pthread', '-o', exe],
                            input=fixture, text=True, check=True)
             subprocess.run([exe], check=True, timeout=30)
+
+    def test_refused_module_skips_driver_compile(self):
+        pso = (VK / 'vka_pso.c').read_text()
+        make = section(pso, 'static VkPipeline graphics_from_cache(', '// A speculative build over the maps')
+        test = r"""
+#include <assert.h>
+#include <stdlib.h>
+enum { VK_SUCCESS=0, VKA_NSTAGE=8 };
+typedef void *VkPipeline;
+typedef int VkPipelineCache, VkPipelineCreateFlags, vka_shader, vka_layout, vka_gkey;
+#define VK_NULL_HANDLE NULL
+typedef struct { unsigned flags; } info;
+typedef struct { info ci; } pstate;
+static int bad, calls;
+static int vka_shader_trial_bad(void) { return bad; }
+static int pstate_fill(pstate *p, vka_shader *const *s, const vka_layout *l, const vka_gkey *k) {
+    (void)p; (void)s; (void)l; bad = *k; return 1;
+}
+static void pstate_free(pstate *p) { free(p); }
+static struct { int dev; } V;
+static int create(int d, int c, int n, const info *i, void *a, VkPipeline *p) {
+    (void)d; (void)c; (void)n; (void)i; (void)a; calls++; *p = &calls; return VK_SUCCESS;
+}
+static struct { int (*vkCreateGraphicsPipelines)(int, int, int, const info *, void *, VkPipeline *); } vk = {create};
+MAKE
+int main(void) {
+    vka_gkey refused = 1, valid = 0;
+    assert(!graphics_from_cache(0, 0, NULL, NULL, &refused) && calls == 0);
+    assert(graphics_from_cache(0, 0, NULL, NULL, &valid) && calls == 1);
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'refusal'
+            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-x', 'c', '-', '-o', exe],
+                           input=test.replace('MAKE', make), text=True, check=True)
+            subprocess.run([exe], cwd=td, check=True)
 
     def test_failed_prediction_leaves_no_trace(self):
         """A failed prediction leaves the shared maps (layouts, shader table) as if it never ran"""
@@ -555,6 +611,13 @@ static int forced(void) {
 }
 int main(int argc, char **argv) {
     assert(argc == 2);
+    // Each boot gets one shared prediction window. A late worker cannot extend it.
+    assert(pred_seconds_left(0) == -1);
+    pred_begin_window(1000);
+    pred_begin_window(5000001000ull);
+    assert(pred_seconds_left(1000) == 10 && pred_seconds_left(9000001001ull) == 1);
+    assert(pred_seconds_left(10000001000ull) == 0);
+    atomic_store(&g_pred_until_ns, 0);
     assert(pred_heavy_take() && pred_heavy_take() && !pred_heavy_take());   // .heavy predictions: two at once (DM_VK_PREDICT_HEAVY)
     pred_heavy_give(1); assert(pred_heavy_take()); pred_heavy_give(1); pred_heavy_give(1); pred_heavy_give(0); assert(atomic_load(&g_pred_heavy_n) == 0);
     if (!strcmp(argv[1], "clean")) {

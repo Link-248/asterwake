@@ -162,10 +162,12 @@ static inline uint64_t vktl_pressure_limit(uint64_t lim, const vktl_in *in, cons
 }
 // The RAM saver's process budget: DM_VK_RAM_BUDGET_MB (live) when set, else VKTL_SAVER_PCT of MemTotal (mem_total, bytes): about 8 GB on a 12 GB phone (MemTotal ~11.2 GiB),
 // about 5 GB on an 8 GB phone (~7.3 GiB). 0 with the saver off or MemTotal not known
-enum { VKTL_SAVER_PCT = 70 };
+// Strong (saver 2), 63 %: on the AYN Thor held to 8 GB (2026-12-11) 70 % left the file cache 100-200 MB in Castle Town and Android closed the game there in one run
+// of three; 63 % (4,800 MiB) ran the route with half the frames of 100 ms or more (8.4 a minute against 17), 25.2 fps against 25.4
+enum { VKTL_SAVER_PCT = 70, VKTL_SAVER_PCT_STRONG = 63 };
 static inline uint64_t vktl_saver_budget(const vktl_cfg *c, int mb, uint64_t mem_total) {
     if (c->saver <= 0) return 0;
-    return mb > 0 ? (uint64_t)mb * VKTL_MIB : mem_total / 100 * VKTL_SAVER_PCT;
+    return mb > 0 ? (uint64_t)mb * VKTL_MIB : mem_total / 100 * (c->saver >= 2 ? VKTL_SAVER_PCT_STRONG : VKTL_SAVER_PCT);
 }
 // The bytes the shipped policy keeps: the floor or the working set, whichever is larger
 static inline uint64_t vktl_keep_bytes(uint64_t ws_bytes) { return ws_bytes > VKTL_FLOOR ? ws_bytes : VKTL_FLOOR; }
@@ -178,6 +180,9 @@ static inline int vktl_kgsl_update(vktl_kgsl *s, int ok, uint64_t bytes) {
 static inline uint64_t vktl_saver_total(uint64_t cpu_bytes, uint64_t gpu_bytes, int gpu_known, uint64_t cache_allocated) {
     return cpu_bytes + (gpu_known ? gpu_bytes : cache_allocated);
 }
+// The placed pools count toward the total (DM_VK_RAM_BUDGET_PLACED, live, 1; 0: as before 2026-12-11): the game's memory given to the GPU is pages of a kind neither
+// /proc/self/status nor KGSL's mapped and unmapped counters hold (1.4-2.2 GiB in Ocarina of Time), so a budget without them never bound
+static inline uint64_t vktl_saver_total_placed(uint64_t total, uint64_t placed, int on) { return on ? total + placed : total; }
 static inline uint64_t vktl_saver_keep(const vktl_in *in) {
     return vktl_keep_bytes(in->recent_bytes > in->ws_bytes ? in->recent_bytes : in->ws_bytes);
 }
@@ -272,6 +277,15 @@ static inline int vktl_evictable(uint64_t cur_frame, uint64_t last_frame, int ho
 static inline int vktl_gpu_redrawn(uint64_t last_frame, uint64_t wr_frame, uint64_t wr_prev, uint64_t keep) {
     return wr_prev && wr_frame >= wr_prev && wr_frame - wr_prev <= keep && last_frame <= wr_frame + keep;
 }
+// Whether image a (storage [a, a + an), last used in frame a_last) was overwritten by the GPU since: image b, written in a later frame, has all of a's storage in its own, or,
+// for an a of one level and one layer (one2d), an eighth of it or more. Nothing of such an a is an image of its own, so b over part of it means the game gave a's memory away: in
+// Ocarina of Time's Castle Town one target's size follows the camera, every target laid out after it moves in memory each frame, and 800 left ones were kept in 2 seconds, 440 MiB
+// (2026-12-11). An eighth, not a byte: a size rounded up must not count as overlap. An a of several levels or layers may have b as one of them, and stays
+static inline int vktl_overwritten(uintptr_t a, uint64_t an, uint64_t a_last, int one2d, uintptr_t b, uint64_t bn, uint64_t b_wr) {
+    if (!an || b_wr <= a_last) return 0;
+    uint64_t lo = a > b ? a : b, hi = a + an < b + bn ? a + an : b + bn;
+    return hi > lo && (hi - lo == an || (one2d && hi - lo >= an / 8));
+}
 // Whether a parked GPU-written image is kept past DM_VK_IMG_PARK frames (vka_tex.c park_drawn_once): one the game read more than keep frames after its last write, content it
 // went on using long after drawing it, like Ocarina of Time's floor maps (drawn at the area load, read for minutes). Its content is nowhere else. A target drawn and read in the
 // same frames (drawn every frame, or once for a pass) goes after DM_VK_IMG_PARK frames as before: the game draws it again before it reads it, and keeping it only holds memory
@@ -292,6 +306,26 @@ static inline int vktl_gpu_gate(const vktl_cfg *c, int pressed, double psi_some1
     if (c->psi == 1 && pressed && psi_some10 >= c->shrink) return 1;
     return gpu_avail && mem_avail && mem_avail < gpu_avail;
 }
+// A loading screen (RAM saver, DM_VK_IMG_LOAD_DROP): what is drawn falls to under a quarter of the cache's bytes, and VKTL_LOAD_BYTES of images are made while it stays there (a
+// menu over the game draws as little but makes next to none). The last area's images then go at once instead of after DM_VK_IMG_KEEP_FRAMES frames with a little off the
+// limit at each update: that is 5 s and more of a load, in which the next area's images come on top, and every kill of Ocarina of Time on a 12 GB device was on a loading
+// screen, 11-13 s in, with 1.4-2 GB of images against 60 MB drawn (2026-12-10). Kept: what was used since the fall (frame), which is the next area's
+typedef struct { uint64_t frame, made; int on; } vktl_load;   // frame: where the fall was seen (0: none now); made: the bytes of images made until then
+#define VKTL_LOAD_BYTES (256 * VKTL_MIB)
+static inline int vktl_load_update(vktl_load *s, int use, uint64_t cur_frame, uint64_t img_bytes, uint64_t ws_bytes, uint64_t made) {
+    if (!use || ws_bytes >= img_bytes / 4) { s->frame = s->made = 0; return s->on = 0; }
+    if (!s->frame) { s->frame = cur_frame; s->made = made; }
+    return s->on = made - s->made >= VKTL_LOAD_BYTES;
+}
+// The frames the cache's images are kept for meanwhile: those since the fall
+static inline int vktl_load_keep_frames(const vktl_load *s, uint64_t cur_frame, int frames) {
+    uint64_t since = cur_frame - s->frame + VKTL_WS_FRAMES;
+    return s->on && since < (uint64_t)frames ? (int)since : frames;
+}
+// Whether a GPU-written image may go then too (beside vktl_gpu_redrawn and VKTL_GPU_FRAMES): one the game drew in this many frames in a row, a target of its every frame (Ocarina of
+// Time's 299 MiB shadow map), so never a map drawn over the first few frames of an area
+enum { VKTL_GPU_RUN = 16 };
+static inline int vktl_load_gpu(const vktl_load *s, uint32_t wr_run) { return s->on && wr_run >= VKTL_GPU_RUN; }
 // Eviction order: images that can be uploaded again before GPU-only ones, then least recently used first (qsort-style: < 0 = a goes first)
 static inline int vktl_order(int gpu_a, uint64_t last_a, int gpu_b, uint64_t last_b) {
     if (gpu_a != gpu_b) return gpu_a - gpu_b;
