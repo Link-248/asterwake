@@ -346,7 +346,7 @@
     <string name="settings_debug_logs">Log di debug</string>
     <string name="settings_debug_logs_note">Scrive tutti i gruppi di log nel log del gioco (DM_LOG=all), come nei test. Più pesante: per i test, non per giocare. Vale dal prossimo avvio del gioco.</string>
     <string name="settings_shader_workers">Processi degli shader</string>
-    <string name="settings_shader_workers_note">Core usati insieme dalla preparazione degli shader di un gioco (7 di default, fino a 8). Di più è più veloce, ma usa più memoria e scalda di più. Vale dal prossimo avvio del passaggio degli shader (Pausa, poi Riprendi).</string>
+    <string name="settings_shader_workers_note">La modalità automatica usa i core disponibili, la RAM libera e la temperatura. Il valore manuale è un massimo. Il limite viene ricalcolato quando la preparazione degli shader inizia o riprende.</string>
     <string-array name="arr_layer_label">
         <item>No</item>
         <item>Solo numero</item>

@@ -349,7 +349,7 @@
     <string name="settings_debug_logs">سجلات التصحيح</string>
     <string name="settings_debug_logs_note">يكتب كل مجموعات السجل في سجل اللعبة (DM_LOG=all) كما في الاختبارات. أثقل: للاختبار لا للعب. يسري من تشغيل اللعبة التالي.</string>
     <string name="settings_shader_workers">عمّال المظلّلات</string>
-    <string name="settings_shader_workers_note">عدد الأنوية التي يستخدمها تحضير مظلّلات اللعبة معًا (7 افتراضيًا، حتى 8). العدد الأكبر أسرع لكنه يستهلك ذاكرة أكثر ويرفع الحرارة. يُطبَّق من البدء التالي لخطوة المظلّلات (إيقاف مؤقت ثم استئناف).</string>
+    <string name="settings_shader_workers_note">يختار الوضع التلقائي عدد المهام حسب الأنوية وذاكرة RAM المتاحة والحرارة. العدد اليدوي حد أقصى. يُعاد حساب الحد عند بدء إعداد المظللات أو استئنافه.</string>
     <string-array name="arr_layer_label">
         <item>إيقاف</item>
         <item>الرقم فقط</item>

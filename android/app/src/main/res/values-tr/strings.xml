@@ -345,7 +345,7 @@
     <string name="settings_debug_logs">Hata ayıklama günlükleri</string>
     <string name="settings_debug_logs_note">Tüm günlük gruplarını oyunun günlüğüne yazar (DM_LOG=all), test çalışmalarındaki gibi. Daha ağır: oynamak için değil, test için. Bir sonraki oyun başlangıcında geçerli olur.</string>
     <string name="settings_shader_workers">Gölgelendirici işçileri</string>
-    <string name="settings_shader_workers_note">Bir oyunun gölgelendirici hazırlığının aynı anda kullandığı çekirdekler (varsayılan 7, en fazla 8). Daha fazlası daha hızlıdır ama daha çok bellek kullanır ve daha çok ısınır. Gölgelendirici adımının bir sonraki başlangıcından itibaren geçerlidir (Duraklat, sonra Sürdür).</string>
+    <string name="settings_shader_workers_note">Otomatik mod kullanılabilir çekirdekleri, boş RAM miktarını ve sıcaklığı dikkate alır. Elle seçilen sayı üst sınırdır. Gölgelendirici hazırlığı başladığında veya sürdürüldüğünde sınır yeniden hesaplanır.</string>
     <string-array name="arr_layer_label">
         <item>Kapalı</item>
         <item>Yalnızca sayı</item>

@@ -344,7 +344,7 @@
     <string name="settings_debug_logs">调试日志</string>
     <string name="settings_debug_logs_note">将所有日志组写入游戏日志（DM_LOG=all），与测试运行相同。开销更大：用于测试，不用于游戏。下次启动游戏时生效。</string>
     <string name="settings_shader_workers">着色器工作线程</string>
-    <string name="settings_shader_workers_note">游戏着色器准备同时使用的核心数(默认 7,最多 8)。越多越快,但占用更多内存、发热更多。从着色器步骤下次开始时生效(暂停后继续)。</string>
+    <string name="settings_shader_workers_note">自动模式会根据可用核心数、剩余内存和温度调整工作线程数。手动选择的数值为上限。每次开始或恢复着色器准备时都会重新计算。</string>
     <string-array name="arr_layer_label">
         <item>关闭</item>
         <item>仅数字</item>

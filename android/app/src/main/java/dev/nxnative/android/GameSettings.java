@@ -149,13 +149,11 @@ final class GameSettings {
         LinearLayout one = Ui.add(content, Ui.listCard(a), 8);
         Ui.Setting row = new Ui.Setting(a, "🔎", Tx.s(R.string.game_shaders), null).value(Ondevice.verifyText(pack));
         one.addView(row.view);
-        final boolean[] was = {Ondevice.verifying(pack)};
+        if (!Ondevice.verifying(pack)) return;   // a completed check needs no progress timer
         Runnable tick = new Runnable() {
             @Override public void run() {
                 if (!one.isAttachedToWindow()) return;
-                boolean now = Ondevice.verifying(pack);
-                if (was[0] && !now) { again.run(); return; }   // it ended: the page is built again from the next count
-                was[0] = now;
+                if (!Ondevice.verifying(pack)) { again.run(); return; }
                 row.value(Ondevice.verifyText(pack));
                 one.postDelayed(this, 2000);
             }

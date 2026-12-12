@@ -346,7 +346,7 @@
     <string name="settings_debug_logs">Registros de depuración</string>
     <string name="settings_debug_logs_note">Escribe todos los grupos de registro en el registro del juego (DM_LOG=all), como en las pruebas. Más pesado: para pruebas, no para jugar. Se aplica desde el próximo inicio del juego.</string>
     <string name="settings_shader_workers">Procesos de shaders</string>
-    <string name="settings_shader_workers_note">Núcleos que usa a la vez la preparación de shaders de un juego (7 por defecto, hasta 8). Más es más rápido, pero usa más memoria y genera más calor. Se aplica desde el próximo inicio del paso de shaders (Pausa y luego Reanudar).</string>
+    <string name="settings_shader_workers_note">El modo automático se adapta a los núcleos disponibles, la RAM libre y la temperatura. La selección manual es un máximo. El límite se recalcula al iniciar o reanudar la preparación de sombreadores.</string>
     <string-array name="arr_layer_label">
         <item>Desactivada</item>
         <item>Solo el número</item>

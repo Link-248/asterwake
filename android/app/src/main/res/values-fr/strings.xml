@@ -346,7 +346,7 @@
     <string name="settings_debug_logs">Journaux de débogage</string>
     <string name="settings_debug_logs_note">Écrit tous les groupes de journal dans le journal du jeu (DM_LOG=all), comme les tests. Plus lourd : pour les tests, pas pour jouer. S’applique au prochain lancement du jeu.</string>
     <string name="settings_shader_workers">Processus de shaders</string>
-    <string name="settings_shader_workers_note">Cœurs utilisés en même temps par la préparation des shaders d\'un jeu (7 par défaut, jusqu\'à 8). Plus, c\'est plus rapide, mais cela utilise plus de mémoire et chauffe davantage. S\'applique au prochain démarrage de l\'étape des shaders (Pause, puis Reprendre).</string>
+    <string name="settings_shader_workers_note">Le mode automatique tient compte des cœurs disponibles, de la RAM libre et de la température. La valeur manuelle fixe un maximum. La limite est recalculée au démarrage ou à la reprise de la préparation des shaders.</string>
     <string-array name="arr_layer_label">
         <item>Désactivée</item>
         <item>Nombre seul</item>

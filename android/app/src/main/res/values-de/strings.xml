@@ -345,7 +345,7 @@
     <string name="settings_debug_logs">Debug-Logs</string>
     <string name="settings_debug_logs_note">Schreibt alle Log-Gruppen in das Log des Spiels (DM_LOG=all), wie bei Testläufen. Aufwendiger: zum Testen, nicht zum Spielen. Gilt ab dem nächsten Spielstart.</string>
     <string name="settings_shader_workers">Shader-Worker</string>
-    <string name="settings_shader_workers_note">Kerne, die die Shader-Vorbereitung eines Spiels gleichzeitig nutzt (Standard 7, bis zu 8). Mehr ist schneller, braucht aber mehr Speicher und erzeugt mehr Wärme. Gilt ab dem nächsten Start des Shader-Schritts (Pausieren, dann Fortsetzen).</string>
+    <string name="settings_shader_workers_note">Automatisch berücksichtigt verfügbare CPU-Kerne, freien RAM und Temperatur. Eine manuelle Auswahl ist eine Obergrenze. Das Limit wird beim Start und bei der Fortsetzung neu berechnet.</string>
     <string-array name="arr_layer_label">
         <item>Aus</item>
         <item>Nur Zahl</item>

@@ -362,7 +362,7 @@
     <string name="settings_debug_logs">Debug logs</string>
     <string name="settings_debug_logs_note">Write every log group to the game\'s log (DM_LOG=all), as test runs do. Heavier: for testing, not for play. Applies from the next game start.</string>
     <string name="settings_shader_workers">Shader workers</string>
-    <string name="settings_shader_workers_note">Cores a game\'s shader preparation uses at once (7 by default, up to 8). More is faster but uses more memory and makes more heat. Applies from the next start of the shaders step (Pause, then Resume).</string>
+    <string name="settings_shader_workers_note">Auto uses available CPU cores, free memory and temperature. A manual choice sets an upper limit. The app checks again when shader preparation starts or resumes.</string>
     <string-array name="arr_layer_label">
         <item>Off</item>
         <item>Number only</item>

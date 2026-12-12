@@ -344,7 +344,7 @@
     <string name="settings_debug_logs">디버그 로그</string>
     <string name="settings_debug_logs_note">모든 로그 그룹을 게임 로그에 기록합니다(DM_LOG=all). 테스트 실행과 같습니다. 더 무거우므로 플레이가 아닌 테스트용입니다. 다음 게임 시작부터 적용됩니다.</string>
     <string name="settings_shader_workers">셰이더 작업자</string>
-    <string name="settings_shader_workers_note">게임의 셰이더 준비가 동시에 쓰는 코어 수(기본 7, 최대 8). 많을수록 빠르지만 메모리를 더 쓰고 발열이 늘어납니다. 셰이더 단계가 다음에 시작될 때부터 적용됩니다(일시정지 후 재개).</string>
+    <string name="settings_shader_workers_note">자동 모드는 사용 가능한 코어 수와 여유 RAM, 온도에 맞춰 조절합니다. 직접 지정한 수는 상한입니다. 셰이더 준비를 시작하거나 재개할 때 다시 계산합니다.</string>
     <string-array name="arr_layer_label">
         <item>끔</item>
         <item>숫자만</item>

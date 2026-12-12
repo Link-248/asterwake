@@ -347,7 +347,7 @@
     <string name="settings_debug_logs">Logi debugowania</string>
     <string name="settings_debug_logs_note">Zapisuje wszystkie grupy logów w logu gry (DM_LOG=all), jak w testach. Cięższe: do testów, nie do gry. Działa od następnego uruchomienia gry.</string>
     <string name="settings_shader_workers">Wątki shaderów</string>
-    <string name="settings_shader_workers_note">Rdzenie, których przygotowanie shaderów gry używa naraz (domyślnie 7, do 8). Więcej jest szybciej, ale zużywa więcej pamięci i bardziej grzeje. Działa od następnego startu kroku shaderów (Wstrzymaj, potem Wznów).</string>
+    <string name="settings_shader_workers_note">Tryb automatyczny uwzględnia dostępne rdzenie, wolną pamięć RAM i temperaturę. Ustawienie ręczne określa maksimum. Limit jest przeliczany przy rozpoczęciu i wznowieniu przygotowywania shaderów.</string>
     <string-array name="arr_layer_label">
         <item>Wyłączona</item>
         <item>Tylko liczba</item>

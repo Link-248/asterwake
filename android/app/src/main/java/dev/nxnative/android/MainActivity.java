@@ -52,7 +52,7 @@ public final class MainActivity extends Activity {
     private View accessCard;
     private BananaBackgroundView bananas;   // the drifting starfield behind the screen
     private TextView poppedText;   // Settings › About: "Stars popped: n" (null when Settings is not shown)
-    private Ui.Setting overlayRow, resRow, capRow, upsRow, sharpRow, drsRow, lsfgRow, gpuRow, updateRow, timeRow, channelRow;
+    private Ui.Setting overlayRow, workersRow, resRow, capRow, upsRow, sharpRow, drsRow, lsfgRow, gpuRow, updateRow, timeRow, channelRow;
     /** The update dot on the dock's Settings button (Updater.dot) */
     private View updateDot; private View settingsButton;
     private boolean resumed, settingsPage;
@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
     private String advancedTitleId, advancedName;   // its game (null: Settings' page for every game)
     private Game settingsGame;   // the game whose settings page shows (GameSettings), else null
     private long settingsPlayedMs;
+    private boolean returningFromPlay;
     private boolean merged;   // the list's duplicates were merged (Game.collapse) since this activity started
     private File pendingNsp;
     private String pendingNx;
@@ -999,13 +1000,20 @@ public final class MainActivity extends Activity {
         sys.addView(advRow.view);
         sys.addView(new Ui.Setting(this, "📁", Tx.s(R.string.common_folders), v -> Folders.dialog(this)).value(Tx.s(R.string.common_game_pack_and_save_folders)).chevron(this).view);
         sys.addView(new Ui.Setting(this, "🧹", Tx.s(R.string.settings_storage), v -> StorageUi.dialog(this)).value(Tx.s(R.string.settings_remove_leftovers_and_old_files)).chevron(this).view);   // (StorageUi.java)
-        String[] workerChoices = new String[Prefs.SHADER_WORKERS_MAX];
-        for (int i = 0; i < workerChoices.length; i++) workerChoices[i] = String.valueOf(i + 1);
-        Ui.Setting workersRow = new Ui.Setting(this, "⚙️", Tx.s(R.string.settings_shader_workers), null).chevron(this);   // the Prepare job's shaders step (Prefs.shaderWorkers → PackService)
-        workersRow.value(String.valueOf(Prefs.shaderWorkers(this))).note(Tx.s(R.string.settings_shader_workers_note));
-        workersRow.view.setOnClickListener(v -> new PadFocus.Builder(this).setTitle(Tx.s(R.string.settings_shader_workers))
-                .setSingleChoiceItems(workerChoices, Prefs.shaderWorkers(this) - 1, (d, w) -> { Prefs.shaderWorkers(this, w + 1); workersRow.value(workerChoices[w]); d.dismiss(); })
-                .setNegativeButton(Tx.s(R.string.common_cancel), null).show());
+        workersRow = new Ui.Setting(this, "⚙️", Tx.s(R.string.settings_shader_workers), null).chevron(this);
+        workersRow.note(Tx.s(R.string.settings_shader_workers_note));
+        workersRow.view.setOnClickListener(v -> {
+            int limit = Prefs.shaderWorkerLimit(this, 0), wanted = Prefs.shaderWorkers(this);
+            String[] choices = new String[limit + 1];
+            choices[0] = Tx.s(R.string.game_auto) + " (" + limit + ")";
+            for (int i = 1; i <= limit; i++) choices[i] = String.valueOf(i);
+            new PadFocus.Builder(this).setTitle(Tx.s(R.string.settings_shader_workers))
+                    .setSingleChoiceItems(choices, wanted <= limit ? wanted : -1, (d, w) -> {
+                        Prefs.shaderWorkers(this, w);
+                        refreshWorkers();
+                        d.dismiss();
+                    }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+        });
         sys.addView(workersRow.view);
         // some phones stop or slow a background job once the screen is off (GitHub discussion 58): Home keeps the screen on while preparing (Ondevice), the service its wake lock
         sys.addView(new Ui.Setting(this, "🔆", Tx.s(R.string.settings_keep_the_screen_on_while), null).toggle(this, Prefs.keepScreenPreparing(this), (b, on) -> Prefs.keepScreenPreparing(this, on))
@@ -1090,9 +1098,16 @@ public final class MainActivity extends Activity {
     /** A settings group's card of rows, under its section label */
     private LinearLayout settingsCard(LinearLayout content) { return Ui.add(content, Ui.listCard(this), 8); }
 
+    private void refreshWorkers() {
+        int wanted = Prefs.shaderWorkers(this), limit = Prefs.shaderWorkerLimit(this, 0);
+        workersRow.value(wanted == 0 ? Tx.s(R.string.game_auto) + " (" + limit + ")"
+                : wanted > limit ? wanted + " → " + limit : String.valueOf(wanted));
+    }
+
     /** The settings rows' current values (after a dialog, on resume) */
     private void refreshSettings() {
         if (overlayRow == null) return;
+        refreshWorkers();
         updateRow.value(Updater.versionText(this));
         boolean ov = Prefs.overlay(this);
         if (overlayRow.toggle.isChecked() != ov) overlayRow.toggle.setChecked(ov);
@@ -1180,13 +1195,15 @@ public final class MainActivity extends Activity {
             accessFor = null;
             if (Environment.isExternalStorageManager()) documentPicked(u);
         }
-        if (gameBox != null && Game.load(this).size() != games.size()) refresh();   // a card FrontendLaunch added while Home was in the background
+        // A game may have requested new shaders even when its tile was fully checked before Play.
+        if (gameBox != null && (returningFromPlay || Game.load(this).size() != games.size())) refresh();
+        returningFromPlay = false;
         if (settingsGame != null && !advancedOpen && settingsPlayedMs != Prefs.playedMs(this, settingsGame.titleId)) gameSettingsAgain();
         onResumeViews();
         Ondevice.resume(this);
         Updater.resume(this);   // back from "Install unknown apps" with an update download waiting
         ExitWatch.resume(this);
-        sampleTick();   // the shader check's cards (the line goes on by itself in the background)
+        sampleTick();
         updateTick();   // a game that ended unexpectedly: "The game stopped unexpectedly", once (and every 2 s while a game runs and Home shows)
     }
 
@@ -1206,6 +1223,7 @@ public final class MainActivity extends Activity {
         Ondevice.pause(this);
         ExitWatch.pause();
         updateUi.removeCallbacks(updateRun);
+        updateUi.removeCallbacks(sampleRun);
         updateUi.removeCallbacks(verifyRun);
         super.onPause();
     }
@@ -1229,21 +1247,21 @@ public final class MainActivity extends Activity {
         if (Ondevice.sampleAny()) updateUi.postDelayed(sampleRun, 2000);
     }
 
-    // ---- The launcher's background verify of a kept library (Ondevice.verifyPump): a ready tile with shaders to verify is looked at every 2 s while Home shows; while the verify
-    // runs for its pack the tile shows the corner ring, its words "Checking shaders in the background: N left" (Ondevice.verifyText); when it ends the cards are checked again ----
+    // The launcher's verify queue notifies Home when a check starts. Only running checks need progress updates.
     private final java.util.Map<TextView, Game> verifyTiles = new java.util.HashMap<>();
     private final Runnable verifyRun = this::verifyTick;
 
-    private void verifyTick() {
+    void verifyTick() {
         updateUi.removeCallbacks(verifyRun);
         if (!resumed || verifyTiles.isEmpty()) return;
+        boolean active = false;
         for (java.util.Map.Entry<TextView, Game> e : verifyTiles.entrySet()) {
             if (e.getKey().getParent() == null) continue;   // a card of an older list
             File pack = new File(e.getValue().packDir);
-            if (Ondevice.verifying(pack)) { state(e.getKey(), Ondevice.verifyText(pack), R.color.bn_leaf, ST_SOFT | ST_WORKING); continue; }
+            if (Ondevice.verifying(pack)) { active = true; state(e.getKey(), Ondevice.verifyText(pack), R.color.bn_leaf, ST_SOFT | ST_WORKING); continue; }
             if ((kindOf(e.getKey()) & ST_WORKING) != 0) { refresh(); return; }   // it ended: the cards are counted again (none left: the game page says "Shaders checked")
         }
-        updateUi.postDelayed(verifyRun, 2000);
+        if (active) updateUi.postDelayed(verifyRun, 2000);
     }
 
     private void updateTick() {
@@ -2912,6 +2930,7 @@ public final class MainActivity extends Activity {
     }
 
     private void start(Game g, Game artCard) {
+        returningFromPlay = true;
         Ondevice.playTakesLead(this);   // a running shader check stops and waits at the front of the line; the game does not wait for it
         Game.touch(this, g);   // the entry played last is the one kept if the list ever holds this game twice
         Intent intent = new Intent(this, GameActivity.class).putExtra("title_id", g.titleId).putExtra("name", g.name).putExtra("game", g.gameDir).putExtra("pack", g.packDir);
