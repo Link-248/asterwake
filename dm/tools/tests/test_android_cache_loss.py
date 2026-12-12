@@ -184,7 +184,7 @@ static const char *vka_driver_tag(void) { return ""; }
 static void vka_pcache_name(char *p, size_t n, const char *d, const char *t, const char *g) {
     snprintf(p, n, "%s/cache%s%s", d, t, g);
 }
-static uint64_t clock_ns = 100000000000ull, g_pc_lib;
+static uint64_t clock_ns = 100000000000ull, g_pc_lib, g_pc_carried_from;
 static _Atomic uint64_t g_made = 1;
 static _Atomic int g_prep;   // (vka_pso.c: the boot hold; 0 here, outside it)
 static _Atomic uint64_t g_saved_at, g_save_ns;
@@ -248,11 +248,14 @@ int main(int argc, char **argv) {
     memcpy(b, words, sizeof words); b[32] = 0x42;
     if (mode == 3) b[0] = 64; // Header larger than file.
     if (mode != 1) assert(vka_cache_replace("cache", b, sizeof b) == 1);
-    if (mode != 4) assert(vka_cache_replace("cache.lib", "0000000000000001\n", 17) == 1);
+    const char *stamp = mode == 7 ? "0000000000000002\nkeep 1 dead 0 shaders 1\n000000000000000a 000000000000000a\n" :
+                        mode == 8 ? "0000000000000002\n" : "0000000000000001\n";
+    if (mode != 4) assert(vka_cache_replace("cache.lib", stamp, strlen(stamp)) == 1);
     expect_size = mode == 0 || mode == 2 || mode >= 5 ? sizeof b : 0; reject = mode == 2;
     if (mode >= 5) V.driver_id = VK_DRIVER_ID_MESA_TURNIP;   // 5: a Turnip that keeps the data by reference, 6: one that ignores the request
     honour = mode == 5;
     pc_open_once();
+    assert(g_pc_carried_from == (mode == 7 ? 2 : 0));   // only a carried, content-checked stamp permits a linked store
     g_sv_up = 0; // Exercise the synchronous saver on the test clock.
     assert(g_pc && creates == (reject ? 2 : 1));
     assert(g_pc_persisted == (mode == 0 || mode >= 5));
@@ -280,7 +283,7 @@ int main(int argc, char **argv) {
                             '-o', binary], check=True)
             for index, case in enumerate(('warm', 'new cache', 'driver rejects cached data',
                                           'bad header', 'missing library stamp', 'Turnip keeps the file by reference',
-                                          'Turnip ignores the request')):
+                                          'Turnip ignores the request', 'verified library update', 'unstamped shader list')):
                 with self.subTest(case=case):
                     folder = root / str(index)
                     folder.mkdir()

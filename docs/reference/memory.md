@@ -848,6 +848,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** not checked on the phone yet. The count covers library changes only: an app update whose host changes what it does to the SPIR-V before the driver sees it (`vka_spvpatch.c`, variants) also leaves stale objects in the file, as it always did, uncounted. A stale shader costs Turnip, when the file is opened, what it cost while it was live; with the limit at 50 % that is at most half again the live shaders' count, not their size.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) on the Honor PNM-N49 (library `v-0035e16073bf` after `v-72c5210a46e5`, 2026-11-08).
 
+### Predicted pipelines rebuilt after a shader library update (Android)
+
+- **Symptom:** The first boot after an update spends minutes predicting pipelines even though the log says the driver cache was kept.
+- **Cause:** The driver cache checks the content of the shaders its stamp lists. The separate prediction store (`.pstore`) checked the whole library header and discarded every recipe on a version change. A prediction-only shader can be absent from the driver cache stamp.
+- **Fix:** In `vka_pso.c`, record the source library when `vka_pck_decide` accepts a change using content hashes. In `vka_prediction.inc`, keep candidates only from that library with matching driver UUID, format and key layout and an accepted driver cache. The index reads recipes without loading their blobs. At use, the checksum, exact recipe and driver lookup with `FAIL_ON_PIPELINE_COMPILE_REQUIRED` still have to pass for the current pipeline. A miss uses the regular build path. The updated header survives a second start. A cold driver cache still starts empty.
+- **Startup budget**. All prediction threads share a ten-second window to start speculative work. Calls already inside the driver finish normally. The next launch can pick up missing predictions. Recorded keys and the library compute pass keep their existing limits. When a trial module rewrite fails, skip the driver call that would produce an unusable prediction.
+- **Found on:** [Ocarina of Time on the AYN Thor](../../dm/games/0400486024DEC000/README.md#found-on-this-game). The host tests exercise the cache opening and prediction store with a stub driver. A repeat library transition on hardware is still open.
+
 ### GPU readback without an autorelease pool
 
 - **Symptom:** GPU memory grows with repeated `nvnTextureReadTexels` calls on a long-lived game thread, even after each readback completes.
