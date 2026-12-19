@@ -121,20 +121,19 @@ class Fixture {
             subprocess.run(['java', '-cp', tmp, 'Fixture'], cwd=tmp, check=True)
 
     def test_only_the_thor_lower_screen_moves_to_the_top(self):
-        lower = (JAVA / 'ThorLowerScreen.java').read_text()
-        names = lower[lower.index('    private static final String MODEL'):lower.index('    private static final String TOP')]
-        rule = lower[lower.index('    static boolean lowerScreen('):lower.index('    private static boolean onLowerScreen(')]
-        src = 'class Display { static final int DEFAULT_DISPLAY = 0; }\nclass Lower {\n' + names + rule + '''
+        device = (JAVA / 'LowerScreenDevice.java').read_text()
+        src = device + '''
+class Lower {
     static void check(boolean b) { if (!b) throw new AssertionError(); }
     public static void main(String[] args) {
-        check(lowerScreen("AYN Thor", 4, "Screen-2"));
-        check(!lowerScreen("AYN Thor", 0, "Screen-2"));
-        check(!lowerScreen("AYN Thor", 5, "HDMI Screen"));
-        check(!lowerScreen("Pixel 8", 4, "Screen-2"));
+        check(LowerScreenDevice.lowerScreen("AYN Thor", "thor", 4, "Screen-2", "Screen-1"));
+        check(!LowerScreenDevice.lowerScreen("AYN Thor", "thor", 0, "Screen-2", "Screen-1"));
+        check(!LowerScreenDevice.lowerScreen("AYN Thor", "thor", 5, "HDMI Screen", "Screen-1"));
+        check(!LowerScreenDevice.lowerScreen("Pixel 8", "husky", 4, "Screen-2", "Screen-1"));
     }
 }'''
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / 'Lower.java'
             file.write_text(src)
-            subprocess.run(['javac', file], cwd=tmp, check=True)
-            subprocess.run(['java', '-cp', tmp, 'Lower'], cwd=tmp, check=True)
+            subprocess.run(['javac', '-d', tmp, file], cwd=tmp, check=True)
+            subprocess.run(['java', '-cp', tmp, 'dev.nxnative.android.Lower'], cwd=tmp, check=True)

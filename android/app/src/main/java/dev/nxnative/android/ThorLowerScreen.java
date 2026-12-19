@@ -31,7 +31,6 @@ import java.util.List;
 public final class ThorLowerScreen extends Activity {
     private static GameActivity game;
     private static ThorLowerScreen lower;
-    private static final String MODEL = "AYN Thor", LOWER = "Screen-2";   // the device and its lower built-in screen's name in DisplayManager
     private static final String TOP = "thor_top";   // the extra of a start that moved to the top screen once already
     private static int triedTask = -1;   // the task this process last asked to move to the top screen
     static final String COVER_TITLE = "cover_title", COVER_PACK = "cover_pack";
@@ -54,18 +53,20 @@ public final class ThorLowerScreen extends Activity {
     private long nextSample;
     private LowerStats stats;
 
+    /** A device with a built-in lower screen (the Thor, the Pocket DS) */
     static boolean supported() {
-        return MODEL.equals(Build.MODEL);
+        return LowerScreenDevice.supported(Build.MODEL, Build.DEVICE);
     }
 
-    /** The Thor's own lower built-in screen: not the top one, and not an external, cast or virtual display (or any display on another device) */
-    static boolean lowerScreen(String model, int displayId, String name) {
-        return MODEL.equals(model) && displayId != Display.DEFAULT_DISPLAY && LOWER.equals(name);
+    /** The device's own lower built-in screen: not the top one, and not an external, cast or virtual display (LowerScreenDevice) */
+    private static boolean lowerScreen(DisplayManager manager, Display d) {
+        Display top = manager.getDisplay(Display.DEFAULT_DISPLAY);
+        return LowerScreenDevice.lowerScreen(Build.MODEL, Build.DEVICE, d.getDisplayId(), d.getName(), top == null ? null : top.getName());
     }
 
     private static boolean onLowerScreen(Activity a) {
         Display d = a.getDisplay();
-        return d != null && lowerScreen(Build.MODEL, d.getDisplayId(), d.getName());
+        return d != null && lowerScreen(a.getSystemService(DisplayManager.class), d);
     }
 
     /**
@@ -102,7 +103,7 @@ public final class ThorLowerScreen extends Activity {
         if (!supported()) return null;
         DisplayManager manager = activity.getSystemService(DisplayManager.class);
         for (Display display : manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
-            if (lowerScreen(Build.MODEL, display.getDisplayId(), display.getName())) return display;
+            if (lowerScreen(manager, display)) return display;
         }
         return null;
     }
