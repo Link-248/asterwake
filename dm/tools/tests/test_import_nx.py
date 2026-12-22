@@ -21,6 +21,9 @@ class ImportNx(unittest.TestCase):
         self.archive.write_bytes(b'archive')
         self.output = self.root / 'Game'
 
+    def test_the_packer_names_the_importer_for_an_archive(self):
+        with self.assertRaisesRegex(pack_dump.Error, r'import_nx\.py'): pack_dump.scan(self.archive)
+
     def extract(self, cmd, check):
         self.assertEqual(cmd[:3], ['nxconvert', 'extract', str(self.archive)])
         self.assertTrue(check)

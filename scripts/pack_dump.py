@@ -180,6 +180,8 @@ def version_part(dump, vers, ver, part):   # a version's exefs or romfs: its own
 def scan(dump):
     """What a dump folder (or a NUP file) holds: (title ID, {update version: its folder}, {DLC title ID: its RomFS folder})"""
     if nup.is_nup(dump): return nup_scan(dump)
+    if Path(dump).suffix.lower() == '.nx' and Path(dump).is_file():
+        raise Error(f'{dump}: an NXFormat archive is imported first: python3 scripts/import_nx.py "{dump}" <new folder>, then pack that folder (docs/guides/pc-mac-packing.md)')
     if not is_dump(dump): raise Error(f'{dump}: no base/exefs/main.npdm (or an update\'s exefs/main.npdm) and base/romfs (or an update\'s romfs), '
                                       'in the console\'s layout base/program/0/ and updates/<version>/program/0/ or in the flattened one')
     # A program ID is the application's ID plus the program's index in its low byte: 0 for the game, 1 for a Switch 2 Edition's program 1 (040015100B514001 of
