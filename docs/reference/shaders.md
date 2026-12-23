@@ -461,6 +461,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Reader:** `uepak.py` `inline_shaders` tells such a pak from one with archives by its directory index (cooked packages and no `.ushaderbytecode`; an encrypted index is taken for one with archives), and `shader_split.py` `ue_legacy_jobs` reads it file by file, Zlib and LZ4 blocks decoded in Python (`Pak.read`), so no host runs. `ue_inline_shaders` finds each LZ4 block by its first literals, the record's `LSLG`, with the token and literal length bytes in front of it, and takes it when it decodes to exactly the raw size after the block.
 - **Found on:** [OCTOPATH TRAVELER II](../../dm/games/0100A3501946E000/README.md): 13,980 unique shaders (1,910 vertex, 11,346 pixel, 694 compute, 30 geometry) from the 3.3 GB pak in 13 s.
 
+### Inline LSLG records with a Switch 2 control section
+
+- **Symptom:** the split of a Switch 2 game with Unreal Engine 4.27 prints `[RED] …GlobalShaderCache-SF_GLSL_SAGE.bin: the shader record at 0x281c is not an LSLG record of the known layout (its shaders are left out)`.
+- **Cause:** the `LSLG` record holds an NVN2 control section (version 0xc9), which has the code area's length at +0x44. `uepak.lslg` read it at +0x704, the Switch 1 place, found no code area of that length and refused the record.
+- **Fix:** `uepak.lslg` takes the length from the place the control section's version gives. `ue_inline_shaders` checks an NVN2 record's stage tag against its control section and leaves a ray tracing record (tags `S1`, `S2`, `S3`) out alone, with a `[RED]` line; its file's other shaders stay. `uepak.lslg_ray` first checks that record against the table of its modules after the control area (a zero word, the count, then control offset, code offset, control length and code length of each; a hit group has several modules): each module starts where the one before ends, its control section is an NVN2 one with stage byte 8 and that code length, and together they fill both areas. A ray module's section goes on past the length it names at +0x30, so the table gives its end. A record that fails stops its file, as before. A shader code archive's record still goes by its frequency and control section (`ue_record`), whether it has an `LSLG` header or not, so [its ray modules](#ray-modules-in-unreal-shader-archives) are left out as before.
+- **Found on:** Persona 3 Reload (`040091C0232EE000`, update 262144, no profile yet): its global shader cache gives 1,795 different shaders, and 7 ray tracing records are left out.
+- **Check:** `python3 dm/tools/tests/test_uepak_lslg_nvn2.py`.
+
 ### Unreal Engine 3 shader caches (Oodle packages)
 
 - **Symptom:** `the shader split found no shaders in main or the RomFS`; the survey lists the RomFS as cooked packages (`.xxx`) and `.usm` movies only.

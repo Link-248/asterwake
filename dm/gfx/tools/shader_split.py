@@ -3054,11 +3054,16 @@ def ue_inline_shaders(d, label, out, kind='other', offset=0, *, oodle_inline=Fal
     import zlib, lz4.block
     taken = {}
     def take(s, at):
+        if uepak.lslg_ray(s) and s[4:6] in (b'S1', b'S2', b'S3'):
+            print(f'[RED] {label}: unsupported NVN2 ray tracing shader at {offset + at:#x} (tag {s[4:6].decode()}), left out', flush=True)
+            taken[at] = len(s)
+            return
         rec = uepak.lslg(s)
         if not rec: red(f'{label}: the shader record at {offset + at:#x} is not an LSLG record of the known layout')
         tag, ctl, code = rec; st = UE_TAG.get(tag)
         if not st: red(f'{label}: the shader record at {offset + at:#x} has stage tag {tag}')
         why = check(label, st, ctl, code)
+        if not why and nvn2_ctl(ctl) and nvn2_stage(ctl, code) != st: why = f'the control section or the code says {nvn2_stage(ctl, code)}'
         if why: red(f'{label}: shader at {offset + at:#x} ({st}): {why}')
         out.append((f'{label}#UE{offset + at:x}', st, ctl, code))
         taken[at] = len(s)
@@ -4283,7 +4288,7 @@ def ue_entries(label, rows):
 
 def ue_record(label, i, fr, s):
     rec = uepak.lslg(s)
-    if not rec:
+    if not rec or nvn2_ctl(rec[1]):   # an NVN2 record, with an LSLG header or without one: its control section and the frequency name its stage, a ray module's (ue_ray_module) too
         sage = uepak.sage_record(s)
         if not sage: red(f'{label}: shader {i} is neither an LSLG record nor an NVN2 one')
         _, ctl, code = sage

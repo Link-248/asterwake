@@ -1289,16 +1289,34 @@ def finish(work, out):
 
 def lslg(s):
     """A decoded Switch shader (LSLG): 'LSLG', a stage tag (SV vertex, SP pixel, SC compute, ...), a header with the shader's source name, then u32 code length, the code area,
-    u32 control length and the control section (0x880 bytes), and a short tail (24 or 29 bytes). → (tag, control section, code area), or None if the layout differs"""
+    u32 control length and the control section (0x880 bytes), and a short tail (24 or 29 bytes). Unreal Engine 4.27 for the Switch 2 (Persona 3 Reload) puts an NVN2 control section in it,
+    which holds the code length at +0x44. → (tag, control section, code area), or None if the layout differs"""
     if s[:4] != b'LSLG': return None
     k = s.find(b'\x34\x12\x76\x98')
-    if k < 8 or k + 0x708 > len(s): return None
-    nctl, ncode = struct.unpack_from('<I', s, k - 4)[0], struct.unpack_from('<I', s, k + 0x704)[0]
+    at = k + (0x44 if s.startswith(CTL_NVN2, k) and any(s[k + 0x44:k + 0x48]) else 0x704)
+    if k < 8 or at + 4 > len(s): return None
+    nctl, ncode = struct.unpack_from('<I', s, k - 4)[0], struct.unpack_from('<I', s, at)[0]
     c = k - 4 - ncode
     if c < 4 or struct.unpack_from('<I', s, c - 4)[0] != ncode or k + nctl > len(s): return None
     return s[4:6].decode('latin1'), s[k:k + nctl], s[c:c + ncode]
 
 CTL_NVN2 = b'\x34\x12\x76\x98\xc9\0\0\0'
+def lslg_ray(s):
+    """Whether an LSLG record holds Switch 2 ray tracing modules. A hit group has several (Persona 3 Reload's FDefaultMainCHSOpaqueAHS): their control sections in a row and their code areas in a row,
+    which lslg refuses, as it reads one section. After the control area the record names its modules: a zero word, u32 count, then {control offset, code offset, control length, code length} each.
+    True if each module starts where the one before ends, its section is an NVN2 one with stage byte 8 and that code length, and together they fill both areas"""
+    k = s.find(CTL_NVN2[:4])
+    if s[:4] != b'LSLG' or k < 12: return False
+    end = k + struct.unpack_from('<I', s, k - 4)[0]
+    if end + 8 > len(s) or struct.unpack_from('<I', s, end)[0] != 0: return False
+    n, ctl, code = struct.unpack_from('<I', s, end + 4)[0], 0, 0
+    if not n or end + 8 + 16 * n > len(s): return False
+    for at, c, nctl, ncode in struct.iter_unpack('<4I', s[end + 8:end + 8 + 16 * n]):
+        a = k + at
+        if (at, c) != (ctl, code) or nctl < 0x57 or a + nctl > end or not s.startswith(CTL_NVN2, a) or s[a + 0x56] != 8 or not ncode or struct.unpack_from('<I', s, a + 0x44)[0] != ncode: return False
+        ctl += nctl; code += ncode
+    return k + ctl == end and code <= k - 12 and struct.unpack_from('<I', s, k - 8 - code)[0] == code
+
 def sage_record(s):
     """A decoded Switch 2 shader (Unreal Engine 5.4's SP_GLSL_SAGE, Yoshi and the Mysterious Book): a 0x3e-byte header with no magic, u32 name length, the name ("Global/<type>/0:/Engine/Private/<file>.usf|<entry>"),
     u32 code length, the code area (Ampere), u32 control length, the control section (an NVN2 one, version 0xc9) and a tail of 12 bytes. → (name, control section, code area), or None if the layout differs"""
