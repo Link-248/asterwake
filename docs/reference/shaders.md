@@ -212,6 +212,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Reader:** `kpka_jobs` maps the PAKs, takes the newest copy of each path, peeks at 4 decompressed bytes and inflates only SDF entries (`sdf_shaders`).
 - **Found on:** [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md): 63,111 shaders (30,233 vertex, 21,475 pixel, 11,271 compute, 53 geometry, 33 hull, 46 domain) and 102,345 pairs, in 5 s with 12 jobs.
 
+### RE Engine patch PAKs with a hash table before the block table
+
+- **Symptom:** the split stops at `[RED] …/re_chunk_000.pak.patch_002.pak: PAK version 4, features 0x60: only version 4 with a plain entry table, or with a block table (0x20), is known`.
+- **Cause:** header feature 0x40 puts a hash table between the entries and the block table: a u32 count, a u32 the reader does not use, then 16 bytes per pair. The reader knew only features 0 and 0x20.
+- **Fix:** `kpka_header` accepts the feature and `kpka_blocks` skips the table. A PAK that ends inside its header or entry table, or before the end of a block table it declares, stops with a message that names the table. Checked on made-up PAKs (`test_split_kpka.py`) and on the game's own six PAK files, five of them with feature 0x60: every block lies inside its file, and `kpka_shaders` finds 517,225 shader stages in the five.
+- **Found on:** Resident Evil Requiem (0400A58024718000), which has no profile yet: `re_chunk_000.pak.patch_002.pak` to `patch_006.pak`.
+
 ### Shader records in Snowdrop SDF data slices
 
 - **Symptom:** the split finds no shaders in a RomFS made of `.sdfdata`, `.sdftoc` and `.sdfver` files.
