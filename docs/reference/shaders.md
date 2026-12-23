@@ -483,6 +483,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) (`agl_ndsr_vr.pck` and `agl_ndsr_vr_light.pck`: `d17eefaff4f0bc23`, which runs before the light pre-pass `a335c1db6270c355`, and `1fdc85178b60f6ce`, `92918e9b7e2f89a4`).
 - **Check:** `python3 dm/tools/tests/test_split_ndsr.py`.
 
+### An NDSR pack stored inside a Monolith archive
+
+- **Symptom:** the split finds none of the 36 upscaler shaders of Xenoblade Chronicles X: Definitive Edition's Switch 2 Edition and prints no line about it.
+- **Cause:** `ndsr.pck` is an XBC1 member of the game's ARD archive there. `monolith_shaders` decodes the member and searches it for HCPS programs and GLSLC outputs only; the NDSR reader was called for loose files and for members of other containers.
+- **Fix:** `monolith_shaders` hands a decoded member that starts with `NDSR` to `ndsr_shaders` (from upstream seedds/nxnative d9a70339a), and searches it as before when that gives no shader.
+- **Found on:** Xenoblade Chronicles X: Definitive Edition's Switch 2 Edition (`0400453019AA8001`, no profile yet): 36 shaders (3 vertex, 3 pixel, 30 compute) in one member of `stso.ard`, where the older scans find none; the other 61 members give the same shaders as before. Upstream found it on Xenoblade Chronicles 2's Switch 2 Edition (`bf2.ard`).
+- **Check:** `python3 dm/tools/tests/test_split_ndsr.py`.
+
 ### A control section's words read as a BAHS entry
 
 - **Symptom:** the shader build fails one agl or terrain shader no run ever asks for, with `Ampere instruction 481 at 0x0 (000000000000000000000000020c0481) is not implemented` (a vertex shader's SPH read as an instruction); in the map, a shader whose control stage disagrees with its code (a compute control with a vertex SPH) and whose stored control section is longer than the file's real ones (0x200, 0x1100, 0x1400 against 0xe0). Also: no `pso_pairs.tsv` rows from a file whose lowest such entry hides its binary array.

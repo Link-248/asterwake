@@ -3359,6 +3359,9 @@ def slct_shaders(d, base, label):
 def monolith_shaders(d, label, out):
     """Scan decoded archive entries and their XBC1 streams without relying on
     extensions: model streams and map data embed HCPS alongside other assets."""
+    # An NDSR pack (the upscaler's networks) as an XBC1 member of an archive comes back here decoded: ndsr.pck in bf2.ard (Xenoblade Chronicles 2's Switch 2 Edition) and in
+    # stso.ard (Xenoblade Chronicles X's). The scans below see none of its shaders (from upstream seedds/nxnative d9a70339a); they still run on a member that gives none here
+    if d[:4] == b'NDSR' and (shaders := ndsr_shaders(d, label)): out.extend(shaders); return
     pos = 0; compressed = []
     # Separate literal scans use Python's fast substring search. Alternation's
     # character-set search is costly across the archive's decoded texture data.

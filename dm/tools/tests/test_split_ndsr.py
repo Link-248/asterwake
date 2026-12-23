@@ -70,6 +70,20 @@ class NdsrRecords(unittest.TestCase):
         found = ss.ndsr_shaders(bytes(data), '/vr')
         self.assertEqual([(w, c, k) for w, _, c, k in found], [(f'/vr#NDSR@{o:#x}', c, k) for o, c, k in shaders])
 
+    def test_pack_as_decoded_archive_member_is_scanned(self):
+        # Monolith's archives (Xenoblade Chronicles X's stso.ard) hold ndsr.pck as an XBC1 member: its decoded bytes reach monolith_shaders
+        data, _ = pack(0x10, [0x0461, 0x1462]); out = []
+        ss.monolith_shaders(data, '/stso.ard#XBC1@0x0', out)
+        self.assertEqual(out, ss.ndsr_shaders(data, '/stso.ard#XBC1@0x0'))
+        self.assertEqual(len(out), 2)
+
+    def test_archive_member_without_ndsr_shaders_keeps_the_other_scans(self):
+        # A member that starts with NDSR and gives no shader is searched as any other: here for an XBC1 stream inside it
+        data, _ = pack(0x10, [0x0461, 0x1462]); out = []
+        ss.monolith_shaders(b'NDSR' + bytes(0x3c) + b'xbc1' + struct.pack('<3I', 0, len(data), len(data)) + bytes(32) + data, '/a.ard', out)
+        self.assertEqual(out, ss.ndsr_shaders(data, '/a.ard#XBC1@0x40'))
+        self.assertEqual(len(out), 2)
+
     def test_loose_pack_file_is_scanned(self):
         # Kirby and the Forgotten Land - Nintendo Switch 2 Edition's add-on: ndsr/lower_left.ndsr, an NDSR pack as a file of its own (not inside a SARC or VIPR),
         # which the file filter in scan_file_in passes to the readers by its magic
