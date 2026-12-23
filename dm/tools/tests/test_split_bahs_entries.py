@@ -50,5 +50,27 @@ class ControlWordsAreNoEntry(unittest.TestCase):
         self.assertTrue(ss.nvn2_ctl(d[c:c + csz]) and not z and off % 0x100 == 0 and ss.check('f', 'vs', d[c:c + csz], d[REGION + off:REGION + off + CODE]) is None)
 
 
+class ShorterThanItsSection(unittest.TestCase):
+    """Tears of the Kingdom's AglShader.sharcb@0x46bc: a row of another table (0, 0, 0xa0, 0x26c) whose distance lands on compute shader 0x48c8's control section. The section gives
+    the length of its fixed part at +0xc4 (0xd0 there); the row's 0xa0 is less, so it is no entry. Taken as one, it paired that section with the code at offset 0, and dmsh_build.py
+    job_for stopped with an IndexError past the 0xa0 bytes"""
+    def setUp(self):
+        d = bytearray(bahs()); struct.pack_into('<I', d, 0x2a0 + 0xc4, 0xe0); d[0x2a0 + 0x56] = 5   # B's section says its length, and that it is a compute shader's
+        self.entry = 0x250; struct.pack_into('<IIIi', d, self.entry, 0, 0, 0xa0, 0x2a0 - self.entry)   # the other table's row, code offset 0
+        self.d = d
+
+    def test_no_entry(self):
+        self.assertEqual([w for w, *_ in ss.bahs_shaders(bytes(self.d), 'f.sharcb')], ['f.sharcb#BAHS@0x100', 'f.sharcb#BAHS@0x238'])
+
+    def test_an_entry_as_long_as_its_section_stays(self):
+        struct.pack_into('<I', self.d, self.entry + 8, 0xe0)
+        self.assertIn(f'f.sharcb#BAHS@{self.entry:#x}', [w for w, *_ in ss.bahs_shaders(bytes(self.d), 'f.sharcb')])
+
+    def test_the_words_inside_the_section_stay_no_entry(self):   # only the short row points at the first section, whose words at 0x1a0 read as an entry: they stay left out with the row
+        d = bytearray(bahs()); struct.pack_into('<I', d, 0x168 + 0xc4, 0xe0); d[0x168 + 0x56] = 5
+        struct.pack_into('<IIIi', d, 0x100, 0, 0, 0xa0, 0x68)
+        self.assertEqual([w for w, *_ in ss.bahs_shaders(bytes(d), 'f.sharcb')], ['f.sharcb#BAHS@0x238'])
+
+
 if __name__ == '__main__':
     unittest.main()

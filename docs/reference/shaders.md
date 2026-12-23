@@ -491,6 +491,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) (six such shaders in `agl_common`, `agl_technique`, `agl_technique_pfx` and `tera_common`: `68bbe98b3bfd9876`, `18be578dfdaaffa0`, `7a4936fccf82094e`, `269e3cb1372760f6`, `2bb5cb2b65db33ad`, `e87e4c611ade7637`); its profile's tables kept them until they were split again from update 131072 (its note), and every player's pack stopped with "the dump's shaders lack 7 of the 42852" (the seventh was a [lone NDSR data entry](#an-ndsr-packs-lone-data-entry-hides-the-shader-after-it)). `tera_common`'s lowest false entry had also hidden its variation pairs: `pso_pairs.tsv` gains 175 rows of terrain shaders. [Splatoon Raiders](../../dm/games/0400380020056000/README.md)' upstream map held three agl keys of this kind (`68bbe98b3bfd9876`, `18be578dfdaaffa0`, `7a4936fccf82094e`); its tables are this tree's split with the fix, without them (its note). A pack whose profile still lists such keys stops with "the dump's shaders lack …", as the split no longer makes them.
 - **Check:** `python3 dm/tools/tests/test_split_bahs_entries.py`.
 
+### A row of another table read as a BAHS compute entry
+
+- **Symptom:** `dmsh_build.py` `job_for` stops with `IndexError: index out of range` at one compute shader.
+- **Cause:** `bahs_shaders` finds entries by scanning the table area. A row of another table (0, 0, 0xa0, 0x26c in Tears of the Kingdom's `AglShader.sharcb@0x46bc`) reads as an entry of 0xa0 control bytes whose distance lands on the control section of a real compute shader (the one at 0x48c8), so that section was paired with the code at offset 0 and cut at 0xa0 bytes. `job_for` reads a compute section up to +0xbb.
+- **Fix:** an NVN2 section names the length of its fixed part at +0xc4 (0xd0, 0xd8 or 0xe0, by the SDK). A compute entry shorter than that is left out, after the [test for entries inside a control section](#a-control-sections-words-read-as-a-bahs-entry), so that no such entry comes back with it. A graphics entry stays: `job_for` reads none of those bytes for it, and a profile's `shader_map.tsv` may list one.
+- **Found on:** The Legend of Zelda: Tears of the Kingdom's Switch 2 Edition (`0400F2C0115B6001`, 1.4.3, no profile yet): 314 entries in `AglShader.sharcb` instead of 315.
+- **Check:** `python3 dm/tools/tests/test_split_bahs_entries.py`.
 
 ## Control sections and code
 

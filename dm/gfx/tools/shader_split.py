@@ -349,6 +349,11 @@ def bahs_shaders(d, label):
     # length (ctl_len), not the length an entry gives it, which for such a false entry covers real entries after it (from upstream seedds/nxnative 04df08d4)
     spans = {(c, c + ctl_len(s[2])) for _, c, s in found}
     out = [s for a, _, s in found if not any(lo <= a < hi for lo, hi in spans)]
+    # An NVN2 section gives the length of its fixed part at +0xc4 (0xd0, 0xd8 or 0xe0, by the SDK). A compute entry shorter than that is a row of another table whose distance
+    # lands on a section (Tears of the Kingdom's Switch 2 Edition, AglShader.sharcb@0x46bc: 0xa0), and dmsh_build.py job_for, which reads the section up to +0xbb, stops at it.
+    # A graphics entry stays: job_for reads none of that for it, and a profile's shader_map.tsv may list one (Donkey Kong Bananza's agl_common.sharcb@0x33a04).
+    # Left out after the test above, as the section it points at is a real one: no entry inside that section comes back
+    out = [s for s in out if s[1] != 'cs' or not nvn2_ctl(s[2]) or len(s[2]) >= 0xc8 and len(s[2]) >= struct.unpack_from('<I', s[2], 0xc4)[0]]
     bahs_variations(d, label, [o[0] for o in out])
     return out
 
