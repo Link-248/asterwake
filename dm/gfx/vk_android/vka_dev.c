@@ -171,7 +171,7 @@ static int init_once(void) {
 
     uint32_t nde = 0; vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, NULL);
     VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, de);
-    static const char *dext[32]; uint32_t ndext = 0;
+    static const char *dext[48]; uint32_t ndext = 0;
     { char q[700]; size_t qn = 0; q[0] = 0;   // the vendor's own extensions (tile properties, render pass transforms ...): what a tiler-specific path could use
       for (uint32_t i = 0; i < nde && qn < sizeof q; i++) if (strstr(de[i].extensionName, "_QCOM_")) qn += (size_t)snprintf(q + qn, sizeof q - qn, " %s", de[i].extensionName + 3);
       if (qn) VLOGQ(dev, "device extensions of the vendor:%s", q); }
@@ -286,6 +286,15 @@ static int init_once(void) {
             V.motion_dmabuf = 1;
         }
         VLOG("LSFG DSP DMA-BUF: import support %d", V.motion_dmabuf);
+    }
+#endif
+#ifdef NX_LINUX
+    V.armada_dmabuf = 0;
+    if (x_fd && has_ext(de, nde, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME) &&
+        has_ext(de, nde, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME)) {
+        dext[ndext++] = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+        dext[ndext++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
+        V.armada_dmabuf = 1;
     }
 #endif
     free(de);

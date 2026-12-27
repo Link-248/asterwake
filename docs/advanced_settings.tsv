@@ -779,6 +779,8 @@ DM_VK_NANSCAN_SERIAL	developer	Diagnostics			text			both
 DM_VK_NANSCAN_STEP	developer	Diagnostics			text			both							
 DM_VK_NDSR	developer	Graphics			text			both							
 DM_VK_NDSR_INPUT	developer	Graphics			text			both							
+DM_VK_NDSR_NPU_MODEL	developer	Graphics			text			both							
+DM_VK_NDSR_NPU_TONEMAP	developer	Diagnostics			text			both							
 DM_VK_NDSR_SHARP	developer	Graphics			text			both							
 DM_VK_OBJCOUNT	developer	Diagnostics			text			both							
 DM_VK_OCCLUSION	developer	Graphics			text			both							

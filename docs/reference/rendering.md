@@ -1257,6 +1257,13 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 
 ## Vulkan layer
 
+### Armada Hexagon NPU spatial super-resolution for agl NDSR on Linux (`DM_VK_NDSR=6`)
+
+- **Symptom:** on ARM64 Linux handhelds running Armada OS with the `fsr4npud` Hexagon NPU daemon, `DM_VK_NDSR` had no path to offload colour-only agl NDSR upscaling to the NPU (Android's `DM_VK_NDSR=5` / `NX_FSR4_LITE` targets Android QNN/FastRPC).
+- **Cause:** agl's NDSR dispatch (`vka_draw.c`) takes colour only (`E5B9G9R9` `sqrt(colour)` → `B10G11R11` linear) with no depth, motion vectors or jitter, and no Linux NPU client existed in `dm/gfx/vk_android/`.
+- **Fix:** `vka_armada_npusr.c` (compiled only under `NX_LINUX`, inert on Android) adds `DM_VK_NDSR=6`, connecting to Armada's local `fsr4npud` abstract `AF_UNIX` `SOCK_SEQPACKET` daemon (`960x540 -> 1920x1080` and `640x360 -> 1280x720`; `DM_VK_NDSR_NPU_MODEL` selects `balanced` / `hq` / `fast` / `light`, `DM_VK_NDSR_NPU_TONEMAP` defaults to `0` bounded direct `sqrt` domain). A single daemon-allocated dma-buf is imported via `VK_EXT_external_memory_dma_buf` + `VK_EXT_queue_family_foreign`, packed/unpacked by SPIR-V compute shaders (`dm/gfx/vk_android/npusr/*.comp`, rebuilt by `dm/tools/npusr_shaders.py`), and synchronized with encoder-safe `VkEvent` (`E1`/`E2`) handoff (`vka_enc_call`). When `fsr4npud` is not running, the required Vulkan extensions are absent, or the scene dimensions have no matching graph, `vka_armada_ndsr_npu` probes the socket before creating pipelines or threads, logs the fallback once with exponential backoff (3–30 s), and returns `0` so `vka_draw.c` falls back immediately to SGSR 1 (`DM_VK_NDSR=4`).
+- **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) on an AYN Odin 3 (SM8750, Adreno 830, Armada OS, Mesa 26.3.1 Turnip): `960x540 -> 1920x1080` ran `cunny_4x32_540_d2s2` at 1.8–2.1 ms HTP (0 errors, 0 timeouts, native 1080p HUD) and fell back cleanly to SGSR 1 with 0 errors when `fsr4npud` connects were refused.
+
 ### FSR 4.1 Lite skipped small scenes on Android
 
 - **Symptom:** Selecting FSR 4.1 Lite could leave a 600×338 or 640×360 scene on a different upscaler even with HTP available.

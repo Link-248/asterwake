@@ -3866,6 +3866,30 @@ static int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int 
              packed ? "packed words (R32_UINT view)" : "floats"); }
     return 1;
 }
+#ifdef NX_LINUX
+static int ndsr_armada_npu(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq) {
+    if (!V.armada_dmabuf || fb != VK_FORMAT_B10G11R11_UFLOAT_PACK32 || !(a->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) return 0;
+    static int st_ok = -1;
+    if (st_ok < 0) {
+        VkFormatProperties fp;
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, fb, &fp);
+        st_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+    }
+    int packed = !st_ok;
+    VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;
+    VkImageView va = vka_tex_id_view_rec(tin, g_cb, 1, 0, &la);
+    VkImageView vb = packed ? vka_tex_id_view_bits(tout, g_cb, &lb) : vka_tex_id_view_rec(tout, g_cb, 1, 1, &lb);
+    if (!va || !vb) return 0;
+    if (!vka_armada_ndsr_npu(g_cb, va, la, vb, lb, packed, a->w, a->h, b->w, b->h, sq)) return 0;
+    static uint32_t lw, lh, lo;
+    if (a->w != lw || a->h != lh || b->w != lo) {
+        lw = a->w; lh = a->h; lo = b->w;
+        VLOGQ(present, "NDSR upscaler replaced by Armada NPU SR: %ux%u -> %ux%u, input %s, output %s (DM_VK_NDSR=6)",
+              a->w, a->h, b->w, b->h, sq ? "sqrt(colour)" : "linear", packed ? "packed words (R32_UINT view)" : "floats");
+    }
+    return 1;
+}
+#endif
 #ifdef NX_FSR4_LITE
 #include "vka_ndsr_fsr4.inc"
 #endif
@@ -4213,8 +4237,8 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
       // overrides what the input is taken to hold, for every network replaced
       int net = known || ndsr_iface(sh[5]);
       if (net && mode != last) {   // a change of choice: logged once, the blit's line again
-        static const char *const name[] = {"the game's network", "a bilinear stretch", "FSR 1", "the nearest texel", "SGSR 1", "FSR 4.1 Lite"};
-        VLOGQ(present, "NDSR upscaler: DM_VK_NDSR=%d (%s) from network %016llx's next dispatch on%s", mode, mode >= 0 && mode <= 5 ? name[mode] : "the game's network (unknown value)",
+        static const char *const name[] = {"the game's network", "a bilinear stretch", "FSR 1", "the nearest texel", "SGSR 1", "FSR 4.1 Lite", "Armada NPU SR"};
+        VLOGQ(present, "NDSR upscaler: DM_VK_NDSR=%d (%s) from network %016llx's next dispatch on%s", mode, mode >= 0 && mode <= 6 ? name[mode] : "the game's network (unknown value)",
              (unsigned long long)sh[5]->key, last < 0 ? "" : " (a live change)");
         last = mode; noted = 0;
       }
@@ -4265,6 +4289,9 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
                 && (fb.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT);
           if (!fmt_ok) VRED("NDSR blit: format %d -> %d cannot be blitted with a linear filter on this device: FSR or the network (DM_VK_NDSR)", a->f.vk, b->f.vk);
         }
+#ifdef NX_LINUX
+        if (fits && mode == 6 && ndsr_armada_npu(tin, tout, a, b, fb, sq)) { vka_img_drawn(b); crash_dispatch("upscaler replacement", sh[5]->key); g_dispatches++; return; }   // Armada NPU SR (DM_VK_NDSR=6); fallback to SGSR 1
+#endif
 #ifdef NX_FSR4_LITE
         if (fits && mode == 5 && ndsr_fsr4(tin, tout, a, b, fb, sq)) { vka_img_drawn(b); crash_dispatch("upscaler replacement", sh[5]->key); g_dispatches++; return; }   // FSR 4.1 Lite (DM_VK_NDSR=5); where it is not done, SGSR 1
 #endif
