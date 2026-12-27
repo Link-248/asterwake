@@ -25,9 +25,10 @@ static void nx_linux_apply_defaults(void) {
     setenv("DM_VK_RC_GPU", "1", 0);
     // DM_VK_IMG_PARK stays off: pressure-gate eviction of live GPU render targets
     // produced a solid white frame on Linux Turnip (Adreno 830, Mesa 26.3.1).
+    // DM_VK_PUSH_DELTA stays off: marked off until phone-checked in docs/env_switches.tsv
+    // (drivers that mishandle incremental push descriptors can corrupt bindings).
     setenv("DM_VK_MESH_PAYLOAD_DIRECT", "1", 0);
     setenv("DM_VK_REPLAY_HOT", "1", 0);
-    setenv("DM_VK_PUSH_DELTA", "1", 0);
     setenv("DM_VK_FIRST_EDGES_AFTER_UPLOAD", "1", 0);
 }
 
