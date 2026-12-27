@@ -161,6 +161,8 @@ For a run past the opening, copy the committed save folder to the new run's `DM_
 
 ## Found on this game
 
+- Open (issue 28; diagnostic hatch 2026-12-27). Turnip on an Adreno 8xx still refuses `DM_VK_OCCLUSION=0` by default ([Turnip on an Adreno 8xx refuses `DM_VK_OCCLUSION=0`](../../../docs/reference/rendering.md#turnip-on-an-adreno-8xx-refuses-dm_vk_occlusion0-android-issue-28)). `DM_VK_OCCLUSION_FORCE=1` allows testing it: on Armada OS with Mesa 26.3.1 Turnip (Adreno 830), 8 runs / 35,101 frames and a 4,100-frame soak completed with 0 hangs, 0 faults and 0 device lost, GPU busy p50 34.1 → 22.9 ms (about 28 → 40.7 fps in Kokiri Forest). Not checked on Android or the Turnip build from the issue.
+
 - Improved (2026-12-16). With RAM saver Strong on an Adreno 740 under simulated 8 GB pressure, five [pool joins](../../../docs/reference/memory.md#a-range-given-to-the-gpu-across-two-placed-parts-of-a-pool-android) copied 208 MiB and reused 562 MiB during a round trip from Kakariko Village through Hyrule Field to Castle Town and onward to Death Mountain. Joining the 214 MiB pool took 9.2 and 14.9 ms, down from 85.8 ms on the earlier manual run. Nearby frames still took 314 and 404 ms. These timings cover one device with the bundled driver.
 
 - Improved (2026-12-15). [Preparing GPU used only one core](../../../docs/reference/packing.md#preparing-gpu-uses-only-one-core). On a Pixel 9 Pro with separate empty driver caches, the first 100 compute pipelines took 108.3 s with one worker and 96.4 s with up to seven. Both runs saved all 100. This measured preparation only. The system driver still failed the memory mapping check for play.

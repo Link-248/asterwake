@@ -320,6 +320,7 @@
     X(DM_VK_NDSR_SHARP,          0.25, live, present, "", 0, "=<stops>: how much FSR sharpens after scaling up in place of the neural upscaler: 0 the most, each stop...") \
     X(DM_VK_OBJCOUNT,            1, restart, mem, "", 0, "0: no Vulkan objects live (made in all): line beside the memory maps line: the replay's live images, image...") \
     X(DM_VK_OCCLUSION,           1, restart, sync, "", 0, "0: samples-passed reports are not counted with Vulkan occlusion queries: every one writes 1, as before...") \
+    X(DM_VK_OCCLUSION_FORCE,     0, restart, sync, "", 0, "1: diagnostic: allow DM_VK_OCCLUSION=0 on Turnip Adreno 8xx (testing issue #28)") \
     X(DM_VK_ONE_LANE,            VKS_AT_USE, restart, shader, "", 0, "=1: runs the profile's subgroup_one_lane shaders' subgroup operations as one-invocation subgroups on any...") \
     X(DM_VK_ONE_LANE_BASE,       VKS_AT_USE, restart, shader, "", 0, "0: a compute shader whose subgroup operations run as one-invocation subgroups takes its base module, not its...") \
     X(DM_VK_OQ_MIN1,             0, live, sync, "", 0, "1: a counted samples-passed report of 0 writes 1 (diagnostic: nothing is hidden by occlusion, report timing kept)") \

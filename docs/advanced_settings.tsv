@@ -782,6 +782,7 @@ DM_VK_NDSR_INPUT	developer	Graphics			text			both
 DM_VK_NDSR_SHARP	developer	Graphics			text			both							
 DM_VK_OBJCOUNT	developer	Diagnostics			text			both							
 DM_VK_OCCLUSION	developer	Graphics			text			both							
+DM_VK_OCCLUSION_FORCE	developer	Diagnostics			text			both							
 DM_VK_ONE_LANE	developer	Graphics			text		The game profile's one-lane shaders with Qualcomm's driver, none with others	both							
 DM_VK_ONE_LANE_BASE	developer	Graphics			text			both							
 DM_VK_OOT_LIGHT_ATLAS_PREFETCH	developer	Diagnostics			text			game							
