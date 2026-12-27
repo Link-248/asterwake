@@ -17,6 +17,8 @@ SHADERS = [
     ('vka_ndsr_npu_pack_s2d4', 'ndsr_npu_pack_s2d4.comp', []),
     ('vka_ndsr_npu_unpack_d2s2', 'ndsr_npu_unpack_d2s2.comp', []),
     ('vka_ndsr_npu_unpack_d2s2_packed', 'ndsr_npu_unpack_d2s2.comp', ['-DNDSR_PACKED=1']),
+    ('vka_ndsr_npu_unpack_d2s2_scale', 'ndsr_npu_unpack_d2s2.comp', ['-DNDSR_SCALE=1']),
+    ('vka_ndsr_npu_unpack_d2s2_scale_packed', 'ndsr_npu_unpack_d2s2.comp', ['-DNDSR_SCALE=1', '-DNDSR_PACKED=1']),
 ]
 
 

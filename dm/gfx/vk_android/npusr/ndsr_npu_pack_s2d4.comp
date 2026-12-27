@@ -20,10 +20,12 @@ layout(set = 0, binding = 1, std430) writeonly buffer DstS2D4 {
 } uDst;
 
 layout(push_constant) uniform PC {
-    int blkW;      // W / 4 (e.g. 240 for 960x540)
-    int blkH;      // H / 4 (e.g. 135 for 960x540)
+    int blkW;      // graphW / 4 (e.g. 240 for 960x540, 160 for 640x360)
+    int blkH;      // graphH / 4 (e.g. 135 for 960x540, 90 for 640x360)
     int transfer;  // 0 linear, 1 sqrt(linear), 2 display sRGB
     int tonemap;   // 0 direct sqrt [0,1] (default), 1 bounded-HDR max, 2 bounded-HDR luma
+    int srcW;      // actual input texture width (== blkW*4 for 1:1 texelFetch; else bilinear resample)
+    int srcH;      // actual input texture height (== blkH*4 for 1:1 texelFetch; else bilinear resample)
 } pc;
 
 uint packRgb(vec3 c) {
@@ -58,10 +60,21 @@ uvec3 pack4Packed(uint p0, uint p1, uint p2, uint p3) {
     return uvec3(w0, w1, w2);
 }
 
+vec3 sampleSrc(int x, int y, bool exact, vec2 invGraph) {
+    if (exact) return texelFetch(uSrc, ivec2(x, y), 0).rgb;
+    vec2 uv = (vec2(float(x) + 0.5, float(y) + 0.5)) * invGraph;
+    return textureLod(uSrc, uv, 0.0).rgb;
+}
+
 void main() {
     int bx = int(gl_GlobalInvocationID.x);
     int by = int(gl_GlobalInvocationID.y);
     if (bx >= pc.blkW || by >= pc.blkH) return;
+
+    int gw = pc.blkW * 4;
+    int gh = pc.blkH * 4;
+    bool exact = (pc.srcW == gw && pc.srcH == gh);
+    vec2 invGraph = vec2(1.0 / float(gw), 1.0 / float(gh));
 
     int x0 = bx * 4;
     int y0 = by * 4;
@@ -70,10 +83,10 @@ void main() {
     uint c0 = 0u, c1 = 0u, c2 = 0u;
     for (int dy = 0; dy < 4; dy++) {
         int y = y0 + dy;
-        uint p0 = packRgb(texelFetch(uSrc, ivec2(x0 + 0, y), 0).rgb);
-        uint p1 = packRgb(texelFetch(uSrc, ivec2(x0 + 1, y), 0).rgb);
-        uint p2 = packRgb(texelFetch(uSrc, ivec2(x0 + 2, y), 0).rgb);
-        uint p3 = packRgb(texelFetch(uSrc, ivec2(x0 + 3, y), 0).rgb);
+        uint p0 = packRgb(sampleSrc(x0 + 0, y, exact, invGraph));
+        uint p1 = packRgb(sampleSrc(x0 + 1, y, exact, invGraph));
+        uint p2 = packRgb(sampleSrc(x0 + 2, y, exact, invGraph));
+        uint p3 = packRgb(sampleSrc(x0 + 3, y, exact, invGraph));
         uvec3 rw = pack4Packed(p0, p1, p2, p3);
         if (dy == 0)      { c0 = rw.x; c1 = rw.y; c2 = rw.z; }
         else if (dy == 1) { uDst.data[base + 0] = uvec4(c0, c1, c2, rw.x); c0 = rw.y; c1 = rw.z; }

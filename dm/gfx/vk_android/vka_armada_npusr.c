@@ -152,7 +152,7 @@ static struct {
     VkSampler samp;
     VkDescriptorSetLayout dsl_pack, dsl_unpack;
     VkPipelineLayout pl_pack, pl_unpack;
-    VkPipeline p_pack, p_unpack[2];   // 0 float r11g11b10, 1 packed r32ui
+    VkPipeline p_pack, p_unpack[4];   // 0..1 exact (float/packed), 2..3 scaled (float/packed)
 
     int conn_state;   // 0 none, 1 active, -1 backing off
     uint64_t retry_at_ns;
@@ -300,7 +300,7 @@ static int anpu_pipes_ready(void) {
     if (!anpu_caps_ok()) return 0;
     VkSamplerCreateInfo si = {
         VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-        .magFilter = VK_FILTER_NEAREST, .minFilter = VK_FILTER_NEAREST,
+        .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
         .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -317,7 +317,7 @@ static int anpu_pipes_ready(void) {
         .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
         .bindingCount = 2, .pBindings = bp,
     };
-    VkPushConstantRange pcp = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+    VkPushConstantRange pcp = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 24};
     if (vk.vkCreateDescriptorSetLayout(V.dev, &dp, NULL, &G.dsl_pack)) return 0;
     VkPipelineLayoutCreateInfo plp = {
         VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -347,7 +347,12 @@ static int anpu_pipes_ready(void) {
     G.p_pack = anpu_mk_pipe(G.pl_pack, vka_ndsr_npu_pack_s2d4, sizeof vka_ndsr_npu_pack_s2d4);
     G.p_unpack[0] = anpu_mk_pipe(G.pl_unpack, vka_ndsr_npu_unpack_d2s2, sizeof vka_ndsr_npu_unpack_d2s2);
     G.p_unpack[1] = anpu_mk_pipe(G.pl_unpack, vka_ndsr_npu_unpack_d2s2_packed, sizeof vka_ndsr_npu_unpack_d2s2_packed);
-    if (!G.p_pack || !G.p_unpack[0] || !G.p_unpack[1]) { VRED("NDSR Armada NPU: pipeline create failed"); return 0; }
+    G.p_unpack[2] = anpu_mk_pipe(G.pl_unpack, vka_ndsr_npu_unpack_d2s2_scale, sizeof vka_ndsr_npu_unpack_d2s2_scale);
+    G.p_unpack[3] = anpu_mk_pipe(G.pl_unpack, vka_ndsr_npu_unpack_d2s2_scale_packed, sizeof vka_ndsr_npu_unpack_d2s2_scale_packed);
+    if (!G.p_pack || !G.p_unpack[0] || !G.p_unpack[1] || !G.p_unpack[2] || !G.p_unpack[3]) {
+        VRED("NDSR Armada NPU: pipeline create failed");
+        return 0;
+    }
 
     VkEventCreateInfo eci = {VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
     for (int i = 0; i < ANPU_SLOTS; i++)
@@ -359,20 +364,25 @@ static int anpu_pipes_ready(void) {
     return 1;
 }
 
-static const char *anpu_pick_sock(uint32_t iw, uint32_t ih, uint32_t ow, uint32_t oh) {
-    if (iw == 960 && ih == 540 && ow == 1920 && oh == 1080) {
-        char m[32] = "";
-        vka_env_str("DM_VK_NDSR_NPU_MODEL", m, sizeof m);
+static const char *anpu_pick_graph(uint32_t iw, uint32_t ih, uint32_t ow, uint32_t oh,
+                                   uint32_t *giw, uint32_t *gih, uint32_t *gow, uint32_t *goh) {
+    if (iw < 320 || ih < 180 || iw >= ow || ih >= oh) return NULL;
+    char m[32] = "";
+    vka_env_str("DM_VK_NDSR_NPU_MODEL", m, sizeof m);
+    // 360p -> 720p (2x NPU), and 360p -> 1080p (2x NPU -> 1.5x scaled unpack), plus
+    // dynamic-res scenes <= 640x360 into 720p or 1080p (bilinear pack into 640x360).
+    if (iw <= 640 && ih <= 360 && ((ow == 1280 && oh == 720) || (ow == 1920 && oh == 1080))) {
+        *giw = 640; *gih = 360; *gow = 1280; *goh = 720;
+        if (!strcmp(m, "fast") || !strcmp(m, "qsr")) return "fsr4npud_qsr_m2x_360_d2s2";
+        return "fsr4npud_cunny_m2x_360_d2s2";
+    }
+    // 540p -> 1080p (2x NPU), plus dynamic-res scenes <= 960x540 into 1080p.
+    if (iw <= 960 && ih <= 540 && ow == 1920 && oh == 1080) {
+        *giw = 960; *gih = 540; *gow = 1920; *goh = 1080;
         if (!strcmp(m, "hq") || !strcmp(m, "cunny_hq") || !strcmp(m, "8x32")) return "fsr4npud_cunny_8x32_540_d2s2";
         if (!strcmp(m, "fast") || !strcmp(m, "qsr")) return "fsr4npud_qsr_m2x_540_d2s2";
         if (!strcmp(m, "light") || !strcmp(m, "sesr")) return "fsr4npud_sesr_m11_540_d2s2_fast";
         return "fsr4npud_cunny_4x32_540_d2s2";
-    }
-    if (iw == 640 && ih == 360 && ow == 1280 && oh == 720) {
-        char m[32] = "";
-        vka_env_str("DM_VK_NDSR_NPU_MODEL", m, sizeof m);
-        if (!strcmp(m, "fast") || !strcmp(m, "qsr")) return "fsr4npud_qsr_m2x_360_d2s2";
-        return "fsr4npud_cunny_m2x_360_d2s2";
     }
     return NULL;
 }
@@ -540,9 +550,10 @@ int vka_armada_ndsr_npu(VkCommandBuffer cb, VkImageView va, VkImageLayout la,
                         VkImageView vb, VkImageLayout lb, int packed,
                         uint32_t iw, uint32_t ih, uint32_t ow, uint32_t oh, int sq) {
     if (!anpu_caps_ok()) return 0;
-    const char *sock_name = anpu_pick_sock(iw, ih, ow, oh);
+    uint32_t giw = 0, gih = 0, gow = 0, goh = 0;
+    const char *sock_name = anpu_pick_graph(iw, ih, ow, oh, &giw, &gih, &gow, &goh);
     if (!sock_name) return 0;
-    if (!anpu_connect_graph(sock_name, iw, ih, ow, oh)) return 0;
+    if (!anpu_connect_graph(sock_name, giw, gih, gow, goh)) return 0;
     if (!anpu_pipes_ready()) return 0;
 
     int slot = (int)(G.seq % ANPU_SLOTS);
@@ -564,7 +575,8 @@ int vka_armada_ndsr_npu(VkCommandBuffer cb, VkImageView va, VkImageLayout la,
     int tonemap = (int)VKA_ENV("DM_VK_NDSR_NPU_TONEMAP", 0);
     if (tonemap < 0 || tonemap > 2) tonemap = 0;
 
-    // 1. Pack scene colour -> dma-buf S2D4 input tensor.
+    // 1. Pack scene colour -> dma-buf S2D4 input tensor (exact texelFetch when iw/ih == giw/gih,
+    //    bilinear resample into giw x gih for dynamic-resolution frames).
     vka_barrier(cb);
     VkDescriptorImageInfo src_ii = {G.samp, va, la};
     VkDescriptorBufferInfo in_bi = {G.buf, G.in_off[buf_slot], G.in_bytes};
@@ -572,11 +584,11 @@ int vka_armada_ndsr_npu(VkCommandBuffer cb, VkImageView va, VkImageLayout la,
         {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &src_ii},
         {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &in_bi},
     };
-    int32_t pc_pack[4] = {(int32_t)(iw / 4), (int32_t)(ih / 4), sq ? 1 : 0, tonemap};
+    int32_t pc_pack[6] = {(int32_t)(giw / 4), (int32_t)(gih / 4), sq ? 1 : 0, tonemap, (int32_t)iw, (int32_t)ih};
     vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.p_pack);
     vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.pl_pack, 0, 2, wp);
     vk.vkCmdPushConstants(cb, G.pl_pack, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc_pack, pc_pack);
-    vk.vkCmdDispatch(cb, ((iw / 4) + 7) / 8, ((ih / 4) + 7) / 8, 1);
+    vk.vkCmdDispatch(cb, ((giw / 4) + 7) / 8, ((gih / 4) + 7) / 8, 1);
 
     // 2. Flush GPU writes to DRAM so cDSP/HTP reads fresh input, then signal E1.
     VkMemoryBarrier mb_out = {
@@ -606,18 +618,20 @@ int vka_armada_ndsr_npu(VkCommandBuffer cb, VkImageView va, VkImageLayout la,
     // 3. Wait for HTP completion (E2) on the GPU timeline.
     anpu_enc_or_direct(anpu_cmd_wait_e2, cb, G.e2[slot]);
 
-    // 4. Unpack dma-buf D2S2 output -> game's linear HDR target.
+    // 4. Unpack dma-buf D2S2 output -> game's linear HDR target (exact 2x or scaled e.g. 720p -> 1080p).
+    int scaled = (gow != ow || goh != oh);
     VkDescriptorBufferInfo out_bi = {G.buf, G.out_off[buf_slot], G.out_bytes};
     VkDescriptorImageInfo dst_ii = {VK_NULL_HANDLE, vb, lb};
     VkWriteDescriptorSet wu[2] = {
         {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &out_bi},
         {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &dst_ii},
     };
-    int32_t pc_unp[5] = {(int32_t)iw, (int32_t)ih, (int32_t)ow, (int32_t)oh, tonemap};
-    vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.p_unpack[packed ? 1 : 0]);
+    int32_t pc_unp[5] = {(int32_t)giw, (int32_t)gih, (int32_t)ow, (int32_t)oh, tonemap};
+    vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.p_unpack[(scaled ? 2 : 0) + (packed ? 1 : 0)]);
     vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.pl_unpack, 0, 2, wu);
     vk.vkCmdPushConstants(cb, G.pl_unpack, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc_unp, pc_unp);
-    vk.vkCmdDispatch(cb, (iw + 15) / 16, (ih + 7) / 8, 1);
+    if (scaled) vk.vkCmdDispatch(cb, (ow + 15) / 16, (oh + 7) / 8, 1);
+    else        vk.vkCmdDispatch(cb, (giw + 15) / 16, (gih + 7) / 8, 1);
 
     // 5. Reset E2 on GPU timeline after unpack completes and invalidate push tracking.
     anpu_enc_or_direct(anpu_cmd_reset_e2, cb, G.e2[slot]);
