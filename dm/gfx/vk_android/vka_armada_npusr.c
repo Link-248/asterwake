@@ -182,6 +182,16 @@ static struct {
 
     uint64_t ok_frames, err_frames, e1_tmo_frames, stat_n;
     double stat_htp_sum_ms, stat_htp_max_ms;
+
+    // 1-frame async NPU overlap state (DM_VK_NDSR_NPU_ASYNC=1, requires pp2=1).
+    // When async_pend is set, HTP output in out[pend_buf_slot] is either already
+    // finished (pend_ev_slot < 0, primed synchronously) or completes on e2[pend_ev_slot].
+    int async_pend;
+    int pend_ev_slot;
+    int pend_buf_slot;
+    uint32_t pend_gen;
+    uint32_t pend_ow, pend_oh;
+    uint64_t pend_frame;
 } G = {
     .sock = -1, .kick_fd = -1, .done_fd = -1, .dmabuf_fd = -1,
     .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER,
@@ -546,6 +556,19 @@ static int anpu_connect_graph(const char *sock_name, uint32_t iw, uint32_t ih, u
     return 1;
 }
 
+static void anpu_drain_pending_async(VkCommandBuffer cb) {
+    // Retire any unwaited async E2 on the GPU timeline before resetting async state
+    // (on frame gaps, mode switches to sync, or target resizes) so no event slot leaks.
+    if (G.async_pend && G.pend_ev_slot >= 0) {
+        anpu_enc_or_direct(anpu_cmd_wait_e2, cb, G.e2[G.pend_ev_slot]);
+        anpu_enc_or_direct(anpu_cmd_reset_e2, cb, G.e2[G.pend_ev_slot]);
+    }
+    G.async_pend = 0;
+    G.pend_ev_slot = -1;
+}
+
+extern uint64_t vka_rp_frame(void);
+
 int vka_armada_ndsr_npu(VkCommandBuffer cb, VkImageView va, VkImageLayout la,
                         VkImageView vb, VkImageLayout lb, int packed,
                         uint32_t iw, uint32_t ih, uint32_t ow, uint32_t oh, int sq) {
@@ -568,10 +591,14 @@ int vka_armada_ndsr_npu(VkCommandBuffer cb, VkImageView va, VkImageLayout la,
         pthread_mutex_unlock(&G.mu);
         if (atomic_load_explicit(&G.slot_busy[slot], memory_order_acquire)) return 0;
     }
-    if (vk.vkGetEventStatus(V.dev, G.e1[slot]) == VK_EVENT_SET) vk.vkResetEvent(V.dev, G.e1[slot]);
-    if (vk.vkGetEventStatus(V.dev, G.e2[slot]) == VK_EVENT_SET) vk.vkResetEvent(V.dev, G.e2[slot]);
+    int want_async = G.has_pp2 && (VKA_ENV("DM_VK_NDSR_NPU_ASYNC", 1) != 0);
+    uint64_t cur_frame = vka_rp_frame();
+    int use_async = want_async && G.async_pend && G.pend_gen == G.gen &&
+                    G.pend_ow == ow && G.pend_oh == oh &&
+                    (cur_frame == G.pend_frame + 1) && (G.pend_ev_slot != slot);
+    if (G.async_pend && !use_async) anpu_drain_pending_async(cb);
 
-    int buf_slot = G.has_pp2 ? (int)(G.seq & 1u) : 0;
+    int buf_slot = use_async ? (G.pend_buf_slot ^ 1) : (G.has_pp2 ? (int)(G.seq & 1u) : 0);
     int tonemap = (int)VKA_ENV("DM_VK_NDSR_NPU_TONEMAP", 0);
     if (tonemap < 0 || tonemap > 2) tonemap = 0;
 
@@ -615,12 +642,16 @@ int vka_armada_ndsr_npu(VkCommandBuffer cb, VkImageView va, VkImageLayout la,
     }
     pthread_mutex_unlock(&G.mu);
 
-    // 3. Wait for HTP completion (E2) on the GPU timeline.
-    anpu_enc_or_direct(anpu_cmd_wait_e2, cb, G.e2[slot]);
+    // 3. Async steady-state: wait E2(N-1) (already set while frame N's 3D rendered -> ~0 ms stall)
+    //    and unpack out[N-1], overlapping HTP(N) with frame N's HUD + frame N+1's 3D.
+    //    Sync or prime frame: wait E2(N) and unpack out[N].
+    int wait_ev_slot = use_async ? G.pend_ev_slot : slot;
+    int unp_buf_slot = use_async ? G.pend_buf_slot : buf_slot;
+    if (wait_ev_slot >= 0) anpu_enc_or_direct(anpu_cmd_wait_e2, cb, G.e2[wait_ev_slot]);
 
     // 4. Unpack dma-buf D2S2 output -> game's linear HDR target (exact 2x or scaled e.g. 720p -> 1080p).
     int scaled = (gow != ow || goh != oh);
-    VkDescriptorBufferInfo out_bi = {G.buf, G.out_off[buf_slot], G.out_bytes};
+    VkDescriptorBufferInfo out_bi = {G.buf, G.out_off[unp_buf_slot], G.out_bytes};
     VkDescriptorImageInfo dst_ii = {VK_NULL_HANDLE, vb, lb};
     VkWriteDescriptorSet wu[2] = {
         {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &out_bi},
@@ -633,8 +664,26 @@ int vka_armada_ndsr_npu(VkCommandBuffer cb, VkImageView va, VkImageLayout la,
     if (scaled) vk.vkCmdDispatch(cb, (ow + 15) / 16, (oh + 7) / 8, 1);
     else        vk.vkCmdDispatch(cb, (giw + 15) / 16, (gih + 7) / 8, 1);
 
-    // 5. Reset E2 on GPU timeline after unpack completes and invalidate push tracking.
-    anpu_enc_or_direct(anpu_cmd_reset_e2, cb, G.e2[slot]);
+    // 5. Reset the waited E2 on the GPU timeline after unpack completes, update async state, invalidate push tracking.
+    if (wait_ev_slot >= 0) anpu_enc_or_direct(anpu_cmd_reset_e2, cb, G.e2[wait_ev_slot]);
+    if (want_async) {
+        G.async_pend = 1;
+        G.pend_ev_slot = use_async ? slot : -1;
+        G.pend_buf_slot = buf_slot;
+        G.pend_gen = G.gen;
+        G.pend_ow = ow;
+        G.pend_oh = oh;
+        G.pend_frame = cur_frame;
+    } else {
+        G.async_pend = 0;
+        G.pend_ev_slot = -1;
+    }
+    static int logged_async = -1;
+    if (logged_async != want_async) {
+        logged_async = want_async;
+        VLOGQ(present, "NDSR Armada NPU: schedule %s (DM_VK_NDSR_NPU_ASYNC=%d)",
+              want_async ? "1-frame async overlap" : "same-frame sync", want_async);
+    }
     vka_compute_push_invalidate();
     vka_barrier(cb);
     return 1;

@@ -317,6 +317,7 @@
     X(DM_VK_NANSCAN_STEP,        VKS_AT_USE, restart, nan, "", 0, "=<n>: with DM_VK_NANSCAN=2, the pass is ended and scanned after every n draws") \
     X(DM_VK_NDSR,                4, live, present, "", 0, "NDSR replacement, including experimental FSR 4.1 Lite (5) and Linux Armada NPU SR (6)") \
     X(DM_VK_NDSR_INPUT,          VKS_AT_USE, live, present, "", 0, "linear / sqrt: what the NDSR network's input holds when DM_VK_NDSR replaces it; sqrt squares the result") \
+    X(DM_VK_NDSR_NPU_ASYNC,      1, live, present, "", 0, "Armada NPU SR 1-frame async overlap for DM_VK_NDSR=6 (1 = overlap HTP with next frame, 0 = same-frame sync)") \
     X(DM_VK_NDSR_NPU_MODEL,      VKS_AT_USE, live, present, "", 0, "Armada NPU SR model for DM_VK_NDSR=6: balanced (cunny_4x32), hq (cunny_8x32), fast (qsr), light (sesr)") \
     X(DM_VK_NDSR_NPU_TONEMAP,    0, live, present, "", 0, "Armada NPU SR tone-map for DM_VK_NDSR=6: 0 direct sqrt [0,1] (default), 1 bounded-HDR max, 2 bounded-HDR luma") \
     X(DM_VK_NDSR_SHARP,          0.25, live, present, "", 0, "=<stops>: how much FSR sharpens after scaling up in place of the neural upscaler: 0 the most, each stop...") \
