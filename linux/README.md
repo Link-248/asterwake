@@ -273,8 +273,10 @@ The launcher reads the title ID from the pack's `pack.tsv`, looks for the `.nup`
 none is given, keeps saves, caches and logs in `~/.local/share/asterwake/<title ID>/` and reads settings from
 `~/.config/asterwake/settings.env` and `<title ID>.env` (`KEY=VALUE`; a variable already in the environment wins).
 Its defaults: handheld mode at graphics scale 2, the RAM saver, a fixed texture cache limit of 2300 MiB on a system
-with no swap and 12 GB or less, texture cache evictions on a 3 ms budget a frame, and Gamescope's Vulkan layer off
-(`NX_GAMESCOPE_WSI=1` keeps it).
+with no swap and 12 GB or less, texture cache evictions on a 3 ms budget a frame, Gamescope's Vulkan layer off
+(`NX_GAMESCOPE_WSI=1` keeps it), and in the host (`linux/host/main_linux.c`, never overriding explicit settings) the
+Turnip/replay defaults `DM_VK_PROFILE_EDITS=1` (when the profile ships shader edits), `DM_VK_RAWLOAD=1`, `DM_VK_RC_GPU=1`,
+`DM_VK_MESH_PAYLOAD_DIRECT=1`, `DM_VK_REPLAY_HOT=1`, `DM_VK_PUSH_DELTA=1` and `DM_VK_FIRST_EDGES_AFTER_UPLOAD=1`.
 
 Memory: every game run writes a memory trace beside its log (`<log>.mem`, one line a second: free memory, the game's
 memory and GPU memory, reads back from storage). A memory guard stops the game, and says why, when free memory (MemAvailable)
