@@ -1,0 +1,96 @@
+#version 450
+// Armada NPU spatial SR input pack (DM_VK_NDSR=6, vka_armada_npusr.c):
+// Packs a 2D scene texture (W x H, W/H multiples of 4) into HTP-C64 S2D4 layout
+// [1, H/4, W/4, 64] uint8 (16 pixels * 3 bytes RGB = 48 B + 16 B zero pad = 4 uvec4 / block).
+//
+// Input transfer (pc.transfer):
+//   0 = linear HDR colour
+//   1 = sqrt(linear HDR colour) (Ocarina of Time agl_ndsr_vr_light E5B9G9R9 input)
+//   2 = sRGB / display-ready colour in [0, 1]
+// Tone mapping (pc.tonemap):
+//   0 = direct perceptual [0, 1] (default): when transfer==1, input is already sqrt(linear) (~gamma 2.0),
+//       matching ndsr_sgsr/ndsr_fsr directly; max output is 1.0 (immune to white-fade/overshoot blowup).
+//   1 = bounded soft-knee HDR (caps max output at 4.0, never explodes on enc==1.0).
+//   2 = bounded soft-knee luma HDR (caps max output at 4.0).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, std430) writeonly buffer DstS2D4 {
+    uvec4 data[];
+} uDst;
+
+layout(push_constant) uniform PC {
+    int blkW;      // graphW / 4 (e.g. 240 for 960x540, 160 for 640x360)
+    int blkH;      // graphH / 4 (e.g. 135 for 960x540, 90 for 640x360)
+    int transfer;  // 0 linear, 1 sqrt(linear), 2 display sRGB
+    int tonemap;   // 0 direct sqrt [0,1] (default), 1 bounded-HDR max, 2 bounded-HDR luma
+    int srcW;      // actual input texture width (== blkW*4 for 1:1 texelFetch; else bilinear resample)
+    int srcH;      // actual input texture height (== blkH*4 for 1:1 texelFetch; else bilinear resample)
+} pc;
+
+uint packRgb(vec3 c) {
+    c = mix(max(c, vec3(0.0)), vec3(0.0), isnan(c));
+    c = min(c, vec3(65000.0));
+    vec3 enc;
+    if (pc.transfer == 2) {
+        enc = clamp(c, vec3(0.0), vec3(1.0));
+    } else if (pc.tonemap == 0) {
+        // Direct sqrt(linear) domain (matches agl_ndsr_vr_light + ndsr_sgsr/ndsr_fsr).
+        enc = (pc.transfer == 1) ? clamp(c, vec3(0.0), vec3(1.0))
+                                 : sqrt(clamp(c, vec3(0.0), vec3(1.0)));
+    } else {
+        vec3 lin = (pc.transfer == 1) ? (c * c) : c;
+        vec3 tm;
+        if (pc.tonemap == 1) {
+            float m = max(lin.r, max(lin.g, lin.b));
+            tm = lin / (1.0 + 0.75 * m);
+        } else {
+            float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+            tm = lin / (1.0 + 0.75 * l);
+        }
+        enc = sqrt(clamp(tm * 0.75, vec3(0.0), vec3(1.0)));
+    }
+    return packUnorm4x8(vec4(enc, 1.0));
+}
+
+uvec3 pack4Packed(uint p0, uint p1, uint p2, uint p3) {
+    uint w0 = (p0 & 0x00FFFFFFu) | (p1 << 24u);
+    uint w1 = ((p1 >> 8u) & 0x0000FFFFu) | (p2 << 16u);
+    uint w2 = ((p2 >> 16u) & 0x000000FFu) | (p3 << 8u);
+    return uvec3(w0, w1, w2);
+}
+
+vec3 sampleSrc(int x, int y, bool exact, vec2 invGraph) {
+    if (exact) return texelFetch(uSrc, ivec2(x, y), 0).rgb;
+    vec2 uv = (vec2(float(x) + 0.5, float(y) + 0.5)) * invGraph;
+    return textureLod(uSrc, uv, 0.0).rgb;
+}
+
+void main() {
+    int bx = int(gl_GlobalInvocationID.x);
+    int by = int(gl_GlobalInvocationID.y);
+    if (bx >= pc.blkW || by >= pc.blkH) return;
+
+    int gw = pc.blkW * 4;
+    int gh = pc.blkH * 4;
+    bool exact = (pc.srcW == gw && pc.srcH == gh);
+    vec2 invGraph = vec2(1.0 / float(gw), 1.0 / float(gh));
+
+    int x0 = bx * 4;
+    int y0 = by * 4;
+    int base = (by * pc.blkW + bx) * 4;
+
+    uint c0 = 0u, c1 = 0u, c2 = 0u;
+    for (int dy = 0; dy < 4; dy++) {
+        int y = y0 + dy;
+        uint p0 = packRgb(sampleSrc(x0 + 0, y, exact, invGraph));
+        uint p1 = packRgb(sampleSrc(x0 + 1, y, exact, invGraph));
+        uint p2 = packRgb(sampleSrc(x0 + 2, y, exact, invGraph));
+        uint p3 = packRgb(sampleSrc(x0 + 3, y, exact, invGraph));
+        uvec3 rw = pack4Packed(p0, p1, p2, p3);
+        if (dy == 0)      { c0 = rw.x; c1 = rw.y; c2 = rw.z; }
+        else if (dy == 1) { uDst.data[base + 0] = uvec4(c0, c1, c2, rw.x); c0 = rw.y; c1 = rw.z; }
+        else if (dy == 2) { uDst.data[base + 1] = uvec4(c0, c1, rw.x, rw.y); c0 = rw.z; }
+        else              { uDst.data[base + 2] = uvec4(c0, rw.x, rw.y, rw.z); uDst.data[base + 3] = uvec4(0u); }
+    }
+}
