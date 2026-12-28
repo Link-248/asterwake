@@ -1304,7 +1304,7 @@ typedef struct { uint32_t runs, type; uint64_t used, room; int spare; } vka_imem
 static vktl_load g_img_load;
 static _Atomic uint64_t g_stage_until;
 static uint64_t g_load_end_ns, now = 1, fence = 9, done = 7, g_img_bytes, g_img_evict_b, g_img_evict_n;
-static int g_slots_incomplete, g_nlive = 2, moves, fit, switch_on = 1;
+static int g_slots_incomplete, g_nlive = 2, moves, fit, switch_on = 1, slot_ok = 1;
 static _Atomic int g_tgen;
 static vka_img *g_live[10];
 static int attempts;
@@ -1326,7 +1326,8 @@ static uint64_t slack_bytes = 16*MB, used = 5*MB;
 #define MV_NWHY 1
 static const char *g_mv_why[] = {"held"};
 #define load_reserve(e, n, dst, budget, stats, idle) (++attempts, assert((n) == 2), (dst)[0] = (e)[0].im, (dst)[1] = (e)[1].im, fit)
-#define img_move(im, cb, dst) (assert((im) == (dst)), ++moves)
+#define move_slots_ok(e, n) slot_ok
+#define img_move(im, cb, dst) (assert(!(dst) || (im) == (dst)), ++moves)
 #define img_evict_(...) abort()
 #define redirty_id(...) abort()
 #define redirty_ids(...) abort()
@@ -1382,6 +1383,15 @@ int main(void) {
     }
     g_nlive = 10; attempts = fit = 0;
     img_drain_blocks(900, 1); assert(moves == 8 && attempts == 4);
+    // Ordinary (!load) drain past capb must refuse moves when an out-of-order higher fence
+    // already started, when slot tracking is incomplete, or when a foreign pool slot names a view.
+    strong = 0; slack_bytes = 300*MB; g_nlive = 2;
+    fence = 12; done = 10; img_drain_blocks(1000, 1); assert(moves == 8);  // records highest = 12
+    fence = 11; done = 10; img_drain_blocks(1200, 1); assert(moves == 8);  // done + 1 == pf, but pf < highest (12 in flight)
+    done = 11; fence = 12; g_slots_incomplete = 1;
+    img_drain_blocks(1400, 1); assert(moves == 8);  // incomplete slot table blocks moves
+    g_slots_incomplete = 0; slot_ok = 0;
+    img_drain_blocks(1600, 1); assert(moves == 8);  // foreign pool slot vetoes block move
 }
 """
         run_fixture(code)

@@ -3426,6 +3426,7 @@ static int img_unmovable(const vka_img *im) {
 }
 static int img_movable(const vka_img *im) { return im->img && !im->m.z && img_unmovable(im) < 0; }
 static int move_slots(const vka_img *im, const vka_img *n, load_budget *idle);
+static int move_slots_ok(const drain_ent *e, int count);
 // A load pass reserves every destination and duplicates every cached view before it
 // records anything for this block. Do not run image policy again (mip floor, usage,
 // learned formats), count a move as new load traffic or create a fresh allocation.
@@ -3483,17 +3484,33 @@ static int load_reserve(drain_ent *e, int count, vka_img **dst, load_budget *lef
     return 1;
 }
 static int g_slots_incomplete;
-// The ordinary drain makes a replacement through image policy and checks its
-// shape. The load drain already has an exact replacement and its cached views.
+// The ordinary drain makes an exact replacement handle and duplicates its cached
+// views, preserving learned format lists and UBWC flags just like load_reserve.
 static vka_img *move_create(vka_img *im) {
-    tex_t t = {0}; t.serial = im->serial; t.mem = (uint8_t *)im->mem; t.d = im->d; t.L = im->L;
-    if (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // (made with storage use, or upgraded to it)
-    g_imkind = im->gpu_owned || im->mode == ST_ZERO;
-    vka_img *n = img_create(&t, &im->f, im->base);
-    g_imkind = 0;
+    vka_img *n = calloc(1, sizeof *n);
     if (!n) return NULL;
-    if (n->rs || n->soft || n->base != im->base || n->w != im->w || n->h != im->h || n->depth != im->depth || n->levels != im->levels || n->layers != im->layers || n->samples != im->samples
-        || n->f.vk != im->f.vk || n->aspect != im->aspect || (im->usage & ~n->usage)) { g_img_bytes -= n->bytes; img_destroy(n); return NULL; }   // (not the same image: it stays)
+    if (image_create_handle(im, &n->img)) { free(n); return NULL; }
+    n->usage = im->usage; n->cflags = im->cflags; n->nvf = im->nvf;
+    memcpy(n->vf, im->vf, sizeof n->vf);
+    n->fl = im->fl; n->pool_fit = im->pool_fit;
+    VkMemoryRequirements mr; vk.vkGetImageMemoryRequirements(V.dev, n->img, &mr);
+    uint32_t mt = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    if (mt == UINT32_MAX) mt = vka_mem_type(mr.memoryTypeBits, 0, 0);
+    int kind = im->gpu_owned || im->mode == ST_ZERO;
+    if (mt == UINT32_MAX || vka_imem_bind_kind(n->img, mt, &mr, kind, &n->m)) {
+        vk.vkDestroyImage(V.dev, n->img, NULL); free(n); return NULL;
+    }
+    n->bytes = mr.size; g_img_bytes += n->bytes;
+    view_ent **tail = &VIEWS(n);
+    for (view_ent *v = im->views; v; v = v->next) {
+        view_ent *w = malloc(sizeof *w);
+        if (!w) { g_img_bytes -= n->bytes; img_destroy(n); return NULL; }
+        *w = *v; w->next = NULL;
+        if (image_create_view(n, v->f, v->t, v->asp, v->l0, v->nl, v->a0, v->na, &v->swz, &w->v)) {
+            free(w); g_img_bytes -= n->bytes; img_destroy(n); return NULL;
+        }
+        *tail = w; tail = &w->next;
+    }
     return n;
 }
 // At submission start under g_tmu, copy every level and layer. Swap in place so
@@ -3511,15 +3528,14 @@ static int img_move(vka_img *im, VkCommandBuffer cb, vka_img *reserved) {
     vk.vkCmdCopyImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, n->img, VK_IMAGE_LAYOUT_GENERAL, nc, c);
     VkImage oi = im->img; vka_imem od = im->m; void *ov = im->views; uint64_t ob = im->bytes;
     uint64_t pf = vka_rp_prep_fence();
-    if (reserved) move_slots(im, n, NULL);
-    else {
-        im->usage = n->usage; im->cflags = n->cflags; im->nvf = n->nvf; memcpy(im->vf, n->vf, sizeof im->vf);
-        im->bytes = n->bytes; im->fl = n->fl; im->pool_fit = n->pool_fit; g_img_bytes -= ob;
-    }
+    move_slots(im, n, NULL);
+    if (!reserved) { im->bytes = n->bytes; g_img_bytes -= ob; }
     im->img = n->img; im->m = n->m; im->views = n->views; im->first_fence = pf;
     if (im->last_fence < pf) im->last_fence = pf;   // even a cold destination is in use until this copy finishes
     n->img = oi; n->m = od; n->views = ov; n->bytes = ob;
-    vka_after(reserved ? pf : vka_fence_last() + 1, img_destroy, n);
+    uint64_t retire = vka_fence_last() + 1;
+    if (pf > retire) retire = pf;
+    vka_after(reserved ? pf : retire, img_destroy, n);
     return 1;
 }
 // Follow the cache's load edges, including three seconds after the working set
@@ -3567,7 +3583,7 @@ static void img_drain_blocks(uint64_t cur_frame, VkCommandBuffer cb) {   // call
         if (g_slots_incomplete) { g_load_drain.incomplete++; g_load_drain.changed = 1; return; }
         if (pf < highest) { g_load_drain.busy++; g_load_drain.changed = 1; return; }
     } else if (cur_frame - last < 60) return;
-    if (mmb > 0 && (!pf || vka_done() + 1 != pf)) {
+    if (mmb > 0 && (!pf || pf < highest || g_slots_incomplete || vka_done() + 1 != pf)) {
         if (load) { g_load_drain.busy++; g_load_drain.changed = 1; return; }
         if (cur_frame - last < 60 + DRAIN_IDLE_WAIT) return;
         mmb = 0; g_drain_mv_timeout++;
@@ -3647,7 +3663,11 @@ static void img_drain_blocks(uint64_t cur_frame, VkCommandBuffer cb) {   // call
             if (mv_b + bm > mvcap || bn > budget.images || g[k].b.used + g[k].b.room > left) { stats->budget++; continue; }
             qsort(e + g[k].at, (size_t)bn, sizeof *e, drain_size_cmp);
             if (!load_reserve(e + g[k].at, bn, reserved + ns, &budget, stats, idle)) continue;
-        } else if (bm && (mv_b + bm > mvcap || mv_n + bn > DRAIN_MOVE_MAX || nav == NAV)) { over++; if (nav < NAV) av[nav++] = e[g[k].at].blk; continue; }
+        } else if (bm && (mv_b + bm > mvcap || mv_n + bn > DRAIN_MOVE_MAX || nav == NAV || !move_slots_ok(e + g[k].at, g[k].n))) {
+            if (mv_b + bm > mvcap || mv_n + bn > DRAIN_MOVE_MAX || nav == NAV) over++;
+            if (nav < NAV) av[nav++] = e[g[k].at].blk;
+            continue;
+        }
         if (!pack && nav < NAV) av[nav++] = e[g[k].at].blk;
         mv_b += bm; mv_n += bn; nb++;
         for (int q = g[k].at; q < g[k].at + g[k].n; q++) { sel[ns++] = (prune_ent){.im = e[q].im, .last = e[q].im->last_frame, .gpu = e[q].cls == 3}; img_b += e[q].im->bytes; }
@@ -5526,6 +5546,43 @@ static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int wh
     if (vka_atlas_on()) atlas_write(b, id, serial);
     if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, (uint64_t)(uintptr_t)old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
     return 1;
+}
+// Single pass over the pool slot shadow tables for all movable images in one
+// ordinary-drain candidate block: vetoes the block if any foreign serial holds
+// a cached view of one of those images (same contract as move_slots, O(slots)).
+static int move_slots_ok(const drain_ent *e, int count) {
+    if (!g_set) return 1;
+    typedef struct { const void *v; uint64_t serial; } fv_ent;
+    uint32_t nv = 0;
+    for (int i = 0; i < count; i++) if (e[i].cls == 3) for (view_ent *v = e[i].im->views; v; v = v->next) if (v->v) nv++;
+    if (!nv) return 1;
+    uint32_t cap = 16; while (cap < nv * 2) cap <<= 1;
+    fv_ent stack_tab[256], *tab = cap <= 256 ? stack_tab : calloc(cap, sizeof *tab);
+    if (!tab) return 0;
+    if (tab == stack_tab) memset(tab, 0, cap * sizeof *tab);
+    uint32_t mask = cap - 1;
+    for (int i = 0; i < count; i++) if (e[i].cls == 3)
+        for (view_ent *v = e[i].im->views; v; v = v->next) {
+            if (!v->v) continue;
+            uintptr_t k = (uintptr_t)v->v;
+            uint32_t h = (uint32_t)((k ^ (k >> 17) ^ (k >> 33)) * 2654435761u) & mask;
+            while (tab[h].v && tab[h].v != (const void *)v->v) h = (h + 1) & mask;
+            tab[h] = (fv_ent){(const void *)v->v, e[i].im->serial};
+        }
+    int ok = 1;
+    for (int b = 0; b <= 2 && ok; b += 2) for (uint32_t id = 1; id < g_sv[b].n; id++) {
+        vkps_ent slot = g_sv[b].e[id];
+        if (!slot.v) continue;
+        uintptr_t k = (uintptr_t)slot.v;
+        uint32_t h = (uint32_t)((k ^ (k >> 17) ^ (k >> 33)) * 2654435761u) & mask;
+        while (tab[h].v) {
+            if (tab[h].v == slot.v) { if (slot.serial != tab[h].serial) ok = 0; break; }
+            h = (h + 1) & mask;
+        }
+        if (!ok) break;
+    }
+    if (tab != stack_tab) free(tab);
+    return ok;
 }
 // Check the actual slots during reservation (n == NULL), then replace their
 // views in the same list order. A different serial with the same handle can
