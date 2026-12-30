@@ -186,6 +186,7 @@ static int occ_depth(uint64_t tkey) {
     else { rt_range(im, &rt->dview, rt->has_dview, &lv, &l0, &nl); if (lv >= im->levels || nl != 1) why = nl > 1 ? "a layered depth target" : "a level the image leaves out"; }
     if (why) { VRED_ONCE("mesh occlusion: the pass of task shader %016llx's draws has no depth attachment the pyramid can read (%s): every cell is kept", (unsigned long long)tkey, why); return 0; }
     for (int k = 0; k < PC.n; k++) if (PC.c[k].im == im && (PC.c[k].asp & VK_IMAGE_ASPECT_DEPTH_BIT)) return 0;
+    if (pcf_has_depth(im)) return 0;
     MB.occ_im = im; MB.occ_lv = lv; MB.occ_l0 = l0; MB.occ_w = im->w >> lv ? im->w >> lv : 1; MB.occ_h = im->h >> lv ? im->h >> lv : 1; MB.occ_dep = 1;
     return 1;
 }

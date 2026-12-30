@@ -120,6 +120,7 @@ static int vka_ub_overlaps(uint64_t a, uint64_t n) { return pending >= a && pend
 static struct { int on, swrite, block_mask, block_new; mdi_source mdi; } R;
 static void vka_rp_end(void) { assert(R.on); R.on = 0; passes++; }
 static void vka_barrier(int cb) { assert(cb == g_cb && !R.on); barriers++; }
+static void ub_transfer_barrier(int cb, int transfer_only) { (void)transfer_only; vka_barrier(cb); }
 static void gather_copy(int cb, VkBuffer a, VkBuffer b, int n, VkBufferCopy *c) {
     assert(cb == g_cb && a == 2 && b == 1 && !R.on && (barriers & 1));
     for (int i = 0; i < n; i++) {

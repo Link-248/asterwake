@@ -1032,6 +1032,7 @@ static int runs;
 #define vka_rw_pre(...) ((void)0)
 #define vka_rw_point(...) ((void)0)
 #define vka_barrier(...) ((void)0)
+#define ub_transfer_barrier(...) ((void)0)
 #define vka_update_inline(...) 0
 void inst_reset_on_ub(void) {}
 void prefix_update_drop(uint64_t a, uint64_t n, uint64_t off, const char *why) { assert(0); }

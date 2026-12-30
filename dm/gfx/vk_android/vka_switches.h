@@ -88,7 +88,9 @@
     X(DM_VK_CHUNK_FIRST,         0, live, sync, "", 0, "=<n>: with DM_VK_CHUNK_IDLE, a submission's first part goes to an idle GPU after n draws and dispatches (0 = off: like the others)") \
     X(DM_VK_CHUNK_IDLE,         96, live, sync, "", 0, "=<n>: a part of n draws is submitted at the next pass boundary when the GPU has nothing left to do (0 = off)...") \
     X(DM_VK_CHUNK_PASS,          600, live, sync, "", 0, "=<n>: a part is also ended and submitted inside an open pass after n draws, when the pass can be split there...") \
+    X(DM_VK_CHUNK_PASS_MB,       16, live, sync, "", 0, "=<MiB>: maximum active attachment footprint for mid-pass chunk splits (0 = uncapped; never splits while GPU is busy)") \
     X(DM_VK_CLASSIC_RP,          VKS_AT_USE, restart, draw, "", 0, "1: the game's passes as VkRenderPasses begun with imageless framebuffers instead of dynamic rendering,...") \
+    X(DM_VK_CLEAR_FOLD,          1, live, draw, "", 0, "1: fold whole-attachment clears across SetRT changes into LOAD_OP_CLEAR on the next pass (0: flush on SetRT change)") \
     X(DM_VK_CLIP_CONTROL,        0, restart, dev, "", 0, "1: a game's OpenGL depth range is the viewport's state instead of a constant in its vertex shaders, so each...") \
     X(DM_VK_COALESCE_PCT,        40, live, mem, "", 0, "=<percent>: the share of vm.max_map_count the process's memory maps must reach before the Vulkan replay joins...") \
     X(DM_VK_COARSE_SURFACES,     0, live, draw, "", 0, "1: depth tested draws run the pixel shader once for 2x1 pixels, 2: for 2x2; edges, depth and shaders that discard keep every pixel") \
@@ -100,6 +102,7 @@
     X(DM_VK_CS_ASYNC,            1, live, pso, "", 0, "0: the frame waits for a compute pipeline a dispatch needs; 1 a compute pipeline the map lacks is made on the...") \
     X(DM_VK_CS_JOIN,             0, live, draw, "", 0, "1: up to 32 compute jobs of one shader between two barriers share one dispatch, once its pipeline is made. Tests: 2: every such job through its shared form, made at once; 3: 1 without the look at the driver's buffer limits; 4: 1, and jobs that write the same whole buffer need no order; 5 (tests): 4 with 2") \
     X(DM_VK_CS_PARALLEL,         V.driver_id == VK_DRIVER_ID_MESA_TURNIP, restart, pso, "", 0, "0 / 1: the preparation before play makes several compute pipelines at once on Adreno (1, Turnip) or one at a time (0)") \
+    X(DM_VK_CS_PASS_AHEAD,       1, live, draw, "", 0, "1: hoist independent compute dispatches interleaved inside a render pass ahead of rp_begin so the pass stays unbroken (0: off)") \
     X(DM_VK_CS_SHARED_OVER,      0, live, shader, "", 0, "1: makes compute programs whose shared memory exceeds the device's maxComputeSharedMemorySize anyway (by...") \
     X(DM_VK_CS_STORAGE_ROBUST,   0, restart, dev, "", 0, "1: checks the bounds of storage buffer accesses in compute shaders too") \
     X(DM_VK_CS_WAIT_MS,         5000, live, pso, "", 0, "Compute fetch and compile wait in ms, plus up to as much time on the worker CPU. 0 skips the wait") \

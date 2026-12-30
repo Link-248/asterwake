@@ -7354,6 +7354,35 @@ vka_img *vka_tex_id_img(int id, VkCommandBuffer cb) {   // the image of texture 
     nvn_pool_use(1); vka_img *im = treg_dead(id, &e) ? NULL : vka_tex_get(&e.t, cb); nvn_pool_use(0);
     return im;
 }
+// Read-only live image lookup by texture serial (creates nothing; replay thread)
+vka_img *vka_tex_live(uint64_t serial) {
+    if (!serial) return NULL;
+    pthread_mutex_lock(&g_tmu);
+    smap_ent *e = map_get(serial);
+    vka_img *im = e ? e->im : NULL;
+    pthread_mutex_unlock(&g_tmu);
+    return im;
+}
+// Read-only live image + guest storage range lookup by texture ID (creates nothing; replay thread)
+vka_img *vka_tex_id_live(int id, uint64_t *mem_lo, uint64_t *mem_hi) {
+    if (mem_lo) *mem_lo = 0;
+    if (mem_hi) *mem_hi = 0;
+    if (id <= 0) return NULL;
+    pthread_mutex_lock(&g_tmu);
+    vka_img *im = NULL;
+    const treg_ent *te = direct_texture(id);
+    if (te && te->t.serial) {
+        smap_ent *e = map_get(te->t.serial);
+        if (e) im = e->im;
+        if (te->t.mem && te->t.L.size) {
+            uint64_t lo = (uint64_t)(uintptr_t)te->t.mem;
+            if (mem_lo) *mem_lo = lo;
+            if (mem_hi) *mem_hi = lo <= UINT64_MAX - te->t.L.size ? lo + te->t.L.size : UINT64_MAX;
+        }
+    }
+    pthread_mutex_unlock(&g_tmu);
+    return im;
+}
 // DM_VK_NANSCAN_DUMP: level 0 of texture ID id as its storage holds it now (deswizzled), written to DM_TEMP as nan-now-<serial>.blk
 void vka_tex_id_dump(int id) {
     pthread_mutex_lock(&g_tmu);

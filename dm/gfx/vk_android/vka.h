@@ -966,6 +966,9 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a);   // 1 = a state re
 void vka_draw_slot_done(unsigned slot);                         // its submission is done on the GPU: its descriptor pools are free for any slot
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot);    // the slot's per-draw descriptor sets are free again (its last fence is done)
 void vka_rp_end(void);
+void vka_rp_end_keep_clears(void);
+void vka_clear_fold_drop_all(void);
+void vka_clear_fold_flush_mem(uint64_t addr, uint64_t size);
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt);
 void vka_later_read(uint64_t serial);
 void vka_later_dispatch(const vka_dstate *d);
@@ -990,19 +993,37 @@ void vka_ind_writer(void);   // a shader may have written indirect records used 
 int vka_qdx_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o);   // an indirect quad draw's converted VkDrawIndexedIndirectCommand copy (vka_exec.c)
 VkBuffer vka_qdx_ib(void);                                      // shared quad index buffer {4q+0, 4q+1, 4q+2, 4q+0, 4q+2, 4q+3} (vka_exec.c)
 int vka_rp_depth(uint32_t *w, uint32_t *h);   // the open pass has a depth / stencil attachment (*w, *h: its render area)
+uint64_t vka_rp_footprint_bytes(void);        // active attachment byte footprint of the open pass (0 if none open)
 void vka_rp_zstats(char *b, size_t n);   // DM_VK_PARTLOG: the depth state of the part's draws into depth targets, then reset (vka_draw.c)
 void vka_rp_note_ts(void);                 // a timestamp recorded (inside the open pass or not: counted when one is open)
 int vka_rp_game_barrier(uint32_t bits);                // a game barrier (OP_BARRIER): 1 = taken inside the open pass (DM_VK_BAR_KEEP), 0 = the caller ends the pass and records a full barrier
 void vka_rp_bar_stats(char *b, size_t n, double frames);
 void vka_rp_prep_clear(const p_set_rt *rt, int has_rt); // before a clear of these targets: a pass or pending clears of other targets end
 // A clear of a bound target: everything the clear outside a pass needs (vka_clear_outside, vka_exec.c), and the value for the attachment inside one
-typedef struct { int ci; vka_img *im; VkFormat fmt; VkImageAspectFlags asp; uint32_t lv, l0, nl; VkRect2D rc; int whole; VkClearValue out, in; } vka_pclear;
+typedef struct { int ci; vka_img *im; VkFormat fmt; VkImageAspectFlags asp; uint32_t lv, l0, nl; VkRect2D rc; int whole; VkClearValue out, in; VkFormat view_fmt; } vka_pclear;
 void vka_clear_outside(const vka_pclear *c);         // the clear on the image, outside any pass, then a barrier
 // A clear of bound target c->ci (< 0: depth / stencil) into the render pass over those targets: an open one takes it as vkCmdClearAttachments; with none open it waits for
 // the next draw's pass (loadOp CLEAR), or is done outside when anything else comes first (vka_rp_end). 0 = not taken: the caller ends the pass and clears outside
 int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_pclear *c);
 void vka_draw(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp);
+// Interleaved compute-ahead for open render passes (vka_cs_pass_ahead.inc, DM_VK_CS_PASS_AHEAD)
+enum { VKA_CSPA_MAX_OPS = 512, VKA_CSPA_MAX_HOIST = 16, VKA_CSPA_MAX_RANGES = 256, VKA_CSPA_MAX_UB = 64, VKA_CSPA_MAX_IMGS = 64 };
+typedef struct { uint64_t lo, hi; } vka_cspa_range;
+typedef struct {
+    VkImage fb_vk[9]; int nfb_vk;
+    vka_cspa_range fb_mem[9]; int nfb_mem;
+    vka_cspa_range draw_rd[VKA_CSPA_MAX_RANGES]; int ndraw_rd;
+    vka_cspa_range ub_wr[VKA_CSPA_MAX_UB]; int nub_wr;
+    VkImage draw_vk[VKA_CSPA_MAX_IMGS]; int ndraw_vk;
+    vka_cspa_range draw_imem[VKA_CSPA_MAX_IMGS]; int ndraw_imem;
+    int draw_img_ovf;
+    int (*sparse_alias)(uint64_t lo, uint64_t hi);
+} vka_cspa_ctx;
+int vka_cs_ahead_draw(const vka_dstate *d, const p_draw *dw, const p_draw_idx *di, vka_cspa_ctx *ctx);
+int vka_cs_ahead_dispatch(const vka_dstate *d, const p_dispatch *dp, const vka_cspa_ctx *ctx);
+void vka_dispatch_hoisted(vka_dstate *d, const p_dispatch *dp);
+void vka_cs_ahead_barrier(int between_dispatches);
 // Whether the game is a Switch 2 one (NVN2: its compute reads the group counts at c0 + DMSH_C0_DISPATCH_NVN2): dm_sdk_ounce() unless set (the replayer sets it from the capture)
 int vka_nvn2(void);
 void vka_set_nvn2(int on);
@@ -1035,6 +1056,8 @@ int vka_texstats_room(void);   // 1 = a `tex stats:` value line may be logged (c
 int vka_texstats_desc_new(uint64_t fs, int bind, int tid);   // 1 = log this input's description (first time for this value of DM_VK_TEX_STATS)
 int vka_texstats_table_new(int tid);   // 1 = scan this texture (DM_VK_TEX_STATS): not yet scanned this frame
 vka_img *vka_tex_id_img(int id, VkCommandBuffer cb);
+vka_img *vka_tex_live(uint64_t serial);
+vka_img *vka_tex_id_live(int id, uint64_t *mem_lo, uint64_t *mem_hi);
 void vka_tex_id_dump(int id);
 void vka_tex_id_check(int id);                      // DM_VK_NANSCAN: has texture ID id's storage changed since its upload, and does the tracker know
 // GPU writes into guest memory, as recorded (vka_tex.c gw_t): textures over them are uploaded with their bytes, or again once they are done

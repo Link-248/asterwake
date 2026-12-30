@@ -1105,10 +1105,14 @@ static void sh_save(unsigned slot) {   // the slot's last use is done: its segme
 // Keep walking guest records after loss: event signals, counter reports and fence
 // reservations still have effects. Drop only the Vulkan recording and drain the encoder
 // (which discards pending GPU calls), including when the loss arrived during a part.
+static void cspa_reset(void);
 static void abandon_recording(void) {
     vka_enc_stop();
     g_cb = VK_NULL_HANDLE; g_part_moves = 0;
     g_oq_open = g_oq_count = 0; g_rcg_on = 0;
+    vka_draw_cb_switch(VK_NULL_HANDLE);
+    vka_clear_fold_drop_all();
+    cspa_reset();
 }
 static int replay_begin_buffer(VkCommandBuffer cb) {
     if (vka_hung()) return 0;
@@ -1192,6 +1196,7 @@ void vka_rp_sub_begin(void) {
     if (!cont) { uint64_t tp0 = now_ns(); vka_tex_prepare(g_cb); g_t_prep += now_ns() - tp0;
                  vka_barrier(g_cb); }   // the re-uploads of CPU-written textures before the submission's draws read them
     vka_draw_sub_begin(g_cb, k);
+    cspa_reset();
     vka_later_part(); if (!cont) vka_later_run();
     g_copy_fmt = VKA_ENV("DM_VK_COPY_FMT", 1);
     g_copy_slices = VKA_ENV("DM_VK_COPY_SLICES", 1);
@@ -1995,9 +2000,14 @@ static inline void chunk_check(void) {
     if (vkchunk_ask(first > 0 ? first : idle, in + (first > 0 ? vka_n_jobs - g_chunk_j0 : 0), g_nx, NCHUNK) && vka_rp_split_ok(&S.rt, S.has_rt) && chunk_gpu_idle()) { vka_rp_end(); chunk(); return; }
     int cp = VKA_ENV("DM_VK_CHUNK_PASS", 600);
     if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {
+        int cap_mb = VKA_ENV("DM_VK_CHUNK_PASS_MB", 16);
+        uint64_t fp = vka_rp_footprint_bytes();
+        // Never split an open render pass whose attachment footprint exceeds DM_VK_CHUNK_PASS_MB (covers heavy MRT G-buffers and huge ink maps),
+        // and never split mid-pass while the GPU is already busy (zero overlap gain, pure GMEM store/load + binning/LRZ waste).
+        if (!vkchunk_pass_fits(fp, cap_mb)) return;
+        if (!chunk_gpu_idle()) return;
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);
-        if ((uint64_t)w * h >= (16ull << 20)) return;   // a 6400x6400 ink map costs ~400 MB to store and load on a tiler: never split it mid-pass for chunking
-        if (VKA_ENV("DM_VK_PARTLOG", 0)) VLOG("part split inside a pass of %ux%u%s", w, h, dep ? " with depth" : "");
+        if (VKA_ENV("DM_VK_PARTLOG", 0)) VLOG("part split inside a pass of %ux%u%s (%.1f MiB)", w, h, dep ? " with depth" : "", fp / 1048576.0);
         vka_rp_end(); chunk();
     }
 }
@@ -2034,6 +2044,7 @@ static uint64_t sub_commit(uint64_t reserved, int final) {
         return fence;
     }
     vka_rp_end();
+    cspa_reset();
     if (VKA_ENV("DM_VK_PARTLOG", 0) && g_nx) { char zb[400]; vka_rp_zstats(zb, sizeof zb); VLOG("last part of the submission of frame %llu: %llu draws%s", (unsigned long long)g_frame, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")
     rcg_flush();   // its occlusion queries' results into the predicate buffer (Render conditions on the GPU), the passes ended
@@ -2485,7 +2496,7 @@ static void clear_color(const p_clear_color *c, uint32_t op, uint32_t size) {
     VkRect2D rc; int part = scissored(im, lv, &rc);
     if (!rc.extent.width) return;
     vka_fmt fl = f; fl.srgb = 0;   // in a pass the attachment is the sRGB view: the clear colour stays linear there
-    vka_pclear pc = {c->index, im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, rc, !part};
+    vka_pclear pc = {c->index, im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, rc, !part, .view_fmt = f.view};
     float converted[4];
     if ((f.kind == 1 || f.kind == 2) && (op != OP_CLEAR_COLOR || size == sizeof(op_hdr) + sizeof(p_clear_color_exact))) {
         if (op == OP_CLEAR_COLOR) memcpy(&pc.out.color, ((const p_clear_color_exact *)c)->words, 16);
@@ -2499,6 +2510,7 @@ static void clear_color(const p_clear_color *c, uint32_t op, uint32_t size) {
     if (f.vk != im->f.vk && (f.kind == 1 || f.kind == 2)) {
         clear_integer_view(im, &f, &pc.out.color);
         pc.fmt = f.vk;
+        pc.view_fmt = f.view;
         pc.in.color = pc.out.color;
     }
     if ((c->mask & 0xf) != 0xf) {   // some channels only: a draw outside the pass (the sRGB view encodes the linear colour)
@@ -2584,7 +2596,7 @@ static void clear_ds(const p_clear_ds *c) {
     VkRect2D rc; int part = scissored(im, lv, &rc);
     if (!rc.extent.width) return;
     VkClearValue val = {.depthStencil = {c->depth, (uint32_t)c->stencil & 0xff}};
-    vka_pclear pc = {-1, im, im->f.vk, asp, lv, l0, nl, rc, !part, val, val};
+    vka_pclear pc = {-1, im, im->f.vk, asp, lv, l0, nl, rc, !part, val, val, im->f.vk};
     if (!masked && asp && clear_in_pass(&pc)) { vka_img_written(im, sup_clear(im, lv, l0, nl, !part && asp == im->aspect)); g_stat_ops++; return; }
     vka_rp_end();
     if (masked) { stencil_masked(im, lv, l0, nl, rc, sm, (uint32_t)c->stencil & 0xff); vka_img_written(im, VKA_SUP_PART); g_stat_ops++; vka_barrier(g_cb); if (!asp) return; }
@@ -4181,12 +4193,14 @@ static int unseen_op(uint32_t op, const void *a) {
     }
 }
 #include "vka_accel.inc"
+#include "vka_cs_pass_ahead.inc"
 static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk holds where it goes on)
     for (;;) {
         if (g_cb && vka_hung()) abandon_recording();
         op_hdr h; memcpy(&h, p, sizeof h);
         const void *a = p + 8;
         if (unseen_op(h.op, a)) { p += h.size; continue; }
+        if (h.op == OP_DISPATCH && cspa_take_skip(p)) { p += h.size; continue; }
         if (h.op == OP_DRAW || h.op == OP_DRAW_IDX) {
             if (h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
         } else if (h.op == OP_UPDATE_UB && V.ub_join && h.size >= 24) {
@@ -4221,8 +4235,8 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         // DECOMPRESS_ZETA_SURFACE(Z). A pass end drains pending clears,
         // stores depth and publishes the writes. Compression stays driver-owned.
         case OP_RESOLVE_DEPTH: if (g_cb && S.has_rt && S.rt.depth) vka_rp_end(); break;
-        case OP_SET_RT: if (g_cb && !vka_pass_keep()) vka_rp_end(); else if (g_cb) vka_rp_set_rt((const p_set_rt *)a); break;
-        case OP_BARRIER: if (g_cb) { int32_t bits; memcpy(&bits, a, 4); bar_open = vka_rp_on(); bar_kept = vka_rp_game_barrier((uint32_t)bits); if (!bar_kept) vka_rp_end(); }
+        case OP_SET_RT: if (g_cb && !vka_pass_keep()) vka_rp_end_keep_clears(); else if (g_cb) vka_rp_set_rt((const p_set_rt *)a); break;
+        case OP_BARRIER: if (g_cb) { int32_t bits; memcpy(&bits, a, 4); bar_open = vka_rp_on(); bar_kept = vka_rp_game_barrier((uint32_t)bits); if (!bar_kept) vka_rp_end_keep_clears(); }
                          if (g_mdx_writer == g_mdx_ep) mdx_write();
                          if (g_qdx_writer == g_qdx_ep) qdx_write();
                          if (vka_memu_on() && !vka_memu_bar_met(bar_kept, bar_open, g_memu_short || g_memu_sub != g_n_sub)) g_memu_cover = 0;   // (the batch's entries past a barrier not taken in the pass go: vka_memu_draw.inc)
@@ -4356,7 +4370,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, sizeof header, msg.target);
             break;
         }
-        case OP_UPDATE_UB: mdx_write(); qdx_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end(); vka_rw_pre(g_cb); buf_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
+        case OP_UPDATE_UB: mdx_write(); qdx_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end_keep_clears(); vka_clear_fold_flush_mem(d, n); vka_rw_pre(g_cb); buf_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
         case OP_SET_RT: S.rt = *(const p_set_rt *)a; S.has_rt = 1; if (vka_grid_enabled) grid_target_request("target"); break;
         case OP_SCISSOR: S.sc = *(const p_scissor *)a; S.has_sc = 1; break;
         case OP_COPY_STRIDE: { const p_copy_stride *cs = a; if (cs->image) S.copy_img_stride = cs->stride; else S.copy_stride = cs->stride; break; }
@@ -4375,11 +4389,11 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
         case OP_DRAW: if (vka_grid_enabled) grid_target_request("draw_request"); if (S.rc_eval) rc_draw_count();
                       if (S.rc_skip) { vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition"); memu_cond_skip(p, a, h.size); }
-                      if (!S.rc_skip && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; mdx_before_draw(p, d); qdx_before_draw(p, d); memu_before_draw(p, d); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
+                      if (!S.rc_skip && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; cspa_before_draw(p); mdx_before_draw(p, d); qdx_before_draw(p, d); memu_before_draw(p, d); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
                           vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, NULL); oq_lost(sk); } else if (!S.rc_skip && g_oq_count) g_oq_lost++; break;
         case OP_DRAW_IDX: if (vka_grid_enabled) grid_target_request("draw_idx_request"); if (S.rc_eval) rc_draw_count();
                           if (S.rc_skip) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");
-                          if (!S.rc_skip && g_cb) { p_draw_idx t; g_stat_draws++; mdx_before_draw(p, NULL); qdx_before_draw(p, NULL); memu_before_draw(p, NULL); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
+                          if (!S.rc_skip && g_cb) { p_draw_idx t; g_stat_draws++; cspa_before_draw(p); mdx_before_draw(p, NULL); qdx_before_draw(p, NULL); memu_before_draw(p, NULL); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
                           vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, NULL, draw_idx_rec(a, h.size, &t)); oq_lost(sk); } else if (!S.rc_skip && g_oq_count) g_oq_lost++; break;
         case OP_DISPATCH:
             mdx_write(); qdx_write();

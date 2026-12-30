@@ -81,6 +81,7 @@ static struct { void (*vkCmdCopyBuffer)(int,VkBuffer,VkBuffer,int,const VkBuffer
 static int vka_mesh_on(void) { return 1; }
 static int vka_rp_on(void) { return inside; }
 static void vka_rp_end(void) { inside=0; }
+static void vka_rp_end_keep_clears(void) { inside=0; }
 static void vka_barrier(int cb) {}
 static int qdx_init_pipe(void) { return 1; }
 static void qdx_phase_barrier(int cb, int phase) {}
