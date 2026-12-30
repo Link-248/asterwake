@@ -1,4 +1,4 @@
-# Configuration of the Python lint (.github/workflows/lint-python.yml, tools/lint_python.py) and of the tool tests' coverage (local only; see
+# Configuration of the Python lint (.github/workflows/check.yml, tools/lint_python.py) and of the tool tests' coverage (local only; see
 # docs/development.md); the repository is not a Python package.
 # Scope: prepare/ and tools/.
 

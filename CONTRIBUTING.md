@@ -21,6 +21,7 @@ Never commit or attach game files, keys, title keys or anything extracted from a
 ## Before you start
 
 - Read [AGENTS.md](AGENTS.md): it lists where to start for each kind of task, and the rules for profiles, per-build knowledge and shader translation.
+- Read [Architecture](docs/architecture.md): nine rules that say where a change belongs, and maps of the modules. `./check quick` tests them, here and on GitHub.
 - A crash, a hang or a wrong picture: search the [symptom index](docs/agents/symptoms.md) for the text in the log first.
 - Work on one game: read its note, `titles/<id>/README.md`, from the [games table](titles/README.md#games). [Experimental games](docs/guides/experimental-games.md) lists the open problems.
 - Prefer a fix that holds for every game to a game-specific rule, and fix a bug at its cause, not by hiding the symptom ([AGENTS.md](AGENTS.md)). Driver differences key on what the driver reports (`driverID`, features), never on its name.

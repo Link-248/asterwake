@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Checks that no part of the code uses a part it should not know about.
+"""Checks that no part of the code uses a part it should not know about, and that code for one game stays where it belongs (titles/ and runtime/extras).
   arch.py                 compare with known_links.txt: a new wrong link is an error, and so is a listed one that is gone (--update takes it out)
-  arch.py --update        write known_links.txt again; refuses to add links (--allow-new adds them)
+  arch.py --update        write known_links.txt again; refuses to add links (--allow-new adds them). Also writes the maps in docs/architecture.md, made from modules.toml
   arch.py --json FILE     also write every link between modules, for the map
   arch.py --only launcher one program only (runtime, prepare, launcher)
 A module is a folder below runtime/, prepare/ or the launcher's package; modules.toml says what each may use. The game process needs the Android NDK (ANDROID_NDK_HOME, or the newest one of the Android SDK)."""
@@ -10,8 +10,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 KNOWN = HERE / 'known_links.txt'
+PAGE = 'docs/architecture.md'   # for people: its maps and tables are made here, the rest is written by hand
 JAVA_LEX = re.compile(r'//[^\n]*|/\*.*?\*/|"""(?:\\.|[^\\])*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'', re.S)
 JAVA_PACKAGE = 'java/dev/nxnative/android'
+TITLE_ID = re.compile(r'(?i)(?<![0-9a-f])(?:0x)?(0[14]00(?!0{8})[0-9a-f]{12})(?![0-9a-f])')   # a game's, not the system's (0100000000...)
 BORROWED = {'vk_android_build': (('BORROWED', 'dmsh_build'), ('KEY_FNS', 'shader_split'))}   # tuple of function names in the file, the file they are cut from
 
 
@@ -108,6 +110,40 @@ def wrong_includes(root, modules):
     return out
 
 
+def single_games(root):
+    """Shipped code outside runtime/extras that names a game by its title ID: {'game <file> <title ID>'}. Comments may name games"""
+    out = set()
+    for f in (p for d in ('runtime', 'prepare', 'app/src/main', 'app/src/ondevice', 'platform') for p in (root / d).rglob('*') if p.suffix in ('.c', '.h', '.inc', '.cpp', '.java', '.py')):
+        name = f.relative_to(root).as_posix()
+        if '/tests/' in name or name.startswith(('runtime/extras/', 'runtime/gen/')): continue   # gen: made from the profiles
+        text = f.read_text(errors='replace')
+        if f.suffix == '.py':
+            tree = ast.parse(text); notes = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+            text = '\n'.join(str(n.value) if isinstance(n.value, str) else hex(n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and type(n.value) in (str, int) and id(n) not in notes)
+        else: text = JAVA_LEX.sub(lambda m: m[0] if m[0][0] == '"' else ' ', text)
+        out |= {f'game {name} {i.upper()}' for i in TITLE_ID.findall(text)}
+    return out
+
+
+def picture(rules):
+    """The maps and tables of docs/architecture.md: each program's modules, from the one that may know all others down, with arrows to what they may use"""
+    out = []
+    for program, modules in rules.items():
+        above = {m: set(r['uses']) for m, r in modules.items()}   # an arrow only where no path over another module says the same
+        arrows = [f'  {m} --> {u}' for m in reversed(modules) for u in modules[m]['uses'] if not any(u in above[x] for x in above[m] - {u})]
+        out += [f'### {program.capitalize()}', '', '```mermaid', 'flowchart TD', *arrows, '```', '', '| Module | What it is for | May use |', '|---|---|---|']
+        out += [f"| `{m}` | {modules[m]['about']} | {', '.join(modules[m]['uses']) or 'nothing'} |" for m in reversed(modules)] + ['']
+    return '\n'.join(out)
+
+
+def page(root, rules, write):
+    """Whether docs/architecture.md shows the modules as modules.toml has them"""
+    path = root / PAGE; text = path.read_text(); start, end = '<!-- made by tools/arch.py --update -->\n', '<!-- end -->'
+    head, _, rest = text.partition(start); _, _, tail = rest.partition(end); new = f'{head}{start}\n{picture(rules)}{end}{tail}'
+    if write: path.write_text(new)
+    return write or new == text
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--root', type=Path, default=HERE.parent); ap.add_argument('--json', type=Path); ap.add_argument('--only')
@@ -116,22 +152,25 @@ def main():
     rules = tomllib.loads((HERE / 'modules.toml').read_text())
     programs = [args.only] if args.only else list(rules)
     known = set(KNOWN.read_text().splitlines()) if KNOWN.exists() else set()
-    kept = {l for l in known if l.split(' ', 1)[0] not in programs}
-    found, report = set(), {}
+    kept = {l for l in known if l.split(' ', 1)[0] not in (*programs, 'game')}
+    found, report = single_games(args.root), {}
     for program in programs:
         place, lines, links, wrong = measure(program, args.root, rules[program])
         report[program] = dict(edges={f'{a}>{b}': len(v) for (a, b), v in links.items()}, files=collections.Counter(place.values()), lines=lines, wrong=sum(map(len, wrong.values())),
-                               links=sum(map(len, links.values())), uses={m: r['uses'] for m, r in rules[program].items()})
+                               links=sum(map(len, links.values())), uses={m: r['uses'] for m, r in rules[program].items()}, about={m: r['about'] for m, r in rules[program].items()})
         found |= {f'{program} {a}>{b} {n}' for (a, b), names in wrong.items() for n in names}
         print(f'{program}: {report[program]["wrong"]} wrong links of {report[program]["links"]}')
     if args.json: args.json.write_text(json.dumps(report))
     new, gone = sorted(found - known), sorted(known - kept - found)
     if args.update and (args.allow_new or not new):
-        KNOWN.write_text(''.join(l + '\n' for l in sorted(kept | found))); return 0
-    for line in new[:40]: print('new wrong link:', line)
-    if new: print(f'{len(new)} new wrong links. Move the code or pass a callback; modules.toml says what each module may use')
-    if gone: print(f'{len(gone)} listed links are gone: run tools/arch.py --update')
-    return 1 if new or gone else 0
+        KNOWN.write_text(''.join(l + '\n' for l in sorted(kept | found))); page(args.root, rules, True); return 0
+    for line in new[:40]: print('new:', line)
+    if any(l.startswith('game ') for l in new): print('Code that names one game. Fix the cause every game shares, or put it into runtime/extras and its data into titles/<id>')
+    if any(not l.startswith('game ') for l in new): print('New wrong links. Move the code or pass a callback; modules.toml says what each module may use')
+    if gone: print(f'{len(gone)} lines of known_links.txt are gone from the code: run tools/arch.py --update')
+    same = args.root != HERE.parent or page(args.root, rules, False)
+    if not same: print(f'{PAGE} does not show the modules as they are: run tools/arch.py --update')
+    return 1 if new or gone or not same else 0
 
 
 if __name__ == '__main__':

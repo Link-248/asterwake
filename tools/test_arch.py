@@ -18,5 +18,12 @@ class Arch(unittest.TestCase):
         self.assertEqual({('base', 'home'): {'Json MainActivity'}}, wrong)
         self.assertEqual({('base', 'home'), ('home', 'base')}, set(links))
 
+    def test_code_for_one_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in {'runtime/nvn/a.c': 'int f(void) { return id == 0x0100ABCD00010000ull; }   // 0100ABCD00020000\n', 'runtime/extras/b.c': 'char *s = "0100ABCD00010000";\n',
+                               'prepare/survey/c.py': '"""0100ABCD00020000"""\nFIX = {"0100abcd00030000": 1}   # 0100ABCD00020000\nSYSTEM = "0100000000000802"\n'}.items():
+                (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True); (Path(tmp) / name).write_text(text)
+            self.assertEqual({'game runtime/nvn/a.c 0100ABCD00010000', 'game prepare/survey/c.py 0100ABCD00030000'}, arch.single_games(Path(tmp)))
+
 
 if __name__ == '__main__': unittest.main()
