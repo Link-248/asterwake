@@ -1,7 +1,7 @@
 #!/bin/sh
 # Everything that has to hold before a push to main. Quick first: a failure stops the run.
-#   ./check         the module rules, Python names nothing defines, the whole Android host compiled, every C and Python test
-#   ./check quick   the first three only (under a minute)
+#   ./check         the module rules, file and function sizes, Python names nothing defines, the whole Android host compiled, every C and Python test
+#   ./check quick   the first four only (under a minute)
 # A change to how games are prepared also needs tools/prepared.py with one of your games: it says which number of versions.h to raise.
 # Needs: the Android NDK (ANDROID_NDK_HOME or the SDK's newest), a JDK 17, and the packages of .github/requirements/coverage.txt for $PYTHON (default python3).
 set -eu
@@ -11,6 +11,7 @@ GAME=${GAME:-010015100B514000}; export GAME DM_GAME="$GAME" PYTHONDONTWRITEBYTEC
 objects=$(mktemp -d); trap 'rm -rf "$objects"' EXIT
 
 "$PYTHON" tools/arch.py
+"$PYTHON" tools/sizes.py
 "$PYTHON" tools/names.py
 "$PYTHON" tools/android_objects.py "$objects" > /dev/null
 [ "${1:-}" = quick ] && exit 0
