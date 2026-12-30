@@ -91,7 +91,7 @@
     X(DM_VK_CLASSIC_RP,          VKS_AT_USE, restart, draw, "", 0, "1: the game's passes as VkRenderPasses begun with imageless framebuffers instead of dynamic rendering,...") \
     X(DM_VK_CLIP_CONTROL,        0, restart, dev, "", 0, "1: a game's OpenGL depth range is the viewport's state instead of a constant in its vertex shaders, so each...") \
     X(DM_VK_COALESCE_PCT,        40, live, mem, "", 0, "=<percent>: the share of vm.max_map_count the process's memory maps must reach before the Vulkan replay joins...") \
-    X(DM_VK_COARSE_SURFACES,     0, live, draw, "", 0, "1: depth tested draws run the pixel shader once for 2x1 pixels, 2: for 2x2; edges, depth and shaders that discard keep every pixel") \
+    X(DM_VK_COARSE_SURFACES,     0, live, draw, "", 0, "0 off, 1: 2x1, 2: 2x2 (>=320x180), 3: adaptive (2x2 on 3+ MRT >=720p, 2x1 on >=360p, skips <512x288) for eligible depth-tested colour draws") \
     X(DM_VK_COPY_FMT,            1, live, tex, "", 0, "Use the texture formats for copies and convert between linear and sRGB colour") \
     X(DM_VK_COPY_SLICES,         1, live, tex, "", 0, "Honor Z mirrors and copy all slices of layered textures") \
     X(DM_VK_CRASH_TRACE,         0, restart, sync, "", 0, "1: tracks GPU completion of guest render passes and compute dispatches. On a hang, reports the last observed...") \
@@ -550,7 +550,7 @@
     X(DM_VK_SCRATCH_SMALL,       1, live, mem, "", 0, "1: with RAM saver Strong start a submission or upload batch with 4 MiB of staging if its first request is at most 1 MiB; 0: keep the 16 MiB size") \
     X(DM_VK_SET_NULLS,           0, restart, draw, "", 0, "1: writes null descriptors into descriptor sets written with vkUpdateDescriptorSets as before; by default an...") \
     X(DM_VK_SHADER_STATS,        0, live, shader, "1", 0, "1: counts draws and vertices per vertex / pixel / geometry shader set and logs the top 14 every 2 s as shader...") \
-    X(DM_VK_SHADING_RATE,        VKS_AT_USE, restart, draw, "", 0, "0 / 1: whether a Switch 2 game's coarse shading (one pixel shader run per 2x1 to 4x4 pixels) is drawn that...") \
+    X(DM_VK_SHADING_RATE,        VKS_AT_USE, restart, draw, "", 0, "0 / 1: hardware fragment shading rate (VK_KHR_fragment_shading_rate) for Switch 1 and Switch 2 games; default 1 on Turnip or with DM_VK_COARSE_SURFACES") \
     X(DM_VK_SHARED_SPILL_MB,     16, live, draw, "", 0, "=<MiB>: the shared memory spill buffer of compute programs over the device's shared memory (vka_draw.c...") \
     X(DM_VK_SHLIB,               VKS_AT_USE, restart, shader, "", 0, "=<file>: the Vulkan shader library to load; default <module dir>/shaders/<Vulkan chain dir>/<library file>;...") \
     X(DM_VK_SHLIB_ALL,           VKS_AT_USE, env, host, "", 0, "(read outside vk_android) set: t_android_shlib checks every entry of the real library (DM_VK_SHLIB) instead of a sample (every 97th...") \

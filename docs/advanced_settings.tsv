@@ -598,7 +598,7 @@ DM_VK_CHUNK_PASS	developer	Graphics			text			both
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Older drawing method					
 DM_VK_CLIP_CONTROL	developer	Graphics			text			both							
 DM_VK_COALESCE_PCT	developer	Graphics			text			both							
-DM_VK_COARSE_SURFACES	developer	Graphics			text		Off	both							
+DM_VK_COARSE_SURFACES	advanced	Performance	Coarse shading (VRS)	the game is GPU-bound in 3D scenes (Adaptive uses 2x2 on heavy MRT passes and 2x1 on other 3D passes)	choice	Off=0;2x1=1;2x2=2;Adaptive=3	Off (only rates requested by the game)	both					slow;fps		live
 DM_VK_COPY_FMT	developer	Graphics			text		1	both							
 DM_VK_COPY_SLICES	developer	Graphics			text			both							
 DM_VK_CORNERS	developer	Graphics			text		1	both							
@@ -1055,7 +1055,7 @@ DM_VK_SCRATCH_READY	developer	Graphics			text			both
 DM_VK_SCRATCH_SMALL	developer	Graphics			text			both							
 DM_VK_SET_NULLS	developer	Diagnostics			text			both							
 DM_VK_SHADER_STATS	developer	Diagnostics			text			both							
-DM_VK_SHADING_RATE	developer	Graphics			text		On with Turnip; off elsewhere	both							
+DM_VK_SHADING_RATE	developer	Graphics			text		On with Turnip or when DM_VK_COARSE_SURFACES is set; off elsewhere	both							
 DM_VK_SHARED_SPILL_MB	developer	Graphics			text			both							
 DM_VK_SHLIB	developer	Diagnostics			text			both							
 DM_VK_SHLIB_ALL	internal	Diagnostics			text			both						test harness	

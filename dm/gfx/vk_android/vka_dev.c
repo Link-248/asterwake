@@ -14,6 +14,7 @@
 #include "vka_remap_probe.h"
 #include "vka_tlsig.h"
 #include "vka_auto.h"
+#include "vka_vrs.h"
 #include "vka_kgsl_fault.h"
 _Static_assert(VKA_DRV_RADV == VK_DRIVER_ID_MESA_RADV && VKA_DRV_QCOM == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && VKA_DRV_TURNIP == VK_DRIVER_ID_MESA_TURNIP, "vka_auto.h driver IDs");
 
@@ -268,9 +269,12 @@ static int init_once(void) {
     if (x_cons) pp0.pNext = &pc;
     vk.vkGetPhysicalDeviceProperties2(V.pd, &pp0);
     if (x_cons) dext[ndext++] = VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME;
-    // Only NVN2 has coarse shading: other games' pipelines stay as they were. Turnip's compiled shaders do not depend on the added dynamic state, so saved ones stay valid;
-    // on other drivers that and the gain are unmeasured
-    int x_rate = vka_nvn2() && VKA_ENV("DM_VK_SHADING_RATE", pdr0.driverID == VK_DRIVER_ID_MESA_TURNIP) && has_ext(de, nde, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    // Hardware fragment shading rate (VK_KHR_fragment_shading_rate) for both Switch 1 and Switch 2 games:
+    // Turnip's compiled shaders do not depend on the added dynamic state, so saved ones stay valid (on by default there);
+    // on other drivers it enables automatically when DM_VK_COARSE_SURFACES > 0 unless DM_VK_SHADING_RATE=0
+    int coarse_req = VKA_ENV("DM_VK_COARSE_SURFACES", 0) > 0;
+    int x_rate = VKA_ENV("DM_VK_SHADING_RATE", pdr0.driverID == VK_DRIVER_ID_MESA_TURNIP || coarse_req) &&
+                 has_ext(de, nde, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
     if (x_rate) dext[ndext++] = VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME;
     // Ray tracing, NVN2 only and only when asked for: with it off, the device, the game's memory requirements and its shaders are what they were
     int x_ray = vka_nvn2() && VKA_ENV("DM_VK_RAY", 0) && has_ext(de, nde, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has_ext(de, nde, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
@@ -519,6 +523,15 @@ static int init_once(void) {
         (PFN_vkCmdSetPrimitiveRestartIndexEXT)vk.vkGetDeviceProcAddr(V.dev, "vkCmdSetPrimitiveRestartIndexEXT") : NULL;
     V.sample_mask_dyn = x_mask && fmask.extendedDynamicState3SampleMask && vk.vkCmdSetSampleMaskEXT;
     V.shading_rate = V.shading_rate && vk.vkCmdSetFragmentShadingRateKHR;
+    if (V.shading_rate) {
+        VkPhysicalDeviceFragmentShadingRatePropertiesKHR pfr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};
+        VkPhysicalDeviceProperties2 p2r = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pfr};
+        vk.vkGetPhysicalDeviceProperties2(V.pd, &p2r);
+        vka_vrs_query_rates(vk.vkGetPhysicalDeviceFragmentShadingRatesKHR, V.pd, &pfr, V.shading_rates);
+        VLOGQ(dev, "fragment shading rate: on (rates 1x=%#x, max %ux%u, texel %ux%u)", V.shading_rates[0],
+              pfr.maxFragmentSize.width, pfr.maxFragmentSize.height,
+              pfr.maxFragmentShadingRateAttachmentTexelSize.width, pfr.maxFragmentShadingRateAttachmentTexelSize.height);
+    }
     // A depth buffer drawn with positions of the game's own must be made for it (vka_tex.c, several samples only); Turnip's images need nothing
     V.sample_pos = x_pos && vk.vkCmdSetSampleLocationsEXT ? (int)ppos.sampleLocationSampleCounts : 0;
     V.sample_pos_depth = pdr0.driverID == VK_DRIVER_ID_MESA_TURNIP ? V.sample_pos : V.sample_pos & ~1;

@@ -30,7 +30,7 @@ int main(void) {
     CHECK((v = val(r, n, "DM_VK_ZCLEAR_DRAW")) && !strcmp(v, "1"), "Turnip: large light depth passes cleared by a draw");
     CHECK((v = val(r, n, "DM_VK_HALF_BCAST")) && !strcmp(v, "1"), "Turnip: half-subgroup shuffles as broadcasts");
     CHECK((v = val(r, n, "DM_VK_MAPS_SUBBLOCK")) && !strcmp(v, "1"), "Turnip: map snapshot sub-blocks in every game");
-    CHECK((v = val(r, n, "DM_VK_SHADING_RATE")) && !strcmp(v, "1"), "Turnip: coarse shading of Switch 2 games");
+    CHECK((v = val(r, n, "DM_VK_SHADING_RATE")) && !strcmp(v, "1"), "Turnip: hardware fragment shading rate for all games");
     CHECK((v = val(r, n, "DM_VK_RAWGROUP")) && !strcmp(v, "1"), "Turnip: raw loads in groups");
     CHECK((v = val(r, n, "DM_VK_RAWLOAD")) && !strcmp(v, "1"), "Turnip: raw loads through the entry kept last");
     CHECK((v = val(r, n, "DM_VK_ZSHARE_BIND_MB")) && !strcmp(v, "32"), "Turnip: large images of zeros take no memory");

@@ -22,7 +22,7 @@ int vka_spv_subgroup_rows(const uint32_t *w, size_t nw);
 // and the last component of every texel it writes is the constant 1. For a network known by its interface to scale one image into another (vka_draw.c ndsr_iface)
 int vka_spv_srgb_opaque(const uint32_t *w, size_t nw);
 // What must run once a pixel in a pixel module: its discards (a cut-out's edge), VKA_CUTS_WRITE when it writes memory other than by a minimum, maximum, and / or (one run or four leave the
-// same: a game's record of the texture levels it wants), VKA_CUTS_ALL when it writes depth or the sample mask, reads its sample or cannot be read
+// same: a game's record of the texture levels it wants), VKA_CUTS_ALL when it writes depth/stencil/sample mask, uses per-sample/offset interpolation, helper invocation, interlock, or cannot be read
 enum { VKA_CUTS_WRITE = 254, VKA_CUTS_ALL = 255 };
 int vka_spv_pixel_cuts(const uint32_t *w, size_t nw);
 // Whether the first invocation of the first workgroup of a compute module sets up memory for the other workgroups (vka_spv_first.inc, DM_VK_FIRST_GROUP)

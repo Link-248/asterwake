@@ -959,22 +959,27 @@ static void g_coarsesurf(void) {
     const int had = V.shading_rate; if (!had) { g_limits++; printf("LIMIT coarse surfaces: not on this driver, only the rates asked for are checked\n"); }
     V.shading_rate = 1; g_rate_next = had ? vk.vkCmdSetFragmentShadingRateKHR : NULL; PFN_vkCmdSetFragmentShadingRateKHR was = vk.vkCmdSetFragmentShadingRateKHR; vk.vkCmdSetFragmentShadingRateKHR = rate_seen;
     uint32_t full[16]; for (int i = 0; i < 16; i++) full[i] = 5;   // a game that asks for every pixel, in every second row
-    static const struct { const char *on; int depth, small, colours, pixels, w, h, fs; } R[] = {{"0", 1, 0, 256, 256, 1, 1, S_FST}, {"1", 1, 0, 128, 256, 2, 1, S_FST}, {"2", 1, 0, 64, 256, 2, 2, S_FST}, {"2", 0, 0, 256, 256, 1, 1, S_FST},
-        {"2", 1, 1, 4, 9, 2, 2, S_FST}, {"0", 1, 1, 9, 9, 1, 1, S_FST}, {"2", 1, 0, 1, 256, 2, 2, S_FSALPHA}, {"2", 1, 0, 1, 256, 1, 1, S_FSALPHA}};   // (the alpha test's own discard: off, then on)
-    NVNtexture *s = TEX(NVN_FORMAT_RGBA8), *t = TEX(NVN_FORMAT_RGBA8, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE), *z = TEX(NVN_FORMAT_DEPTH32F, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE);
+    static const struct { const char *on; int depth, small, colours, pixels, w, h, fs, tiny_rt; } R[] = {
+        {"0", 1, 0, 256, 256, 1, 1, S_FST, 0}, {"1", 1, 0, 128, 256, 2, 1, S_FST, 0}, {"2", 1, 0, 64, 256, 2, 2, S_FST, 0}, {"2", 0, 0, 256, 256, 1, 1, S_FST, 0},
+        {"2", 1, 1, 4, 9, 2, 2, S_FST, 0}, {"0", 1, 1, 9, 9, 1, 1, S_FST, 0}, {"2", 1, 0, 1, 256, 2, 2, S_FSALPHA, 0}, {"2", 1, 0, 1, 256, 1, 1, S_FSALPHA, 0},
+        {"2", 1, 0, 256, 256, 1, 1, S_FST, 1}};   // (alpha test off/on, and small target < 320x180 stays 1x1)
+    NVNtexture *s = TEX(NVN_FORMAT_RGBA8), *t = TEX(NVN_FORMAT_RGBA8, .w = 320, .h = 180, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE), *z = TEX(NVN_FORMAT_DEPTH32F, .w = 320, .h = 180, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE);
+    NVNtexture *ts = TEX(NVN_FORMAT_RGBA8, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE), *zs = TEX(NVN_FORMAT_DEPTH32F, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE);
     for (uint32_t i = 0; i < W * H; i++) ((uint32_t *)(base + O_BUF))[i] = 0xFF000000 | i;
     for (int k = 0; k < (int)(sizeof R / sizeof *R); k++) { setenv("DM_VK_COARSE_SURFACES", R[k].on, 1); nxhost_env_changed();
-        begin(); ((void (*)(NVNcommandBuffer *, int, int, const uint32_t *))proc("nvnCommandBufferShadingRateImagePalette"))(&cmd, 0, 16, k & 1 ? NULL : full); from_buf(s, NULL, 0, 0, 0, W, H, 1, 0); barrier(); states(); target(t, z); clearf(0, 0, 0, 0); P(nvnCommandBufferClearDepthStencil)(&cmd, 1, 1, 0, 0);
+        NVNtexture *ct = R[k].tiny_rt ? ts : t, *cz = R[k].tiny_rt ? zs : z;
+        begin(); ((void (*)(NVNcommandBuffer *, int, int, const uint32_t *))proc("nvnCommandBufferShadingRateImagePalette"))(&cmd, 0, 16, k & 1 ? NULL : full); from_buf(s, NULL, 0, 0, 0, W, H, 1, 0); barrier(); states(); target(ct, cz);
+        P(nvnCommandBufferSetViewport)(&cmd, 0, 0, W, H); P(nvnCommandBufferSetScissor)(&cmd, 0, 0, W, H); clearf(0, 0, 0, 0); P(nvnCommandBufferClearDepthStencil)(&cmd, 1, 1, 0, 0);
         NVNdepthStencilState d; P(nvnDepthStencilStateSetDefaults)(&d); P(nvnDepthStencilStateSetDepthTestEnable)(&d, R[k].depth); P(nvnDepthStencilStateSetDepthWriteEnable)(&d, R[k].depth); P(nvnCommandBufferBindDepthStencilState)(&cmd, &d);
         P(nvnCommandBufferBindTexture)(&cmd, NVN_SHADER_STAGE_FRAGMENT, 0, handle(s, NULL, nearest()));
         P(nvnCommandBufferBindProgram)(&cmd, program(S_VS, R[k].fs, -1), NVN_SHADER_STAGE_ALL_GRAPHICS_BITS); g_rate_set = (VkExtent2D){0, 0};
         if (R[k].fs == S_FSALPHA) { ubo(NVN_SHADER_STAGE_FRAGMENT, (float[4]){1, 1, 1, 1}, 16); NVNcolorState cs; P(nvnColorStateSetDefaults)(&cs); if (R[k].w == 1) P(nvnColorStateSetAlphaTest)(&cs, NVN_ALPHA_FUNC_GREATER); P(nvnCommandBufferBindColorState)(&cmd, &cs); P(nvnCommandBufferSetAlphaRef)(&cmd, 0.5f); }
         if (R[k].small) vs_const(-1 + 2.f / W, -1 + 2.f / H, 6.f / W, 6.f / H, 0.5f); else vs_const(-1, -1, 2, 2, 0.5f);
-        P(nvnCommandBufferDrawArrays)(&cmd, NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP, 0, 4); barrier(); to_buf(t, NULL, 0, 0, 0, W, H, 1, 0); submit();
+        P(nvnCommandBufferDrawArrays)(&cmd, NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP, 0, 4); barrier(); to_buf(ct, NULL, 0, 0, 0, W, H, 1, 0); submit();
         int n = 0, px = 0; const uint32_t *g = out(0); for (int i = 0; i < W * H; i++) { if (!g[i]) continue; px++; int j = 0; while (j < i && g[j] != g[i]) j++; n += j == i; }
         T(g_rate_set.width == (uint32_t)R[k].w && g_rate_set.height == (uint32_t)R[k].h, "coarse surfaces %s, depth test %d, shader %d: a run for %ux%u pixels, expected %dx%d", R[k].on, R[k].depth, R[k].fs, g_rate_set.width, g_rate_set.height, R[k].w, R[k].h);
         if (had) T(n == R[k].colours && px == R[k].pixels, "coarse surfaces %s, depth test %d%s: %d colours on %d pixels, expected %d on %d", R[k].on, R[k].depth, R[k].small ? ", 3x3 pixels" : "", n, px, R[k].colours, R[k].pixels); }
-    unsetenv("DM_VK_COARSE_SURFACES"); nxhost_env_changed(); vk.vkCmdSetFragmentShadingRateKHR = was; V.shading_rate = had; free(s); free(t); free(z);
+    unsetenv("DM_VK_COARSE_SURFACES"); nxhost_env_changed(); vk.vkCmdSetFragmentShadingRateKHR = was; V.shading_rate = had; free(s); free(t); free(z); free(ts); free(zs);
 }
 static void g_unknown(void) {   // an unknown name and an unwritten function are each reported once, the latter with its arguments
     extern void nvn_unimpl_entry(void); unsigned ui = 0; while (ui < NVN_NFUNC && nvn_slot[ui].fn != (void *)nvn_unimpl_entry) ui++;

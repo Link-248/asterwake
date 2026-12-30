@@ -269,21 +269,32 @@ int vka_spv_subgroup_rows(const uint32_t *w, size_t nw) {
     }
     return 0;
 }
+static int pixel_cut_builtin(uint32_t bi) {
+    // SampleId (18), SamplePosition (19), SampleMask (20), FragDepth (22), HelperInvocation (23), FragStencilRefEXT (5014)
+    return (bi >= 18 && bi <= 20) || bi == 22 || bi == 23 || bi == 5014;
+}
 int vka_spv_pixel_cuts(const uint32_t *w, size_t nw) {
-    enum { DepthReplacing = 12, ScInput = 1, ScOutput = 3, ScPrivate = 6, ScFunction = 7 }; int cuts = 0;
+    enum { DepthReplacing = 12, StencilRefReplacingEXT = 5027, DecSample = 17, ScOutput = 3, ScPrivate = 6, ScFunction = 7,
+           GLSL_InterpSample = 77, GLSL_InterpOffset = 78 };
+    int cuts = 0;
     if (nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > nw) return VKA_CUTS_ALL;
     uint8_t *own = calloc(w[3], 1);   // pointers to the invocation's own variables: a store through any other reaches memory
     if (!own) return VKA_CUTS_ALL;
+    uint32_t glsl_ext = 0;
     for (size_t i = 5; i < nw && cuts < VKA_CUTS_ALL;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
         if (!len || i + len > nw) { cuts = VKA_CUTS_ALL; break; }
-        if (op == 252 || op == 4416 || op == 5380) cuts += cuts < VKA_CUTS_WRITE - 1;   // OpKill, OpTerminateInvocation, OpDemoteToHelperInvocation
-        else if (op == 16 && len >= 3 && w[i + 2] == DepthReplacing) cuts = VKA_CUTS_ALL;   // OpExecutionMode
-        else if (op == OpDecorate && len >= 4 && w[i + 2] == DecBuiltIn && w[i + 3] >= 18 && w[i + 3] <= 20) cuts = VKA_CUTS_ALL;   // SampleId, SamplePosition, SampleMask
+        if (op == 11 && len == 6 && !memcmp(&w[i + 2], "GLSL.std.450", 13)) glsl_ext = w[i + 1];   // OpExtInstImport
+        else if (op == OpExtInst && len >= 5 && glsl_ext && w[i + 3] == glsl_ext && (w[i + 4] == GLSL_InterpSample || w[i + 4] == GLSL_InterpOffset)) cuts = VKA_CUTS_ALL;
+        else if (op == 252 || op == 4416 || op == 5380) cuts += cuts < VKA_CUTS_WRITE - 1;   // OpKill, OpTerminateInvocation, OpDemoteToHelperInvocation
+        else if (op == 5381 || op == 5364) cuts = VKA_CUTS_ALL;   // OpIsHelperInvocationEXT, OpBeginInvocationInterlockEXT
+        else if (op == 16 && len >= 3 && (w[i + 2] == DepthReplacing || w[i + 2] == StencilRefReplacingEXT)) cuts = VKA_CUTS_ALL;   // OpExecutionMode
+        else if (op == OpDecorate && len >= 3 && (w[i + 2] == DecSample || (len >= 4 && w[i + 2] == DecBuiltIn && pixel_cut_builtin(w[i + 3])))) cuts = VKA_CUTS_ALL;
+        else if (op == OpMemberDecorate && len >= 4 && (w[i + 3] == DecSample || (len >= 5 && w[i + 3] == DecBuiltIn && pixel_cut_builtin(w[i + 4])))) cuts = VKA_CUTS_ALL;
         else if (op == 59 && len >= 4 && w[i + 2] < w[3]) own[w[i + 2]] = w[i + 3] == ScOutput || w[i + 3] == ScPrivate || w[i + 3] == ScFunction;   // OpVariable
-        else if ((op == 65 || op == 66) && len >= 4 && w[i + 2] < w[3] && w[i + 3] < w[3]) own[w[i + 2]] = own[w[i + 3]];   // OpAccessChain, OpInBoundsAccessChain
+        else if ((op == 65 || op == 66 || op == OpCopyObject) && len >= 4 && w[i + 2] < w[3] && w[i + 3] < w[3]) own[w[i + 2]] = own[w[i + 3]];   // OpAccessChain, OpInBoundsAccessChain, OpCopyObject
         else if ((op == 62 && (len < 3 || w[i + 1] >= w[3] || !own[w[i + 1]])) || op == 99 || op == 63 || op == 64   // OpStore, OpImageWrite, OpCopyMemory(Sized)
-                 || (op >= 228 && op <= 235) || op == 242 || op == 6035) cuts = VKA_CUTS_WRITE;   // atomics but the load and those a repeat changes nothing in: minimum, maximum, and, or (236 to 241)
+                 || (op >= 228 && op <= 235) || op == 242 || op == 318 || op == 319 || op == 6035) cuts = VKA_CUTS_WRITE;   // atomics except load and idempotent min/max/and/or (236..241)
         i += len;
     }
     free(own);

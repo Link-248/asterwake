@@ -857,7 +857,7 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
         VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
         VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE, VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
         VK_DYNAMIC_STATE_LINE_WIDTH};
-    _Static_assert(sizeof base / sizeof *base + 5 <= sizeof P->dyn / sizeof *P->dyn, "dynamic state capacity");
+    _Static_assert(sizeof base / sizeof *base + 6 <= sizeof P->dyn / sizeof *P->dyn, "dynamic state capacity");
     uint32_t nd = 0;
     if (mask_dyn) P->dyn[nd++] = VK_DYNAMIC_STATE_SAMPLE_MASK_EXT;
     for (size_t i = 0; i < sizeof base / sizeof *base; i++)   // (a mesh pipeline may not name the primitive topology or restart: it has no input assembly)
