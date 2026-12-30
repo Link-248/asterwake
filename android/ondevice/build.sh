@@ -1,12 +1,12 @@
 #!/bin/zsh
 # Builds the on-device packer's native side (android/ONDEVICE.md) on the Mac, the stage the APK takes (build.gradle -PnxPackStage=<work dir>/stage):
 #   python: the official CPython 3.14 Android build, Capstone 5 and python-lz4 built with the NDK, libnxpack.so (dm_pack.c), libzbicdec.so (dm/third_party/zstd-zbic)
-#           libcra.so (dm/gfx/tools/cra_unscramble.c) and libnxaes.so (dm/gfx/tools/aes_ecb.c)
+#           libcra.so (dm/gfx/tools/cra_unscramble.c), libnxaes.so (dm/gfx/tools/aes_ecb.c), libvkspvfast.so (dm/gfx/tools/vk_spv_fast.cpp) and libnxfastprep.so (dm/tools/nxfastprep.c)
 #   tools:  the translator (dm/gfx/tools/dmsh_xlate_android/build.sh lib: libdmsh_xlate.so, NativeAOT, .NET 10 SDK) and SPIRV-Tools' validator
 #           (build_spirv_tools.sh: libSPIRV-Tools-shared.so), which vk_android_build.py loads through ctypes on the phone
-# Usage: build.sh <work dir> [all|python|tools|zbic]   (default all; zbic adds only libzbicdec.so, libcra.so and libnxaes.so to an existing stage; downloads and intermediate files go into the work dir: put it on the dump drive, not in the home folder)
+# Usage: build.sh <work dir> [all|python|tools|zbic]   (default all; zbic adds only libzbicdec.so, libcra.so, libnxaes.so, libvkspvfast.so and libnxfastprep.so to an existing stage; downloads and intermediate files go into the work dir: put it on the dump drive, not in the home folder)
 # → <work dir>/stage/
-#     lib/libpython3.14.so, libnxpack.so, libzbicdec.so, libcra.so, libnxaes.so, libdmsh_xlate.so, libSPIRV-Tools-shared.so   the app's jniLibs (arm64-v8a)
+#     lib/libpython3.14.so, libnxpack.so, libzbicdec.so, libcra.so, libnxaes.so, libvkspvfast.so, libnxfastprep.so, libdmsh_xlate.so, libSPIRV-Tools-shared.so   the app's jniLibs (arm64-v8a)
 #     python/lib/python3.14/                   the Python home: the standard library with lib-dynload/, site-packages/capstone (+ lib/libcapstone.so), site-packages/lz4
 #     bin/dm_pack_cli                          the adb shell test runner (dm_pack_cli.c)
 # The sources are pinned by version and SHA-256 (below; SPIRV-Tools by its Vulkan SDK tag); a mismatch stops the build. "python" makes the stage afresh, so run
@@ -18,6 +18,7 @@ NDK=${ANDROID_NDK_HOME:-$(ls -d ~/Library/Android/sdk/ndk/* 2>/dev/null | sort -
 [ -d "$NDK/toolchains/llvm/prebuilt" ] || { echo "[RED] no Android NDK (set ANDROID_NDK_HOME)"; exit 1; }
 BIN=$(ls -d $NDK/toolchains/llvm/prebuilt/*/bin | head -1)
 CC="$BIN/clang --target=aarch64-linux-android31"
+CXX="$BIN/clang++ --target=aarch64-linux-android31"
 PYV=3.14.6
 fetch() {   # fetch <url> <sha256>
   local f=$W/dl/${1:t}; mkdir -p $W/dl
@@ -76,6 +77,14 @@ if [[ $WHAT == all || $WHAT == python || $WHAT == zbic ]]; then
   $=CC -shared -fPIC -O2 -Wall -Werror -march=armv8-a+crypto -ffile-prefix-map=$HERE/../..=. -Wl,-soname,libnxaes.so -Wl,-z,max-page-size=16384 -o $S/lib/libnxaes.so $HERE/../../dm/gfx/tools/aes_ecb.c
   $BIN/llvm-strip --strip-debug $S/lib/libnxaes.so
   if grep -qaF "$HOME" $S/lib/libnxaes.so; then echo "[RED] $S/lib/libnxaes.so names this machine's home folder"; exit 1; fi
+  # libvkspvfast.so (dm/gfx/tools/vk_spv_fast.cpp): native C++ SPIR-V post-translation, optimizer and cross-interpreter gate for vk_android_spv.py.
+  $=CXX -shared -fPIC -O3 -std=c++17 -fno-exceptions -fno-rtti -Wall -Werror -static-libstdc++ -ffile-prefix-map=$HERE/../..=. -Wl,-soname,libvkspvfast.so -Wl,-z,max-page-size=16384 -Wl,--build-id=none -pthread -o $S/lib/libvkspvfast.so $HERE/../../dm/gfx/tools/vk_spv_fast.cpp
+  $BIN/llvm-strip --strip-unneeded $S/lib/libvkspvfast.so
+  if grep -qaF "$HOME" $S/lib/libvkspvfast.so; then echo "[RED] $S/lib/libvkspvfast.so names this machine's home folder"; exit 1; fi
+  # libnxfastprep.so (dm/tools/nxfastprep.c): native multi-threaded ARM64 scanner/spin-analyzer, LZ4 block/frame decoder and magic scanner for patch_nso.py & shader_split.py.
+  $=CC -shared -fPIC -O3 -std=c11 -Wall -Werror -ffile-prefix-map=$HERE/../..=. -Wl,-soname,libnxfastprep.so -Wl,-z,max-page-size=16384 -Wl,--build-id=none -pthread -o $S/lib/libnxfastprep.so $HERE/../../dm/tools/nxfastprep.c
+  $BIN/llvm-strip --strip-unneeded $S/lib/libnxfastprep.so
+  if grep -qaF "$HOME" $S/lib/libnxfastprep.so; then echo "[RED] $S/lib/libnxfastprep.so names this machine's home folder"; exit 1; fi
 fi
 if [[ $WHAT == all || $WHAT == tools ]]; then
   [ -d $S/lib ] || { echo "[RED] $S has no lib/: run build.sh $W python first"; exit 1; }

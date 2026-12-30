@@ -26,8 +26,9 @@ if capstone.cs_version()[0] != 5:   # the rewriter uses Capstone 5's names (CS_A
     sys.exit(f'[RED] Capstone {capstone.__version__} is unsupported; the rewriter requires Capstone 5.x. Run: {shlex.join([sys.executable, "-m", "pip", "install", "capstone>=5,<6"])}')
 from capstone import *
 from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_MEM, ARM64_OP_REG
-import nso, nso_asm
+import nso, nso_asm, nxfastprep
 from nso_asm import *   # the instruction encoders (B, ADRP, LDRX, ...), shared with the per-build patch files
+_FAST = nxfastprep.get()
 
 # The NSP script terminates a failed or cancelled rewrite with SIGTERM. Exit through the pool's context manager so it reaps the workers too.
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
@@ -914,7 +915,10 @@ def native_scanner():
 
 native = native_scanner()
 if native: print(f'{NAME}: native scan enabled ({native.workers} lanes)', flush=True)
-DATA_BLOCKS = nso_code.data_blocks(IMG, TEXT_END, md, native.undecodable if native else None)
+def _fast_undecodable(s, e):
+    cands = _FAST.arm64_undec_cands(IMG, s, e, WORKERS)
+    return sum(1 for a in cands if next(md.disasm_lite(bytes(IMG[a:a + 4]), a), None) is None)
+DATA_BLOCKS = nso_code.data_blocks(IMG, TEXT_END, md, _fast_undecodable if _FAST is not None else (native.undecodable if native else None))
 CODE_RANGES = list(zip([0] + [e for _, e in DATA_BLOCKS], [s for s, _ in DATA_BLOCKS] + [TEXT_END]))
 
 # ---- Hops: branches beyond a b's reach (GAP above) ----
@@ -959,6 +963,8 @@ def exclusive_order_sites(img, ranges):
     a lock taken with ldxr / stxr let two threads take the same queue item (Breath of the Wild 1.6.0's job queue pop at main+0x13a0784), and on an Apple M6 a plain store published
     with stxr or stxp was read stale 12,858 and 10,961 times in 100 million rounds, never with stlxr or stlxp (docs/reference/threads.md). Every one is upgraded, with no shape list:
     ordering only removes outcomes, and an atomic increment cost the same with stlxr as with stxr there. Nintendo's own SDK atomics already use the ordered forms"""
+    if (_fast := globals().get('_FAST')) is not None:
+        return _fast.exclusive_order_sites(img, ranges, globals().get('WORKERS', 1))
     out = []
     for s, e in ranges:
         for m in re.finditer(rb'[\x08\x48\x88\xC8]', img[s:e]):   # the top byte of every form: size << 6 | 0x08
@@ -980,6 +986,8 @@ def store_load_sites(img, ranges):
     ThreadedStreamBuffer hangs there (docs/reference/threads.md). Found by shape in every module: the first zero-offset load of a general register within 8 instructions after a
     store-release, in a straight line (a condition's fall-through counts, a call, jump or return ends it), with nothing between that orders it already. Ordering only removes outcomes.
     ponytail: a load with an offset in the instruction has no ldar form and stays plain; engines read atomics through an address of their own. A cave with a dmb ish if one turns up"""
+    if (_fast := globals().get('_FAST')) is not None:
+        return _fast.store_load_sites(img, ranges, globals().get('WORKERS', 1))
     out = {}
     for s, e in ranges:
         for m in re.finditer(rb'[\x08\x48\x88\xC8]', img[s:e]):   # the top byte of every stlr*: size << 6 | 0x08
@@ -1016,6 +1024,18 @@ def odd_sp_frames(img, ranges, md):
         width = NARROW.get(ins.mnemonic) or REG_BYTES.get(regs[0][0])
         return width is not None and 0 <= mems[0].disp and mems[0].disp + width * len(regs) <= size
     out = []
+    if (_fast := globals().get('_FAST')) is not None:
+        for o in _fast.odd_sp_cands(img, ranges, globals().get('WORKERS', 1)):
+            e = next((re_ for rs_, re_ in ranges if rs_ <= o < re_), o)
+            w = struct.unpack_from('<I', img, o)[0]
+            size = w >> 10 & 0xFFF
+            add = 0x910003FF | size << 10
+            for q in range(o + 4, min(e, o + 4 + 4 * WIN), 4):
+                if struct.unpack_from('<I', img, q)[0] == add:
+                    out.append((o, q, size)); break
+                ins = next(md.disasm(bytes(img[q:q + 4]), q), None)
+                if ins is None or not inside(ins, size): break
+        return out
     for s, e in ranges:
         for m in re.finditer(rb'\xD1', img[s:e]):   # the top byte of sub (immediate, 64-bit): a word-by-word walk took 2.7 s on a 134 MiB main
             o = s + m.start() - 3
@@ -1046,6 +1066,8 @@ def flag_store_sites(img, ranges):
     store, so both threads can read the old value and one parks for good: Trinity's rendezvous completer does (Game Freak; Pokémon Scarlet 1.0.0 main+0x28f872c, GitHub issue #1250,
     docs/reference/threads.md). Each gets a dmb ish right after the store, in the patch area. Ordering only removes outcomes, so a site that needs none is harmless.
     Left alone: a store with a store-release after it (ordered already), a store to the stack, a static's guard (ldarb, then tbz / tbnz #0) and the first read of an atomic update (ldar, then ldaxr / ldxr)"""
+    if (_fast := globals().get('_FAST')) is not None:
+        return _fast.flag_store_sites(img, ranges, globals().get('WORKERS', 1))
     out, word = set(), lambda o: struct.unpack_from('<I', img, o)[0]
     def constant(rt, o, s):
         for q in range(o - 4, max(o - 52, s - 4), -4):
@@ -1077,6 +1099,8 @@ def ring_sites(img, ranges):
       pop:  ldr x, [ring, i, lsl #3], i masked from a counter [q, #h], after a load of the counter beside it ([q, #h +- 4]) within 20 instructions: the site is that load
     A list with a 16-bit count has the push's shape too; ordering only removes outcomes, so a site that needs none is harmless.
     ponytail: items of 8 bytes and 32-bit counters side by side only; other sizes when a game shows one"""
+    if (_fast := globals().get('_FAST')) is not None:
+        return _fast.ring_sites(img, ranges, globals().get('WORKERS', 1))
     out, word = set(), lambda o: struct.unpack_from('<I', img, o)[0]
     calls = lambda w: w & 0xFC000000 in (0x94000000, 0x14000000) or w & 0xFE000000 == 0xD6000000               # bl, b; br, blr, ret
     ordered = lambda w: w & 0xFFFFF0FF == 0xD50330BF or w & 0x3FFFFC00 in (0x089FFC00, 0x08DFFC00)               # dmb of any kind; stlr*, ldar*
@@ -1120,6 +1144,8 @@ def fill_sites(img, ranges):
     """(offset, new word) of the checks that let an allocator fill each new block with 0x7fbfffff (a signaling NaN: a float read before it is written shows). The check becomes its own branch
     past the fill, as if the game's no-fill byte were set. The fill touches every page: Kirby and the Forgotten Land writes 5.5 GB in the first second, which a 12 GB phone does not have.
     By shape: ldrb w, then cbnz w past a stretch with no call, no way out but its end and no store to the stack, that stores the constant or a vector made of it"""
+    if (_fast := globals().get('_FAST')) is not None:
+        return _fast.fill_sites(img, ranges, globals().get('WORKERS', 1))
     out, word = {}, lambda o: struct.unpack_from('<I', img, o)[0]
     def leaves(o, lo, hi):   # a branch at o that ends outside (lo, hi]
         w = word(o)
@@ -1209,38 +1235,54 @@ def find_x18_words():
     return words
 
 progress('x18')
-if native:
-    x18, scan_sites = native.words(CODE_RANGES, progress)
-else:
-    x18 = find_x18_words()
-    scan_sites = (o for s, e in CODE_RANGES for o in range(s, e, 4))
-kinds = {}
-# Spin wait candidates (see "Spin waits" below): backward direct branches (b, b.cond, cbz / cbnz, tbz / tbnz) at most SPIN_WIN bytes back, by target
 SPIN_WIN, SPIN_TOPS = 512, {0x16, 0x17, 0x54, 0x34, 0x35, 0xB4, 0xB5, 0x36, 0x37, 0xB6, 0xB7}
-spin_cand = {}
-progress('scan')
-SCAN_WORDS = sum(e - s for s, e in CODE_RANGES) // 4 or 1
-for n_scan, o in enumerate(scan_sites):
-    if not n_scan & 0xFFFFF: progress('scan', n_scan, SCAN_WORDS)
-    w = struct.unpack_from('<I', IMG, o)[0]
-    if w >> 24 in SPIN_TOPS:
-        t = w >> 24
-        if t in (0x16, 0x17): d = ((w & 0x3FFFFFF) - (1 << 26)) * 4
-        elif t & 0x7E == 0x36: d = (((w >> 5) & 0x3FFF) - (1 << 14)) * 4 if w & 0x40000 else 4
-        elif t == 0x54: d = (((w >> 5) & 0x7FFFF) - (1 << 19)) * 4 if w & 0x800000 and not w & 0x10 else 4
-        else: d = (((w >> 5) & 0x7FFFF) - (1 << 19)) * 4 if w & 0x800000 else 4
-        if -SPIN_WIN <= d <= 0: spin_cand.setdefault(o + d, []).append(o)
-    if w & 0xFFE0001F == 0xD4000001: kinds[o] = ('svc', (w >> 5) & 0xFFFF); continue
-    if w & 0xFFFFFFE0 == 0xD53BD040: kinds[o] = ('tpidr_r', None); continue
-    if w & 0xFFFFFFE0 == 0xD51BD040: kinds[o] = ('tpidr_w', None); continue
-    if w & 0xFFFFFFE0 == 0xD53BD060: kinds[o] = ('tpidrro_r', None); continue
-    if w & 0xFFFFFFE0 == 0xD53BE020: kinds[o] = ('cntpct', w & 31); continue
-    if w & 0xFFFFFFE0 == 0xD53BE040: kinds[o] = ('cntvct', w & 31); continue
-    # mrs xN, ctr_el0 (cache type): the Apple kernel does not expose it to user mode (SIGILL); SDK 16's nn::os::FlushDataCache reads it for the cache line size
-    if w & 0xFFFFFFE0 == 0xD53B0020: kinds[o] = ('ctr', w & 31); continue
-    # sub sp, sp, xN (extended register, LSL #0): sp may end up misaligned, which Horizon allows and Apple's kernel does not (site_sp_align); with x18 it is an x18 site (site_sp)
-    if w & 0xFFE0FFFF == 0xCB2063FF and (w >> 16) & 31 != 18: kinds[o] = ('sp_align', (w >> 16) & 31); continue
-    if o in x18: kinds[o] = ('x18', None)
+if _FAST is not None:
+    if native:
+        x18, _ = native.words(CODE_RANGES, progress)
+        progress('scan')
+        kinds, spin_cand, _, _ = _FAST.arm64_scan(IMG, CODE_RANGES, WORKERS, do_x18=False)
+        for o in x18:
+            if o not in kinds: kinds[o] = ('x18', None)
+    else:
+        kinds, spin_cand, x18, _ambig = _FAST.arm64_scan(IMG, CODE_RANGES, WORKERS, do_x18=True)
+        for o in _ambig:
+            ins = next(md_lite.disasm_lite(bytes(IMG[o:o + 4]), o), None)
+            if ins is not None and R18.search(ins[3]):
+                x18.add(o)
+                if o not in kinds: kinds[o] = ('x18', None)
+        progress('scan')
+else:
+    if native:
+        x18, scan_sites = native.words(CODE_RANGES, progress)
+    else:
+        x18 = find_x18_words()
+        scan_sites = (o for s, e in CODE_RANGES for o in range(s, e, 4))
+    kinds = {}
+    # Spin wait candidates (see "Spin waits" below): backward direct branches (b, b.cond, cbz / cbnz, tbz / tbnz) at most SPIN_WIN bytes back, by target
+    spin_cand = {}
+    progress('scan')
+    SCAN_WORDS = sum(e - s for s, e in CODE_RANGES) // 4 or 1
+    for n_scan, o in enumerate(scan_sites):
+        if not n_scan & 0xFFFFF: progress('scan', n_scan, SCAN_WORDS)
+        w = struct.unpack_from('<I', IMG, o)[0]
+        if w >> 24 in SPIN_TOPS:
+            t = w >> 24
+            if t in (0x16, 0x17): d = ((w & 0x3FFFFFF) - (1 << 26)) * 4
+            elif t & 0x7E == 0x36: d = (((w >> 5) & 0x3FFF) - (1 << 14)) * 4 if w & 0x40000 else 4
+            elif t == 0x54: d = (((w >> 5) & 0x7FFFF) - (1 << 19)) * 4 if w & 0x800000 and not w & 0x10 else 4
+            else: d = (((w >> 5) & 0x7FFFF) - (1 << 19)) * 4 if w & 0x800000 else 4
+            if -SPIN_WIN <= d <= 0: spin_cand.setdefault(o + d, []).append(o)
+        if w & 0xFFE0001F == 0xD4000001: kinds[o] = ('svc', (w >> 5) & 0xFFFF); continue
+        if w & 0xFFFFFFE0 == 0xD53BD040: kinds[o] = ('tpidr_r', None); continue
+        if w & 0xFFFFFFE0 == 0xD51BD040: kinds[o] = ('tpidr_w', None); continue
+        if w & 0xFFFFFFE0 == 0xD53BD060: kinds[o] = ('tpidrro_r', None); continue
+        if w & 0xFFFFFFE0 == 0xD53BE020: kinds[o] = ('cntpct', w & 31); continue
+        if w & 0xFFFFFFE0 == 0xD53BE040: kinds[o] = ('cntvct', w & 31); continue
+        # mrs xN, ctr_el0 (cache type): the Apple kernel does not expose it to user mode (SIGILL); SDK 16's nn::os::FlushDataCache reads it for the cache line size
+        if w & 0xFFFFFFE0 == 0xD53B0020: kinds[o] = ('ctr', w & 31); continue
+        # sub sp, sp, xN (extended register, LSL #0): sp may end up misaligned, which Horizon allows and Apple's kernel does not (site_sp_align); with x18 it is an x18 site (site_sp)
+        if w & 0xFFE0FFFF == 0xCB2063FF and (w >> 16) & 31 != 18: kinds[o] = ('sp_align', (w >> 16) & 31); continue
+        if o in x18: kinds[o] = ('x18', None)
 
 # Take the instruction table per function, find the windows and jump tables
 import bisect
@@ -1436,6 +1478,8 @@ def branch_entries(ranges):
     """Direct branches (b, bl, b.cond, cbz / cbnz, tbz / tbnz) from anywhere in the module's code into each range from outside it: {range: {target}}. A data word that
     decodes as a branch only adds an entry, which makes a proof stricter. Only the words whose top byte is a branch's are decoded (found with bytes.translate and re, in
     C): b / bl in the whole text, the conditional branches, which reach 1 MB, only near the ranges (2.9 s for the 130 MB text of Sonic Superstars' main)"""
+    if (_fast := globals().get('_FAST')) is not None:
+        return _fast.branch_entries(IMG, CODE_RANGES, ranges, globals().get('WORKERS', 1))
     out = {r: set() for r in ranges}
     if not ranges: return out
     lo_ = [a for a, _ in ranges]
@@ -2137,6 +2181,17 @@ def find_spin_regions():
     """spin_region for every candidate head that has one, in address order. Each job takes every nth head, so the slow stretches
     of code are spread across the workers. A region holds capstone objects, which can't be sent back from a worker, so the workers
     only say which heads have one and the regions are built again here."""
+    if (_fast := globals().get('_FAST')) is not None:
+        if not spin_heads: return []
+        heads_hi = [(T, max(spin_cand[T])) for T in spin_heads]
+        status = _fast.spin_analyze(IMG, heads_hi, sorted(spin_touched), DATA_BLOCKS, globals().get('WORKERS', 1))
+        regions = []
+        for i, st in enumerate(status):
+            if st == 0: continue
+            T = spin_heads[i]
+            if g := spin_region(T, spin_cand[T], quick_checked=True): regions.append(g)
+            if not i & 0xFF: progress('spin', i, len(spin_heads))
+        return regions
     if native:
         regions = []
         for i, (T, checked) in enumerate(native.spin_heads(spin_heads, spin_cand, SPIN_STOP)):

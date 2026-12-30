@@ -22,6 +22,8 @@ def version(pack, libs):
                 add(archive + '/' + name, z.read(name))
     for name in ('libpython3.14.so', 'libnxpack.so', 'libzbicdec.so', 'libcra.so', 'libnxaes.so'):
         add(name, (libs / name).read_bytes())
+    if (libs / 'libnxfastprep.so').is_file():
+        add('libnxfastprep.so', (libs / 'libnxfastprep.so').read_bytes())
     # The other decoder is built by CMake with the app. Include its sources and how the app supplies files to the search.
     for source in sorted((REPO / 'dm/third_party/ooz').iterdir()):
         if source.suffix in ('.cpp', '.h') or source.name == 'CMakeLists.txt': add(source.name, source.read_bytes())

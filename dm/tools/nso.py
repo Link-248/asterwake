@@ -141,9 +141,14 @@ def load(d, name='module'):
             if flags & NSO_ZSTD:
                 raw = zstd_segment(raw, sz, f'{name}: {NAMES[i]} segment')
             else:
-                import lz4.block
-                try: raw = lz4.block.decompress(raw, uncompressed_size=sz)
-                except lz4.block.LZ4BlockError as e: raise Error(f'{name}: {NAMES[i]} segment does not decompress ({e})') from None
+                import nxfastprep
+                if (fast := nxfastprep.get()) is not None:
+                    try: raw = fast.lz4_decompress(raw, sz)
+                    except ValueError as e: raise Error(f'{name}: {NAMES[i]} segment does not decompress ({e})') from None
+                else:
+                    import lz4.block
+                    try: raw = lz4.block.decompress(raw, uncompressed_size=sz)
+                    except lz4.block.LZ4BlockError as e: raise Error(f'{name}: {NAMES[i]} segment does not decompress ({e})') from None
         if len(raw) != sz: raise Error(f'{name}: {NAMES[i]} segment decompresses to {len(raw):#x} bytes, not the {sz:#x} of the header: the file is damaged')
         if flags >> (3 + i) & 1 and hashlib.sha256(raw).digest() != d[0xa0 + 0x20 * i:0xc0 + 0x20 * i]:
             raise Error(f'{name}: {NAMES[i]} segment does not match its SHA-256 in the header: the file is damaged')

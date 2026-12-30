@@ -23,7 +23,9 @@
          (2.5-2.9x slower on one thread) and threads of one process stopped each other at every collection (6 threads slower than one). Non-concurrent GC, a 16 MB
          gen0 budget and a 16 MB large-object threshold (GCgen0size / GCLOHThreshold below, hex as the runtime reads them): output byte-identical. Each one can be
          overridden for tests by DOTNET_gcConcurrent, DOTNET_GCgen0size, DOTNET_GCLOHThreshold in the environment before the library loads. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
     <!-- CS0436: Sha256.cs's System.Security.Cryptography.SHA256 replaces the framework's on purpose -->
     <NoWarn>$(NoWarn);CS0436</NoWarn>
     <!-- A trim or AOT warning is an error here: such a call works in the Mac's JIT translator and fails only on the phone. Program.cs's JsonArray.Add(int) bound to
@@ -42,7 +44,8 @@
     <RyuSrc Condition="'$(RyuSrc)' == ''">$(MSBuildThisFileDirectory)../../../third_party/ryujinx</RyuSrc>
   </PropertyGroup>
   <ItemGroup>
-    <IlcArg Include="--runtimeopt:GCgen0size=1000000" />
+    <IlcArg Include="--runtimeopt:GCHeapCount=4" />
+    <IlcArg Include="--runtimeopt:GCgen0size=2000000" />
     <IlcArg Include="--runtimeopt:GCLOHThreshold=1000000" />
   </ItemGroup>
   <ItemGroup>

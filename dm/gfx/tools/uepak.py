@@ -595,7 +595,9 @@ class Pak:
         import zlib
         bad = (zlib.error,)   # a block its decoder refuses
         if e['method'] == 'Zlib': decode = zlib_block
-        elif e['method'] == 'LZ4': import lz4.block; decode = lambda b, k: lz4.block.decompress(b, uncompressed_size=lz4_raw(b, k, path)); bad = (lz4.block.LZ4BlockError,)
+        elif e['method'] == 'LZ4':
+            decode = lambda b, k: _lz4_decompress(b, lz4_raw(b, k, path))
+            bad = (_Lz4Error,)
         elif not decode: raise ValueError(f'{path} is {e["method"]}-compressed in the pak')
         left = e['raw']
         if not left and not e['size'] and not e['blocks']: return
@@ -655,12 +657,27 @@ def lz4_raw(b, k, where):
     if k > LZ4_RATIO * len(b): raise ValueError(f'{where}: an LZ4 block of {len(b):#x} bytes cannot hold {k:#x}')
     return k
 
+class _Lz4Error(ValueError):
+    pass
+
+
+def _lz4_decompress(data, raw):
+    tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools')
+    if tools not in sys.path: sys.path.insert(0, tools)
+    import nxfastprep
+    if (fast := nxfastprep.get()) is not None:
+        try: return fast.lz4_decompress(data, raw)
+        except ValueError as e: raise _Lz4Error(str(e)) from None
+    import lz4.block
+    try: return lz4.block.decompress(data, uncompressed_size=raw)
+    except (lz4.block.LZ4BlockError, OverflowError) as e: raise _Lz4Error(str(e)) from None
+
+
 def lz4_shader(data, raw, *, nvn2):
     """A size-checked block holding a supported Unreal shader record."""
-    import lz4.block
     if raw > LZ4_RATIO * len(data): return None
-    try: record = lz4.block.decompress(data, uncompressed_size=raw)
-    except (lz4.block.LZ4BlockError, OverflowError): return None
+    try: record = _lz4_decompress(data, raw)
+    except _Lz4Error: return None
     if len(record) == raw and (record.startswith(b'LSLG') or nvn2 and sage_record(record)): return record
     return None
 
@@ -815,8 +832,7 @@ class Toc:
                     d = decode(d, raw)
                 elif codec == 'zlib': d = zlib_block(d, raw)
                 elif codec == 'lz4':
-                    import lz4.block
-                    d = lz4.block.decompress(d, uncompressed_size=lz4_raw(d, raw, self.path))
+                    d = _lz4_decompress(d, lz4_raw(d, raw, self.path))
                 elif meth: raise ValueError(f'{self.path}: compression method {meth} is not read')
                 if reuse and len(d) == raw: self.last_block = k, d
             a = max(0, off - k * self.block_size)
@@ -911,11 +927,10 @@ def io_group(toc, g, group, ents, idx, decode, chunk):
         if (ents[s] >> 4) & 0x3fffffff != g or not at < end <= raw:
             raise ValueError(f'{toc.path}: shader {s} has an invalid range or group')
     if stored < raw:
-        import lz4.block
         candidate = None
         if raw <= min(LZ4_RATIO * stored, 1 << 28):
-            try: candidate = lz4.block.decompress(data, uncompressed_size=raw)
-            except lz4.block.LZ4BlockError: pass
+            try: candidate = _lz4_decompress(data, raw)
+            except _Lz4Error: pass
         if candidate is not None and len(candidate) == raw and ranges and ranges[0][0] == 0 and all(
                 lslg(record) or sage_record(record) for at, end, _ in ranges for record in [candidate[at:end]]):
             data = candidate

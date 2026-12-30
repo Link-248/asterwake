@@ -381,7 +381,6 @@ def shn_shaders(d, label):
     variant: {u64 GPU offset, u64 control offset}, then code/control lengths at +0x40. Relocations are for the game's CPU pointers; these offsets are read before relocation.
     Verified against Fast Fusion's loose shaders, embedded scene programs and the control keys and GPU bytes captured at startup (see the game's note).
     Decode GPU data only after finding shader objects: texture resources use the same wrapper but their large pixel payloads hold no shaders."""
-    import lz4.block
     span(d, 0, 0x44, f'{label} SHN! header')
     def block(at):
         off, stored, size = field(d, '<III', at, f'{label} SHN! block')
@@ -390,8 +389,8 @@ def shn_shaders(d, label):
         if stored == size: return raw
         # LZ4's match-length extensions add at most 255 decoded bytes per stored byte. Reject a damaged length before the decoder allocates it.
         if not stored or size > 255 * stored: red(f'{label} SHN! block at {at:#x}: impossible LZ4 length {size:#x} for {stored:#x} bytes')
-        try: raw = lz4.block.decompress(raw, uncompressed_size=size)
-        except lz4.block.LZ4BlockError as e: red(f'{label} SHN! block at {at:#x}: invalid LZ4 data: {e}')
+        try: raw = _lz4_decompress(raw, size)
+        except _Lz4Error as e: red(f'{label} SHN! block at {at:#x}: invalid LZ4 data: {e}')
         if len(raw) != size: red(f'{label} SHN! block at {at:#x}: decoded {len(raw):#x} bytes, expected {size:#x}')
         return raw
     meta = block(4)
@@ -690,6 +689,62 @@ def glslc_program(d, h, size, label):
     if len(secs) < 2 or len(set(sts)) < len(sts) or any(not st or check(label, st, ctl, code) for st, (ctl, code) in zip(sts, secs)): return []
     return [(f'{label}#GLSLC@{h:#x}#var', st, bytes(ctl), bytes(code)) for st, (ctl, code) in zip(sts, secs)]
 
+def _fastprep():
+    tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools')
+    if tools not in sys.path: sys.path.insert(0, tools)
+    import nxfastprep
+    return nxfastprep.get()
+
+
+class _Lz4Error(ValueError):
+    pass
+
+
+def _lz4_decompress(raw, size, *, dict=None):
+    if (fast := _fastprep()) is not None:
+        try: return fast.lz4_decompress(raw, size, dict=dict)
+        except ValueError as e: raise _Lz4Error(str(e)) from None
+    import lz4.block
+    try:
+        return lz4.block.decompress(raw, uncompressed_size=size, dict=dict) if dict is not None else lz4.block.decompress(raw, uncompressed_size=size)
+    except lz4.block.LZ4BlockError as e:
+        raise _Lz4Error(str(e)) from None
+
+
+_REGEX_META = frozenset(b'.^$*+?{}[]\\|()')
+
+
+class _LiteralMatch:
+    __slots__ = ('_s', '_e')
+    def __init__(self, s, e): self._s, self._e = s, e
+    def start(self): return self._s
+    def end(self): return self._e
+
+
+def _literal_needle(rx):
+    if isinstance(rx, re.Pattern):
+        if rx.flags & re.IGNORECASE or not isinstance(rx.pattern, bytes): return None
+        pat = rx.pattern
+    elif isinstance(rx, bytes):
+        pat = rx
+    else:
+        return None
+    if not pat: return None
+    if _REGEX_META.isdisjoint(pat): return pat
+    out = bytearray(); i = 0; n = len(pat)
+    while i < n:
+        c = pat[i]
+        if c == 92:  # '\\'
+            if i + 1 >= n: return None
+            out.append(pat[i + 1]); i += 2
+        elif c in _REGEX_META:
+            return None
+        else:
+            out.append(c); i += 1
+    lit = bytes(out)
+    return lit if re.escape(lit) == pat else None
+
+
 SCAN_WINDOW = 64 << 20   # bytes of a mapped file a search leaves in the process at a time (search_windows)
 
 def search_windows(d, start=0, end=None):
@@ -707,6 +762,31 @@ def search_windows(d, start=0, end=None):
 
 def finditer(rx, d, start=0):
     """re.finditer(rx, d) by search_windows. Patterns can read at most 64 bytes beyond their start."""
+    fast = _fastprep()
+    needle = _literal_needle(rx) if fast is not None else None
+    if needle is not None and len(d) - start >= 262144:
+        nlen = len(needle)
+        if len(d) < LARGE_FILE:
+            try:
+                offs = fast.scan_magic(d, needle, start, len(d))
+            except TypeError:
+                offs = None
+            if offs is not None:
+                for o in offs: yield _LiteralMatch(o, o + nlen)
+                return
+        else:
+            end = start
+            try:
+                for a, b in search_windows(d):
+                    lo = max(a, end)
+                    hi = min(b + nlen - 1, len(d))
+                    if lo >= hi: continue
+                    for o in fast.scan_magic(d, needle, lo, hi):
+                        if o >= b: break
+                        end = o + nlen; yield _LiteralMatch(o, end)
+                return
+            except TypeError:
+                pass
     if not isinstance(rx, re.Pattern): rx = re.compile(rx)
     if len(d) < LARGE_FILE:
         yield from rx.finditer(d, start)
@@ -719,15 +799,29 @@ def finditer(rx, d, start=0):
 
 def find_magic(d, magic, start, end):
     """d.find(magic, start, end) within a file range. A chance GLSLC marker can name several GiB."""
-    if end - start <= SCAN_WINDOW: return d.find(magic, start, end)
+    fast = _fastprep()
+    if end - start <= SCAN_WINDOW:
+        if fast is not None and end - start >= 262144:
+            try: return fast.find_magic(d, magic, start, end)
+            except TypeError: pass
+        return d.find(magic, start, end)
     for a, b in search_windows(d, start, end):
-        pos = d.find(magic, a, min(b + len(magic) - 1, end))
+        hi = min(b + len(magic) - 1, end)
+        if fast is not None and hi - a >= 262144:
+            try: pos = fast.find_magic(d, magic, a, hi)
+            except TypeError: pos = d.find(magic, a, hi)
+        else:
+            pos = d.find(magic, a, hi)
         if pos >= 0: return pos
     return -1
 
 def holds(d, magic):
     """magic in d by search_windows"""
-    if len(d) < LARGE_FILE or not hasattr(getattr(d, 'mapping', d), 'madvise'): return magic in d
+    if len(d) < LARGE_FILE or not hasattr(getattr(d, 'mapping', d), 'madvise'):
+        if len(d) >= 262144 and (fast := _fastprep()) is not None:
+            try: return fast.find_magic(d, magic, 0, len(d)) >= 0
+            except TypeError: pass
+        return magic in d
     return find_magic(d, magic, 0, len(d)) >= 0
 
 def glslc_shaders(d, label, need=True, skip=(), sink=None):
@@ -949,11 +1043,10 @@ def needle_shaders(d, label):
 PACX4, PACX4_ROOT = b'PACx403L', b'PACx402L'
 def pacx4_unchunk(d, at, chunks, n, where):
     """The bytes of a PACx 403 part: its chunks, (stored length, length) each, back to back in d from at; a chunk whose two lengths are equal is stored as it is, the others are LZ4 blocks"""
-    import lz4.block
     out = bytearray()
     for c, u in chunks:
         raw = span(d, at, c, where)
-        out += raw if c == u else lz4.block.decompress(raw, uncompressed_size=u)
+        out += raw if c == u else _lz4_decompress(raw, u)
         at += c
     if len(out) != n: red(f'{where}: its chunks give {len(out):#x} bytes, its length is {n:#x}')
     return bytes(out)
@@ -1020,8 +1113,7 @@ def idrk_data(d, a, b, flags, head=None, sink=None):
         else: cs = struct.unpack_from('<I', d, a)[0]; a += 4
         if not cs: break
         if lz4b:
-            import lz4.block
-            r = lz4.block.decompress(d[a:a + cs], uncompressed_size=0x4000)
+            r = _lz4_decompress(d[a:a + cs], 0x4000)
             if head: return r[:head]
         elif head: return zlib.decompressobj().decompress(d[a:a + min(cs, 1024)], head)
         else: r = zlib.decompress(d[a:a + cs])
@@ -1531,9 +1623,8 @@ def mvgl_shaders(path, rel, ents, out):
             if len(d) != cn: red(f'{label}: {len(d)} of its {cn} stored bytes are in the archive')
             if cn > n: red(f'{label}: {cn} bytes stored for {n}, more than an LZ4 block or a stored entry takes')
             if cn < n:
-                import lz4.block
-                try: d = lz4.block.decompress(d, uncompressed_size=n)
-                except lz4.block.LZ4BlockError as e: red(f'{label}: invalid LZ4 block: {e}')
+                try: d = _lz4_decompress(d, n)
+                except _Lz4Error as e: red(f'{label}: invalid LZ4 block: {e}')
                 if len(d) != n: red(f'{label}: its LZ4 block holds {len(d)} of {n} bytes')
             if d[:2] == b'NX' and d[3:4] == b'S': out.append(nxsh_shader(d, label))
             else: scan_blob(d, label, out)
@@ -1669,7 +1760,6 @@ def viper_zip_member(z, info):
     """A member of Star Fox's data.zip (its engine's vfs.zip.c): the central directory calls it stored, but a member whose size on disk differs from its file size is a chain of 64 KB chunks,
     each a u32 length and an LZ4 block of that length, compressed against the previous chunk's output as its dictionary (a chunk whose length equals what is left is stored raw).
     The CRC the directory keeps is the decoded data's, so zipfile's own read stops on it; 114,154 members, 33 GB, all check"""
-    import lz4.block
     z.fp.seek(info.header_offset); h = z.fp.read(30)
     if h[:4] != ZIP: red(f'{z.filename or "zip"}/{info.filename}: no local header at {info.header_offset:#x}')
     nlen, xlen = struct.unpack_from('<HH', h, 26)
@@ -1680,8 +1770,8 @@ def viper_zip_member(z, info):
         if not 0 < n <= len(d) - off: red(f'{info.filename}: LZ4 chunk of {n} bytes at {off - 4:#x} runs past the member ({len(d)} bytes)')
         if n == want: out += d[off:off + n]
         else:
-            try: out += lz4.block.decompress(d[off:off + n], uncompressed_size=want, dict=bytes(out[-VIPER_CHUNK:])) if out else lz4.block.decompress(d[off:off + n], uncompressed_size=want)
-            except lz4.block.LZ4BlockError as e: red(f'{info.filename}: LZ4 chunk at {off - 4:#x}: {e}')
+            try: out += _lz4_decompress(d[off:off + n], want, dict=bytes(out[-VIPER_CHUNK:])) if out else _lz4_decompress(d[off:off + n], want)
+            except _Lz4Error as e: red(f'{info.filename}: LZ4 chunk at {off - 4:#x}: {e}')
         off += n
     if off != len(d) or len(out) != u: red(f'{info.filename}: the LZ4 chunks make {len(out)} of {u} bytes from {off} of {len(d)}')
     if zlib.crc32(out) & 0xFFFFFFFF != info.CRC: red(f'{info.filename}: CRC mismatch after the LZ4 chunks')
@@ -2053,8 +2143,7 @@ def gfpak_members(d, label):
         ct, usz, csz, off = struct.unpack_from('<2xHII4xQ', d, files + 0x18 * i)
         raw = d[off:off + csz]
         if ct == 2:
-            import lz4.block
-            data = lz4.block.decompress(raw, uncompressed_size=usz)
+            data = _lz4_decompress(raw, usz)
         elif ct == 1: data = __import__('zlib').decompress(raw)
         elif ct == 0: data = raw
         elif ct == 3: data = oodle(raw, usz)
@@ -2479,8 +2568,7 @@ def xnb_decompress(d, first_block=False):
             if first_block: break
         return bytes(out)
     if d[5] & 0x40:
-        import lz4.block
-        return lz4.block.decompress(body, uncompressed_size=dec_size)
+        return _lz4_decompress(body, dec_size)
     return d[14:]
 
 class _Rd:   # a little-endian reader over bytes, with .NET's BinaryReader strings (7-bit encoded length + UTF-8)
@@ -3319,7 +3407,7 @@ def ue_inline_shaders(d, label, out, kind='other', offset=0, *, oodle_inline=Fal
     first literals, which are the record's LSLG: the token (and its literal length bytes) right in front, the length before them, and a block that decodes to exactly the raw size after it.
     The engine combines vertex and pixel shaders per draw (separable_pairs).
     lost: a shader of a proven table that does not read costs itself (Lost), not the package: an engine's global cache is one package of thousands"""
-    import zlib, lz4.block
+    import zlib
     taken = {}
     def take(s, at):
         if uepak.lslg_ray(s) and s[4:6] in (b'S1', b'S2', b'S3'):
@@ -3353,7 +3441,7 @@ def ue_inline_shaders(d, label, out, kind='other', offset=0, *, oodle_inline=Fal
             if not 8 <= n <= len(d) - j - 5: continue
             raw = int.from_bytes(d[j + n:j + n + 4], 'little')
             if raw > uepak.LZ4_RATIO * n: continue
-            try: s = lz4.block.decompress(d[j:j + n], uncompressed_size=raw)
+            try: s = _lz4_decompress(d[j:j + n], raw)
             except Exception: continue
             if len(s) == raw and s[:4] == b'LSLG': take(s, j); break
     # The same tables of the shader map with the code in Oodle: Unreal Engine 5.4 for the Switch 2 (Yoshi and the Mysterious Book) with an NVN2 record that has no LSLG (uepak.sage_record), and
@@ -3807,6 +3895,8 @@ def lz4_frame(f, limit=None, *, budget=None):
     if budget:
         budget.begin(0, min(len(f), 19))
         if len(f) < 7 or f[4] & 3 or f[5] & 0x8f: return None   # no external dictionary or reserved bits
+    elif (fast := _fastprep()) is not None:
+        return fast.lz4_decompress_frame(f, limit=limit)
     else: import lz4.block
     flg, bd = f[4], f[5]
     if flg >> 6 != 1 or not 4 <= bd >> 4 & 7: raise ValueError(f'an LZ4 frame descriptor this reader does not know (FLG {flg:#04x}, BD {bd:#04x})')
@@ -4516,8 +4606,9 @@ def gen_decode(mv, limit):
     check value, a cut end): a part not finished. Fed in growing pieces, so a chance match costs a few KB"""
     try:
         if mv[:4] == LZ4_FRAME_MAGIC:
-            try: import lz4.block   # noqa: F401 (lz4_frame's)
-            except ImportError: return 'an LZ4 frame, and this Python has no lz4.block'
+            if _fastprep() is None:
+                try: import lz4.block   # noqa: F401 (lz4_frame's)
+                except ImportError: return 'an LZ4 frame, and this Python has no lz4.block'
             return lz4_frame(mv, limit)
         zs = mv[:4] == ZSTD_MAGIC
         if zs:

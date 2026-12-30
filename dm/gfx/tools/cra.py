@@ -11,7 +11,18 @@ whose terms cancel, as CRC is affine, so the state can be taken as 0). The key's
 Most files are NARC containers (the DS's format: BTAF offsets, BTNF names, GMIF data), and each member is packed by the kind in its first byte (undo, as nro0+0x1237c80). Inside: FRES, FSHA, BNTX, VFXB, SARC.
 Usage: cra.py <42> <NRO> [<out folder>] lists the files, or writes them out unpacked (a tool for looking; the shader split takes read() and members())."""
 import os, struct, sys, zlib
-import lz4.block
+
+
+def _lz4_decompress(raw, size):
+    tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools')
+    if tools not in sys.path: sys.path.insert(0, tools)
+    import nxfastprep
+    if (fast := nxfastprep.get()) is not None:
+        try: return fast.lz4_decompress(raw, size)
+        except ValueError as e: raise Error(f'an LZ4 member that does not unpack: {e}') from None
+    import lz4.block
+    try: return lz4.block.decompress(raw, uncompressed_size=size)
+    except lz4.block.LZ4BlockError as e: raise Error(f'an LZ4 member that does not unpack: {e}') from None
 
 
 class Error(ValueError): pass
@@ -372,8 +383,7 @@ def undo(d):
     if k == 0x94 and len(d) >= 8:
         size = struct.unpack_from('<I', d, 4)[0]
         if size > LZ4_RATIO * (len(d) - 8): raise Error(f'an LZ4 member of {len(d) - 8} bytes said to unpack to {size}')
-        try: return lz4.block.decompress(d[8:], uncompressed_size=size)
-        except lz4.block.LZ4BlockError as e: raise Error(f'an LZ4 member that does not unpack: {e}') from None
+        return _lz4_decompress(d[8:], size)
     if k == 0x5a and d[:4] == b'Z\0\0\0':
         zstd = zstd_mod()
         try: return zstd.decompress(d[8:])

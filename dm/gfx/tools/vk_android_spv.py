@@ -1,9 +1,166 @@
 """SPIR-V reading and the few rewrites the Android Vulkan library needs (vk_android_build.py): the descriptor set / binding renumbering into the Vulkan ABI
 (dm/gfx/nvn/dmsh_abi_vk.h), vertex outputs that start as (0, 0, 0, 1), the GL depth and alpha test constants, the integer-output and dual-source variants, the
 viewport mask of an emulated passthrough geometry shader, and the facts the reflection reads (resources, vertex inputs, colour outputs, capabilities). The translator's modules are taken as they come; every rewrite keeps the module valid for spirv-val --target-env vulkan1.3."""
-import collections, itertools, re, struct
+import collections, ctypes, itertools, json, os, re, struct, sys
 
 MAGIC = 0x07230203
+# ---- Optional native C++ accelerator (libvkspvfast.so / libvkspvfast.dylib) ----
+# Operates directly on flat uint32_t* SPIR-V buffers without Python list[list[int]] unpacking.
+_C_U32P = ctypes.POINTER(ctypes.c_uint32)
+_C_CHARP = ctypes.c_char_p
+_C_VOIDP = ctypes.c_void_p
+_C_SIZE = ctypes.c_size_t
+
+
+class _FastSpv:
+    def __init__(self, lib):
+        self.lib = lib
+        self._buf_cache = None
+
+        def fn(name, argtypes, restype):
+            f = getattr(lib, name)
+            f.argtypes = argtypes
+            f.restype = restype
+            return f
+
+        self._create = fn('spv_mod_create', [_C_VOIDP, _C_SIZE], _C_VOIDP)
+        self._clone = fn('spv_mod_clone', [_C_VOIDP], _C_VOIDP)
+        self._destroy = fn('spv_mod_destroy', [_C_VOIDP], None)
+        self._reload = fn('spv_mod_reload', [_C_VOIDP, _C_VOIDP, _C_SIZE], ctypes.c_int)
+        self._word_count = fn('spv_mod_word_count', [_C_VOIDP], _C_SIZE)
+        self._copy_words = fn('spv_mod_copy_words', [_C_VOIDP, _C_VOIDP], None)
+        self._had_op = fn('spv_mod_had_op', [_C_VOIDP, ctypes.c_uint32], ctypes.c_int)
+        self._fn_count = fn('spv_mod_fn_count', [_C_VOIDP], ctypes.c_uint32)
+        self._quick_flags = fn('spv_mod_quick_flags', [_C_VOIDP], ctypes.c_uint32)
+        self._has_spec_id = fn('spv_mod_has_spec_id', [_C_VOIDP, ctypes.c_uint32], ctypes.c_int)
+        self._reflect_json = fn('spv_mod_reflect_json', [_C_VOIDP, ctypes.POINTER(_C_VOIDP), ctypes.POINTER(_C_SIZE)], ctypes.c_int)
+        self._free = fn('spv_fast_free', [_C_VOIDP], None)
+        self._integer_only_inputs = fn('spv_mod_integer_only_inputs', [_C_VOIDP, _C_U32P, _C_SIZE], ctypes.c_int)
+        self._block_rows = fn('spv_mod_block_rows', [_C_VOIDP, ctypes.c_uint32, _C_U32P, _C_SIZE, ctypes.POINTER(ctypes.c_int)], ctypes.c_int)
+        self._img_rw_flags = fn('spv_mod_img_rw_flags', [_C_VOIDP, ctypes.c_uint32], ctypes.c_uint32)
+        self._set_bindings = fn('spv_mod_set_bindings', [_C_VOIDP, _C_U32P, _C_U32P, _C_U32P, _C_SIZE], None)
+        self._set_domain_modes = fn('spv_mod_set_domain_modes', [_C_VOIDP, ctypes.c_int, ctypes.c_int, ctypes.c_int], None)
+        self._strip_unused_caps = fn('spv_mod_strip_unused_caps', [_C_VOIDP, _C_U32P, _C_SIZE], ctypes.c_int)
+        self._formatless_storage_caps = fn('spv_mod_formatless_storage_caps', [_C_VOIDP, _C_U32P, _C_SIZE], ctypes.c_int)
+        self._precise_minmax = fn('spv_mod_precise_minmax', [_C_VOIDP], ctypes.c_int)
+        self._txq_extra_components = fn('spv_mod_txq_extra_components', [_C_VOIDP], ctypes.c_int)
+        self._promote_locals = fn('spv_mod_promote_locals', [_C_VOIDP], ctypes.c_int)
+        self._scale_identity = fn('spv_mod_scale_identity', [_C_VOIDP], ctypes.c_int)
+        self._init_outputs = fn('spv_mod_init_outputs', [_C_VOIDP, _C_U32P, _C_SIZE, _C_U32P, _C_SIZE], ctypes.c_int)
+        self._gl_depth = fn('spv_mod_gl_depth', [_C_VOIDP, ctypes.c_uint32], ctypes.c_int)
+        self._alpha_test = fn('spv_mod_alpha_test', [_C_VOIDP, ctypes.c_uint32], ctypes.c_int)
+        self._retype_outputs = fn('spv_mod_retype_outputs', [_C_VOIDP, _C_U32P, _C_SIZE, _C_U32P, _C_SIZE], ctypes.c_int)
+        self._dual_source = fn('spv_mod_dual_source', [_C_VOIDP], ctypes.c_int)
+        self._per_primitive_inputs = fn('spv_mod_per_primitive_inputs', [_C_VOIDP, _C_U32P, _C_SIZE, _C_U32P, _C_SIZE], ctypes.c_int)
+        self._private_viewport_mask = fn('spv_mod_private_viewport_mask', [_C_VOIDP], ctypes.c_int)
+        self._nonuniform_arrays = fn('spv_mod_nonuniform_arrays', [_C_VOIDP, _C_U32P, _C_SIZE], ctypes.c_int)
+        self._fast_opt = fn('spv_mod_fast_opt', [_C_VOIDP, ctypes.c_uint32], ctypes.c_int)
+        self._gate_create = fn('spv_gate_create', [ctypes.c_int], _C_VOIDP)
+        self._gate_acquire = fn('spv_gate_acquire', [_C_VOIDP, ctypes.c_int], ctypes.c_int)
+        self._gate_release = fn('spv_gate_release', [_C_VOIDP], None)
+        self._gate_stop = fn('spv_gate_stop', [_C_VOIDP], None)
+        self._gate_is_stopped = fn('spv_gate_is_stopped', [_C_VOIDP], ctypes.c_int)
+        self._gate_destroy = fn('spv_gate_destroy', [_C_VOIDP], None)
+
+    def create(self, data):
+        if isinstance(data, memoryview): data = bytes(data)
+        return self._create(data, len(data) // 4)
+
+    def reload(self, cm, data):
+        if isinstance(data, memoryview): data = bytes(data)
+        return bool(self._reload(cm, data, len(data) // 4))
+
+    def get_bytes(self, cm):
+        n = self._word_count(cm)
+        buf = (ctypes.c_uint32 * n)()
+        self._copy_words(cm, buf)
+        return bytes(memoryview(buf).cast('B'))
+
+    def reflect(self, cm):
+        p = _C_VOIDP()
+        n = _C_SIZE()
+        rc = self._reflect_json(cm, ctypes.byref(p), ctypes.byref(n))
+        if rc != 0: return None
+        try:
+            raw = ctypes.string_at(p.value, n.value)
+        finally:
+            self._free(p)
+        d = json.loads(raw)
+        for r in d['resources']:
+            if r['dim'] is not None and r['dim']['type'] is not None:
+                r['dim']['type'] = tuple(r['dim']['type'])
+        return d
+
+
+def _load_fast():
+    if os.environ.get('DM_VK_SPV_FAST') == '0':
+        return None
+    env_p = os.environ.get('DM_VK_SPV_FAST_LIB', '')
+    cands = []
+    if env_p:
+        cands.append(env_p)
+    if sys.platform == 'android':
+        cands.append('libvkspvfast.so')
+    here = os.path.dirname(os.path.abspath(__file__))
+    ext = '.dylib' if sys.platform == 'darwin' else '.so'
+    cands.append(os.path.join(here, 'libvkspvfast' + ext))
+    for path in cands:
+        if path != 'libvkspvfast.so' and not os.path.isfile(path):
+            continue
+        try:
+            return _FastSpv(ctypes.CDLL(path))
+        except OSError:
+            continue
+    return None
+
+
+_FAST = _load_fast()
+
+
+def reload_fast():
+    """Reload libvkspvfast after changing DM_VK_SPV_FAST / DM_VK_SPV_FAST_LIB (used by tests and benchmarks)."""
+    global _FAST
+    _FAST = _load_fast()
+    return _FAST is not None
+
+
+class NativeGate:
+    """Process-wide pthread_cond_t semaphore usable across Python 3.14 sub-interpreters (no 10ms polling)."""
+    def __init__(self, permits=1, _addr=0, _owned=True):
+        if _FAST is None:
+            raise RuntimeError('libvkspvfast is not loaded')
+        self._owned = _owned
+        self._ptr = _addr if _addr else _FAST._gate_create(int(permits))
+        if not self._ptr:
+            raise MemoryError('spv_gate_create failed')
+
+    @classmethod
+    def from_addr(cls, addr):
+        return cls(_addr=addr, _owned=False)
+
+    @property
+    def addr(self):
+        return int(self._ptr) if self._ptr else 0
+
+    def acquire(self, timeout_ms=-1):
+        return _FAST._gate_acquire(self._ptr, int(timeout_ms))
+
+    def release(self):
+        _FAST._gate_release(self._ptr)
+
+    def stop(self):
+        _FAST._gate_stop(self._ptr)
+
+    def is_stopped(self):
+        return bool(_FAST._gate_is_stopped(self._ptr))
+
+    def close(self):
+        if self._owned and self._ptr and _FAST is not None:
+            _FAST._gate_destroy(self._ptr)
+            self._ptr = 0
+
+    def __del__(self):
+        self.close()
 # opcodes
 OP_NAME, OP_EXTENSION, OP_EXT_INST_IMPORT, OP_EXT_INST, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CAPABILITY = 5, 10, 11, 12, 15, 16, 17
 OP_TYPE_VOID, OP_TYPE_BOOL, OP_TYPE_INT, OP_TYPE_FLOAT, OP_TYPE_VECTOR, OP_TYPE_IMAGE, OP_TYPE_SAMPLER, OP_TYPE_SAMPLED_IMAGE = 19, 20, 21, 22, 23, 25, 26, 27
@@ -58,60 +215,290 @@ FUNCTION_END = [1 << 16 | OP_FUNCTION_END]   # the whole instruction: list.index
 class Module:
     def __init__(self, data):
         if len(data) % 4 or len(data) < 20: raise ValueError('not a SPIR-V module (length)')
+        if struct.unpack_from('<I', data, 0)[0] != MAGIC: raise ValueError('not a SPIR-V module (magic)')
+        self._cmod = None
+        self._py_loaded = False
+        self._py_dirty = False
+        self._reflect_cache = None
+        if _FAST is not None:
+            cm = _FAST.create(data)
+            if cm:
+                self._cmod = cm
+                return
+        self._load_py(data, init_read_ops=True)
+
+    def __del__(self):
+        cm = getattr(self, '_cmod', None)
+        if cm and _FAST is not None:
+            _FAST._destroy(cm)
+            self._cmod = None
+
+    def _load_py(self, data, init_read_ops=False):
         w = list(struct.unpack('<%dI' % (len(data) // 4), data))
         if w[0] != MAGIC: raise ValueError('not a SPIR-V module (magic)')
-        self.header, i, end, ins = w[:5], 5, len(w), []
+        self._header, i, end, ins = w[:5], 5, len(w), []
         add = ins.append
         while i < end:
             k = i + (w[i] >> 16)
             if k == i or k > end: raise ValueError('malformed SPIR-V instruction at word %d' % i)
             add(w[i:k]); i = k
-        self.ins = ins
-        self.read_ops = frozenset(w & 0xffff for w in {x[0] for x in ins})
-        self.index()
+        self._ins = ins
+        if init_read_ops or not hasattr(self, '_read_ops'):
+            self._read_ops = frozenset(x[0] & 0xffff for x in ins)
+        self._py_loaded = True
+        self._index_py()
+
+    def _ensure_py(self, dirty=False):
+        if not self._py_loaded:
+            self._load_py(_FAST.get_bytes(self._cmod), init_read_ops=False)
+        if dirty:
+            self._py_dirty = True
+            self._reflect_cache = None
+
+    def _sync_cmod(self):
+        if self._cmod is None: return None
+        if self._py_dirty:
+            w = list(self._header)
+            for x in self._ins: w += x
+            raw = struct.pack('<%dI' % len(w), *w)
+            _FAST.reload(self._cmod, raw)
+            self._py_dirty = False
+            self._reflect_cache = None
+        return self._cmod
+
+    def _invalidate_py(self):
+        self._py_loaded = False
+        self._py_dirty = False
+        self._reflect_cache = None
+
+    @property
+    def header(self):
+        self._ensure_py(dirty=True)
+        return self._header
+
+    @header.setter
+    def header(self, v):
+        self._header = v
+        self._py_loaded = True
+        self._py_dirty = True
+        self._reflect_cache = None
+
+    @property
+    def ins(self):
+        self._ensure_py(dirty=True)
+        return self._ins
+
+    @ins.setter
+    def ins(self, v):
+        self._ins = v
+        self._py_loaded = True
+        self._py_dirty = True
+        self._reflect_cache = None
+
+    @property
+    def read_ops(self):
+        self._ensure_py(dirty=False)
+        return self._read_ops
+
+    @read_ops.setter
+    def read_ops(self, v):
+        self._read_ops = v
+
+    @property
+    def names(self): self._ensure_py(dirty=False); return self._names
+    @names.setter
+    def names(self, v): self._names = v
+
+    @property
+    def decos(self): self._ensure_py(dirty=False); return self._decos
+    @decos.setter
+    def decos(self, v): self._decos = v
+
+    @property
+    def types(self): self._ensure_py(dirty=False); return self._types
+    @types.setter
+    def types(self, v): self._types = v
+
+    @property
+    def consts(self): self._ensure_py(dirty=False); return self._consts
+    @consts.setter
+    def consts(self, v): self._consts = v
+
+    @property
+    def vars(self): self._ensure_py(dirty=False); return self._vars
+    @vars.setter
+    def vars(self, v): self._vars = v
+
+    @property
+    def caps(self):
+        if self._cmod is not None and not self._py_loaded:
+            return list(self.reflect()['caps'])
+        self._ensure_py(dirty=False)
+        return self._caps
+    @caps.setter
+    def caps(self, v): self._caps = v
+
+    @property
+    def exts(self):
+        if self._cmod is not None and not self._py_loaded:
+            return list(self.reflect()['exts'])
+        self._ensure_py(dirty=False)
+        return self._exts
+    @exts.setter
+    def exts(self, v): self._exts = v
+
+    @property
+    def entry(self): self._ensure_py(dirty=True); return self._entry
+    @entry.setter
+    def entry(self, v): self._entry = v; self._py_dirty = True; self._reflect_cache = None
+
+    @property
+    def modes(self): self._ensure_py(dirty=False); return self._modes
+    @modes.setter
+    def modes(self, v): self._modes = v
 
     def had(self, *ops):   # whether the module held one of these when it was read: a pass whose instructions no earlier pass adds need not look for them in every shader
-        return not self.read_ops.isdisjoint(ops)
+        if self._cmod is not None:
+            had_op = _FAST._had_op
+            cm = self._cmod
+            return any(had_op(cm, op) for op in ops)
+        return not self._read_ops.isdisjoint(ops)
+
+    def quick_flags(self):
+        cm = self._sync_cmod()
+        return _FAST._quick_flags(cm) if cm is not None else 0xffffffff
+
+    def fn_count(self):
+        cm = self._sync_cmod()
+        if cm is not None:
+            return _FAST._fn_count(cm)
+        return sum(1 for _ in self.functions())
+
+    def has_spec_id(self, spec_id):
+        cm = self._sync_cmod()
+        if cm is not None:
+            return bool(_FAST._has_spec_id(cm, spec_id))
+        return any(d.get(DEC_SPEC_ID) == [spec_id] for d in self.decos.values())
+
+    def reflect(self):
+        cm = self._sync_cmod()
+        if cm is not None:
+            if self._reflect_cache is None:
+                self._reflect_cache = _FAST.reflect(cm)
+            if self._reflect_cache is not None:
+                return self._reflect_cache
+        return None
+
+    def img_rw_flags(self, vid):
+        cm = self._sync_cmod()
+        if cm is not None:
+            return _FAST._img_rw_flags(cm, vid)
+        chains = {y[2] for y in self.ins if y[0] & 0xffff in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and y[3] == vid}
+        is_atomic = any(x[0] & 0xffff == OP_IMAGE_TEXEL_POINTER and (x[3] == vid or x[3] in chains) for x in self.ins)
+        loads = {x[2] for x in self.ins if x[0] & 0xffff == OP_LOAD and x[3] == vid}
+        is_write = is_atomic or any(x[0] & 0xffff == OP_IMAGE_WRITE and x[1] in loads for x in self.ins)
+        return (1 if is_atomic else 0) | (2 if is_write else 0)
+
+    def set_bindings_batch(self, triples):
+        """Apply [(vid, set, binding), ...] in one native pass when libvkspvfast is loaded."""
+        if not triples: return
+        cm = self._sync_cmod()
+        if cm is not None:
+            n = len(triples)
+            vids = (ctypes.c_uint32 * n)(*(t[0] for t in triples))
+            sets = (ctypes.c_uint32 * n)(*(t[1] for t in triples))
+            binds = (ctypes.c_uint32 * n)(*(t[2] for t in triples))
+            _FAST._set_bindings(cm, vids, sets, binds, n)
+            self._invalidate_py()
+            return
+        for vid, s, b in triples:
+            self.set_binding(vid, s, b)
+
+    def set_domain_modes(self, prim_mode=-1, spacing_mode=-1, order_mode=-1):
+        cm = self._sync_cmod()
+        if cm is not None:
+            _FAST._set_domain_modes(cm, prim_mode, spacing_mode, order_mode)
+            self._invalidate_py()
+            return
+        eid = self.entry[2]
+        for x in self.ins:
+            if x[0] == (3 << 16 | OP_EXECUTION_MODE) and x[1] == eid:
+                if x[2] in (22, 24, 25) and prim_mode >= 0: x[2] = prim_mode
+                elif x[2] in (1, 2, 3) and spacing_mode >= 0: x[2] = spacing_mode
+                elif x[2] in (4, 5) and order_mode >= 0: x[2] = order_mode
+        self.index()
 
     def copy(self):   # Module(self.data()) without packing and reading the words again
-        c = object.__new__(Module); c.header, c.ins, c.read_ops = list(self.header), [list(x) for x in self.ins], self.read_ops; c.index()
+        cm = self._sync_cmod()
+        if cm is not None:
+            c = object.__new__(Module)
+            c._cmod = _FAST._clone(cm)
+            c._py_loaded = False
+            c._py_dirty = False
+            c._reflect_cache = None
+            return c
+        c = object.__new__(Module)
+        c._cmod = None
+        c._py_loaded = True
+        c._py_dirty = False
+        c._reflect_cache = None
+        c._header, c._ins, c._read_ops = list(self._header), [list(x) for x in self._ins], self._read_ops
+        c._index_py()
         return c
 
     def index(self):
-        self.names, self.decos, self.types, self.consts, self.vars, self.caps, self.exts = {}, {}, {}, {}, {}, [], []
-        self.entry = None; self.modes = []
-        for x in self.ins:
+        if self._py_loaded:
+            self._index_py()
+            self._py_dirty = True
+            self._reflect_cache = None
+
+    def _index_py(self):
+        self._names, self._decos, self._types, self._consts, self._vars, self._caps, self._exts = {}, {}, {}, {}, {}, [], []
+        self._entry = None; self._modes = []
+        for x in self._ins:
             op = x[0] & 0xffff
             if op == OP_FUNCTION: break
             if op not in INDEXED: continue
-            if op == OP_NAME: self.names[x[1]] = string_at(x, 2)[0]
-            elif op == OP_DECORATE: self.decos.setdefault(x[1], {})[x[2]] = x[3:]
-            elif op == OP_CAPABILITY: self.caps.append(x[1])
-            elif op == OP_EXTENSION: self.exts.append(string_at(x, 1)[0])
-            elif op == OP_ENTRY_POINT: self.entry = x
-            elif op == OP_EXECUTION_MODE: self.modes.append(x[2:])
-            elif 19 <= op <= 39: self.types[x[1]] = x
-            elif op == OP_CONSTANT: self.consts[x[2]] = (x[1], x[3:])
-            elif op == OP_VARIABLE and len(x) >= 4: self.vars[x[2]] = (x[1], x[3])
-        ins, variables = self.ins, self.vars
-        for a, e in self.functions():   # all a function body adds: its variables, which stand first in its first block
+            if op == OP_NAME: self._names[x[1]] = string_at(x, 2)[0]
+            elif op == OP_DECORATE: self._decos.setdefault(x[1], {})[x[2]] = x[3:]
+            elif op == OP_CAPABILITY: self._caps.append(x[1])
+            elif op == OP_EXTENSION: self._exts.append(string_at(x, 1)[0])
+            elif op == OP_ENTRY_POINT: self._entry = x
+            elif op == OP_EXECUTION_MODE: self._modes.append(x[2:])
+            elif 19 <= op <= 39: self._types[x[1]] = x
+            elif op == OP_CONSTANT: self._consts[x[2]] = (x[1], x[3:])
+            elif op == OP_VARIABLE and len(x) >= 4: self._vars[x[2]] = (x[1], x[3])
+        ins, variables = self._ins, self._vars
+        a = next((k for k, x in enumerate(ins) if x[0] & 0xffff == OP_FUNCTION), len(ins))
+        while a < len(ins):   # all a function body adds: its variables, which stand first in its first block
+            if ins[a][0] & 0xffff != OP_FUNCTION: a += 1; continue
+            e = ins.index(FUNCTION_END, a)
             k = a + 1
             while ins[k][0] & 0xffff != OP_LABEL and k < e: k += 1   # (its parameters)
             for k in range(k + 1, e):   # noqa: B020   (range takes the old k once)
                 x = ins[k]; op = x[0] & 0xffff
                 if op == OP_VARIABLE: variables[x[2]] = (x[1], x[3])
                 elif op not in (8, 317): break   # OpLine, OpNoLine
+            a = e + 1
 
     def data(self):
-        w = list(self.header)
-        for x in self.ins: w += x
+        if self._cmod is not None and not self._py_dirty:
+            return _FAST.get_bytes(self._cmod)
+        self._ensure_py(dirty=False)
+        w = list(self._header)
+        for x in self._ins: w += x
         return struct.pack('<%dI' % len(w), *w)
 
     def new_id(self):
-        i = self.header[3]; self.header[3] += 1; return i
+        self._ensure_py(dirty=True)
+        i = self._header[3]; self._header[3] += 1; return i
 
     @property
-    def model(self): return EXEC_MODELS.get(self.entry[1]) if self.entry else None
+    def model(self):
+        if self._cmod is not None and not self._py_dirty:
+            r = self.reflect()
+            if r is not None: return r['model']
+        return EXEC_MODELS.get(self.entry[1]) if self.entry else None
 
     def interface(self):
         _, k = string_at(self.entry, 3)
@@ -165,6 +552,10 @@ class Module:
 
     def resources(self):
         """Descriptor variables → [{id, name, set, binding, desc, count, dim, rw}] in declaration order"""
+        if self._cmod is not None and not self._py_dirty:
+            r = self.reflect()
+            if r is not None:
+                return [dict(e, dim=dict(e['dim']) if e['dim'] is not None else None) for e in r['resources']]
         out = []
         for vid, (ptr, sc) in self.vars.items():
             d = self.decos.get(vid, {})
@@ -191,6 +582,14 @@ class Module:
         return out
 
     def set_binding(self, vid, s, b):
+        cm = self._sync_cmod()
+        if cm is not None:
+            v = (ctypes.c_uint32 * 1)(vid)
+            sv = (ctypes.c_uint32 * 1)(s)
+            bv = (ctypes.c_uint32 * 1)(b)
+            _FAST._set_bindings(cm, v, sv, bv, 1)
+            self._invalidate_py()
+            return
         for x in self.ins:
             if x[0] & 0xffff == OP_FUNCTION: break
             if x[0] & 0xffff == OP_DECORATE and x[1] == vid:
@@ -204,6 +603,11 @@ class Module:
 
     def io(self, sc):
         """Location-decorated Input / Output variables of the entry point → {location: (variable, value type)}"""
+        if self._cmod is not None and not self._py_dirty and sc in (SC_INPUT, SC_OUTPUT):
+            r = self.reflect()
+            if r is not None:
+                key = 'io_in' if sc == SC_INPUT else 'io_out'
+                return {row[0]: (row[1], row[2]) for row in r[key]}
         out = {}
         for vid in self.interface():
             ptr, c = self.vars.get(vid, (None, None))
@@ -254,6 +658,8 @@ def pool_ubo_textures(m, push_bank=None):
     """BindlessToArray lowers a dynamic guest UBO handle to min(2 * vec + (lane >> 1), 31). That table
     covers only 256 bytes. Recover the original vec4 and lane from that expression and read the handle
     at its actual address, even when it is in the high word. Leave every other descriptor form alone."""
+    if m._cmod is not None and not (m.quick_flags() & (1 << 9)):
+        return 0
     GLSL_UMIN = 38
     tables = {}
     for r in m.resources():
@@ -416,6 +822,13 @@ def pool_ubo_textures(m, push_bank=None):
 
 def nonuniform_arrays(m, readonly_buffers=()):
     """Mark a computed descriptor selection through to the pointer or image the consuming instruction uses."""
+    cm = m._sync_cmod()
+    if cm is not None:
+        ro = list(readonly_buffers)
+        arr = (ctypes.c_uint32 * len(ro))(*ro) if ro else None
+        n = _FAST._nonuniform_arrays(cm, arr, len(ro))
+        if n: m._invalidate_py()
+        return n
     cap_for = {VK_SAMPLER: 5307, VK_COMBINED: 5307, VK_SAMPLED_IMAGE: 5307, VK_STORAGE_IMAGE: 5309,
                VK_UNIFORM_TEXEL: 5311, VK_STORAGE_TEXEL: 5312, VK_UNIFORM_BUFFER: 5306, VK_STORAGE_BUFFER: 5308}
     array_caps, origins = {}, {}
@@ -553,6 +966,15 @@ def vec4_const(m, f32, vals):
 def init_outputs(m, extra_locations=()):
     """Vertex outputs start as (0, 0, 0, 1) before the body runs, as an unwritten component reads on the hardware (dmsh_build.py vs_init); extra_locations get new
     vec4 outputs holding that value, for paired pixel shaders that read what this shader does not write (vs_pad). → the locations added"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        ex = list(extra_locations)
+        ex_arr = (ctypes.c_uint32 * len(ex))(*ex) if ex else None
+        cap = max(len(ex), 1)
+        out = (ctypes.c_uint32 * cap)()
+        n = _FAST._init_outputs(cm, ex_arr, len(ex), out, cap)
+        m._invalidate_py()
+        return [out[i] for i in range(min(n, cap))]
     outs = m.io(SC_OUTPUT)
     f32 = m.find_type(OP_TYPE_FLOAT, 32)
     if f32 is None: return []
@@ -577,6 +999,11 @@ def gl_depth(m, spec_id):
     """The GL depth convention (near = -w, NVN's default) under a specialization constant: z' = fma(z, 0.5, w * 0.5) of the position output, selected when the bool
     constant spec_id is true (default false: z as translated, NVN's near = 0), before every return of the entry function or before every vertex a geometry shader emits
     (dmsh_build.py vs_depth, the same arithmetic; there it is a second entry point). → True when the module writes a position"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        r = _FAST._gl_depth(cm, spec_id)
+        if r: m._invalidate_py()
+        return bool(r)
     pos, member = m.builtin_var(SC_OUTPUT, BUILTIN_POSITION)
     if pos is None: return False
     f32 = m.find_type(OP_TYPE_FLOAT, 32); vt = m.find_type(OP_TYPE_VECTOR, f32, 4)
@@ -641,6 +1068,11 @@ def input_values(m, ptrs):
 def integer_only_inputs(m):
     """Vertex inputs declared float that the shader only uses as integer bits (dmsh_build.py int_inputs, here on the SPIR-V): every value loaded from the input, whole or
     by component, is only bit-cast to an integer type, copied, or stored to a function variable whose loads are such values in turn. → {location: 'uint'}"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        buf = (ctypes.c_uint32 * 64)()
+        n = _FAST._integer_only_inputs(cm, buf, 64)
+        return {str(buf[i]): 'uint' for i in range(n)}
     inputs = {loc: (var, t) for loc, (var, t) in m.io(SC_INPUT).items() if not m.int_type(m.scalar_of(t))}
     if not inputs: return {}
     u = value_uses(m, input_values(m, [var for var, _ in inputs.values()]))
@@ -682,6 +1114,9 @@ def integer_only_inputs(m):
 
 def int_outputs(m):
     """Colour outputs (fragment Output locations) some store writes from integer bits (a bit cast of an integer value, whole or through an access chain)"""
+    if m._cmod is not None and not m._py_dirty:
+        r = m.reflect()
+        if r is not None: return set(r['int_outputs'])
     ptrs = {var: loc for loc, (var, _) in m.io(SC_OUTPUT).items()}
     ptrs.update([(x[2], ptrs[x[3]]) for x in m.ins if x[0] & 0xffff in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and x[3] in ptrs])
     bits = {x[2] for x in m.ins if x[0] & 0xffff == OP_BITCAST}   # the translator bit-casts only between integers and floats
@@ -689,6 +1124,9 @@ def int_outputs(m):
 
 
 def functions_named(m):
+    if m._cmod is not None and not m._py_dirty:
+        r = m.reflect()
+        if r is not None: return {name: fid for name, fid in r['fn_names']}
     return {m.names.get(m.ins[a][2], ''): m.ins[a][2] for a, _ in m.functions()}
 
 
@@ -715,6 +1153,9 @@ INTERLOCK_OPS, INTERLOCK_MODES = {5364, 5365}, {5366, 5367, 5368, 5369, 5370, 53
 
 
 def subgroup_used(m):
+    if m._cmod is not None and not m._py_dirty:
+        r = m.reflect()
+        if r is not None: return bool(r['subgroup'])
     if not SUBGROUP_OPS.isdisjoint({x[0] & 0xffff for x in m.ins}) or any(d.get(DEC_BUILTIN, [None])[0] in SUBGROUP_BUILTINS for d in m.decos.values()): return True
     return any(x[0] & 0xffff == OP_MEMBER_DECORATE and x[3] == DEC_BUILTIN and x[4] in SUBGROUP_BUILTINS for x in m.ins[:m.first_function()])
 
@@ -723,6 +1164,8 @@ def wide_image_atomics(m):
     """Fold the translator's discarded Rg32ui reduction marker into a single R64ui atomic.
     The two unsigned operations encode low and high halves. Their bounds check stays in place.
     Only the marked variables change type, even when another image shares the original type."""
+    if m._cmod is not None and not (m.quick_flags() & (1 << 2)):
+        return 0
     images = {i for i, x in m.types.items() if x[0] & 0xffff == OP_TYPE_IMAGE and x[7:9] == [2, 35] and m.int_type(x[2]) == (32, 0)}
     if not images: return 0
     candidates = {v: m.pointee(p)[1] for v, (p, sc) in m.vars.items() if sc == SC_UNIFORM_CONSTANT and m.pointee(p)[1] in images}
@@ -795,6 +1238,12 @@ def strip_unused_caps(m):
     """Capabilities the translator declares in every module whatever it uses (its host answers say the device has them), dropped where nothing needs them, so a module asks the device
     only for what it uses: Float64 without a 64-bit float type (the phone has no shaderFloat64; a shader that used doubles was already lowered, Program.cs softfloat64), fragment shader
     interlock without an interlock instruction (with its extension and modes), the subgroup capabilities without a subgroup instruction or builtin. → names of those dropped"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        buf = (ctypes.c_uint32 * 32)()
+        n = _FAST._strip_unused_caps(cm, buf, 32)
+        if n: m._invalidate_py()
+        return sorted(CAPS.get(buf[i], str(buf[i])) for i in range(min(n, 32)))
     drop = set()
     if not any(x[0] & 0xffff == OP_TYPE_FLOAT and x[2] == 64 for x in m.types.values()): drop.add(CAP_FLOAT64)
     if not m.had(*INTERLOCK_OPS): drop |= CAP_INTERLOCK
@@ -817,6 +1266,11 @@ GLSL_PRECISE = {37: 79, 40: 80, 43: 81}   # GLSL.std.450 FMin / FMax / FClamp �
 def precise_minmax(m):
     """min, max and clamp with Maxwell's NaN results: FMNMX returns the other operand of a NaN and saturation gives 0, which GLSL.std.450's NMin / NMax / NClamp
     define and FMin / FMax / FClamp leave to the device (dmsh_build.py precise, the same rule for Metal's fast:: functions). → instructions rewritten"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        n = _FAST._precise_minmax(cm)
+        if n: m._invalidate_py()
+        return n
     if not m.had(OP_EXT_INST): return 0
     glsl = glsl_imports(m)
     n = 0
@@ -834,6 +1288,15 @@ def const_int(m, ident):
 def block_rows(m, vid):
     """The 16-byte rows of a uniform block declared as vec4[n] (the translator's constant buffers) that the shader reads: (sorted byte offsets of rows read at
     constant indices, whether any index is computed), from the access chains on the variable"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        dyn = ctypes.c_int(0)
+        buf = (ctypes.c_uint32 * 256)()
+        n = _FAST._block_rows(cm, vid, buf, 256, ctypes.byref(dyn))
+        if n > 256:
+            buf = (ctypes.c_uint32 * n)()
+            n = _FAST._block_rows(cm, vid, buf, n, ctypes.byref(dyn))
+        return [buf[i] for i in range(n)], bool(dyn.value)
     rows, dyn = set(), False
     for x in m.ins:
         if x[0] & 0xffff in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and x[3] == vid:
@@ -851,6 +1314,12 @@ CAP_READ_WITHOUT_FORMAT, CAP_WRITE_WITHOUT_FORMAT = 55, 56
 def formatless_storage_caps(m):
     """The capabilities a read or write of a storage image declared with format Unknown needs, which the translator leaves out (its images take the format of the answer
     table, and without an answer it declares none). → names of those added (the device features shaderStorageImageRead / WriteWithoutFormat)"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        buf = (ctypes.c_uint32 * 4)()
+        n = _FAST._formatless_storage_caps(cm, buf, 4)
+        if n: m._invalidate_py()
+        return sorted(CAPS[buf[i]] for i in range(min(n, 4)))
     imgs = {i for i, x in m.types.items() if x[0] & 0xffff == OP_TYPE_IMAGE and x[7] == 2 and x[8] == 0}   # sampled 2 = storage, format 0 = Unknown
     if not imgs: return []
     typed = {}
@@ -891,6 +1360,13 @@ def private_viewport_mask(m):
     output (0x3a0) for one use: it emits the primitive only when the mask is not 0 (EmitterContext.PrepareForReturn; a cull, as the hardware sends a primitive with an empty mask
     to no viewport). Without SPV_NV_viewport_array2 (Adreno) the ViewportMaskNV output becomes a Private variable of the same type: the cull stays, the mask leaves the
     shader. What is lost is the routing of a primitive to the viewports the mask names (a single-viewport draw sees no difference). → True when rewritten"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        if not (m.quick_flags() & (1 << 8)): return False
+        r = _FAST._private_viewport_mask(cm)
+        if r >= 0:
+            if r: m._invalidate_py()
+            return bool(r)
     var = next((v for v, d in m.decos.items() if d.get(DEC_BUILTIN) == [BUILTIN_VIEWPORT_MASK_NV] and m.vars.get(v, (0, None))[1] == SC_OUTPUT), None)
     if var is None: return False
     ptr, _ = m.vars[var]; t = m.pointee(ptr)[1]
@@ -942,6 +1418,9 @@ def _float_vec(m, t):
 def const_written_outputs(m):
     """Colour outputs (locations) every store to which, whole or by component, writes a constant: a clear drawn into an integer target writes 0 that way
     (dmsh_build.py fs_uint's second rule). → the locations, empty unless every output written is such"""
+    if m._cmod is not None and not m._py_dirty:
+        r = m.reflect()
+        if r is not None: return set(r['const_outputs'])
     consts = {x[2] for x in m.ins if x[0] & 0xffff in (OP_CONSTANT, OP_CONSTANT_COMPOSITE, OP_CONSTANT_NULL)}
     outs = m.io(SC_OUTPUT); ptrs = {}
     for loc, (var, _) in outs.items(): ptrs[var] = loc
@@ -956,6 +1435,16 @@ def const_written_outputs(m):
 def retype_outputs(m, locs):
     """The fragment outputs at locs, declared float, retyped to the unsigned integer vector of the same width: every store bit-casts its value, every load bit-casts back
     (dmsh_build.py fs_uint: the same bits, nothing converted). An integer attachment takes only an integer output (Vulkan: the numeric class must match). → locations retyped"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        ls = list(locs)
+        if not ls: return []
+        in_arr = (ctypes.c_uint32 * len(ls))(*ls)
+        out_arr = (ctypes.c_uint32 * len(ls))()
+        n = _FAST._retype_outputs(cm, in_arr, len(ls), out_arr, len(ls))
+        if n >= 0:
+            if n: m._invalidate_py()
+            return [out_arr[i] for i in range(min(n, len(ls)))]
     outs = m.io(SC_OUTPUT); u32 = m.add_type(OP_TYPE_INT, 32, 0)
     want = {}
     for loc in sorted(locs):
@@ -1001,6 +1490,15 @@ def per_primitive_inputs(m, locs):
     """The inputs of a pixel shader that a mesh program writes per primitive (shader_split.py mesh_facts: the flat inputs of the mesh's pixel shader): Vulkan matches a
     PerPrimitiveEXT mesh output only with an input decorated the same, so each such input gets PerPrimitiveEXT, and the module the capability and extension. For a shared shader
     decorate only the native mesh copy. A decorated module cannot run in a vertex pipeline. → the locations decorated"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        ls = list(locs)
+        if not ls: return []
+        in_arr = (ctypes.c_uint32 * len(ls))(*ls)
+        out_arr = (ctypes.c_uint32 * len(ls))()
+        n = _FAST._per_primitive_inputs(cm, in_arr, len(ls), out_arr, len(ls))
+        if n: m._invalidate_py()
+        return [out_arr[i] for i in range(min(n, len(ls)))]
     ins = m.io(SC_INPUT)
     done = sorted(l for l in locs if l in ins)
     if not done: return []
@@ -1056,6 +1554,11 @@ def buffer_block_to_storage(m):
 def dual_source(m):
     """Dual-source blending (dmsh_build.py fs_dual): NVN's SRC1 factors read output 1 as target 0's second source; Vulkan reads it only from Location 0 Index 1. For a shader
     writing exactly colours 0 and 1: output 1 moved to Location 0, Index 1. → True when rewritten"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        r = _FAST._dual_source(cm)
+        if r: m._invalidate_py()
+        return bool(r)
     outs = m.io(SC_OUTPUT)
     if sorted(outs) != [0, 1]: return False
     var = outs[1][0]
@@ -1075,6 +1578,11 @@ def alpha_test(m, spec_id):
     folds away), part of the pipeline as the colour state is; the reference is per draw, the float bits of the support buffer's word 0 (Ryujinx's unused alpha_test field), so a
     reference that changes every draw (a dissolve) keeps the pipeline. The test runs before every return of the entry function. → True when added (a float vec4 colour 0 and
     the support buffer present)"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        r = _FAST._alpha_test(cm, spec_id)
+        if r: m._invalidate_py()
+        return bool(r)
     outs = m.io(SC_OUTPUT)
     if 0 not in outs: return False
     c0, t = outs[0]; fv = _float_vec(m, t)
@@ -1238,6 +1746,7 @@ def shuffle_lds(m, shared_max, keep=False):
     helper that reads its row. Ocarina of Time's e855420a39e60874 gathers four values from 32 lanes one call at a time: its 380 barriers become 132.
     0 also when no value qualifies"""
     if m.model != 'cs': return 0
+    if m._cmod is not None and not (m.quick_flags() & (1 << 5)): return 0
     shuf = [x for x in m.ins if x[0] & 0xffff == OP_GROUP_NON_UNIFORM_SHUFFLE and m.op(x[1]) in (OP_TYPE_INT, OP_TYPE_FLOAT) and m.types[x[1]][2] == 32
             and m.consts.get(x[3], (0, [0]))[1] == [SCOPE_SUBGROUP]]
     ls = next((x[1:4] for x in m.modes if x[0] == EXEC_MODE_LOCAL_SIZE), None)   # (m.modes: the entry point's, without its id)
@@ -1429,6 +1938,7 @@ def simplify_helpers(m):
     paths (the entry chosen last, the 2 MiB chunk's hint) are what make most lookups short now. The inPool branch goes only when it is the branch around the access
     (the physical pointer inside its true block): the helpers since a319e773 open with the last-entry and hint branches, whose blocks hold no access, so they keep
     every branch. → whether anything changed"""
+    if m._cmod is not None and m.fn_count() <= 1: return False
     ent = m.entry_function()
     ro_fns, changed = {}, False
     for f in [m.ins[a][2] for a, _ in m.functions() if m.ins[a][2] != ent]:
@@ -1542,6 +2052,7 @@ def loop_pool_search(m):
     index and the step in two Function variables. The search stays whole (every entry of the table reachable) and its code is one step, not n: the driver inlines the
     helper at every call site (Ocarina of Time's mesh shader 73dc0b90c4082e43: 637 calls), and 13 unrolled steps there ran Qualcomm's compiler out of memory
     (std::bad_alloc: docs/reference/shaders.md, The pool table search cut back to 6 steps by a merge). → the number of searches made loops"""
+    if m._cmod is not None and (m.fn_count() <= 1 or not (m.quick_flags() & (1 << 6))): return 0
     ent = m.entry_function()
     i32b = m.find_type(OP_TYPE_BOOL)
     done = 0
@@ -1725,6 +2236,7 @@ def buffer_loads(m, tables):
     Why: a material shader reads 100 to 400 such words from a handful of buffers in turn. The entry cache_raw_loads keeps is the last buffer's, so most reads searched the
     table again, each inlined with its search loops: up to 70,000 instructions and 600 loops in one of PRAGMATA's shaders on Turnip. → the number of loads replaced"""
     if not tables: return 0
+    if m._cmod is not None and (m.fn_count() <= 1 or not (m.quick_flags() & (1 << 6))): return 0
     ent = m.entry_function()
     fns = [m.ins[a][2] for a, _ in m.functions()]
     helpers = {f: h for f in fns if f != ent for h in [_raw_load_helper(m, f, tables)] if h}
@@ -1951,6 +2463,7 @@ def cache_raw_loads(m, tables, made=None):
     each on Turnip). tables: the pool table variables (reflection kind GMEM_MAP). made (a dict, when given) gets
     {generated function: (its words, the helper's facts)} for direct_raw_loads. → the number of calls replaced"""
     if not tables: return 0
+    if m._cmod is not None and (m.fn_count() <= 1 or not (m.quick_flags() & (1 << 6))): return 0
     ent = m.entry_function()
     fns = [m.ins[a][2] for a, _ in m.functions()]
     helpers = {f: h for f in fns if f != ent for h in [_raw_load_helper(m, f, tables)] if h}
@@ -2174,6 +2687,7 @@ def direct_raw_loads(m, tables, runs):
     23 to 33 % less where a run function was there and 71 to 79 % less for the wide loads (docs/reference/shaders.md, Raw global memory loads cost a time per draw).
     tables: the pool table variables; runs: cache_raw_loads' made. → the number of loads read directly (0: the module is unchanged)"""
     if not tables: return 0
+    if m._cmod is not None and (m.fn_count() <= 1 or not (m.quick_flags() & (1 << 6))): return 0
     ent = m.entry_function()
     a, b = m.function_range(ent)
     if m.ins[a + 1][0] & 0xffff != OP_LABEL or m.ins[b - 1][0] & 0xffff != OP_RETURN: return 0
@@ -2420,6 +2934,7 @@ def direct_raw_loads(m, tables, runs):
 def lower_image_offsets(m):
     """Lower dynamic Offset operands on OpImageFetch instructions to explicit coordinate addition (OpIAdd),
     satisfying Vulkan 1.3 SPIR-V VUID-RuntimeSpirv-Offset-10213."""
+    if m._cmod is not None and not (m.quick_flags() & (1 << 3)): return False
     if not m.had(95) or not any(x[0] & 0xffff == 95 and len(x) >= 6 and x[5] & 0x10 for x in m.ins): return lower_sample_offsets(m)
     type_of = {}
     for x in m.ins:
@@ -2480,6 +2995,11 @@ def txq_extra_components(m):
     `dimensions` components, which spirv-val refuses: "Vector access is out of bounds") taken as 1, the depth the hardware reports for an image without one (NVN's texture
     header holds depth - 1 = 0 for 2D). Splatoon Raiders: 175 effect vertex shaders (TXQ of their 2D textures with mask 0x7). The translator is where this belongs (open: a
     DMSH_CHAIN change); here so the Vulkan library has these shaders now. → the number of components replaced"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        n = _FAST._txq_extra_components(cm)
+        if n: m._invalidate_py()
+        return n
     if not m.had(103, 104): return 0
     sizes = {x[2]: x[1] for x in m.ins if x[0] & 0xffff in (103, 104) and len(x) >= 4}   # OpImageQuerySizeLod, OpImageQuerySize: result → its type
     if not sizes: return 0
@@ -2638,6 +3158,7 @@ def warp_reduces(m):
     loops (the plant and prepass task and mesh shaders of Ocarina of Time). A 64-lane subgroup holds two warps, so the value goes through two whole-subgroup reductions, one
     for each half with the operation's neutral value from the other half's lanes, and a lane takes its half's. (One clustered reduction would do, but Qualcomm's driver has
     none.) The whole chain has to match, in one block, the ballot with it: the active lanes are then the same for all of it. → the reductions replaced"""
+    if m._cmod is not None and not (m.quick_flags() & (1 << 4)): return 0
     glsl = glsl_imports(m)
     lane_var = m.builtin_var(SC_INPUT, BUILTIN_SUBGROUP_LOCAL_INVOCATION_ID)[0]
     if lane_var is None or not any(x[0] == BALLOT for x in m.ins): return 0
@@ -2748,6 +3269,12 @@ def scale_identity(m):
     without the calls, 3.7 s (docs/reference/memory.md "One driver compile can fill the process's memory maps alone"). A helper is recognised by its first block alone:
     a float loaded from the support buffer's render scales (or its absolute value) compared equal to 1.0, branching to a block that returns the first parameter, whose
     type is the function's result type. The helpers left without callers are removed. → calls replaced"""
+    cm = m._sync_cmod()
+    if cm is not None:
+        if m.fn_count() <= 1 or not (m.quick_flags() & (1 << 7)): return 0
+        n = _FAST._scale_identity(cm)
+        if n: m._invalidate_py()
+        return n
     sup = {v for v, (ptr, sc) in m.vars.items() if m.names.get(v) == 'support_buffer' and sc == SC_UNIFORM}
     if not sup: return 0
     glsl = glsl_imports(m)
@@ -2872,6 +3399,10 @@ def promote_locals(m):
     # One pass a function: a variable's own instructions name no other candidate (one that does makes both bad), so taking some away changes no test of the rest, and a
     # second pass over the same function finds nothing.
     def _promote():
+        cm = m._sync_cmod()
+        if cm is not None:
+            if _FAST._promote_locals(cm): m._invalidate_py()
+            return
         head, out, gone = m.first_function(), [], set()
         at = head
         for _, end in list(m.functions()):
@@ -2882,9 +3413,42 @@ def promote_locals(m):
     if simplify_helpers(m): _promote()
 
 
+def fast_opt(m, strip_debug=True, strip_names=True, promote=True, dce=True):
+    """Fast SPIR-V cleanup right before serialization: optional single-store local promotion, undecorated OpCopyObject copy propagation, backward DCE on pure SSA ops,
+    and stripping of debug/name instructions (OpSource*, OpString, OpLine, OpNoLine, OpModuleProcessed, OpName, OpMemberName). Runs in C++ when libvkspvfast is loaded,
+    with a pure-Python fallback. → number of instructions/items cleaned up"""
+    flags = (1 if strip_debug else 0) | (2 if strip_names else 0) | (4 if promote else 0) | (8 if dce else 0)
+    if not flags: return 0
+    cm = m._sync_cmod()
+    if cm is not None:
+        n = _FAST._fast_opt(cm, flags)
+        if n: m._invalidate_py()
+        return n
+    changes = 0
+    if promote:
+        head, out, gone = m.first_function(), [], set()
+        at = head
+        for _, end in list(m.functions()):
+            out += _promote_function(m, m.ins[at:end + 1], gone); at = end + 1
+        if gone:
+            m.ins = [y for y in m.ins[:head] if not (y[0] & 0xffff in (OP_NAME, OP_DECORATE) and y[1] in gone)] + out + m.ins[at:]
+            changes += len(gone)
+            m.index()
+    drop_ops = set()
+    if strip_debug: drop_ops |= {2, 3, 4, 7, 8, 317, 330}
+    if strip_names: drop_ops |= {OP_NAME, 6}
+    if drop_ops:
+        before = len(m.ins)
+        m.ins = [x for x in m.ins if (x[0] & 0xffff) not in drop_ops]
+        changes += before - len(m.ins)
+        if len(m.ins) != before: m.index()
+    return changes
+
+
 def hmma_helper(m):
     """The translator's HMMA.16816 helper (HelperFunctionManager.GenerateHmma16816F16) when it has the translator's shape: 11 pointer arguments, one block, 8 + 64 accesses
     of one Workgroup array of u32 used by nothing else, two subgroup barriers → {fid, i32, u32, scratch, barrier}, else None"""
+    if m._cmod is not None and not (m.quick_flags() & (1 << 1)): return None
     fid = functions_named(m).get(HMMA_NAME)
     if fid is None: return None
     a, e = m.function_range(fid)
