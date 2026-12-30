@@ -659,9 +659,9 @@ int vka_rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) { return r
 int vka_classic_rp(void) {   // decided once, after the device is made (V.imageless): pipelines and passes must agree for the whole run
     static int on = -1;
     if (on < 0 && V.dev) {
-        int want = VKA_ENV("DM_VK_CLASSIC_RP", V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) != 0;
+        int want = VKA_ENV("DM_VK_CLASSIC_RP", V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && !V.qcom_old) != 0;
         on = want && V.imageless;
-        if (on) VLOG("classic render passes (DM_VK_CLASSIC_RP%s)", getenv("DM_VK_CLASSIC_RP") ? "" : ": default on Qualcomm driver");
+        if (on) VLOG("classic render passes (DM_VK_CLASSIC_RP%s)", getenv("DM_VK_CLASSIC_RP") ? "" : ": default on Qualcomm driver 512.800+");
         else if (want) VRED("classic render passes (DM_VK_CLASSIC_RP) need imagelessFramebuffer, which this device lacks: dynamic rendering");
     }
     return on > 0;
