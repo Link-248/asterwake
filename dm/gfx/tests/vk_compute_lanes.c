@@ -12,7 +12,7 @@
 
 enum { VK_SHADER_STAGE_VERTEX_BIT = 1, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT = 2, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT = 4,
        VK_SHADER_STAGE_GEOMETRY_BIT = 8, VK_SHADER_STAGE_FRAGMENT_BIT = 16, VK_SHADER_STAGE_COMPUTE_BIT = 32, VK_SHADER_STAGE_TASK_BIT_EXT = 64, VK_SHADER_STAGE_MESH_BIT_EXT = 128,
-       VK_DRIVER_ID_QUALCOMM_PROPRIETARY = 8, VK_DRIVER_ID_MESA_TURNIP = 18, VK_SUBGROUP_FEATURE_BALLOT_BIT = 8 };
+       VK_DRIVER_ID_QUALCOMM_PROPRIETARY = 8, VK_DRIVER_ID_MESA_TURNIP = 18, VK_SUBGROUP_FEATURE_VOTE_BIT = 2, VK_SUBGROUP_FEATURE_BALLOT_BIT = 8 };
 static struct {
     unsigned driver_id, subgroup_size, subgroup_min, subgroup_max, subgroup_req_stages, subgroup_stages, subgroup_ops, mesh, dev, cs_storage_robust;
     struct { struct { unsigned maxComputeSharedMemorySize; } limits; } props;

@@ -39,3 +39,4 @@ size_t vka_drv_size(int st, int bank) { abort(); }
 int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) { abort(); }
 uint64_t vka_mem_gen(void) { abort(); }
 uint64_t vka_mem_sink(void) { abort(); }
+int vka_rawpage(void) { return 0; }
