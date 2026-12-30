@@ -9,6 +9,7 @@ static void placed_update(void) {
     guest_base = (uintptr_t)mem;
     gw_t w[] = {{guest_base + 0x10008, guest_base + 0x1000c, 0, 7, 0, GW_UPDATE, 0, update}};
     g_gw = w; g_ngw = 1; g_gwseq = 8;
+    memset(&g_gwa, 0, sizeof g_gwa); gwa_note(w[0].lo, w[0].hi);
     uint64_t seen;
     // Whole placed range, mixed regular and placed pages, then regular RAM.
     uintptr_t starts[] = {guest_base, guest_base + 4096, guest_base + sizeof mem};
@@ -24,6 +25,7 @@ static void placed_update(void) {
     // the inaccessible address or acknowledge the incomplete snapshot.
     guest_base = placed = 0x40000;
     w->lo = guest_base + 4; w->hi = guest_base + 8;
+    memset(&g_gwa, 0, sizeof g_gwa); gwa_note(w[0].lo, w[0].hi);
     for (int i = 0; i < 3; i++) {
         fence = i ? 10 + i : 0;
         unmapped = i == 2;
@@ -34,6 +36,7 @@ static void placed_update(void) {
     // A full overwrite needs no prior bytes, even with inaccessible storage.
     reads = 0;
     w->lo = guest_base; w->hi = guest_base + 16; w->kind = GW_FILL; w->value = 0x07070707;
+    memset(&g_gwa, 0, sizeof g_gwa); gwa_note(w[0].lo, w[0].hi);
     uint8_t *filled = gw_content((void *)guest_base, 16, &seen);
     assert(filled && seen == 7 && !reads);
     for (int i = 0; i < 16; i++) assert(filled[i] == 7);

@@ -27,18 +27,32 @@ typedef struct { uintptr_t lo, hi; int refs, fd_alias; uint32_t head; } seg_t;
 """
         code += src[src.index("typedef struct { uintptr_t *lo;"):src.index("static int place_ref(")]
         code += r"""
-typedef struct { uint64_t id; int lazy; seglist segs; } pool_ent;
+typedef struct { uint64_t id; uintptr_t mem; int lazy; seglist segs; } pool_ent;
 static pool_ent g_pool[2];
 static int g_npool, g_nsg, idle, reject, calls, errors;
 static seg_t g_sg[3];
-static struct { uint64_t max_alloc; } V;
+typedef int VkResult;
+typedef struct { int sType; uint32_t semaphoreCount; void *pSemaphores; uint64_t *pValues; } VkSemaphoreWaitInfo;
+enum { VK_SUCCESS = 0, VK_ERROR_DEVICE_LOST = -4, VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO = 1, VKA_WAIT_ACQ = 0 };
+static struct { uint64_t max_alloc; void *dev; void *tl; } V;
+static struct { VkResult (*vkGetSemaphoreCounterValue)(void *, void *, uint64_t *); VkResult (*vkWaitSemaphores)(void *, const VkSemaphoreWaitInfo *, uint64_t); } vk;
 static uint64_t bytes, cap, g_placed_bytes;
 static uint64_t join_cap(void) { return cap; }
 static int pressure; static int coalesce_pressure(void) { return pressure; }
 static _Atomic uint64_t g_sg_gen = 1;
 static uint64_t mono_ns(void) { return 0; }
 static void vka_up_flush(void) {}
-static int idles; static int vka_queue_idle(void) { idles++; return idle; }
+static void vka_up_stats(uint64_t *a, uint64_t *b, uint64_t *c) { if (a) *a = 0; if (b) *b = 0; if (c) *c = 0; }
+static int vka_hung(void) { return 0; }
+static uint64_t vka_tick_queued(void) { return 1; }
+static int idles;
+static uint64_t vka_tick_done(void) { return idle ? 1 : 0; }
+static uint64_t vka_fence_last(void) { return 0; }
+static int vka_worker_cpu_wait(uint64_t f, int w) { (void)f; (void)w; return 0; }
+static void vka_worker_cpu_wait_end(int c) { (void)c; }
+static uint64_t vka_hang_ns(void) { return 1000; }
+static void vka_device_lost(const char *s) { (void)s; abort(); }
+static int pool_find_by_id(uintptr_t mem, uint64_t id) { (void)mem; for (int i = 0; i < g_npool; i++) if (g_pool[i].id == id) return i; return -1; }
 static pthread_rwlock_t g_rw = PTHREAD_RWLOCK_INITIALIZER;
 static int exported;
 static void sg_insert(seg_t *s) {
@@ -81,7 +95,7 @@ static void setup(uint64_t mid, uint64_t end) {
     g_npool = 1;
     static uintptr_t starts[4];
     starts[0] = 0; starts[1] = 16*M; starts[2] = mid;
-    g_pool[0] = (pool_ent){1,1,{starts,3,4}};
+    g_pool[0] = (pool_ent){1,0,1,{starts,3,4}};
     exported = 0;
     g_nsg = 3;
     g_sg[0] = (seg_t){0,16*M,1};
@@ -92,14 +106,14 @@ static void setup(uint64_t mid, uint64_t end) {
     idle = 1;
 }
 static void run(void) {
-    assert(join_queue(1, 1, 20*M, "first"));
-    assert(join_queue(1, 20*M, 50*M, "second"));
+    assert(join_queue(1, 0, 1, 20*M, "first"));
+    assert(join_queue(1, 0, 20*M, 50*M, "second"));
     vka_mem_join_due();
 }
 int main(void) {
     // Neighbouring segments under map pressure: joined up to the cap, and never past what one allocation may be. A pair that cannot be joined does not idle the queue again
     setup(32*M, 300*M); pressure = 1; vka_mem_join_due(); assert(calls == 1 && bytes == 32*M && g_nsg == 2);
-    vka_mem_join_due(); assert(calls == 1 && idles == 1);
+    vka_mem_join_due(); assert(calls == 1 && idles == 0);
     setup(32*M, 64*M); V.max_alloc = 40*M; vka_mem_join_due(); assert(calls == 1 && bytes == 32*M && g_nsg == 2);
     setup(32*M, 64*M); reject = 1; vka_mem_join_due(); assert(errors == 1 && !calls); vka_mem_join_due(); assert(errors == 1);
     atomic_fetch_add(&g_sg_gen, 1); vka_mem_join_due(); assert(errors == 2);
@@ -109,12 +123,12 @@ int main(void) {
     // Joining the first two must keep exactly one reference to the shared tail.
     setup(32*M,64*M);
     uintptr_t tail[2] = {32*M};
-    g_pool[g_npool++] = (pool_ent){2,1,{tail,1,2}}; g_sg[2].refs = 2;
-    assert(join_queue(1, 1, 20*M, "prefix"));
+    g_pool[g_npool++] = (pool_ent){2,0,1,{tail,1,2}}; g_sg[2].refs = 2;
+    assert(join_queue(1, 0, 1, 20*M, "prefix"));
     vka_mem_join_due();
     assert(g_pool[0].segs.n == 2 && sl_has(&g_pool[0].segs,0) && sl_has(&g_pool[0].segs,32*M));
     assert(g_sg[1].refs == 2 && g_pool[1].segs.n == 1 && tail[0] == 32*M);
-    assert(join_queue(1, 20*M, 50*M, "shared"));
+    assert(join_queue(1, 0, 20*M, 50*M, "shared"));
     vka_mem_join_due();
     assert(g_sg[0].refs == 2 && g_pool[0].segs.n == 1 && g_pool[1].segs.n == 1 && tail[0] == 0);
     // An in-progress placement may have grown its list before it had to release the lock.
@@ -125,7 +139,7 @@ int main(void) {
     sl_add(&placing, 16*M); sl_add(&placing, 32*M); sl_add(&placing, 90*M);
     sl_add(&retiring, 16*M);
     g_sg[1].refs = 3; g_sg[2].refs = 2;
-    assert(join_queue(1, 1, 20*M, "shared"));
+    assert(join_queue(1, 0, 1, 20*M, "shared"));
     vka_mem_join_due();
     assert(g_sg[0].refs == 3 && placing.n == 3 && sl_has(&placing, 0) && !sl_has(&placing, 16*M));
     assert(retiring.n == 1 && retiring.lo[0] == 0);
@@ -135,16 +149,16 @@ int main(void) {
     for (int alias = 0; alias <= 1; alias++) {
         setup(32*M, 0x47c6000);
         for (int i = 0; i < 3; i++) g_sg[i].fd_alias = alias;
-        assert(join_queue(1, 0x300, 0x136d300, "first"));
-        assert(join_queue(1, 0x136d300, 0x47c5a00, "second"));
+        assert(join_queue(1, 0, 0x300, 0x136d300, "first"));
+        assert(join_queue(1, 0, 0x136d300, 0x47c5a00, "second"));
         idle = 0; vka_mem_join_due(); assert(!calls && g_njoin == 2);
         idle = 1; vka_mem_join_due();
         assert(calls == 1 && bytes == 0x47c6000 && g_nsg == 1);
         assert(exported == alias);
         setup(48*M, 0xd5b6000);
         for (int i = 0; i < 3; i++) g_sg[i].fd_alias = alias;
-        assert(join_queue(1, 0x2900, 0x2ec4900, "first"));
-        assert(join_queue(1, 0x2ec4900, 0xd5b5380, "second"));
+        assert(join_queue(1, 0, 0x2900, 0x2ec4900, "first"));
+        assert(join_queue(1, 0, 0x2ec4900, 0xd5b5380, "second"));
         vka_mem_join_due();
         assert(calls == 1 && bytes == 0xd5b6000 && g_nsg == 1);
         assert(exported == alias);
@@ -171,8 +185,8 @@ int main(void) {
     run();
     assert(calls == 1 && g_nsg == 2);
     setup(32*M,64*M);
-    assert(join_queue(1, 1, 20*M, "first"));
-    assert(join_queue(2, 20*M, 50*M, "gone"));
+    assert(join_queue(1, 0, 1, 20*M, "first"));
+    assert(join_queue(2, 0, 20*M, 50*M, "gone"));
     vka_mem_join_due();
     assert(calls == 1 && bytes == 32*M && !g_njoin);
     return 0;
@@ -228,13 +242,13 @@ static uint64_t join_cap(void) { return cap; }
         code += section("static int sg_find(", "static void sg_insert(")
         code += section("static void sg_insert(", "\n}") + "\n}\n"
         code += section("typedef struct { uintptr_t *lo;", "static int place_ref(")
-        code += section("typedef struct { uintptr_t mem; uint64_t size; seglist", "pool_ent;") + "pool_ent;\n"
+        code += section("typedef struct { uintptr_t mem, max_end; uint64_t size; seglist", "pool_ent;") + "pool_ent;\n"
         code += "static pool_ent g_pool[1]; static int g_npool=1;\n"
         code += section("enum { NJOIN", "static uint64_t join_cap(")
         code += section("static int join_queue(", "typedef struct { uint64_t gen; uintptr_t a, e;")
         code += section("static uint32_t join_head(", "static void pool_need(")
         code += section("static int alias_tail_ok(", "static int place(")
-        code += section("typedef struct { uintptr_t lo, hi; VkBuffer buf;", "typedef struct { uint64_t gen; seg_view")
+        code += section("typedef struct { uintptr_t lo, hi; VkBuffer buf;", "typedef struct { seg_view s;")
         code += r"""
 static const seg_view *lookup(uintptr_t a, seg_view *tmp) {
     int i = sg_find(a);
@@ -299,7 +313,7 @@ static void run(size_t mid, size_t n, size_t first, size_t split, size_t end) {
         seg_t s = {.lo=base+(i?16*M:0),.hi=base+(i?mid:16*M),.buf=i+1,.refs=1,.fd_alias=1};
         sg_insert(&s); sl_add(&p->segs,s.lo);
     }
-    assert(join_queue(1,base+first,base+split,"prefix"));
+    assert(join_queue(1,base,base+first,base+split,"prefix"));
 #define PLAN() join_head(p,&p->segs,base+split,base+end,base+n)
     saver=0; assert(!PLAN());
     saver=1; assert(!PLAN());

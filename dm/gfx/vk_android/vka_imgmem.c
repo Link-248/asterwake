@@ -50,8 +50,8 @@ static iblock *g_blocks[VK_MAX_MEMORY_TYPES];
 static struct { iblock **v; int n, cap; } g_sorted[VK_MAX_MEMORY_TYPES];
 static void sorted_sift_up(iblock *b) {
     iblock **v = g_sorted[b->type].v;
-    int i = b->sidx;
-    if (i < 0) return;
+    int n = g_sorted[b->type].n, i = b->sidx;
+    if (!v || i < 0 || i >= n || v[i] != b) return;
     uint32_t u = b->free.used;
     while (i > 0 && v[i - 1]->free.used < u) { v[i] = v[i - 1]; v[i]->sidx = i; i--; }
     v[i] = b; b->sidx = i;
@@ -59,7 +59,7 @@ static void sorted_sift_up(iblock *b) {
 static void sorted_sift_down(iblock *b) {
     iblock **v = g_sorted[b->type].v;
     int n = g_sorted[b->type].n, i = b->sidx;
-    if (i < 0) return;
+    if (!v || i < 0 || i >= n || v[i] != b) return;
     uint32_t u = b->free.used;
     while (i + 1 < n && v[i + 1]->free.used > u) { v[i] = v[i + 1]; v[i]->sidx = i; i++; }
     v[i] = b; b->sidx = i;

@@ -123,7 +123,7 @@ static iblock *block(void) {
     assert(b);
     live++;
     b->dm = (VkDeviceMemory)b; b->next = g_blocks[0]; g_blocks[0] = b; S.blocks++;
-    assert(vke_init(&b->free, 16)); return b;
+    assert(vke_init(&b->free, 16)); sorted_insert(b); return b;
 }
 static vka_imem run(iblock *b, int n, int align) {
     VkMemoryRequirements mr = {.size = n * UNIT}; vka_imem m = {0};

@@ -39,6 +39,7 @@ static void first_read(void) {}
 static void up_job_queue(up_job *j) { (void)j; }
 static void grid_upload(vka_img *i, const uint8_t *p, size_t n) { (void)i; (void)p; (void)n; }
 static int upload_sparse_parts(vka_img *i, VkCommandBuffer c, int a, int b, int d, int e) { (void)i; (void)c; (void)a; (void)b; (void)d; (void)e; return 0; }
+static int vka_deswz_upload(vka_img *i, const tex_t *t, VkCommandBuffer c, uint64_t *n) { (void)i; (void)t; (void)c; (void)n; return 0; }
 static VkCommandBuffer vka_up_point(VkCommandBuffer cb) { return cb; }
 static int vka_scratch(VkDeviceSize n, VkDeviceSize al, vka_span *s) { used = (used + al - 1) / al * al; *s = (vka_span){(VkBuffer)1, stage + used, used}; used += n; assert(used <= 256u << 20); return 1; }
 static uint8_t mark(uint32_t lv, uint32_t ly, uint32_t y) { return (uint8_t)(1 + lv * 41 + ly * 7 + y * 3); }

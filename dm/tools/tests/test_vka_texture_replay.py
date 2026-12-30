@@ -189,7 +189,7 @@ static void *allocate(size_t n) { allocated+=n; return malloc(n); }
 #define malloc allocate
 """
         code += "static struct { void (*vkCmdCopyBufferToImage)(VkCommandBuffer,VkBuffer,VkImage,VkImageLayout,int,const VkBufferImageCopy *); } vk;\n"
-        code += section("enum { GW_COPY,", "static _Atomic uint64_t g_ub_write_epoch;")
+        code += section("enum { GW_COPY,", "uint64_t vka_ub_write_epoch(")
         code += section("static uint8_t *gw_content(", "// A raw store's address")
         code += section("static uint8_t *unmapped_content(", "static uint64_t ft_hash(")
         code += section("static uint64_t g_st_up[", "// New images (vka_tex_get:")
@@ -247,6 +247,8 @@ int main(int argc, char **argv) {
         uintptr_t a=(uintptr_t)mem;
         gw_t w={.lo=a, .hi=a+16, .kind=GW_FILL, .value=0x3f800000, .seq=1};
         g_gw=&w; g_ngw=1; g_gwseq=2;
+        memset(&g_gwa, 0, sizeof g_gwa); memset(&g_gwk, 0, sizeof g_gwk);
+        gwa_note(w.lo, w.hi); gwk_note(w.lo, w.hi);
         mem[16]=0x42;
         assert(!upload_rows_tracked(&im,&t,0,16,32,8) && im.stamp==7);
         uint64_t seen;
@@ -254,6 +256,8 @@ int main(int argc, char **argv) {
         assert(merged && seen==1 && !memcmp(merged,&w.value,4) && merged[16]==0x42);
         free(merged);
         w.lo=a+32; w.hi=a+48;
+        memset(&g_gwa, 0, sizeof g_gwa); memset(&g_gwk, 0, sizeof g_gwk);
+        gwa_note(w.lo, w.hi); gwk_note(w.lo, w.hi);
         assert(upload_rows_tracked(&im,&t,0,16,32,8) && im.stamp==8);
         assert(!memcmp(out,mem,32));
         free(ref); free(out);
@@ -1348,7 +1352,7 @@ static int upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {
 }
 """
         code += section("enum { EDGE_PARTIAL =", "static int mip_cpu_clean(")
-        code += section("enum { GW_COPY,", "static _Atomic uint64_t g_ub_write_epoch;")
+        code += section("enum { GW_COPY,", "uint64_t vka_ub_write_epoch(")
         code += section("static uint8_t *gw_content(", "// A raw store's address")
         code += section("static uint64_t ft_hash(", "static inline void block_changed(")
         code += section("static void upload_tracked(", "static int upload_fill(")
@@ -1375,6 +1379,8 @@ int main(int argc, char **argv) {
         assert(wbf_follows(1,1,im.wb_pending,im.wb_fence,2));
     } else {
         g_ngw=1; g_gwseq=2;
+        memset(&g_gwa, 0, sizeof g_gwa); memset(&g_gwk, 0, sizeof g_gwk);
+        gwa_note(w.lo, w.hi); gwk_note(w.lo, w.hi);
         if (argc == 2) { g_gw_due=1; vka_tex_gw_apply(0); }
         else {
             if (argc == 4) mip_moves=1; // GPU snapshot replaces guest bytes
@@ -1383,7 +1389,7 @@ int main(int argc, char **argv) {
         }
         assert(im.gw_seen == 1);
         memcpy(p,&w.value,4); // GPU fill lands
-        g_ngw=0;
+        g_ngw=0; memset(&g_gwa, 0, sizeof g_gwa); memset(&g_gwk, 0, sizeof g_gwk);
     }
     completed=2;
     assert(!memcmp(gpu,p,32) && !memcmp(gpu,&w.value,4));
