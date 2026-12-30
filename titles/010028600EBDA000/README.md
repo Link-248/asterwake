@@ -25,7 +25,7 @@ No `patches.py`, no `prepare/rewrite/sdk_patches.py` cut for its `sdk` build (`2
 
 ## Files and shaders
 
-- RomFS is almost entirely Yaz0-compressed SARC (`*.szs`), which `shader_split.py` decompresses itself (`yaz0`, about 20–45 MB/s per core; the whole 4.7 GB decompressed RomFS scans in about a minute). One SARC, `SystemData/LayoutShader.szs`, is big-endian (BOM `FE FF`), which the SARC reader does not handle; it holds no shader container the game uses.
+- RomFS is almost entirely Yaz0-compressed SARC (`*.szs`), which `decomp.py` decompresses itself (`yaz0`, about 20–45 MB/s per core; the whole 4.7 GB decompressed RomFS scans in about a minute). One SARC, `SystemData/LayoutShader.szs`, is big-endian (BOM `FE FF`), which the SARC reader does not handle; it holds no shader container the game uses.
 - 11,080 shaders: bfsha (BNSH) and agl sharcb (BAHS version 9) in `ShaderData/*.szs`, particle effects (BNSH, including 25 compute shaders) in `EffectData`, six layouts and `SystemData/AglResource.szs` (BAHS), and two BNSH in `main`. All bind with Mario's texture handle layout (`0x20 + 8 × slot`); the one failure is a geometry shader (fur fins, `RenderFinFur`), which Metal cannot express.
 - SDK 10's shorter control sections: 2,888 of 0x850 bytes (its ShaderData bfsha and six layouts) and 0x848 in BAHS version 9, each followed directly by other data, so keys hash `min(0x880, control +0x20)` bytes (`ctl_len`, `keys_hash`).
 - Its particle compute shaders start their instructions at code +0, with no `0x12345679` header.

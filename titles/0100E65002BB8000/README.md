@@ -24,7 +24,7 @@ The provisional profile's guesses held.
 ## Files and shaders
 
 - 3,549 XNB files, 3,535 of them LZ4 and 8 LZX (MonoGame's compressed XNB; LZX is flag 0x80, LZ4 flag 0x40).
-- **Current:** 65 shaders (23 pixel, 42 vertex): 64 in the MonoGame effects in `main` (SpriteBatch's and the game's) and one in `Content/Effects/ShadowRemove.xnb`, an LZ4 XNB that `shader_split.py` decompresses before reading it (`xnb_decompress`).
+- **Current:** 65 shaders (23 pixel, 42 vertex): 64 in the MonoGame effects in `main` (SpriteBatch's and the game's) and one in `Content/Effects/ShadowRemove.xnb`, an LZ4 XNB that `decomp.py` decompresses before reading it (`xnb_decompress`).
 - Nearly everything draws with SpriteBatch: the prewarm list is its two shaders and four pipelines, and with it nothing was built on demand over the route above.
 
 ## Input
@@ -45,7 +45,7 @@ The provisional profile's guesses held.
 
 General host changes first needed here (PR #120, before this profile's change); each applies to every game:
 
-- **Compressed XNB** decompressed before the MGFX reader (`xnb_decompress` in `shader_split.py`): [MGFX effects in MonoGame XNB files](../../docs/reference/shaders.md#mgfx-effects-in-monogame-xnb-files).
+- **Compressed XNB** decompressed before the MGFX reader (`xnb_decompress` in `decomp.py`): [MGFX effects in MonoGame XNB files](../../docs/reference/shaders.md#mgfx-effects-in-monogame-xnb-files).
 - **The Mac software keyboard's text box** releases the buttons that opened it and stays up below the minimum length (`front_mac.m`): described in [Input](#input) above.
 - **Spin waits through stores** (`patch_nso.py` "Spin waits"): one more loop in this game's `main`: [development.md, Power](../../docs/development.md#power).
 

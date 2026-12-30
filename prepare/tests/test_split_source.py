@@ -19,7 +19,8 @@ import zlib
 
 from prepare.tests.test_android_discovery import REPO, TITLE, module
 from app.tests.test_nsp import romfs as make_romfs
-from prepare.tests.test_split_generic import nvn2, ss, zstd
+from prepare.tests.test_split_generic import nvn2, zstd
+import bundle_members, decomp, kpka, scan_files, scan_windows, shader_capcom, shader_generic, shader_program, split_config
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 import romfs
 import nso
@@ -66,7 +67,7 @@ def pak(tag, key, codec=0):
 
 class Source(unittest.TestCase):
     def setUp(self):
-        self.enterContext(mock.patch.object(ss, 'COMMON', None))   # no Unity table in this source, even after another test ran split_tables
+        self.enterContext(mock.patch.object(split_config, 'COMMON', None))   # no Unity table in this source, even after another test ran split_tables
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.exe = self.root / 'stage/exefs'
         self.exe.mkdir(parents=True)
@@ -411,15 +412,15 @@ class Source(unittest.TestCase):
         path = str(self.virtual / name)
         loose = self.root / name
         loose.write_bytes(data)
-        with mock.patch.object(ss, 'LARGE_FILE', 4096), mock.patch.object(ss, 'SCAN_WINDOW', 4096):
-            with ss.whole(path) as d:
+        with mock.patch.object(split_config, 'LARGE_FILE', 4096), mock.patch.object(scan_windows, 'SCAN_WINDOW', 4096):
+            with scan_windows.whole(path) as d:
                 self.assertGreater(d.delta, 0)
                 self.assertEqual((len(d), d[:], d.find(b'BNSH')), (len(data), data, 65533))
             for generic in (False, True):
-                with mock.patch.object(ss, 'GENERIC', generic), mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
-                    expected = ss.scan_file((str(loose), name))
+                with mock.patch.object(split_config, 'GENERIC', generic), mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
+                    expected = scan_files.scan_file((str(loose), name))
                     self.assertEqual(len(expected[1]), 2)
-                    self.assertEqual(ss.scan_file((path, name)), expected)
+                    self.assertEqual(scan_files.scan_file((path, name)), expected)
 
     def test_partition_across_split_ranges(self):
         from prepare.tests.test_split_targeted import bnsh, vs, ps
@@ -438,12 +439,12 @@ class Source(unittest.TestCase):
             self.assertLessEqual(len(dest), 65536)
             return readinto(reader, dest)
         for generic in (False, True):
-            with self.subTest(generic=generic), mock.patch.object(ss, 'GENERIC', generic), \
+            with self.subTest(generic=generic), mock.patch.object(split_config, 'GENERIC', generic), \
                     mock.patch.object(split_romfs.Reader, 'readinto', bounded), \
                     mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
-                expected = ss.scan_file((str(loose), name))
+                expected = scan_files.scan_file((str(loose), name))
                 self.assertEqual(len(expected[1]), 2)
-                self.assertEqual(ss.scan_file((path, name)), expected)
+                self.assertEqual(scan_files.scan_file((path, name)), expected)
 
     def test_generic_finder_across_split_ranges(self):
         from prepare.tests.test_split_generic import record, found_keys, keys
@@ -451,7 +452,7 @@ class Source(unittest.TestCase):
         programs = [nvn2('vs', 1), nvn2('ps', 2)]
         self.tree[name] = record(programs)
         self.archive(crossing=name, reverse=True)
-        found, short = ss.generic_file(str(self.virtual / name), name)
+        found, short = shader_generic.generic_file(str(self.virtual / name), name)
         self.assertIsNone(short)
         self.assertEqual(found_keys(found), keys(programs))
 
@@ -463,21 +464,21 @@ class Source(unittest.TestCase):
             with mock.patch.object(romfs._nup, '_free', return_value=need-1), \
                     mock.patch.object(tempfile, 'TemporaryFile', side_effect=AssertionError('no room')):
                 with self.assertRaises(OSError) as exc:
-                    romfs.mapped_bytes(f, split_limit=ss.WORKER_FILE)
+                    romfs.mapped_bytes(f, split_limit=split_config.WORKER_FILE)
                 self.assertEqual(exc.exception.errno, errno.ENOSPC)
             with mock.patch.object(romfs._nup, '_free', return_value=need):
-                with romfs.mapped_bytes(f, split_limit=ss.WORKER_FILE) as d:
+                with romfs.mapped_bytes(f, split_limit=split_config.WORKER_FILE) as d:
                     self.assertEqual(d[:], data)
                 self.assertEqual(f.read(), data[4:])
                 self.last.write_bytes(b'')
                 with self.assertRaisesRegex(OSError, 'short split read'):
-                    romfs.mapped_bytes(f, split_limit=ss.WORKER_FILE)
+                    romfs.mapped_bytes(f, split_limit=split_config.WORKER_FILE)
 
     def test_split_mapping_size_and_interruption(self):
         with split_romfs.Reader([(self.first, 0, 12 << 30), (self.last, 0, 12 << 30)]) as huge, \
                 mock.patch.object(tempfile, 'TemporaryFile', side_effect=AssertionError('unbounded copy')):
             with self.assertRaises(io.UnsupportedOperation):
-                romfs.mapped_bytes(huge, split_limit=ss.WORKER_FILE)
+                romfs.mapped_bytes(huge, split_limit=split_config.WORKER_FILE)
         scratch = self.root / 'scratch'
         scratch.mkdir()
         def interrupt(reader, dest, chunk):
@@ -488,7 +489,7 @@ class Source(unittest.TestCase):
                 mock.patch.object(shutil, 'copyfileobj', side_effect=interrupt) as copy:
             f.seek(4)
             with self.assertRaises(KeyboardInterrupt):
-                romfs.mapped_bytes(f, split_limit=ss.WORKER_FILE)
+                romfs.mapped_bytes(f, split_limit=split_config.WORKER_FILE)
             self.assertTrue(copy.call_args.args[1].closed)
             self.assertEqual(f.tell(), 4)
             self.assertEqual(list(scratch.iterdir()), [])
@@ -512,7 +513,7 @@ class Source(unittest.TestCase):
         self.tree['empty.dat'] = b''
         self.archive()
         path = str(self.virtual / 'empty.dat')
-        self.assertEqual(ss.whole(path), b'')
+        self.assertEqual(scan_windows.whole(path), b'')
         with romfs.open(path, 'rb') as f, split_romfs.Reader([(self.first, 0, 0)]) as empty:
             self.assertEqual(f.raw.parts, ())
             for source in (f, empty):
@@ -530,48 +531,48 @@ class Source(unittest.TestCase):
                 f.read()
 
     def test_split_mapping_fallback(self):
-        with mock.patch.object(ss, 'LARGE_FILE', 4):
+        with mock.patch.object(split_config, 'LARGE_FILE', 4):
             # The first PAK spans three ranges in two volumes.
-            self.assertEqual(ss.whole(str(self.virtual / PAK)), self.tree[PAK])
+            self.assertEqual(scan_windows.whole(str(self.virtual / PAK)), self.tree[PAK])
             name = 'natives/test/runtime.args'
             path = str(self.virtual / name)
             with mock.patch.object(romfs, '_Map', side_effect=OSError('mapping refused')):
-                self.assertEqual(ss.whole(path), self.tree[name])
-                self.assertEqual(ss.scan_file((path, name)), (name, {}, set(), {}))
+                self.assertEqual(scan_windows.whole(path), self.tree[name])
+                self.assertEqual(scan_files.scan_file((path, name)), (name, {}, set(), {}))
 
     def test_split_stream_scan(self):
         from prepare.tests.test_split_targeted import bnsh, vs, ps
-        with mock.patch.object(ss, 'GENERIC', False), mock.patch.object(ss, 'LARGE_FILE', 32), mock.patch.object(ss, 'SCAN_WINDOW', 17):
+        with mock.patch.object(split_config, 'GENERIC', False), mock.patch.object(split_config, 'LARGE_FILE', 32), mock.patch.object(scan_windows, 'SCAN_WINDOW', 17):
             path = str(self.virtual / PAK)
             self.tree[PAK] = b'x' * 4096
             self.archive()
             with mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
-                self.assertEqual(ss.scan_file((path, PAK)), (PAK, {}, set(), {}))
+                self.assertEqual(scan_files.scan_file((path, PAK)), (PAK, {}, set(), {}))
             self.tree[PAK] = b'x' * 63 + bnsh(vs(1), ps(2))
             self.archive()
             loose = self.root / 'loose.dat'
             loose.write_bytes(self.tree[PAK])
-            expected = ss.scan_file((str(loose), PAK))
+            expected = scan_files.scan_file((str(loose), PAK))
             self.assertEqual(len(expected[1]), 2)
-            self.assertEqual(ss.scan_file((path, PAK)), expected)
+            self.assertEqual(scan_files.scan_file((path, PAK)), expected)
 
     def test_stream_scan_boundaries(self):
         path = self.root / 'loose.bin'
         def empty(data):
             path.write_bytes(data)
             with path.open('rb') as f:
-                return ss.stream_empty(f, f.read(16), str(path))
-        with mock.patch.object(ss, 'GENERIC', False), mock.patch.object(ss, 'SCAN_WINDOW', 17):
+                return scan_files.stream_empty(f, f.read(16), str(path))
+        with mock.patch.object(split_config, 'GENERIC', False), mock.patch.object(scan_windows, 'SCAN_WINDOW', 17):
             self.assertTrue(empty(bytes(128)))
-            for cut in range(1, len(ss.SUMO_NX)):
-                self.assertFalse(empty(bytes(65 - cut) + ss.SUMO_NX))
+            for cut in range(1, len(bundle_members.SUMO_NX)):
+                self.assertFalse(empty(bytes(65 - cut) + bundle_members.SUMO_NX))
             self.assertFalse(empty(b'SARC' + bytes(100) + b'Yaz0'))
             self.assertFalse(empty(struct.pack('>4I', 4, 128, 17, 48) + bytes(112)))
-            with mock.patch.object(ss, 'COMMON', {}):
+            with mock.patch.object(split_config, 'COMMON', {}):
                 self.assertFalse(empty(bytes(128)))
-            with mock.patch.object(ss, 'GENERIC', True):
+            with mock.patch.object(split_config, 'GENERIC', True):
                 self.assertTrue(empty(bytes(128)))
-                for marker in (ss.GFX_MAGIC, ss.CS_MAGIC, ss.ZSTD_MAGIC, ss.LZ4_FRAME_MAGIC, b'\x78\x9c', b'\x1f\x8b\x08'):
+                for marker in (shader_program.GFX_MAGIC, shader_program.CS_MAGIC, decomp.ZSTD_MAGIC, decomp.LZ4_FRAME_MAGIC, b'\x78\x9c', b'\x1f\x8b\x08'):
                     self.assertFalse(empty(bytes(63) + marker + bytes(128)))
                 self.assertFalse(empty(b'HBH1' + bytes(124)))
                 self.assertFalse(empty(bytes(60) + struct.pack('<I', 90) + bytes(64)))
@@ -582,18 +583,18 @@ class Source(unittest.TestCase):
         from prepare.tests.test_split_unmarked import raw_deflate, Unmarked
         name = 'part.bin'
         path = str(self.virtual / name)
-        with mock.patch.object(ss, 'GENERIC', True), mock.patch.object(ss, 'LARGE_FILE', 1024):
+        with mock.patch.object(split_config, 'GENERIC', True), mock.patch.object(split_config, 'LARGE_FILE', 1024):
             self.tree[name] = b'plain000' + bytes(4096)
             self.archive(crossing=name)
             with mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
-                self.assertEqual(ss.scan_file((path, name)), (name, {}, set(), {}))
+                self.assertEqual(scan_files.scan_file((path, name)), (name, {}, set(), {}))
             self.tree[name] = bytes(60) + struct.pack('<I', 4096) + bytes(4096-64) + raw_deflate(record(Unmarked.ONE))
             self.archive(crossing=name)
             loose = self.root / name
             loose.write_bytes(self.tree[name])
-            expected = ss.scan_file((str(loose), name))
+            expected = scan_files.scan_file((str(loose), name))
             self.assertEqual(len(expected[1]), 2)
-            self.assertEqual(ss.scan_file((path, name)), expected)
+            self.assertEqual(scan_files.scan_file((path, name)), expected)
 
     def test_nup_stream_scan(self):
         import errno
@@ -607,21 +608,21 @@ class Source(unittest.TestCase):
         (files / 'one').write_bytes(data)
         (files / 'two').write_bytes(data + bnsh(vs(1), ps(2)))
         base = str(write_nup(src, self.root / 'fixture.nup')) + ':base/romfs/'
-        with mock.patch.object(nup, 'SMALL', 1), mock.patch.object(ss, 'LARGE_FILE', 1024), mock.patch.object(ss, 'GENERIC', True), nup.held(), \
+        with mock.patch.object(nup, 'SMALL', 1), mock.patch.object(split_config, 'LARGE_FILE', 1024), mock.patch.object(split_config, 'GENERIC', True), nup.held(), \
              mock.patch.object(tempfile, 'TemporaryFile', side_effect=OSError(errno.ENOSPC, 'fixture')) as stage:
             with mock.patch.object(nup._Zstd, 'readall', side_effect=AssertionError('read whole')):
-                self.assertEqual(ss.scan_file((base + 'plain', 'plain')), ('plain', {}, set(), {}))
-                self.assertEqual(ss.scan_file((base + 'one', 'one')), ('one', {}, set(), {}))
+                self.assertEqual(scan_files.scan_file((base + 'plain', 'plain')), ('plain', {}, set(), {}))
+                self.assertEqual(scan_files.scan_file((base + 'one', 'one')), ('one', {}, set(), {}))
             self.assertTrue(stage.called)
             read = nup._Zstd.readinto
             def damaged(raw, dest):
                 if raw.tell() >= 48: raise OSError('fixture short read')
                 return read(raw, dest)
             with mock.patch.object(nup._Zstd, 'readinto', damaged):
-                self.assertRaisesRegex(OSError, 'fixture short read', ss.scan_file_in, (base + 'one', 'one'))
-            expected = ss.scan_file((str(files / 'two'), 'two'))
+                self.assertRaisesRegex(OSError, 'fixture short read', scan_files.scan_file_in, (base + 'one', 'one'))
+            expected = scan_files.scan_file((str(files / 'two'), 'two'))
             self.assertEqual(len(expected[1]), 2)
-            self.assertEqual(ss.scan_file((base + 'two', 'two')), expected)
+            self.assertEqual(scan_files.scan_file((base + 'two', 'two')), expected)
 
     def test_signature_across_zstd_frames(self):
         data = b'SDF\0' + random.Random(11).randbytes(65532)
@@ -629,12 +630,12 @@ class Source(unittest.TestCase):
             payload = zstd.compress(data[:cut]) + zstd.compress(data[cut:])
             self.first.write_bytes(payload)
             for blocks in (None, (len(data), [(0, len(payload))])):
-                attr = ss.KPKA_IN_BLOCKS if blocks else 2
+                attr = kpka.KPKA_IN_BLOCKS if blocks else 2
                 entry = (1, 0, len(payload), len(data), attr)
                 with split_romfs.Reader([(self.first, 0, len(payload))]) as reader:
-                    self.assertEqual(ss.kpka_data(reader, entry, 4, blocks), data[:4])
+                    self.assertEqual(kpka.kpka_data(reader, entry, 4, blocks), data[:4])
                     self.assertLessEqual(reader.tell(), 4096)
-                    self.assertEqual(ss.kpka_data(reader, entry, blocks=blocks), data)
+                    self.assertEqual(kpka.kpka_data(reader, entry, blocks=blocks), data)
 
     def test_zstd_entry_signature_at_read_boundary(self):
         data = sdf(7)
@@ -645,19 +646,19 @@ class Source(unittest.TestCase):
             self.tree[PAK] = raw
             self.archive()
             path = str(self.virtual / PAK)
-            ss.kpka_blocks.cache_clear()
+            kpka.kpka_blocks.cache_clear()
             out = []
-            ss.kpka_shaders(path, PAK, ss.kpka_entries(path), out)
+            shader_capcom.kpka_shaders(path, PAK, kpka.kpka_entries(path), out)
             self.assertEqual([x[1:] for x in out], [('cs', *nvn2('cs', 7))])
 
     def pak_shaders(self, *paks):
         """(shader keys, unreadable reasons, log) of a scan of PAKs given as (name, bytes)."""
         for name, raw in paks: (self.root / name).write_bytes(raw)
-        ss.kpka_blocks.cache_clear()
+        kpka.kpka_blocks.cache_clear()
         log = io.StringIO()
         with contextlib.redirect_stdout(log):
-            jobs, taken = ss.kpka_jobs([(str(self.root / name), name) for name, _ in paks])
-            results = [ss.scan_file(j) for j in jobs]
+            jobs, taken = shader_capcom.kpka_jobs([(str(self.root / name), name) for name, _ in paks])
+            results = [scan_files.scan_file(j) for j in jobs]
         self.assertEqual(taken, {str(self.root / name) for name, _ in paks})
         lost = [r[3] for r in results if isinstance(r[3], tuple)]
         return {k for r in results for k in r[1]}, lost, log.getvalue()
@@ -665,15 +666,15 @@ class Source(unittest.TestCase):
     def test_tables_between_the_entries_and_the_blocks(self):
         # Each header feature adds its own table. Only the block table's place depends on them.
         extra = {0x10: b'\xff' * 4, 0x4: b'\x01\x02\0\x57\x57' + b'\xff' * 4, 0x40: struct.pack('<II8I', 2, 0x80000, *range(1, 9))}
-        want = {ss.skey(*nvn2('cs', 7))}
+        want = {shader_program.skey(*nvn2('cs', 7))}
         for features in ((), (0x40,), (0x10,), (0x4,), (0x10, 0x4, 0x40)):
             for blocks in (False, True):
                 with self.subTest(features=features, blocks=blocks):
                     between = b''.join(extra[f] for f in features)
-                    feature = sum(features) | (ss.KPKA_BLOCKS if blocks else 0)
+                    feature = sum(features) | (kpka.KPKA_BLOCKS if blocks else 0)
                     block = sdf(7).ljust(2048, b'\0'); raw = zstd.compress(block) if blocks else sdf(7)
                     table = struct.pack('<IIQ', len(block), 1, 16 + 48 + len(between) + 16 | len(raw) << 42) if blocks else b''
-                    entry = (5, 0, len(raw), len(sdf(7)), ss.KPKA_IN_BLOCKS, 0) if blocks else (5, 64 + len(between), len(raw), len(raw), 0, 0)
+                    entry = (5, 0, len(raw), len(sdf(7)), kpka.KPKA_IN_BLOCKS, 0) if blocks else (5, 64 + len(between), len(raw), len(raw), 0, 0)
                     head = struct.pack('<4sBBHIIQqqqqq', b'KPKA', 4, 2, feature, 1, 0, *entry)
                     keys, lost, _ = self.pak_shaders((PAK, head + between + table + raw))
                     self.assertEqual((keys, lost), (want, []))
@@ -683,7 +684,7 @@ class Source(unittest.TestCase):
         for feature, why in ((0x8, 'encrypted'), (0x80, 'features 0x80')):
             bad = bytearray(pak(9, 6)); struct.pack_into('<H', bad, 6, feature)
             keys, lost, _ = self.pak_shaders((PAK, good), (PAK + '.patch_001.pak', bytes(bad)))
-            self.assertEqual(keys, {ss.skey(*nvn2('cs', 7))})
+            self.assertEqual(keys, {shader_program.skey(*nvn2('cs', 7))})
             self.assertEqual(len(lost), 1)
             self.assertRegex(lost[0][1], rf'patch_001\.pak: .*{why}')
 
@@ -692,7 +693,7 @@ class Source(unittest.TestCase):
         head = struct.pack('<4sBBHII', b'KPKA', 4, 2, 0, 2, 0)
         head += struct.pack('<Qqqqqq', 5, 112, len(bad), 4096, 2, 0) + struct.pack('<Qqqqqq', 6, 112 + len(bad), len(good), len(good), 0, 0)
         keys, lost, log = self.pak_shaders((PAK, head + bad + good))
-        self.assertEqual(keys, {ss.skey(*nvn2('cs', 7))})
+        self.assertEqual(keys, {shader_program.skey(*nvn2('cs', 7))})
         self.assertEqual([(x[0], x[2]) for x in lost], [('unreadable', 1)])
         self.assertIn('#0000000000000005', lost[0][1])
         self.assertIn(lost[0][1], log)
@@ -703,19 +704,19 @@ class Source(unittest.TestCase):
             self.first.write_bytes(payload)
             with split_romfs.Reader([(self.first, 0, len(payload))]) as reader:
                 entry = (1, 0, len(payload), len(data), codec)
-                self.assertEqual(ss.kpka_data(reader, entry, 4), b'SDF\0')
+                self.assertEqual(kpka.kpka_data(reader, entry, 4), b'SDF\0')
                 self.assertLessEqual(reader.tell(), 4096 if codec else 4)
-                self.assertEqual(ss.kpka_data(reader, entry), data)
+                self.assertEqual(kpka.kpka_data(reader, entry), data)
         for compressed in (False, True):
             block = sdf(7).ljust(2048, b'\0')
             raw = zstd.compress(block) if compressed else block
-            header = struct.pack('<4sBBHIIQqqqqqIIQ', b'KPKA', 4, 2, ss.KPKA_BLOCKS, 1, 0,
-                                 5, 0, len(raw), len(sdf(7)), ss.KPKA_IN_BLOCKS, 0,
+            header = struct.pack('<4sBBHIIQqqqqqIIQ', b'KPKA', 4, 2, kpka.KPKA_BLOCKS, 1, 0,
+                                 5, 0, len(raw), len(sdf(7)), kpka.KPKA_IN_BLOCKS, 0,
                                  len(block), 1, 80 | (len(raw) << 42))
             self.tree[PAK] = header + raw
             self.archive()
             path = str(self.virtual / PAK)
-            ss.kpka_blocks.cache_clear()
+            kpka.kpka_blocks.cache_clear()
             out = []
-            ss.kpka_shaders(path, PAK, ss.kpka_entries(path), out)
+            shader_capcom.kpka_shaders(path, PAK, kpka.kpka_entries(path), out)
             self.assertEqual(out[0][1:], ('cs', *nvn2('cs', 7)))

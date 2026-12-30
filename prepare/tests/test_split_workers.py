@@ -18,7 +18,7 @@ sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa:
 with patch.dict(os.environ, DM_GAME='0400486024DEC000'):
     import prepare_split
 from test_split_targeted import bnsh, ps, vs
-split = prepare_split.split
+import decomp, scan_cache, scan_errors, scan_files, scan_pool, split_config, split_decoder
 
 
 class FileProgress(unittest.TestCase):
@@ -26,17 +26,17 @@ class FileProgress(unittest.TestCase):
         # Automatic retry after a process exit uses a single interpreter with complete batches from the earlier attempt.
         files = [('path', str(i)) for i in range(355)]
         expected = [(rel, {}, set(), {}) for _, rel in files]
-        cache = split.ScanCache(None)
+        cache = scan_cache.ScanCache(None)
         cache.have = {10 + i: r for i, r in enumerate(expected) if not 16 <= i < 48}
         scan = prepare_split.PrepareScan(None, 1, None)
         said, seen = io.StringIO(), []
         def read(job, raw):
             seen.append(int(job[1]))
             return expected[seen[-1]]
-        serial = split.InProcess(lambda: None, ())
-        with patch.object(split, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(said), patch.object(split, 'scan_file', read):
-            with patch.object(split, 'time', monotonic=lambda: len(seen)):
-                results = split.pooled(serial, files, 365, start=10, chunk=16, cache=cache, after_archives=True)
+        serial = scan_pool.InProcess(lambda: None, ())
+        with patch.object(split_config, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(said), patch.object(scan_files, 'scan_file', read):
+            with patch.object(scan_pool, 'time', monotonic=lambda: len(seen)):
+                results = scan_pool.pooled(serial, files, 365, start=10, chunk=16, cache=cache, after_archives=True)
         self.assertEqual(results, expected)
         self.assertEqual(seen, list(range(16, 48)))
         self.assertEqual(said.getvalue().splitlines(), [f'progress {i} 355 archive-files' for i in range(323, 356)])
@@ -52,7 +52,7 @@ class Workers(unittest.TestCase):
         self.files = []
         for i in range(prepare_split.MIN_FILES + 5):
             data = bnsh(vs(i), ps(i))
-            if i % 2: data = split.zstd_mod().compress(data)
+            if i % 2: data = decomp.zstd_mod().compress(data)
             name = f'{i:03}.bnsh' + '.zs' * (i % 2)
             (root / name).write_bytes(data)
             self.files.append((str(root / name), name))
@@ -66,12 +66,12 @@ class Workers(unittest.TestCase):
         files = files or self.files
         scan = prepare_split.PrepareScan(None, width, self.cache)
         said = io.StringIO()
-        with patch.object(split, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(said):
-            serial = split.InProcess(split._pool_init, (None, {}, {}))
+        with patch.object(split_config, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(said):
+            serial = scan_pool.InProcess(split_config._pool_init, (None, {}, {}))
             workers = scan.file_workers(files, None, {})
             self.assertEqual(workers is not None, width > 1)
             with workers or serial as ex:
-                results = split.pooled(ex, files, len(files), chunk=16)
+                results = scan_pool.pooled(ex, files, len(files), chunk=16)
         return results, scan, said.getvalue()
 
     def test_same_results_in_the_same_order(self):
@@ -97,18 +97,18 @@ class Workers(unittest.TestCase):
         batch, folder = scan.batch, str(self.cache / 'resume')
         saved = []
         def here(jobs):
-            saved.append(split.ScanCache(folder, 'same'))
+            saved.append(scan_cache.ScanCache(folder, 'same'))
             return batch(jobs)
         # No timed write during the workers. Each large file then takes one save interval.
-        with patch.object(split, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(io.StringIO()), \
-             patch.object(split, 'time', monotonic=lambda: len(saved) * split.ScanCache.EVERY):
+        with patch.object(split_config, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(io.StringIO()), \
+             patch.object(scan_pool, 'time', monotonic=lambda: len(saved) * scan_cache.ScanCache.EVERY) as clock, patch.object(scan_cache, 'time', clock):
             with scan.file_workers(files, None, {}) as ex, patch.object(scan, 'batch', here):
-                got = split.pooled(ex, files, len(files), chunk=16, cache=split.ScanCache(folder, 'same'))
+                got = scan_pool.pooled(ex, files, len(files), chunk=16, cache=scan_cache.ScanCache(folder, 'same'))
             self.assertEqual(got, expected)
             self.assertEqual([set(range(len(files))) - c.have.keys() for c in saved], [{2, 4}, {4}])
             self.assertEqual([c.seq for c in saved], [1, 2])
-            with patch.object(split, 'scan_file', wraps=split.scan_file) as read:
-                again = split.pooled(split.InProcess(lambda: None, ()), files, len(files), chunk=16, cache=saved[1])
+            with patch.object(scan_files, 'scan_file', wraps=scan_files.scan_file) as read:
+                again = scan_pool.pooled(scan_pool.InProcess(lambda: None, ()), files, len(files), chunk=16, cache=saved[1])
             read.assert_called_once_with(files[4], None)
             self.assertEqual(again, expected)
 
@@ -123,11 +123,11 @@ class Workers(unittest.TestCase):
         def here(jobs):
             before.append((int(jobs[0][1]), counts()[-1]))
             return batch(jobs)
-        with patch.object(split, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(said), scan.file_workers(files, None, {}) as ex:
+        with patch.object(split_config, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(said), scan.file_workers(files, None, {}) as ex:
             # Fast workers finish within a single display interval, then each large file takes a second.
             tick = (lambda: len(before)) if fast else itertools.count().__next__
-            with patch.object(split, 'time', monotonic=tick), patch.object(scan, 'batch', here):
-                results = split.pooled(ex, files, 365, start=10, chunk=16, after_archives=True)
+            with patch.object(scan_pool, 'time', monotonic=tick), patch.object(scan, 'batch', here):
+                results = scan_pool.pooled(ex, files, 365, start=10, chunk=16, after_archives=True)
         self.assertEqual(before, [(16, 352), (17, 353), (32, 354)])
         self.assertEqual([r[0] for r in results], [rel for _, rel in files])
         self.assertEqual(counts(), sorted(counts()))
@@ -141,7 +141,7 @@ class Workers(unittest.TestCase):
         path = Path(self.files[0][0]).parent / 'packed.dat'
         path.write_bytes(junk(50) + lz4.frame.compress(record([nvn2('vs', 62), nvn2('ps', 63)])) + junk(50))
         files = self.files + [(str(path), path.name)]
-        with patch.object(split, 'GENERIC', True):
+        with patch.object(split_config, 'GENERIC', True):
             one, _, _ = self.scan(1, files)
             many, _, said = self.scan(3, files)
         self.assertEqual(len(one[-1][1]), 2)
@@ -156,14 +156,14 @@ class Workers(unittest.TestCase):
         broken = path.with_name('broken.bin')   # an exception's traceback holds searches of the mapping
         broken.write_bytes(b'UnityFS\0' + bytes(4 << 20))
         for generic in (False, True):
-            with self.subTest(generic=generic), patch.object(split, 'GENERIC', generic), patch.object(split, 'WORKER_FILE', 2 << 20):
-                split._pool_init(None, {}, {})
+            with self.subTest(generic=generic), patch.object(split_config, 'GENERIC', generic), patch.object(split_config, 'WORKER_FILE', 2 << 20):
+                split_config._pool_init(None, {}, {})
                 tracemalloc.start()
-                try: got = split.scan_file((str(path), path.name)); peak = tracemalloc.get_traced_memory()[1]
+                try: got = scan_files.scan_file((str(path), path.name)); peak = tracemalloc.get_traced_memory()[1]
                 finally: tracemalloc.stop()
                 self.assertEqual(len(got[1]), 2)
                 self.assertLess(peak, 8 << 20)
-                with contextlib.redirect_stdout(io.StringIO()): why = split.scan_file((str(broken), broken.name))[3]
+                with contextlib.redirect_stdout(io.StringIO()): why = scan_files.scan_file((str(broken), broken.name))[3]
                 self.assertNotIn('BufferError', repr(why))
                 self.assertTrue(why)
 
@@ -172,30 +172,30 @@ class Workers(unittest.TestCase):
         from test_split_generic import mtrl_pak, nvn2, rfrm, snvn_chunk
         folder = Path(self.files[0][0]).parent
         programs = [[nvn2('vs', 1000 + i, 0x40000), nvn2('ps', 2000 + i, 0x40000)] for i in range(16)]   # 8 MB of shaders
-        res = b'RFRM' + bytes(16) + b'MTRL' + bytes(8) + split.zstd_mod().compress(rfrm(b'MTRL', [(b'NVN2', snvn_chunk(programs))]))
+        res = b'RFRM' + bytes(16) + b'MTRL' + bytes(8) + decomp.zstd_mod().compress(rfrm(b'MTRL', [(b'NVN2', snvn_chunk(programs))]))
         files = list(self.files)
         for i in range(6):   # the same materials in every pack
             path = folder / f'pack{i}.pak.patch'
             path.write_bytes(mtrl_pak(res) + bytes(2 << 20))
             files.append((str(path), path.name))
         seen = []
-        real = split.scan_file
-        with patch.object(split, 'GENERIC', True), patch.object(split, 'scan_file', lambda a, d=None: (seen.append(a[1]), real(a, d))[1]):
+        real = scan_files.scan_file
+        with patch.object(split_config, 'GENERIC', True), patch.object(scan_files, 'scan_file', lambda a, d=None: (seen.append(a[1]), real(a, d))[1]):
             many, _, said = self.scan(3, files)
         self.assertNotIn('the file workers stopped', said)
         self.assertEqual([n for n in seen if n.startswith('pack')], [f'pack{i}.pak.patch' for i in range(6)])   # searched here, by one
         one, two = (r[1] for r in many[-2:])
         self.assertEqual(len(one), 32)
         self.assertTrue(all(one[k][3] is two[k][3] and one[k][2] is two[k][2] for k in one))
-        with patch.object(split, 'GENERIC', True), patch.object(split, 'PREPARE_SCAN', prepare_split.PrepareScan(None, 1, None)):
+        with patch.object(split_config, 'GENERIC', True), patch.object(split_config, 'PREPARE_SCAN', prepare_split.PrepareScan(None, 1, None)):
             tracemalloc.start()
-            try: split.scan_batch(files[-6:]); peak = tracemalloc.get_traced_memory()[1]
+            try: scan_pool.scan_batch(files[-6:]); peak = tracemalloc.get_traced_memory()[1]
             finally: tracemalloc.stop()
         self.assertLess(peak, 40 << 20)   # six packs held file by file: 48 MB before anything is copied
 
     def test_unreadable_file_is_named_once(self):
         bad = Path(self.files[1][0])
-        bad.write_bytes(split.zstd_mod().compress(b'BNSH' + bytes(64))[:-9])
+        bad.write_bytes(decomp.zstd_mod().compress(b'BNSH' + bytes(64))[:-9])
         one, _, said_one = self.scan(1)
         many, _, said = self.scan(3)
         self.assertEqual(many, one)
@@ -212,11 +212,11 @@ class Workers(unittest.TestCase):
         # There prepare_split.py is __main__ and runs split_android.py, which takes that name: the workers' function must be found by a name that stays
         tmp = Path(self.files[0][0]).parents[1]
         (tmp / 'stand_in.py').write_text(
-            'import sys, shader_split as split\n'
+            'import sys, scan_pool, split_config\n'
             f'files = {self.files!r}\n'
-            'split._pool_init(None, {}, {})\n'
-            'one = split.scan_batch(files)\n'
-            'with split.PREPARE_SCAN.file_workers(files, None, {}) as ex: many = split.pooled(ex, files, len(files), chunk=16)\n'
+            'split_config._pool_init(None, {}, {})\n'
+            'one = scan_pool.scan_batch(files)\n'
+            'with split_config.PREPARE_SCAN.file_workers(files, None, {}) as ex: many = scan_pool.pooled(ex, files, len(files), chunk=16)\n'
             'print("SAME" if many == one else "DIFFERENT")\n')
         (tmp / 'phone.py').write_text(
             'import runpy, sys\n'
@@ -239,14 +239,14 @@ class Workers(unittest.TestCase):
     def test_a_stop_drops_the_batches_not_begun(self):
         class Stop(Exception): pass
         scan = prepare_split.PrepareScan(None, 2, None)
-        with self.assertRaises(Stop), patch.object(split, 'PREPARE_SCAN', scan), scan.file_workers(self.files, None, {}) as ex:
+        with self.assertRaises(Stop), patch.object(split_config, 'PREPARE_SCAN', scan), scan.file_workers(self.files, None, {}) as ex:
             for got in ex.scan([(i, [f]) for i, f in enumerate(self.files * 20)]):
                 if got: raise Stop
         self.assertTrue(ex.ex._work_queue.empty() or ex.ex._work_queue.get_nowait() is None)
 
     def test_the_games_decoder_is_never_opened_in_a_worker(self):
-        with patch.object(split, 'IN_WORKER', True), self.assertRaises(split.ForParent):
-            with split.Lost().part('entry'): split.oodle_ask(b'stream', 9)
+        with patch.object(split_config, 'IN_WORKER', True), self.assertRaises(split_decoder.ForParent):
+            with scan_errors.Lost().part('entry'): split_decoder.oodle_ask(b'stream', 9)
 
 
 if __name__ == '__main__': unittest.main()

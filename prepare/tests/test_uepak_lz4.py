@@ -18,7 +18,7 @@ import lz4.block
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 import uepak
 with patch.dict(os.environ, DM_GAME='0400245021D2C000'):
-    import shader_split as split
+    import shader_program, shader_shared, shader_unreal
 
 
 NAME = 'Global.ushaderbytecode'
@@ -75,16 +75,16 @@ class Lz4Archive(unittest.TestCase):
     def prepare(self, uniq):
         path = str(self.rom / 'Game.pak')
         with patch.dict(os.environ, DM_SPLIT_RESUME=''):
-            return split.shared_shaders(str(self.rom), 'unused', [(path, 'Game.pak')], str(self.out), '', uniq)
+            return shader_shared.shared_shaders(str(self.rom), 'unused', [(path, 'Game.pak')], str(self.out), '', uniq)
 
     def test_prepare_rows_match_for_pak_and_predecoded_copy(self):
-        raw = shader(b'SP', split.GFX_MAGIC + b'pixel' * 100)
+        raw = shader(b'SP', shader_program.GFX_MAGIC + b'pixel' * 100)
         compressed = lz4.block.compress(raw, store_size=False)
-        stored = shader(b'SV', split.GFX_MAGIC + b'vertex')
+        stored = shader(b'SV', shader_program.GFX_MAGIC + b'vertex')
         row = (len(stored) + 3, len(compressed), len(raw), 3)
         data = library([row, (0, len(stored), len(stored), 0), row], stored + b'gap' + compressed + b'tail')
         label = f'/ue_shaders/{NAME}'
-        expected = split.last_entries([split.ue_record(label, 1, 0, stored), split.ue_record(label, 2, 3, raw)])
+        expected = shader_program.last_entries([shader_unreal.ue_record(label, 1, 0, stored), shader_unreal.ue_record(label, 2, 3, raw)])
         self.job(data)
         for copy in (False, True):
             with self.subTest(predecoded=copy):
@@ -94,7 +94,7 @@ class Lz4Archive(unittest.TestCase):
                 self.assertEqual(list(uniq.items()), list(expected.items()))
 
     def test_prepare_truncated_last_row(self):
-        raw = shader(b'SP', split.GFX_MAGIC + b'pixel' * 100)
+        raw = shader(b'SP', shader_program.GFX_MAGIC + b'pixel' * 100)
         block = lz4.block.compress(raw, store_size=False)
         data = library([(0, len(raw), len(raw), 3), (len(raw), len(block), len(raw), 3)], raw + block)
         pak(self.rom / 'Game.pak', data[:-1])
@@ -105,9 +105,9 @@ class Lz4Archive(unittest.TestCase):
 
     def test_prepare_peak_memory_does_not_grow_with_member(self):
         # Repeat one key to hold the retained output constant as the packed member grows.
-        body_size = (64 << 10) - len(shader(b'SP', split.GFX_MAGIC))
+        body_size = (64 << 10) - len(shader(b'SP', shader_program.GFX_MAGIC))
         body = (random.Random(1).randbytes(40 << 10) * 2)[:body_size]
-        raw = shader(b'SP', split.GFX_MAGIC + body)
+        raw = shader(b'SP', shader_program.GFX_MAGIC + body)
         block = lz4.block.compress(raw, store_size=False)
         peaks = []
         for count in (64, 512):
@@ -115,8 +115,8 @@ class Lz4Archive(unittest.TestCase):
             pak(self.rom / 'Game.pak', library(rows, block * count))
             uniq = {}
             peaks.append(peak_bytes(lambda uniq=uniq: self.prepare(uniq)))
-            last = split.ue_record(f'/ue_shaders/{NAME}', count - 1, 3, raw)
-            self.assertEqual(uniq, split.last_entries([last]))
+            last = shader_unreal.ue_record(f'/ue_shaders/{NAME}', count - 1, 3, raw)
+            self.assertEqual(uniq, shader_program.last_entries([last]))
             print(f'\nPrepare, {count * len(raw) / 2**20:.0f} MiB decoded: {peaks[-1] / 2**20:.2f} MiB peak')
         self.assertLess(max(peaks), 3 << 20)
         self.assertLess(abs(peaks[1] - peaks[0]), 256 << 10)
@@ -156,7 +156,7 @@ class Lz4Archive(unittest.TestCase):
             with self.subTest(size=size, raw=raw), patch.object(uepak, 'MAX_SHADER_RECORD', 64, create=True):
                 src = io.BytesIO(data)
                 with self.assertRaisesRegex(ValueError, 'shader 0.*limit'):
-                    list(split.ue_records(data, NAME, lambda *_: self.fail('oversized shader reached decoder'), src=src))
+                    list(shader_unreal.ue_records(data, NAME, lambda *_: self.fail('oversized shader reached decoder'), src=src))
                 self.assertEqual(src.tell(), 0)
                 with self.assertRaisesRegex(ValueError, 'shader 0.*limit'):
                     self.job(data)

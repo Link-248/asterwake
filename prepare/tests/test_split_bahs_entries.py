@@ -12,14 +12,14 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/fuzz'))
 import fuzz_shader_split as fz   # shader_split with a profile
-ss = fz.ss
+import shader_key, shader_nintendo, shader_program, split_config
 
 REGION, CODE = 0x400, 0x100   # the code region's start; each program's code area length
 
 
 def nvn2_ctl(stage):
     """An NVN2 control section (0xe0 bytes): magic, version 0xc9, +0x38 instruction length, +0x40 / +0x44 c1 start and end (= the code area's length), +0x56 the stage byte"""
-    c = bytearray(0xe0); c[:4] = ss.CTL_MAGIC; c[4:8] = b'\xc9\0\0\0'
+    c = bytearray(0xe0); c[:4] = shader_key.CTL_MAGIC; c[4:8] = b'\xc9\0\0\0'
     struct.pack_into('<4I', c, 0x38, CODE, 0, CODE, CODE); c[0x56] = stage
     return c
 
@@ -40,7 +40,7 @@ def bahs():
 
 class ControlWordsAreNoEntry(unittest.TestCase):
     def test_only_the_two_programs(self):
-        got = ss.bahs_shaders(bahs(), 'f.sharcb')
+        got = shader_nintendo.bahs_shaders(bahs(), 'f.sharcb')
         self.assertEqual([w for w, *_ in got], ['f.sharcb#BAHS@0x100', 'f.sharcb#BAHS@0x238'])
         self.assertEqual([st for _, st, _, _ in got], ['vs', 'vs'])
 
@@ -48,7 +48,7 @@ class ControlWordsAreNoEntry(unittest.TestCase):
         d = bahs()
         off, z, csz, rel = struct.unpack_from('<IIIi', d, 0x1a0)
         c = 0x1a0 + rel
-        self.assertTrue(ss.nvn2_ctl(d[c:c + csz]) and not z and off % 0x100 == 0 and ss.check('f', 'vs', d[c:c + csz], d[REGION + off:REGION + off + CODE]) is None)
+        self.assertTrue(shader_key.nvn2_ctl(d[c:c + csz]) and not z and off % 0x100 == 0 and shader_program.check('f', 'vs', d[c:c + csz], d[REGION + off:REGION + off + CODE]) is None)
 
 
 def nv_archive():
@@ -71,8 +71,8 @@ def nv_archive():
 
 class BinaryRecords(unittest.TestCase):
     def scan(self, d, generic=True):
-        with patch.object(ss, 'GENERIC', generic), patch.dict(ss.BAHS_VAR):
-            return [(w, st) for w, st, _, _ in ss.bahs_shaders(d, 'drive')]
+        with patch.object(split_config, 'GENERIC', generic), patch.dict(shader_program.BAHS_VAR):
+            return [(w, st) for w, st, _, _ in shader_nintendo.bahs_shaders(d, 'drive')]
 
     def test_generated_scan_keeps_only_record_entries(self):
         self.assertEqual(self.scan(nv_archive()), [('drive#BAHS@0x40', 'ms'), ('drive#BAHS@0x1c0', 'cs')])
@@ -94,10 +94,10 @@ class BinaryRecords(unittest.TestCase):
         self.assertIn(('drive#BAHS@0x360', 'cs'), self.scan(d))
 
     def test_switch_one_variation(self):
-        with patch.object(ss, 'GENERIC', True), patch.dict(ss.BAHS_VAR):
-            found = ss.bahs_shaders(fz.bahs(), 'pair')
+        with patch.object(split_config, 'GENERIC', True), patch.dict(shader_program.BAHS_VAR):
+            found = shader_nintendo.bahs_shaders(fz.bahs(), 'pair')
             self.assertEqual([st for _, st, _, _ in found], ['vs', 'ps'])
-            self.assertEqual(ss.var_pairs(found), {(ss.skey(*fz.VS), ss.skey(*fz.PS), 'bahs')})
+            self.assertEqual(shader_program.var_pairs(found), {(shader_program.skey(*fz.VS), shader_program.skey(*fz.PS), 'bahs')})
 
     def test_geometry_record_joins_its_variation(self):
         d = bytearray(fz.bahs())
@@ -109,10 +109,10 @@ class BinaryRecords(unittest.TestCase):
         struct.pack_into('<II', d, 0x40, 8 + 3 * 0x20, 3)
         d[0xa8:0xc0] = d[0x88:0xa0]
         struct.pack_into('<8I', d, 0x88, 0x20, 2, 0, 0, 0x200, 0, len(gs[0]), region - 0x98)
-        with patch.dict(ss.BAHS_VAR):
-            found = ss.bahs_shaders(bytes(d), 'shaders')
-            v, f, g = (ss.skey(*s) for s in (fz.VS, fz.PS, gs))
-            self.assertEqual(ss.var_pairs(found), {(v, f, 'bahs'), (v, g, '0', '0', f)})
+        with patch.dict(shader_program.BAHS_VAR):
+            found = shader_nintendo.bahs_shaders(bytes(d), 'shaders')
+            v, f, g = (shader_program.skey(*s) for s in (fz.VS, fz.PS, gs))
+            self.assertEqual(shader_program.var_pairs(found), {(v, f, 'bahs'), (v, g, '0', '0', f)})
 
 
 class ShorterThanItsSection(unittest.TestCase):
@@ -125,16 +125,16 @@ class ShorterThanItsSection(unittest.TestCase):
         self.d = d
 
     def test_no_entry(self):
-        self.assertEqual([w for w, *_ in ss.bahs_shaders(bytes(self.d), 'f.sharcb')], ['f.sharcb#BAHS@0x100', 'f.sharcb#BAHS@0x238'])
+        self.assertEqual([w for w, *_ in shader_nintendo.bahs_shaders(bytes(self.d), 'f.sharcb')], ['f.sharcb#BAHS@0x100', 'f.sharcb#BAHS@0x238'])
 
     def test_an_entry_as_long_as_its_section_stays(self):
         struct.pack_into('<I', self.d, self.entry + 8, 0xe0)
-        self.assertIn(f'f.sharcb#BAHS@{self.entry:#x}', [w for w, *_ in ss.bahs_shaders(bytes(self.d), 'f.sharcb')])
+        self.assertIn(f'f.sharcb#BAHS@{self.entry:#x}', [w for w, *_ in shader_nintendo.bahs_shaders(bytes(self.d), 'f.sharcb')])
 
     def test_the_words_inside_the_section_stay_no_entry(self):   # only the short row points at the first section, whose words at 0x1a0 read as an entry: they stay left out with the row
         d = bytearray(bahs()); struct.pack_into('<I', d, 0x168 + 0xc4, 0xe0); d[0x168 + 0x56] = 5
         struct.pack_into('<IIIi', d, 0x100, 0, 0, 0xa0, 0x68)
-        self.assertEqual([w for w, *_ in ss.bahs_shaders(bytes(d), 'f.sharcb')], ['f.sharcb#BAHS@0x238'])
+        self.assertEqual([w for w, *_ in shader_nintendo.bahs_shaders(bytes(d), 'f.sharcb')], ['f.sharcb#BAHS@0x238'])
 
 
 if __name__ == '__main__':

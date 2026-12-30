@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 import profile_guess as pg
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import game_archives, scan_jobs, shader_zip
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -49,16 +49,16 @@ class ZipMembers(unittest.TestCase):
             f.writestr('nxcontent/nvsb/', b'')
             for i in range(10): f.writestr(f'nxcontent/nvsb/{i}.nvsb', bytes(100))
         (self.tmp / 'loose.bin').write_bytes(b'not a zip')
-        _, candidates, _, _ = ss.archive_candidates([(str(z), 'game.zip'), (str(self.tmp / 'loose.bin'), 'loose.bin')])
+        _, candidates, _, _ = scan_jobs.archive_candidates([(str(z), 'game.zip'), (str(self.tmp / 'loose.bin'), 'loose.bin')])
         self.assertEqual(candidates, [(str(z), 'game.zip')])
-        jobs, zips = ss.zip_jobs(candidates, parts=4)
+        jobs, zips = shader_zip.zip_jobs(candidates, parts=4)
         self.assertEqual(zips, {str(z)})
         names = [n for _, _, (tag, ns) in jobs for n in ns]
-        self.assertTrue(all(tag == ss.ZIP for _, _, (tag, _) in jobs))
+        self.assertTrue(all(tag == game_archives.ZIP for _, _, (tag, _) in jobs))
         self.assertEqual(sorted(names), sorted(f'nxcontent/nvsb/{i}.nvsb' for i in range(10)))   # the directory entry is left out
         self.assertGreater(len(jobs), 1)
         out = []
-        for p, r, (_, ns) in jobs: ss.zip_shaders(p, r, ns, out)
+        for p, r, (_, ns) in jobs: shader_zip.zip_shaders(p, r, ns, out)
         self.assertEqual(out, [])   # zero-filled members hold no shader
 
 

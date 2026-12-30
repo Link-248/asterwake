@@ -1,4 +1,4 @@
-"""shader_split.unity_shaders leaves out a Shader subprogram without code (a blob entry of 0 bytes, or a subprogram whose program code is 0
+"""shader_unity.unity_shaders leaves out a Shader subprogram without code (a blob entry of 0 bytes, or a subprogram whose program code is 0
 bytes), with one counted line, and keeps the file's other shaders: what unity_compute does for a compute kernel without code
 (test_unity_compute_empty.py). Reading such an entry raised, and the scan took the whole file as unreadable. No game was met with one; the case is the
 same as My Time at Sandrock's empty compute kernel, which cost its `shader` bundle 152 Shader objects. A synthetic Shader object is written from
@@ -16,7 +16,7 @@ import lz4.block
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import shader_key, shader_program, shader_unity, split_config
 import unityfs
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
@@ -25,13 +25,13 @@ from test_unity_shader_2021_3 import HASH, player, serialized_file, shader, writ
 
 def program(stage, n):
     """Unity's Switch program code (2019.3 and later) with one stage: the 0x60-byte header, a control section of 0x850 bytes and a code area of n bytes"""
-    nctl = 0x850; i = ss.NV_STAGES.index(stage)
+    nctl = 0x850; i = shader_program.NV_STAGES.index(stage)
     off = [-1] * 6; off[i] = 0
     ln = [0] * 6; ln[i] = nctl
     cl = [0] * 6; cl[i] = n
-    ctl = bytearray(nctl); ctl[:4] = ss.CTL_MAGIC
+    ctl = bytearray(nctl); ctl[:4] = shader_key.CTL_MAGIC
     struct.pack_into('<I', ctl, 0x20, nctl); struct.pack_into('<I', ctl, 0x704, n)
-    return struct.pack('<24i', *([0] * 6 + off + ln + cl)) + bytes(ctl) + ss.GFX_MAGIC + bytes(n - 4)
+    return struct.pack('<24i', *([0] * 6 + off + ln + cl)) + bytes(ctl) + shader_program.GFX_MAGIC + bytes(n - 4)
 
 
 def subprogram(code):
@@ -58,11 +58,11 @@ def shader_file(entries):
 
 def run(d):
     trees = {k: unityfs.known_tree(*k) for k in unityfs.KNOWN_TREES}
-    had = ss.COMMON; ss.COMMON = {}
+    had = split_config.COMMON; split_config.COMMON = {}
     buf = io.StringIO(); out = []
     try:
-        with contextlib.redirect_stdout(buf): ss.unity_shaders(d, '/Data/shader', out, trees)
-    finally: ss.COMMON = had
+        with contextlib.redirect_stdout(buf): shader_unity.unity_shaders(d, '/Data/shader', out, trees)
+    finally: split_config.COMMON = had
     return [(w, st, len(cd)) for w, st, _, cd in out], buf.getvalue().splitlines()
 
 

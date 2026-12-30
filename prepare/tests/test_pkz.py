@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import shader_split
+import game_archives
 
 
 class PkzTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class PkzTests(unittest.TestCase):
                              + struct.pack('<IIQQQ', 26, 21, 100, 0x2000, 100))
                 header = struct.pack('<4sIQIIII', b'pkzl', version, 0x2064, 2, 32, len(names), alignment)
                 path.write_bytes((header + directory + names).ljust(0x2064, b'\0'))
-                self.assertEqual(shader_split.pkz_entries(str(path)), [
+                self.assertEqual(game_archives.pkz_entries(str(path)), [
                     ('shader.dat', 'ZStandard', 0x1000, 50, 200),
                     ('plain.dat', 'None', 0x2000, 100, 100),
                 ])
@@ -30,7 +30,7 @@ class PkzTests(unittest.TestCase):
             path = Path(tmp) / 'unknown.pkz'
             path.write_bytes(struct.pack('<4sIQIIII', b'pkzl', 0x30000, 32, 0, 32, 0, 0))
             with self.assertRaisesRegex(SystemExit, 'PKZ version 0x30000'):
-                shader_split.pkz_entries(str(path))
+                game_archives.pkz_entries(str(path))
 
 
 if __name__ == '__main__':

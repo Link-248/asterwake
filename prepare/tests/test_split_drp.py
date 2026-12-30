@@ -6,7 +6,8 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from prepare.tests.test_unity_text_glslc import glslc_output, ss
+from prepare.tests.test_unity_text_glslc import glslc_output
+import scan_files, split_decoder
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 import drp
@@ -27,10 +28,10 @@ class DrpSplit(unittest.TestCase):
         chunk = bytearray(struct.pack('<6I', seed, drp.CHUNK_MAGIC, 24 + len(body), 0x2F6D9B0B,
                                       len(payload), len(shader)) + body)
         drp.crypt(memoryview(chunk).cast('I'), 1, len(chunk) // 4, drp.rng_state(seed, table))
-        with tempfile.TemporaryDirectory() as tmp, patch.object(ss, 'oodle', return_value=shader) as decode:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(split_decoder, 'oodle', return_value=shader) as decode:
             path = Path(tmp) / 'shaders.drp'
             path.write_bytes(head + chunk)
-            _, keys, _, extra = ss.scan_file((str(path), path.name))
+            _, keys, _, extra = scan_files.scan_file((str(path), path.name))
         decode.assert_called_once_with(packed, len(shader))
         entry, = keys.values()
         self.assertEqual(entry[:2], ('/shaders.drp#shader.nushdb#GLSLC@0x0', 'vs'))

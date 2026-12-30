@@ -14,7 +14,8 @@ sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 GAME = '0400A3A01EE4C000'
 os.environ.setdefault('DM_GAME', GAME)
 import shader_seed as D   # noqa: E402
-L = D.L; S = D.S
+import shader_key, shader_program, split_config
+L = D.L
 
 
 def nvn2(stage_byte, seed, extra=0):
@@ -27,9 +28,9 @@ def nvn2(stage_byte, seed, extra=0):
 
 def entry(stage_byte, seed, extra=0):
     ctl, code = nvn2(stage_byte, seed, extra)
-    S.KEY_SKIP = (0, 0)
+    split_config.KEY_SKIP = (0, 0)
     cut = ctl[:D.NVN2_CTL_LEN]
-    return S.skey(cut, code), ('where', 'vs', ctl, code, ())
+    return shader_program.skey(cut, code), ('where', 'vs', ctl, code, ())
 
 
 class Seed(unittest.TestCase):
@@ -80,7 +81,7 @@ class Seed(unittest.TestCase):
         self.assertEqual(list(reqs), self.keys[:5])   # read_requests orders by the .ctl times: the list's order
         self.assertEqual(len((req / f'{self.keys[2]}.ctl').read_bytes()), D.NVN2_CTL_LEN)   # the host's cut
         self.assertEqual(reqs[self.keys[2]][2], 'cs')
-        self.assertEqual(S.compute_facts(reqs[self.keys[2]][0])['local'], [8, 4, 2])
+        self.assertEqual(shader_key.compute_facts(reqs[self.keys[2]][0])['local'], [8, 4, 2])
         self.assertEqual((req / f'{self.keys[2]}.code').read_bytes(), self.ents[self.keys[2]][3])
         self.assertEqual(pairs, [(self.keys[0], self.keys[1]), (self.keys[2], self.keys[3])])
         self.assertEqual((req / 'pairs.tsv').read_text(), f'{self.keys[0]}\t{self.keys[1]}\n{self.keys[2]}\t{self.keys[3]}\n')
@@ -112,7 +113,7 @@ class Seed(unittest.TestCase):
         struct.pack_into('<I', ctl, 0x704, len(code))
         struct.pack_into('<I', code, 0, 0x12345678)
         struct.pack_into('<I', code, 0x30, 5 << 10)
-        key = S.skey(ctl, code)
+        key = shader_program.skey(ctl, code)
         self.assertEqual(D.record(key, ('where', 'ps', ctl, code, ())), (ctl[:0x880], code))
 
     def test_stop_leaves_whole_requests(self):

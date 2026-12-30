@@ -29,7 +29,7 @@ Update 1.0.2 (v131072), SDK 13.3.5. Unity 2020.3.30f1 IL2CPP (Patrick's Parabox'
 
 ## Files and shaders
 
-- The shaders are Shader objects in the Addressables bundles of `StreamingAssets/aa` (they carry type trees) and in `Data/Resources`, and 147 ComputeShader kernels, which Unity 2020.3 keys by keyword set (`shader_split.py` `unity_compute`, `variantMap`).
+- The shaders are Shader objects in the Addressables bundles of `StreamingAssets/aa` (they carry type trees) and in `Data/Resources`, and 147 ComputeShader kernels, which Unity 2020.3 keys by keyword set (`shader_unity.py` `unity_compute`, `variantMap`).
 - 6 geometry shaders (a wireframe effect, Unity's VR blit) do not build (`game.tsv`).
 - `romfs_marker` is `Data/StreamingAssets/aa/settings.json`.
 
@@ -39,7 +39,7 @@ Update 1.0.2 (v131072), SDK 13.3.5. Unity 2020.3.30f1 IL2CPP (Patrick's Parabox'
 
 ## Found on this game
 
-- **ComputeShader variants keyed by keyword set** in Unity 2020.3 (`shader_split.py` `unity_compute`, `variantMap`).
+- **ComputeShader variants keyed by keyword set** in Unity 2020.3 (`shader_unity.py` `unity_compute`, `variantMap`).
 - **The heap check's 1 GB pool rule** for a game whose alias region is nearly full within seconds and that sets no heap (`profile_guess.py` `heap_signals`): [titles/README.md, Adding a game](../README.md#adding-a-game).
 
 ## Open

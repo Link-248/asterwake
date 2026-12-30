@@ -8,7 +8,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import shader_split
+import shader_key, shader_program, shader_unity
 import unityfs
 
 
@@ -19,9 +19,9 @@ def string(value):
 
 def legacy_compute():
     # Unity 2019.4 release layout: one platform, one named kernel, no keyword variants.
-    code = shader_split.CS_MAGIC + bytes(60)
+    code = shader_program.CS_MAGIC + bytes(60)
     control = bytearray(0x880)
-    control[:4] = shader_split.CTL_MAGIC
+    control[:4] = shader_key.CTL_MAGIC
     struct.pack_into('<I', control, 0x20, len(control))
     struct.pack_into('<I', control, 0x704, len(code))
     struct.pack_into('<III', control, 0x748, 64, 1, 1)
@@ -52,7 +52,7 @@ class LegacyComputeTests(unittest.TestCase):
         trees = {(72, type_hash): unityfs.known_tree(72, type_hash)}
         objects = list(unityfs.serialized_objects(data, {}, {72}, trees))
         self.assertEqual(objects[0][2]['variants'][0]['resourcesResolved'], True)
-        shaders = shader_split.unity_compute(data, 'fixture', trees)
+        shaders = shader_unity.unity_compute(data, 'fixture', trees)
         self.assertEqual(shaders, [('fixture#LegacySkinning#SkinVertices.0', 'cs', control, code)])
 
     def test_stripped_2017_counters_and_kernel_reach_shader_split(self):
@@ -75,21 +75,21 @@ class LegacyComputeTests(unittest.TestCase):
         unityfs._read(reader, types[ti][2])
         self.assertEqual(reader.p, size)
         log = io.StringIO()
-        with contextlib.redirect_stdout(log): shaders = shader_split.unity_compute(data, 'fixture', trees)
+        with contextlib.redirect_stdout(log): shaders = shader_unity.unity_compute(data, 'fixture', trees)
         self.assertEqual(shaders, [('fixture#LegacySkinning#SkinVertices.0', 'cs', control, code)])
         lines = log.getvalue().splitlines()
         self.assertEqual(len(lines), 1)
         self.assertEqual(json.loads(lines[0].removeprefix('unity compute source: ')),
-                         [shader_split.skey(control, code), 'fixture#LegacySkinning#SkinVertices.0'])
+                         [shader_program.skey(control, code), 'fixture#LegacySkinning#SkinVertices.0'])
 
 
 def compute_2021_3(platforms=1, code_padding=0):
     # Independent wire fixture from the 2021.3.18f1 release dump (PR #440).
     # Several platforms expose the alignment after each resourcesResolved bool;
     # odd-sized code exposes the byte vector's padding before threadGroupSize.
-    code = shader_split.CS_MAGIC + bytes(60 + code_padding)
+    code = shader_program.CS_MAGIC + bytes(60 + code_padding)
     control = bytearray(0x880)
-    control[:4] = shader_split.CTL_MAGIC
+    control[:4] = shader_key.CTL_MAGIC
     struct.pack_into('<I', control, 0x20, len(control))
     struct.pack_into('<I', control, 0x704, len(code))
     struct.pack_into('<III', control, 0x748, 64, 1, 1)
@@ -128,11 +128,11 @@ class Compute2021Tests(unittest.TestCase):
             list(unityfs.serialized_objects(data, {}, {72}, {}))
         trees = {(72, type_hash): unityfs.known_tree(72, type_hash)}
         log = io.StringIO()
-        with contextlib.redirect_stdout(log): shaders = shader_split.unity_compute(data, 'fixture', trees)
+        with contextlib.redirect_stdout(log): shaders = shader_unity.unity_compute(data, 'fixture', trees)
         sources = [f'fixture#Skinning2021#SkinVertices.{i}' for i in range(2)]
         self.assertEqual(shaders, [(source, 'cs', control, code) for source in sources])
         evidence = [json.loads(line.removeprefix('unity compute source: ')) for line in log.getvalue().splitlines()]
-        self.assertEqual(evidence, [[shader_split.skey(control, code), source] for source in sources])
+        self.assertEqual(evidence, [[shader_program.skey(control, code), source] for source in sources])
 
     def test_platform_alignment_and_byte_code_padding(self):
         for padding in range(4):
@@ -165,9 +165,9 @@ class Compute2021Tests(unittest.TestCase):
 def compute_6000_3():
     # Wire fixture written from the 6000.3 release dumps: 2022.3's unique variants and variant indices,
     # each resource with a resource type after its texture dimension.
-    code = shader_split.CS_MAGIC + bytes(60)
+    code = shader_program.CS_MAGIC + bytes(60)
     control = bytearray(0x880)
-    control[:4] = shader_split.CTL_MAGIC
+    control[:4] = shader_key.CTL_MAGIC
     struct.pack_into('<I', control, 0x20, len(control))
     struct.pack_into('<I', control, 0x704, len(code))
     struct.pack_into('<III', control, 0x748, 8, 8, 1)
@@ -210,7 +210,7 @@ class Unity6000_3Tests(unittest.TestCase):
         reader = unityfs.Reader(data[doff + start:doff + start + size], le)
         unityfs._read(reader, types[ti][2])
         self.assertEqual(reader.p, size)
-        with contextlib.redirect_stdout(io.StringIO()): shaders = shader_split.unity_compute(data, 'fixture', trees)
+        with contextlib.redirect_stdout(io.StringIO()): shaders = shader_unity.unity_compute(data, 'fixture', trees)
         self.assertEqual(shaders, [('fixture#VrsTexture#TextureCopy.0', 'cs', control, code)])
 
 

@@ -34,7 +34,7 @@ Each found by one boot ([Hardware Opus decoders built on the SDK's software deco
 
 - All data is in 7 CRI CPK archives (`Unicorn.CPK`, the profile's `romfs_marker`, `UnicornPatch.CPK` and one per language). Audio is CRI ADX2 with Opus streams (`nn::codec`'s hardware multi-stream decoder, replaced by the SDK's software one).
 - Both DLC NSPs (indices 1 and 2) are licences only: their RomFS holds just the SDK's placeholder file.
-- Shaders: not in RomFS. 2,188 GLSLC compiler outputs (magic `0x19866891`) compiled into `main`'s read-only segment, 1,725 distinct (614 vertex, 1,111 pixel), read by `shader_split.py` `glslc_shaders`. Single-stage programs, combined per draw. Every binding decodes.
+- Shaders: not in RomFS. 2,188 GLSLC compiler outputs (magic `0x19866891`) compiled into `main`'s read-only segment, 1,725 distinct (614 vertex, 1,111 pixel), read by `shader_glslc.py` `glslc_shaders`. Single-stage programs, combined per draw. Every binding decodes.
 
 ## Input
 

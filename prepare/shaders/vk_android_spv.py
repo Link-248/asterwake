@@ -1017,7 +1017,7 @@ DEC_PER_PRIMITIVE, CAP_MESH_SHADING = 5271, 5283   # PerPrimitiveEXT, MeshShadin
 
 
 def per_primitive_inputs(m, locs):
-    """The inputs of a pixel shader that a mesh program writes per primitive (shader_split.py mesh_facts: the flat inputs of the mesh's pixel shader): Vulkan matches a
+    """The inputs of a pixel shader that a mesh program writes per primitive (shader_program.py mesh_facts: the flat inputs of the mesh's pixel shader): Vulkan matches a
     PerPrimitiveEXT mesh output only with an input decorated the same, so each such input gets PerPrimitiveEXT, and the module the capability and extension. For a shared shader
     decorate only the native mesh copy. A decorated module cannot run in a vertex pipeline. → the locations decorated"""
     ins = m.io(SC_INPUT)

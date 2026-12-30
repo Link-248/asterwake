@@ -18,7 +18,7 @@ On the Mac: the boot, the PlatinumGames logo movie (USM), the title, a new game 
 ## Files and shaders
 
 - Six CRI CPK archives in the RomFS root (`data000.cpk` … `data006.cpk`, there is no `data004.cpk`; 9.5 GB, 6,091 files, 12 GB of them CRILAYLA-compressed) of PlatinumGames DAT archives, beside the USM movies (`movie/`) and the Wwise sound (`sound/`). The CPK layout is in [01](../../docs/agents/01-extract.md); `prepare/formats/cpk.py` reads it.
-- **Current:** 1,856 BNSH files of one stage each (1,547 pixel, 309 vertex), the `.vso` / `.pso` members of `shader.dat`, `shader2.dat` and `shadereff.dat` in `data000.cpk`. The split decodes every CPK entry (`shader_split.py` `cpk_jobs`, about 2.5 minutes). All build for the Mac and iOS.
+- **Current:** 1,856 BNSH files of one stage each (1,547 pixel, 309 vertex), the `.vso` / `.pso` members of `shader.dat`, `shader2.dat` and `shadereff.dat` in `data000.cpk`. The split decodes every CPK entry (`shader_archives.py` `cpk_jobs`, about 2.5 minutes). All build for the Mac and iOS.
 - A prewarm list recorded on the Mac over the route above (974 lines).
 
 ## Rendering

@@ -663,7 +663,7 @@ class _Lz4b(_Reader):
         super().close()
 
 
-share = True   # False in the desktop pool's workers (shader_split.py _pool_init): each process would unpack the same file
+share = True   # False in the desktop pool's workers (split_config.py _pool_init): each process would unpack the same file
 _members = {}   # {_Zstd.key: _Member}, the one opened last at the end
 _ranges = None   # one paused, descriptor-free range reader during held()
 def _free(): return shutil.disk_usage(os.environ.get('DM_TEMP') or tempfile.gettempdir()).free
@@ -758,7 +758,7 @@ class _Zstd(_Reader):
     """A zstd file (codec 1: one frame of the whole file). Up to SMALL: decompressed into memory at the first read. Larger: streamed with ZstdDecompressor
     over the extent (a seek back starts the frame again). fileno(), stage() and too many bytes decoded again (REPLAY) decompress it into an unlinked temporary file
     ($DM_TEMP, else the system's) and read from there from then on, a larger file's one for all its opens (_Member). A read that ends within PEEK of the start and
-    before the end (a tool reading a file's magic: shader_split.py zip_jobs opens every RomFS file for 4 bytes) decompresses only up to its end, not the whole file
+    before the end (a tool reading a file's magic: shader_zip.py zip_jobs opens every RomFS file for 4 bytes) decompresses only up to its end, not the whole file
     (docs/reference/packing.md, A magic read of a .nup file decompressed all of it).
     An extent zstd refuses is an Error that says what the extent holds (_refused)"""
     def __init__(self, path, start, stored, size, regions=None, name=None, identity=None):

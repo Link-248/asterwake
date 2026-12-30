@@ -8,7 +8,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 import uepak
-import shader_split as ss
+import shader_unreal
 
 
 def fstr(s):
@@ -61,7 +61,7 @@ class DeletionRecords(unittest.TestCase):
 
     def test_split_view_drops_deleted_paths(self):
         files = [(str(self.base), 'Gus/Content/Paks/' + self.base.name), (str(self.patch), 'Gus/Content/Paks/' + self.patch.name)]
-        jobs, taken = ss.ue_legacy_jobs(files)
+        jobs, taken = shader_unreal.ue_legacy_jobs(files)
         scanned = {(Path(p).name, n) for p, _, (tag, names, *_) in jobs for n in names}
         self.assertEqual(scanned, {(self.patch.name, 'Maps/A.uexp'), (self.base.name, 'Maps/C.uexp')})   # A from the patch, B deleted by it, C from the base
         self.assertEqual(taken, {str(self.base), str(self.patch)})
@@ -76,7 +76,7 @@ class DeletionRecords(unittest.TestCase):
         libraries = uepak.pak_libraries(paths, uepak.Keys([]), taken, strict=True)
         self.assertEqual([(p.path, name) for p, name in libraries], [(paths[1], new)])
         libraries[0][0].f.close()
-        jobs, _ = ss.ue_legacy_jobs([(p, Path(p).name) for p in paths if p not in taken])
+        jobs, _ = shader_unreal.ue_legacy_jobs([(p, Path(p).name) for p in paths if p not in taken])
         self.assertEqual(jobs, [])
 
     def test_discovery_after_last_library_is_deleted_and_restored(self):

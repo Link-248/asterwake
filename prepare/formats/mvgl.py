@@ -46,6 +46,42 @@ def doboz(b):
     return bytes(out)
 
 
+# Media.Vision's MVGL archives in their 64-bit layout (Digimon Story Time Stranger, 010062E01FE0C000: 176,835 entries in app_0.nx64.mvgl, 6.2 GB; The Hundred Line -Last Defense Academy-,
+# 010093C0215B4000). Read whole, the 6.2 GB archive failed on macOS (one read() of more than 2 GB: OSError EINVAL) and gave no shader. Its shaders are the archive's 'shad' entries (the
+# archive's own type field, not a file name): 28,354 vertex and 28,354 pixel shaders, each one LZ4 block holding an NX?S container (nxsh_shader). mvgl.py reads the 32-bit layout of Digimon
+# Story Cyber Sleuth (an OpenGL game, its shader table empty), which mvgl_wide refuses, so those archives are scanned as before
+MVGL = b'MDB1'
+
+def mvgl_wide(h):
+    """The data entry size (16 or 24) of a 64-bit MVGL archive from its first 0x20 bytes, 0 for any other file. Layout, little-endian: +0x00 'MDB1', u32 tree entries, u32 name entries,
+    u32 data entries, u64 data start, u64 archive size; from +0x20 the tree entries (16 bytes: u32 compare bit, u32 data index, 0xffffffff for the root and inner nodes, u32 left, u32 right),
+    the name entries by tree index (0x80 bytes: char[4] extension, char[0x7c] name), then the data entries: Digimon Story Time Stranger's 16 bytes (u64 offset from the data start, u32 length,
+    u32 stored length), The Hundred Line's 24 (u64 each). The layout and the entry size are told by the tables ending exactly at the data start, 16 tried first, so Digimon's archives read
+    as 16 whatever 24 would give; the 32-bit layout (u16 counts, u32 start) does not end its tables at a 64-bit start"""
+    if len(h) < 0x20 or h[:4] != MVGL: return 0
+    nt, nn, nd, start = struct.unpack_from('<IIIQ', h, 4)
+    tables = 0x20 + nt * 16 + nn * 0x80
+    return 16 if tables + nd * 16 == start else 24 if tables + nd * 24 == start else 0
+
+def mvgl_index(f):
+    """{'name.ext': (archive offset, length, stored length)} of the 64-bit MVGL archive open in f (mvgl_wide); ValueError for tables that do not fit the file. Names are '\\'-separated paths"""
+    f.seek(0); h = f.read(0x20); de = mvgl_wide(h)
+    if not de: raise ValueError('not a 64-bit MVGL archive')
+    nt, nn, nd, start = struct.unpack_from('<IIIQ', h, 4)
+    size = f.seek(0, 2)
+    if start > size: raise ValueError(f'its tables take {start:#x} bytes, the file has {size:#x}')
+    f.seek(0x20); t = f.read(start - 0x20)
+    if len(t) != start - 0x20: raise ValueError(f'its tables take {start:#x} bytes, the file has {0x20 + len(t):#x}')
+    at_names, at_data, files = nt * 16, nt * 16 + nn * 0x80, {}
+    for k in range(nt):
+        idx = struct.unpack_from('<I', t, k * 16 + 4)[0]
+        if idx == 0xffffffff: continue
+        if idx >= nd or k >= nn: raise ValueError(f'tree entry {k}: data entry {idx} of {nd}, name entry {k} of {nn}')
+        nm = t[at_names + k * 0x80:at_names + (k + 1) * 0x80]
+        off, n, cn = struct.unpack_from('<QII' if de == 16 else '<QQQ', t, at_data + idx * de)
+        files[nm[4:].split(b'\0')[0].decode('latin1') + '.' + nm[:4].rstrip(b'\0 ').decode('latin1')] = (start + off, n, cn)
+    return files
+
 class Archive:
     def __init__(self, path):
         self.f = open(path, 'rb')

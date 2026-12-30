@@ -22,14 +22,14 @@ from test_uepak_iostore import LIB, GROUP, OTHER, chunk_id, container, library
 import split_android
 import android_oodle
 with patch.dict(os.environ, DM_GAME='0400245021D2C000'):
-    import shader_split as split
+    import archive_fields, romfs, scan_cache, scan_files, scan_jobs, shader_exefs, shader_key, shader_program, shader_shared, shader_split, shader_unreal, split_config, split_decoder, ue3, unmarked
 import uepak
 
 
 def pixel(seed):
     ctl = bytearray(0x880)
-    ctl[:4] = split.CTL_MAGIC
-    code = split.GFX_MAGIC + bytes([seed]) * 256
+    ctl[:4] = shader_key.CTL_MAGIC
+    code = shader_program.GFX_MAGIC + bytes([seed]) * 256
     struct.pack_into('<I', ctl, 0x704, len(code))
     return b'LSLGSP' + struct.pack('<I', len(code)) + code + struct.pack('<I', len(ctl)) + ctl
 
@@ -136,11 +136,11 @@ class PrepareShared(unittest.TestCase):
         stack.enter_context(patch.dict(os.environ, J='1', DM_GAME=title, DM_GAMES_FIRST='1',
                                       DM_GAMES_DIR=str(self.profile.parent), DM_SPLIT_RESUME=str(self.root / 'resume'),
                                       DM_UE_SHADERS=str(self.root / 'ue_shaders'), NX_PACK_VERSION='0', DM_SPLIT_DUMP=''))
-        stack.enter_context(patch.object(split, 'GAME', split_android.game.load()))
+        stack.enter_context(patch.object(split_config, 'GAME', split_android.game.load()))
         stack.enter_context(patch.object(sys, 'platform', 'android'))
-        stack.enter_context(patch.object(split, '_PROBE_DECODER', True, create=True))
-        self.strict_decode = split.oodle
-        self.decode = stack.enter_context(patch.object(split, 'oodle', side_effect=lambda data, n: zlib.decompress(data)))
+        stack.enter_context(patch.object(split_decoder, '_PROBE_DECODER', True, create=True))
+        self.strict_decode = split_decoder.oodle
+        self.decode = stack.enter_context(patch.object(split_decoder, 'oodle', side_effect=lambda data, n: zlib.decompress(data)))
         self.pkg = self.root / 'pkg'
         self.argv = ['split_android.py', str(self.rom), str(self.main), str(self.pkg),
                      *[str(self.root / n) for n in split_android.TABLES]]
@@ -156,11 +156,11 @@ class PrepareShared(unittest.TestCase):
         released, checks = [], []
         class Image(bytes):
             def __del__(self): released.append(True)
-        read, scan = split.nso_image, split.shared_shaders
+        read, scan = shader_exefs.nso_image, shader_shared.shared_shaders
         def check(*args):
             checks.append(bool(released))
             return scan(*args)
-        with patch.object(split, 'nso_image', lambda p: Image(read(p))), patch.object(split, 'shared_shaders', check):
+        with patch.object(shader_split, 'nso_image', lambda p: Image(read(p))), patch.object(shader_split, 'shared_shaders', check):
             self.assertEqual(len(self.publish()), 1)
         self.assertEqual(checks, [True])
 
@@ -171,8 +171,8 @@ class PrepareShared(unittest.TestCase):
         scan = prepare_split.PrepareScan(None, 1, None)
         still_open = []
         def workers(files, common, zdicts):
-            still_open.append(len(split._PAKS))
-        with patch.object(split, 'PREPARE_SCAN', scan), patch.object(scan, 'file_workers', workers):
+            still_open.append(len(shader_unreal._PAKS))
+        with patch.object(split_config, 'PREPARE_SCAN', scan), patch.object(scan, 'file_workers', workers):
             self.assertEqual(len(self.publish()), 2)
         self.assertEqual(still_open, [0])
 
@@ -245,16 +245,16 @@ class PrepareShared(unittest.TestCase):
 
     def test_no_shader_in_a_file_that_did_not_read_stops(self):   # its shaders may all lie in it (an SD card's EIO, a cut copy)
         (self.rom / 'big.pak').write_bytes(b'XYZ1' + bytes(996))
-        real = split.scan_open
+        real = scan_files.scan_open
         def broken(args, *rest):
             if args[1] == 'big.pak': raise OSError(5, 'Input/output error')
             return real(args, *rest)
-        with patch.object(split, 'scan_open', broken): self.none_found(r'1 file\(s\) could not be read, first: .*big.pak.*Errno 5', DM_SPLIT_INCOMPLETE='1')
+        with patch.object(scan_files, 'scan_open', broken): self.none_found(r'1 file\(s\) could not be read, first: .*big.pak.*Errno 5', DM_SPLIT_INCOMPLETE='1')
         self.assertFalse(self.marker.exists())
         def unknown(args, *rest):
-            if args[1] == 'big.pak': split.red('/big.pak: version 9 is not known')
+            if args[1] == 'big.pak': archive_fields.red('/big.pak: version 9 is not known')
             return real(args, *rest)
-        with patch.object(split, 'scan_open', unknown), patch.object(split, 'GENERIC', False), patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1'): self.assertEqual(self.publish(), [])
+        with patch.object(scan_files, 'scan_open', unknown), patch.object(split_config, 'GENERIC', False), patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1'): self.assertEqual(self.publish(), [])
         self.assertIn('unreadable\t1', self.marker.read_text())   # read, of an unknown format: the game starts without a library
 
     def test_no_shader_in_a_damaged_nup_stops(self):
@@ -283,22 +283,22 @@ class PrepareShared(unittest.TestCase):
         self.assertNotIn('unreadable', self.marker.read_text())
         return len(rows)
 
-    @patch.object(split, 'GENERIC', True)
+    @patch.object(split_config, 'GENERIC', True)
     def test_unmarked_limit_survives_publication_and_retries(self):
         import test_split_generic as g
         a, b = g.nvn1('vs', 1), g.nvn1('ps', 2)
         (self.rom / 'a').write_bytes(g.record([a]))
         z = zlib.compressobj(wbits=-15)
         (self.rom / 'b').write_bytes(z.compress(g.record([b])) + z.flush())
-        with patch.object(split.unmarked, 'FILE_BYTES', 128):   # no program before the limit: named, and no stop
+        with patch.object(unmarked, 'FILE_BYTES', 128):   # no program before the limit: named, and no stop
             self.assertEqual({r[3] for r in self.publish()}, g.keys([a]))
         self.assertIn('1 file(s) not searched to the end for unmarked shaders, none found in them, first: /b: unmarked stream budget exhausted (', self.log.getvalue())
         self.assertNotIn('unreadable', self.marker.read_text())
         self.marker.unlink()
         def after_one(budget, *args):   # a program was found, then the limit: more may follow, so the file counts as unreadable
             budget.programs -= 1
-            raise split.unmarked.Limit('file tries')
-        with patch.object(split.unmarked.Budget, 'begin', after_one): self.lost_shader(g.keys([a]), 'shader budget exhausted')
+            raise unmarked.Limit('file tries')
+        with patch.object(unmarked.Budget, 'begin', after_one): self.lost_shader(g.keys([a]), 'shader budget exhausted')
         self.assertEqual({r[3] for r in self.publish()}, g.keys([a, b]))
         self.assertNotIn('unreadable', self.marker.read_text())
 
@@ -309,7 +309,7 @@ class PrepareShared(unittest.TestCase):
         uepak.finish(str(work), str(out))
         return entries
 
-    @patch.object(split, 'GENERIC', True)
+    @patch.object(split_config, 'GENERIC', True)
     def test_resume_inside_loose_batch_after_archive_scan(self):
         import prepare_split
         import test_split_generic as g
@@ -318,11 +318,11 @@ class PrepareShared(unittest.TestCase):
         plain = z.compress(b'x' * 128) + z.flush()
         names = ['a.pak', 'b.ucas', 'c.ucas']
         # Two unpaired controls in the file itself accompany the exhausted marker search.
-        (self.rom / names[0]).write_bytes(b'x' * 127 + b'\0' + split.GFX_MAGIC + bytes(512) + g.nvn1('vs', 7)[0] * 2)
+        (self.rom / names[0]).write_bytes(b'x' * 127 + b'\0' + shader_program.GFX_MAGIC + bytes(512) + g.nvn1('vs', 7)[0] * 2)
         (self.rom / names[1]).write_bytes(plain)
         (self.rom / names[2]).write_bytes(g.record([g.nvn1('vs', 3)]))
         resume = self.root / 'resume'
-        read, scanned = split.scan_file, []
+        read, scanned = scan_files.scan_file, []
         def scan(job, raw=None):
             if len(job) == 2 and job[1] in names:
                 scanned.append(job[1])
@@ -332,11 +332,11 @@ class PrepareShared(unittest.TestCase):
                     raise KeyboardInterrupt
             return read(job, raw)
         def tables(): return [(self.profile / name).read_bytes() for name in split_android.TABLES]
-        with patch.object(split.unmarked, 'FILE_LENGTHS', 0), patch.object(split.unmarked, 'FILE_INPUT', 1), \
-             patch.object(split.ScanCache, 'EVERY', 0), patch.object(split, 'scan_file', scan):
+        with patch.object(unmarked, 'FILE_LENGTHS', 0), patch.object(unmarked, 'FILE_INPUT', 1), \
+             patch.object(scan_cache.ScanCache, 'EVERY', 0), patch.object(scan_files, 'scan_file', scan):
             for i, stop in enumerate([*names[1:], None]):
                 scanned.clear()
-                with patch.object(split, 'PREPARE_SCAN', prepare_split.PrepareScan(None, 1, None)):
+                with patch.object(split_config, 'PREPARE_SCAN', prepare_split.PrepareScan(None, 1, None)):
                     if stop:
                         with self.assertRaises(KeyboardInterrupt): self.publish()
                         if i == 0: self.assertIn('(file LZ4 lengths); /a.pak: 2 control section(s) with no code area', self.log.getvalue())
@@ -350,7 +350,7 @@ class PrepareShared(unittest.TestCase):
                         self.assertNotIn('unreadable', self.marker.read_text())
                 self.assertEqual(scanned, names[i:i + 2])
             resumed = tables()
-            with patch.dict(os.environ, DM_SPLIT_RESUME=str(self.root / 'fresh')), patch.object(split, 'PREPARE_SCAN', prepare_split.PrepareScan(None, 1, None)):
+            with patch.dict(os.environ, DM_SPLIT_RESUME=str(self.root / 'fresh')), patch.object(split_config, 'PREPARE_SCAN', prepare_split.PrepareScan(None, 1, None)):
                 self.publish()
             self.assertEqual(tables(), resumed)
 
@@ -385,7 +385,7 @@ class PrepareShared(unittest.TestCase):
         self.marker = self.profile / 'split.tsv'
         self.main.with_name('main.npdm').write_bytes(npdm(int(title, 16)))
         os.environ['DM_GAME'] = title
-        split.GAME = split_android.game.load()
+        split_config.GAME = split_android.game.load()
         # A flattened program with a data-only update uses its base executable, but only the update's data.
         self.assertEqual(len(self.publish()), 1)
         # Paired program, selected by the same folder lookup as the packer.
@@ -409,16 +409,16 @@ class PrepareShared(unittest.TestCase):
         archive = two_bases(self.root / 'pair', reverse=True)
         profile = self.profile / 'game.tsv'
         profile.write_text(profile.read_text().replace(self.profile.name, f'{EDITION:016X}'))
-        split.GAME = split_android.game.load()
+        split_config.GAME = split_android.game.load()
         stand = self.root / 'picked/game.nup'
         stand.parent.mkdir()
         with archive.open('rb') as backing, patch.dict(os.environ, DM_SPLIT_DUMP=str(stand), DM_NUP_FD=f'{backing.fileno()}:{stand}'):
             base = f'{stand}:update/{VER}/romfs'
             own = f'{stand}:program/1/romfs'
             main = f'{stand}:program/1/exefs/main'
-            self.assertEqual(split.program_romfs([base], [main]), {own: 'program/1'})
-            self.assertEqual(split.program_romfs([base, own], [main]), {})
-            self.assertEqual(split.program_romfs([base], [f'{stand}:base/exefs/main']), {})
+            self.assertEqual(shader_split.program_romfs([base], [main]), {own: 'program/1'})
+            self.assertEqual(shader_split.program_romfs([base, own], [main]), {})
+            self.assertEqual(shader_split.program_romfs([base], [f'{stand}:base/exefs/main']), {})
 
     def test_addon_has_its_own_mount_and_source_prefix(self):
         addon = self.root / 'dlc' / 'addon1'
@@ -456,11 +456,11 @@ class PrepareShared(unittest.TestCase):
                             log.flush()
                 thread = threading.Thread(target=serve)
                 thread.start()
-            with client, host, patch.object(split, 'oodle', self.strict_decode), patch.object(android_oodle.Decoder, '__init__', start_client):
+            with client, host, patch.object(split_decoder, 'oodle', self.strict_decode), patch.object(android_oodle.Decoder, '__init__', start_client):
                 if verified:
                     self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48'])
                 else:
-                    with self.assertRaisesRegex(split.DecoderServiceError, 'summary for 3 requests, 0 refused'): self.publish()
+                    with self.assertRaisesRegex(split_decoder.DecoderServiceError, 'summary for 3 requests, 0 refused'): self.publish()
                     self.assertFalse(self.marker.exists())
                     self.assertFalse(self.pkg.exists())
             if thread: thread.join(2)
@@ -475,13 +475,13 @@ class PrepareShared(unittest.TestCase):
         (self.root / 'resume/decoder.active').touch()
         self.decode.reset_mock()
         class Tables(dict): pass
-        previous, sort = [], split.split_tables
+        previous, sort = [], shader_split.split_tables
         def check(*args, **kwargs):
             if previous: self.assertIsNone(previous[-1](), 'unverified shader tables still live during retry')
             tables = Tables(sort(*args, **kwargs))
             previous.append(weakref.ref(tables))
             return tables
-        with patch.object(split, 'split_tables', check):
+        with patch.object(shader_split, 'split_tables', check):
             self.assertEqual(self.publish(), expected)
         self.assertEqual(len(previous), 2)
         self.assertEqual(self.decode.call_count, 3)
@@ -509,7 +509,7 @@ class PrepareShared(unittest.TestCase):
             log.flush()
             host.shutdown(socket.SHUT_WR)
         self.enterContext(patch.object(android_oodle.Decoder, '__init__', connect))
-        self.enterContext(patch.object(split, 'oodle', self.strict_decode))
+        self.enterContext(patch.object(split_decoder, 'oodle', self.strict_decode))
         return services
 
     def test_verify_before_loose_scan_reuses_only_matching_archive_checkpoints(self):
@@ -520,7 +520,7 @@ class PrepareShared(unittest.TestCase):
         pak_file(archive, [('A.uexp', a)], compressed=['A.uexp'])
         (self.rom / 'loose.bin').write_bytes(b'plain')
         scan = prepare_split.PrepareScan(None, 1, None)
-        with patch.object(split, 'PREPARE_SCAN', scan), patch.dict(os.environ, DM_PACKER_COMMIT='first'):
+        with patch.object(split_config, 'PREPARE_SCAN', scan), patch.dict(os.environ, DM_PACKER_COMMIT='first'):
             with patch.object(scan, 'file_workers', side_effect=KeyboardInterrupt):
                 for version, expected in [('first', 1), ('first', 1), ('second', 2), ('second', 3)]:
                     os.environ['DM_PACKER_COMMIT'] = version
@@ -537,12 +537,12 @@ class PrepareShared(unittest.TestCase):
         a, b = inline(pixel(1)), inline(pixel(2))
         pak_file(self.rom / 'Game.pak', [('A.uexp', a)], compressed=['A.uexp'])
         # The loose package needs the decoder again after the archive is verified.
-        (self.rom / 'Cache.xxx').write_bytes(split.UE3_TAG + struct.pack('<I', 1) + split.UE3_TAG + struct.pack('<5I', 16, 3, 8, 3, 8) + b'zip')
+        (self.rom / 'Cache.xxx').write_bytes(ue3.UE3_TAG + struct.pack('<I', 1) + ue3.UE3_TAG + struct.pack('<5I', 16, 3, 8, 3, 8) + b'zip')
         services = self.decoder_replies([[a, a], [b], [bytes(8)]])
         scan = prepare_split.PrepareScan(None, 1, None)
-        with patch.object(split, 'PREPARE_SCAN', scan):
+        with patch.object(split_config, 'PREPARE_SCAN', scan):
             with patch.object(scan, 'file_workers', wraps=scan.file_workers) as workers:
-                with self.assertRaisesRegex(split.DecoderServiceError, 'unexpected data'): self.publish()
+                with self.assertRaisesRegex(split_decoder.DecoderServiceError, 'unexpected data'): self.publish()
                 workers.assert_not_called()
             self.assertFalse(self.marker.exists())
             self.assertTrue((self.root / 'resume/decoder.pending').exists())
@@ -554,7 +554,7 @@ class PrepareShared(unittest.TestCase):
         raw = inline(pixel(2))
         container(self.rom, 'PJ045-Sage.utoc', [(chunk_id(1, 1), inline(pixel(1))), (chunk_id(2, 1), raw)], compressed=True, names=['A.uexp', 'B.uexp'])
         services = self.decoder_replies([[None], [None], [raw]])
-        with self.assertRaisesRegex(split.DecoderServiceError, 'exited or sent an incomplete reply') as failure:
+        with self.assertRaisesRegex(split_decoder.DecoderServiceError, 'exited or sent an incomplete reply') as failure:
             self.publish()
         self.assertFalse(self.marker.exists())
         self.assertTrue(split_android.reading)
@@ -579,7 +579,7 @@ class PrepareShared(unittest.TestCase):
         self.assertEqual([p.gone for p in services], [True, True, False])
         self.assertTrue(all(p.log.closed and p.sock.fileno() == -1 for p in services))
         self.assertIsNone(services[-1].last_log)
-        self.assertIsNone(split._OODLE)
+        self.assertIsNone(split_decoder._OODLE)
         self.assertEqual(list(resume.iterdir()), [])
 
     def test_retry_rescans_checkpoints_from_the_exited_decoder(self):
@@ -587,7 +587,7 @@ class PrepareShared(unittest.TestCase):
         entries = [('A.uexp', a), ('B.uexp', b)]
         pak_file(self.rom / 'Game.pak', entries, compressed=dict(entries))
         services = self.decoder_replies([[a, None], [replacement, b]])
-        with self.assertRaises(split.DecoderServiceError): self.publish()
+        with self.assertRaises(split_decoder.DecoderServiceError): self.publish()
         self.assertTrue(list((self.root / 'resume/full').glob('*.pkl')))
         self.assertEqual([r[3] for r in self.publish()], ['4fe2c422709c7437', 'e90e3cb8c17e5da5'])
         self.assertEqual([proc.requests for proc in services], [1, 2])
@@ -595,24 +595,24 @@ class PrepareShared(unittest.TestCase):
     def test_last_decoder_stream_can_be_left_out(self):
         pak_file(self.rom / 'Game.pak', [('A.uexp', inline(pixel(1)))])
         # A loose Unreal 3 package with one compressed block reaches scan_file after the pak job.
-        (self.rom / 'Cache.xxx').write_bytes(split.UE3_TAG + struct.pack('<I', 1) + split.UE3_TAG + struct.pack('<5I', 16, 3, 8, 3, 8) + b'zip')
+        (self.rom / 'Cache.xxx').write_bytes(ue3.UE3_TAG + struct.pack('<I', 1) + ue3.UE3_TAG + struct.pack('<5I', 16, 3, 8, 3, 8) + b'zip')
         services = self.decoder_replies([[None]])
-        with patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1', DM_PACKER_COMMIT='old', NX_SPLIT_READER='1234567890abcdef'), patch.object(split, 'GENERIC', True):
+        with patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1', DM_PACKER_COMMIT='old', NX_SPLIT_READER='1234567890abcdef'), patch.object(split_config, 'GENERIC', True):
             self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48'])
         self.assertEqual(len(services), 1)
         self.assertIn('unreadable\t1\nreader\told\n', self.marker.read_text())
         self.assertEqual(list((self.root / 'resume').iterdir()), [])
 
     def test_decoder_restart_limit(self):
-        limit = split.DECODER_RESTART_LIMIT
+        limit = split_decoder.DECODER_RESTART_LIMIT
         entries = [(f'{i}.uexp', inline(pixel(i))) for i in range(limit + 2)]
         pak_file(self.rom / 'Game.pak', entries, compressed=dict(entries))
         services = self.decoder_replies([[None]] * (limit + 1))
-        with patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1'), self.assertRaises(split.DecoderServiceError) as failure:
+        with patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1'), self.assertRaises(split_decoder.DecoderServiceError) as failure:
             self.publish()
         self.assertIn(f'game called nn::diag abort (service {limit + 1})', str(failure.exception))
         self.assertEqual(len(services), limit + 1)
-        self.assertIsNone(split._OODLE)
+        self.assertIsNone(split_decoder._OODLE)
         self.assertFalse(self.marker.exists())
         self.assertTrue((self.root / 'resume/decoder.pending').exists())
 
@@ -636,7 +636,7 @@ class PrepareShared(unittest.TestCase):
             payload += raw
         data += bytes(8) + payload
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            kept = split.ue_shaders(data, 'Global')
+            kept = shader_unreal.ue_shaders(data, 'Global')
         self.assertEqual([r[:2] for r in kept], [('Global#UE0', 'vs'), ('Global#UE5', 'cs')])
         self.assertEqual(log.getvalue().count('[RED]'), 4)
         self.assertRegex(log.getvalue(), r'Global: shader 3.*ray.*frequency 8.*left out')
@@ -655,22 +655,22 @@ class PrepareShared(unittest.TestCase):
         table += inline(ray) + struct.pack('<IB', len(ray), 8) + inline(compute) + struct.pack('<IB', len(compute), 5)
         kept = []
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            split.ue_inline_shaders(table, 'Global', kept, 'global')
+            shader_unreal.ue_inline_shaders(table, 'Global', kept, 'global')
         self.assertEqual([r[1] for r in kept], ['cs'])
         self.assertRegex(log.getvalue(), r'Global: shader at 0x34.*frequency 8.*left out')
 
     def test_sage_ray_module_requires_consistent_frequency_and_control(self):
         # UE frequencies 1 and 2 use NVN2 stage bytes 7 and 6. Both remain required.
-        self.assertEqual(split.ue_record('Global', 1, 1, sage(7))[1], 'ms')
-        self.assertEqual(split.ue_record('Global', 2, 2, sage(6))[1], 'ts')
+        self.assertEqual(shader_unreal.ue_record('Global', 1, 1, sage(7))[1], 'ms')
+        self.assertEqual(shader_unreal.ue_record('Global', 2, 2, sage(6))[1], 'ts')
         # Even a plausible pixel SPH cannot override the ray control byte.
         ray = sage(8, struct.pack('<I', 0x1462) + bytes(252))
         for fr, raw in [(8, pixel(1)), (8, sage(5)), (8, sage(9)), (8, sage(8, b'')),
                         (3, ray[:-1]), (3, ray), (10, ray), (5, sage(7)), (3, sage(1))]:
             with self.subTest(fr=fr, size=len(raw)), self.assertRaises(SystemExit):
-                split.ue_record('Global', 3, fr, raw)
+                shader_unreal.ue_record('Global', 3, fr, raw)
 
-    @patch.object(split, 'GENERIC', True)  # The test imports split before installing the provisional profile.
+    @patch.object(split_config, 'GENERIC', True)  # The test imports split before installing the provisional profile.
     def test_compute_layouts_survive_interleaved_groups_and_resume(self):
         profile = self.profile / 'game.tsv'
         profile.write_text(profile.read_text().replace('graphics\tunknown', 'graphics\tnvn'))
@@ -702,8 +702,8 @@ class PrepareShared(unittest.TestCase):
             fetch.assert_not_called()
         expected = {}
         for i, blob in enumerate((first, one, driver, first)):
-            where, _, control, code = split.ue_record('Global', i, 5, blob)
-            expected[split.skey(control, code, True)] = where.split('#')[-1]
+            where, _, control, code = shader_unreal.ue_record('Global', i, 5, blob)
+            expected[shader_program.skey(control, code, True)] = where.split('#')[-1]
         self.assertEqual(len(rows), 3)
         self.assertEqual({r[3]: r[4].split('#')[-1] for r in rows}, expected)
         self.assertEqual(sum(p.read_bytes().count(b'BTCDBTCDCSL1') for p in self.pkg.glob('*.bin')), 3)
@@ -718,7 +718,7 @@ class PrepareShared(unittest.TestCase):
         data += struct.pack('<4I', 3, 0, 2, 1)
         container(self.rom, 'Game.utoc', [(LIB, data), (GROUP, raw * 2), (OTHER, raw)])
         read = uepak.Toc.read
-        with patch.object(split, 'KEEP', set()), patch.object(split, 'entry', wraps=split.entry) as reduce:
+        with patch.object(split_config, 'KEEP', set()), patch.object(shader_shared, 'entry', wraps=shader_program.entry) as reduce:
             def inspect(toc, index, decode):
                 if toc.ids[index] == OTHER:
                     self.assertGreater(reduce.call_count, 0, 'previous group still held as unreduced records')
@@ -726,7 +726,7 @@ class PrepareShared(unittest.TestCase):
             with patch.object(uepak.Toc, 'read', inspect):
                 rows = self.publish()
             self.assertEqual([r[4].split('#')[-1] for r in rows], ['UE2'])
-            self.assertEqual((self.pkg / rows[0][0]).read_bytes(), split.EMPTY_RECORD)
+            self.assertEqual((self.pkg / rows[0][0]).read_bytes(), shader_program.EMPTY_RECORD)
 
     def test_resume_skips_completed_groups_and_invalidates_changed_supplier(self):
         # Hold the profile input fixed across publication (an unknown profile is promoted to NVN).
@@ -788,11 +788,11 @@ class PrepareShared(unittest.TestCase):
         self.assertEqual(([e['pak'] for e in entries], requests), (['Game_10_P.pak'], 0))
         data = (self.root / 'job/archives/Global.ushaderbytecode').read_bytes()
         self.assertEqual(data, archive(pixel(10)))
-        self.assertEqual([r[3] for r in self.publish()], [split.skey(*split.ue_shaders(data, 'desktop')[0][2:])])
+        self.assertEqual([r[3] for r in self.publish()], [shader_program.skey(*shader_unreal.ue_shaders(data, 'desktop')[0][2:])])
         # Give the independent inline reader the same overridden mounted path.
         pak_file(Path(paths[0]), [('Content/M.uexp', inline(pixel(10)))])
         pak_file(Path(paths[1]), [('M.uexp', inline(pixel(2)))], mount=b'../../../Content/')
-        jobs, _ = split.ue_legacy_jobs([(p, Path(p).name) for p in paths])
+        jobs, _ = shader_unreal.ue_legacy_jobs([(p, Path(p).name) for p in paths])
         self.assertEqual([p for p, _, _ in jobs], paths[:1])
 
     def test_mixed_shared_pak_preserves_bnsh_offsets_and_pair(self):
@@ -816,7 +816,7 @@ class PrepareShared(unittest.TestCase):
         offset = (1 << 16) - 3   # BNSH magic straddles a page boundary
         pad = bytes(offset - len(lib) - len(raw))
         container(self.rom, 'Game.utoc', [(LIB, lib), (GROUP, raw), (chunk_id(7, 2), pad + shader)])
-        original = split.open
+        original = romfs.open
         def bounded(path, *args, **kwargs):
             f = original(path, *args, **kwargs)
             if str(path).endswith('.ucas'):
@@ -826,7 +826,7 @@ class PrepareShared(unittest.TestCase):
                     return read(n)
                 f.read = limited
             return f
-        with patch.object(split, 'open', bounded), patch.object(uepak, 'open', bounded):
+        with patch.object(shader_shared, 'open', bounded), patch.object(uepak, 'open', bounded):
             rows = self.publish()
         self.assertEqual(len(rows), 3)
         self.assertEqual(sum(r[4] == f'/Game.ucas#BNSH@{offset:#x}#var0' for r in rows), 2)
@@ -887,12 +887,12 @@ class PrepareShared(unittest.TestCase):
         profile = self.profile / 'game.tsv'
         profile.write_text(profile.read_text().replace('graphics\tunknown', 'graphics\tnvn'))
         self.assertIn('e90e3cb8c17e5da5', {r[3] for r in self.publish()})
-        jobs, todo = split.scan_jobs([(str(p), p.name) for p in self.rom.iterdir()], {'Game.utoc'}, [str(self.main)])
-        before = split.scan_digest([], jobs + todo, sources=[])
+        jobs, todo = scan_jobs.scan_jobs([(str(p), p.name) for p in self.rom.iterdir()], {'Game.utoc'}, [str(self.main)])
+        before = scan_cache.scan_digest([], jobs + todo, sources=[])
         st = data.stat()
         data.write_bytes(inline(pixel(3)))
         os.utime(data, ns=(st.st_atime_ns, st.st_mtime_ns))
-        self.assertNotEqual(split.scan_digest([], jobs + todo, sources=[]), before)
+        self.assertNotEqual(scan_cache.scan_digest([], jobs + todo, sources=[]), before)
         warm = self.publish()
         self.assertEqual({r[3] for r in warm}, {'39bded2c92589b48', '4fe2c422709c7437'})
         shutil.rmtree(self.root / 'resume')
@@ -918,7 +918,7 @@ class PrepareShared(unittest.TestCase):
         self.mark_decoder()
         metadata = struct.pack('<I', 1) + bytes(20) + struct.pack('<IIQQ', 1, 8, 0xb8c, 30650)
         pak_file(self.rom / 'Game.pak', [('Content/Material.uexp', inline(pixel(1))), ('Data/Table.bin', metadata)])
-        with patch.object(split, 'oodle_ask', return_value=(None, False)) as asks:
+        with patch.object(split_decoder, 'oodle_ask', return_value=(None, False)) as asks:
             self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48'])
             asks.assert_not_called()
 
@@ -927,7 +927,7 @@ class PrepareShared(unittest.TestCase):
         for folder in ('dlc', 'addons'):
             roots = [self.root / folder / tid / '0/romfs' for tid in ids]
             for j, root in enumerate(roots): shared(root, 'Game.utoc', LIB, pixel(j + 1))
-            rows = self.publish(split.LIST_SEP.join(map(str, roots)))
+            rows = self.publish(shader_split.LIST_SEP.join(map(str, roots)))
             self.assertEqual({r[4].split('/')[2] for r in rows}, set(ids))
 
     def test_distinct_mounted_plugin_libraries(self):
@@ -961,7 +961,7 @@ class PrepareShared(unittest.TestCase):
         a, b = pixel(1), pixel(2)
         for rows in ([(a, a), (packed(b), b)], [(packed(b), b), (a, a)]):
             pak_file(self.rom / 'Game.pak', [('Content/M.uexp', shader_table(rows))])
-            with patch.object(split, 'oodle_ask', return_value=(b, False)) as ask:
+            with patch.object(split_decoder, 'oodle_ask', return_value=(b, False)) as ask:
                 self.assertEqual({r[3] for r in self.publish()}, {'39bded2c92589b48', 'e90e3cb8c17e5da5'})
                 ask.assert_called_once_with(packed(b), len(b))
 
@@ -974,14 +974,14 @@ class PrepareShared(unittest.TestCase):
         pak_file(self.rom / 'Game.pak', [('Engine/GlobalShaderCache-X.bin', cache)])
         def decode(code, size):
             return (None, True) if code == bogus else (raw, False)
-        with patch.object(split, 'oodle_ask', side_effect=decode) as ask:
+        with patch.object(split_decoder, 'oodle_ask', side_effect=decode) as ask:
             self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48'])
             ask.assert_called_once_with(real, len(raw))
 
     def test_ray_shader_of_an_unknown_layout_is_left_out_by_its_frequency(self):
         # The archive's own table says ray tracing. The host runs none, so its record's layout does not matter.
         for fr in range(6, 10):
-            with contextlib.redirect_stdout(io.StringIO()) as log: self.assertIsNone(split.ue_record('Global', 1084, fr, sage(8)[:-1]))
+            with contextlib.redirect_stdout(io.StringIO()) as log: self.assertIsNone(shader_unreal.ue_record('Global', 1084, fr, sage(8)[:-1]))
             self.assertRegex(log.getvalue(), rf'shader 1084: unsupported .* left out \(frequency {fr}, .* bytes from 476c6f62616c2f54')
 
     def lost_shader(self, reads, name):
@@ -1011,7 +1011,7 @@ class PrepareShared(unittest.TestCase):
         bad = b'no known record' * 20
         for rows in ([(bad, bad), (pixel(1), pixel(1))], [(pixel(1), pixel(1)), (packed(bad), bad)], [(packed(bad), bad), (packed(pixel(1)), pixel(1))]):
             pak_file(self.rom / 'Game.pak', [('Engine/GlobalShaderCache-X.bin', shader_table(rows))])
-            with patch.object(split, 'oodle_ask', side_effect=lambda code, n: (unpacked(code), False)):
+            with patch.object(split_decoder, 'oodle_ask', side_effect=lambda code, n: (unpacked(code), False)):
                 self.lost_shader({'39bded2c92589b48'}, 'GlobalShaderCache-X.bin.* shader ')
 
     def test_ray_shader_of_an_unknown_layout_costs_no_global_cache(self):
@@ -1019,7 +1019,7 @@ class PrepareShared(unittest.TestCase):
         ray, raw = sage(8)[:-1], pixel(1)
         for rows in ([(packed(ray), ray, 8), (packed(raw), raw)], [(ray, ray, 8), (packed(raw), raw)], [(packed(raw), raw), (packed(ray), ray, 8)]):
             pak_file(self.rom / 'Game.pak', [('Engine/GlobalShaderCache-X.bin', shader_table(rows))])
-            with patch.object(split, 'oodle_ask', side_effect=lambda code, n: (unpacked(code), False)):
+            with patch.object(split_decoder, 'oodle_ask', side_effect=lambda code, n: (unpacked(code), False)):
                 self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48'])
             self.assertNotIn('unreadable', self.marker.read_text())
 
@@ -1044,11 +1044,11 @@ class PrepareShared(unittest.TestCase):
             rows = small if 'Global' in name else small + marked
             data = b'field' + b''.join(shader_table([row]) for row in rows)
             for decoder in (True, False):
-                with self.subTest(name=name, decoder=decoder), patch.object(sys, 'platform', 'android'), patch.object(split, '_PROBE_DECODER', decoder), \
-                        patch.object(split, 'oodle_ask', side_effect=lambda code, n: (unpacked(code), False)) as ask:
+                with self.subTest(name=name, decoder=decoder), patch.object(sys, 'platform', 'android'), patch.object(split_decoder, '_PROBE_DECODER', decoder), \
+                        patch.object(split_decoder, 'oodle_ask', side_effect=lambda code, n: (unpacked(code), False)) as ask:
                     out = []
-                    split.ue_inline_shaders(data + (shader_table([(real, pixel(1))]) if decoder else b''), name, out, split.ue_member_kind(name))
-                    self.assertEqual([split.skey(*r[2:]) for r in out], ['39bded2c92589b48'] * decoder)
+                    shader_unreal.ue_inline_shaders(data + (shader_table([(real, pixel(1))]) if decoder else b''), name, out, shader_unreal.ue_member_kind(name))
+                    self.assertEqual([shader_program.skey(*r[2:]) for r in out], ['39bded2c92589b48'] * decoder)
                     self.assertEqual([c.args[0] for c in ask.call_args_list], [real] * decoder)
 
     def test_oodle_stream_headers(self):
@@ -1068,7 +1068,7 @@ class PrepareShared(unittest.TestCase):
         raw = pixel(1)
         cache = b'cache' + shader_table([tiny]) + shader_table([(raw, raw)])
         pak_file(self.rom / 'Game.pak', [('Engine/GlobalShaderCache-X.bin', cache)])
-        with patch.object(split, 'oodle_ask', return_value=(None, False)):
+        with patch.object(split_decoder, 'oodle_ask', return_value=(None, False)):
             with self.assertRaisesRegex(SystemExit, 'no whole stream of a known compression'):
                 self.publish()
             self.assertFalse(self.marker.exists())
@@ -1078,9 +1078,9 @@ class PrepareShared(unittest.TestCase):
         raw = pixel(1)
         cache = shader_table([(packed(raw), raw)])
         pak_file(self.rom / 'Game.pak', [('Engine/GlobalShaderCache-X.bin', cache)])
-        err = split.DecoderServiceError('[RED] decoder stopped\ntrace')
-        with patch.object(split, 'oodle_supposed', side_effect=err):
-            with self.assertRaisesRegex(split.DecoderServiceError, r'decoder stopped.*GlobalShaderCache-X.bin.*0x[0-9a-f]+\)\ntrace'):
+        err = split_decoder.DecoderServiceError('[RED] decoder stopped\ntrace')
+        with patch.object(split_decoder, 'oodle_supposed', side_effect=err):
+            with self.assertRaisesRegex(split_decoder.DecoderServiceError, r'decoder stopped.*GlobalShaderCache-X.bin.*0x[0-9a-f]+\)\ntrace'):
                 self.publish()
             self.assertFalse(self.marker.exists())
 
@@ -1090,7 +1090,7 @@ class PrepareShared(unittest.TestCase):
         tiny = (bytes(range(256)), bytes(259))
         for rows in ([tiny, (raw, raw)], [(raw, raw), tiny]):
             pak_file(self.rom / 'Game.pak', [('Engine/GlobalShaderCache-X.bin', shader_table(rows))])
-            with patch.object(split, 'oodle_ask', return_value=(None, False)):
+            with patch.object(split_decoder, 'oodle_ask', return_value=(None, False)):
                 with self.assertRaisesRegex(SystemExit, 'unreadable'):
                     self.publish()
                 self.assertFalse(self.marker.exists())
@@ -1107,7 +1107,7 @@ class PrepareShared(unittest.TestCase):
         package = zen('levelsequence', metadata + shader_table([(packed(b), b)]))
         container(self.rom, 'Game.utoc', [(chunk_id(7, 1), package)], names=['Content/Sequence.uasset'])
         def decode(code, n): return unpacked(code), False
-        with patch.object(split, 'oodle_ask', side_effect=decode) as ask:
+        with patch.object(split_decoder, 'oodle_ask', side_effect=decode) as ask:
             rows = self.publish()
         self.assertEqual({r[3]: r[4].split('#')[-1] for r in rows},
                          {'39bded2c92589b48': f'UE{cache.index(cache_code):x}', 'e90e3cb8c17e5da5': f'UE{package.index(packed(b)):x}'})
@@ -1120,11 +1120,11 @@ class PrepareShared(unittest.TestCase):
         table = shader_table([(first, a), (second, b)])
         cache = 'Engine/GlobalShaderCache-X.bin'
         pak_file(self.rom / 'Game.pak', [(cache, b'cache' + table)])
-        with patch.object(split, 'oodle_ask', side_effect=[(a, False), (b, False)]) as ask:
+        with patch.object(split_decoder, 'oodle_ask', side_effect=[(a, False), (b, False)]) as ask:
             self.assertEqual({r[3] for r in self.publish()}, {'39bded2c92589b48', 'e90e3cb8c17e5da5'})
             self.assertEqual([call.args for call in ask.call_args_list], [(first, len(a)), (second, len(b))])
         pak_file(self.rom / 'Game.pak', [(cache, b'cache' + table[:-1])])
-        with patch.object(split, 'oodle_ask', return_value=(a, False)):
+        with patch.object(split_decoder, 'oodle_ask', return_value=(a, False)):
             with self.assertRaisesRegex(SystemExit, 'incomplete shader table.*1 of 2'): self.publish()
         self.assertFalse(self.marker.exists())
 
@@ -1135,7 +1135,7 @@ class PrepareShared(unittest.TestCase):
         for name in ('Engine/GlobalShaderCache-X.bin', 'Plugin/Shaders/Library.bin'):
             with self.subTest(name=name):
                 pak_file(self.rom / 'Game.pak', [('Content/M.uexp', inline(pixel(1))), (name, table)])
-                with patch.object(split, 'oodle_ask', return_value=(None, False)):
+                with patch.object(split_decoder, 'oodle_ask', return_value=(None, False)):
                     with self.assertRaisesRegex(SystemExit, 'unreadable.*' + name): self.publish()
                     self.assertFalse(self.marker.exists())
                     with patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1'):
@@ -1153,7 +1153,7 @@ class PrepareShared(unittest.TestCase):
         container(self.rom, 'Game.utoc', [(chunk_id(7, 1), package)], names=['Content/Geometry.uasset'])
         for reply in (None, bytes(2048)):
             with self.subTest(refused=reply is None), patch.object(
-                    split, 'oodle_ask', side_effect=[(reply, False), (raw, False)]) as ask:
+                    split_decoder, 'oodle_ask', side_effect=[(reply, False), (raw, False)]) as ask:
                 rows = self.publish()
                 self.assertEqual([(r[3], r[4].split('#')[-1]) for r in rows],
                                  [('39bded2c92589b48', f'UE{package.index(real):x}')])
@@ -1164,7 +1164,7 @@ class PrepareShared(unittest.TestCase):
         raw = pixel(2)
         stored = packed(raw, 0x86)
         pak_file(self.rom / 'Game.pak', [('Content/M.uexp', shader_table([(stored, raw)]))])
-        with patch.object(split, 'oodle_ask', return_value=(raw, False)) as ask:
+        with patch.object(split_decoder, 'oodle_ask', return_value=(raw, False)) as ask:
             self.assertEqual([r[3] for r in self.publish()], ['e90e3cb8c17e5da5'])
             ask.assert_called_once_with(stored, len(raw))
 
@@ -1174,7 +1174,7 @@ class PrepareShared(unittest.TestCase):
         bad, good = packed(pixel(1)), packed(raw)
         table = shader_table([(bad, bytes(2048)), (good, raw)])
         pak_file(self.rom / 'Game.pak', [('Content/M.uexp', table), ('Content/N.uexp', inline(pixel(1)))])
-        with patch.object(split, 'oodle_ask', side_effect=[(None, False), (raw, False)]) as ask:
+        with patch.object(split_decoder, 'oodle_ask', side_effect=[(None, False), (raw, False)]) as ask:
             with self.assertRaisesRegex(SystemExit, f'Content/M.uexp: .*{table.index(bad):#x}'): self.publish()
             self.assertEqual([c.args for c in ask.call_args_list], [(bad, 2048), (good, len(raw))])
         self.assertFalse(self.marker.exists())
@@ -1190,7 +1190,7 @@ class PrepareShared(unittest.TestCase):
             tables += counts + inline(stored) + struct.pack('<IB', raw, 3)
         cache = counts + inline(b'x') + struct.pack('<IB', 13631488, 3) + inline(pixel(2))
         pak_file(self.rom / 'Game.pak', [('Engine/GlobalShaderCache-X.bin', cache), ('Content/M.uexp', tables)])
-        with patch.object(split, 'oodle_ask', return_value=(None, False)) as ask:
+        with patch.object(split_decoder, 'oodle_ask', return_value=(None, False)) as ask:
             self.assertEqual([r[3] for r in self.publish()], ['e90e3cb8c17e5da5'])
             ask.assert_not_called()   # not even the three a stream of fills could reach
 
@@ -1212,7 +1212,7 @@ class PrepareShared(unittest.TestCase):
         bad = b'\x8c\x06\0\0\x1d' + b'x' * 30
         table = shader_table([(packed(raw), raw), (bad, bytes(1682))])
         pak_file(self.rom / 'Game.pak', [('Content/M.uexp', table)])
-        with patch.object(split, 'oodle_ask', side_effect=[(raw, False), (None, False)]) as ask:
+        with patch.object(split_decoder, 'oodle_ask', side_effect=[(raw, False), (None, False)]) as ask:
             with self.assertRaisesRegex(SystemExit, 'Content/M.uexp: decoder refused shader'): self.publish()
             self.assertEqual([c.args for c in ask.call_args_list], [(packed(raw), len(raw)), (bad, 1682)])
         self.assertFalse(self.marker.exists())
@@ -1236,7 +1236,7 @@ class PrepareShared(unittest.TestCase):
             with self.subTest(member=member):
                 pak_file(self.rom / 'Game.pak', [('Content/M.uexp', inline(pixel(1))),
                                                  (member, shader_table([(packed(raw), raw)]))])
-                with patch.object(split, 'oodle_ask', return_value=(raw, False)) as ask:
+                with patch.object(split_decoder, 'oodle_ask', return_value=(raw, False)) as ask:
                     self.assertEqual({r[3] for r in self.publish()}, {'39bded2c92589b48', 'e90e3cb8c17e5da5'})
                     ask.assert_called_once_with(packed(raw), len(raw))
                 self.decode.assert_not_called()
@@ -1247,7 +1247,7 @@ class PrepareShared(unittest.TestCase):
         pak_file(self.rom / 'Game.pak', [('Content/M.uexp', inline(pixel(1))), (config, b'{"enabled": true}')],
                  compressed=[config])
         bridge = Mock(side_effect=AssertionError('unexpected decoder service start'))
-        with patch.object(split, 'oodle', self.strict_decode), patch.dict(sys.modules, _dm_pack=SimpleNamespace(start_oodle=bridge)), \
+        with patch.object(split_decoder, 'oodle', self.strict_decode), patch.dict(sys.modules, _dm_pack=SimpleNamespace(start_oodle=bridge)), \
                 patch.dict(os.environ, DM_OODLE_SOCKET='review', NX_OODLE_BUILD='v0'):
             self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48'])
         bridge.assert_not_called()
@@ -1355,7 +1355,7 @@ class PrepareShared(unittest.TestCase):
         stand = self.root / 'picker.nup'
         self.argv[1:3] = [f'{stand}:base/romfs', f'{stand}:base/exefs/main']
         with nup.open('rb') as fd, patch.dict(os.environ, DM_NUP_FD=f'{fd.fileno()}:{stand}'), \
-                patch.object(split, 'oodle_ask', side_effect=lambda b, n: (unpacked(b), False)) as inner:
+                patch.object(split_decoder, 'oodle_ask', side_effect=lambda b, n: (unpacked(b), False)) as inner:
             rows = self.publish()
         self.assertEqual({r[3] for r in rows}, {'39bded2c92589b48', 'e90e3cb8c17e5da5', '4fe2c422709c7437'})
         self.assertTrue(all(any(name in r[4] for r in rows) for name in (cache, *shader_names)))

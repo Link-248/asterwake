@@ -35,8 +35,8 @@ Base game 1.0.0 (v0), with its DLC `010036E00FB21001`. SDK 10.4.1. Capcom's MT F
 
 ## Files and shaders
 
-- Everything is under `nativeNXx64/`: 447 ARC archives (`*.arc`, 17,910 files; version 7, one zlib stream per file) of models (`.mod` / `.mrl`), textures (`.tex`), scripts and messages (`.gmd`), beside loose `.tex` textures, Opus / ADPCM sound and 24 H.264 `.mp4` movies (`shader_split.py` `mtarc_members`; [01](../../docs/agents/01-extract.md#compressed-romfs-content)). `romfs_marker` is `nativeNXx64/sa/NX_64/root.arc`.
-- Shaders: 460 (230 vertex, 230 pixel) in the engine's one shader package, `sc\NX_64\root` (`SPK\0`, type hash `0x02358e1a`) in `nativeNXx64/sa/NX_64/root.arc` (`shader_split.py` `mtspk_shaders`). All build and every binding decodes. The package's own vertex / pixel combinations are not read, so the vertex shaders are paired with the single-stage cover. `CustomShaderPackage.mfx` (`MFX\0`, the effect descriptions) holds no shader code, and neither `main` nor any other ARC entry does.
+- Everything is under `nativeNXx64/`: 447 ARC archives (`*.arc`, 17,910 files; version 7, one zlib stream per file) of models (`.mod` / `.mrl`), textures (`.tex`), scripts and messages (`.gmd`), beside loose `.tex` textures, Opus / ADPCM sound and 24 H.264 `.mp4` movies (`bundle_members.py` `mtarc_members`; [01](../../docs/agents/01-extract.md#compressed-romfs-content)). `romfs_marker` is `nativeNXx64/sa/NX_64/root.arc`.
+- Shaders: 460 (230 vertex, 230 pixel) in the engine's one shader package, `sc\NX_64\root` (`SPK\0`, type hash `0x02358e1a`) in `nativeNXx64/sa/NX_64/root.arc` (`shader_capcom.py` `mtspk_shaders`). All build and every binding decodes. The package's own vertex / pixel combinations are not read, so the vertex shaders are paired with the single-stage cover. `CustomShaderPackage.mfx` (`MFX\0`, the effect descriptions) holds no shader code, and neither `main` nor any other ARC entry does.
 
 ## Status on the Mac
 

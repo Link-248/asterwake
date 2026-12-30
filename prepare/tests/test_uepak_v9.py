@@ -172,7 +172,8 @@ class PakV9(unittest.TestCase):
                     self.assertEqual([b[a['code'] + o:a['code'] + o + s] for o, s, _, _ in a['shaders']], self.raws)
 
     def test_shared_reader_decodes_pak_blocks(self):
-        from test_split_shared import archive, pixel, split
+        from test_split_shared import archive, pixel
+        import shader_program, shader_shared, split_decoder
 
         path = 'Content/Global.ushaderbytecode'
         raw = pixel(1)
@@ -180,11 +181,11 @@ class PakV9(unittest.TestCase):
             with self.subTest(kind=kind):
                 p, romfs = self.pak(kind, {path: (archive(raw), 2)})
                 unique = {}
-                with patch.object(split, 'oodle', side_effect=stub_decode) as decode:
-                    taken = split.shared_shaders(romfs, 'unused', [(p, os.path.basename(p))], None, '', unique)
+                with patch.object(split_decoder, 'oodle', side_effect=stub_decode) as decode:
+                    taken = shader_shared.shared_shaders(romfs, 'unused', [(p, os.path.basename(p))], None, '', unique)
                 decode.assert_called_once()
                 self.assertEqual(taken, {p})
-                self.assertEqual(set(unique), {split.skey(*uepak.lslg(raw)[1:])})
+                self.assertEqual(set(unique), {shader_program.skey(*uepak.lslg(raw)[1:])})
 
     def test_deleted_entries_hide_older_members(self):
         library = 'Content/Old.ushaderbytecode'

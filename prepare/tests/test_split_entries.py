@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 with patch.dict(os.environ, DM_GAME='0400486024DEC000'):
     import prepare_shaders as prep
+    import shader_program, split_config
 
 
 class StrictEntries(unittest.TestCase):
@@ -19,12 +20,12 @@ class StrictEntries(unittest.TestCase):
         self.root = Path(tmp.name)
         self.pkg = self.root / 'pkg'
         self.pkg.mkdir()
-        self.game = type(prep.split.GAME)(prep.split.GAME.dir)
+        self.game = type(split_config.GAME)(split_config.GAME.dir)
         self.game.dir = self.root / 'tables'
         self.game.dir.mkdir()
         self.game.rows = [('shader_versions', ['v0'])]
-        self.enterContext(patch.object(prep.split, 'GAME', self.game))
-        self.enterContext(patch.object(prep.split, 'KEY_SKIP', (0x770, 4)))
+        self.enterContext(patch.object(split_config, 'GAME', self.game))
+        self.enterContext(patch.object(split_config, 'KEY_SKIP', (0x770, 4)))
         self.marker = self.pkg / '.split-source'
         self.marker.write_text('a'*64)
         self.index = self.root / 'shader-index' / self.game.id
@@ -34,9 +35,9 @@ class StrictEntries(unittest.TestCase):
             ctl = bytearray(0x880)
             struct.pack_into('<I', ctl, 0x20, len(ctl))
             code = stage.encode() + b'XYZ123'
-            key = prep.split.skey(bytes(ctl), code)
+            key = shader_program.skey(bytes(ctl), code)
             name = stage + '.bin'
-            (self.pkg / name).write_bytes(prep.split.package_record(ctl, code))
+            (self.pkg / name).write_bytes(shader_program.package_record(ctl, code))
             rows.append(f'{name}\t0\t{stage}\t{key}\tsrc\n')
             self.keys.append(key)
         self.game.table('shader_map.tsv').write_text(''.join(rows))
@@ -100,7 +101,7 @@ class StrictEntries(unittest.TestCase):
         record = bytearray(path.read_bytes())
         record[0x38+8+0x770] ^= 1
         path.write_bytes(record)
-        self.assertEqual(prep.split.skey(record[0x38+8:], record[0x38:0x38+8]), self.keys[1])
+        self.assertEqual(shader_program.skey(record[0x38+8:], record[0x38:0x38+8]), self.keys[1])
         self.marker.write_text('b'*64)
         self.build(2)
         self.assertEqual(self.allowed, {self.keys[2]: '3'*16})

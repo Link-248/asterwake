@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / 'prepare/tests')]
-from test_split_generic import ss, zip_nvn2
+from test_split_generic import zip_nvn2
+import shader_program
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -33,7 +34,7 @@ def source():
     def array(b): return '{' + ','.join(map(str, b)) + '}'
     rows = []
     for ctl, body in vectors():
-        key, variant = (bytes.fromhex(ss.skey(ctl, body, flag)) for flag in (False, True))
+        key, variant = (bytes.fromhex(shader_program.skey(ctl, body, flag)) for flag in (False, True))
         rows.append('{' + ','.join([array(key), array(variant), array(ctl), str(len(ctl))]) + '}')
     return PRE + native + 'static const prog_t tests[] = {' + ',\n'.join(rows) + '};\n' + RUN
 

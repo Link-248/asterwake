@@ -13,7 +13,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '010029B0118E8000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import game_archives, shader_resources
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -51,7 +51,7 @@ def archive(files, version=13, kind=2):
     toc = 4 * n + 16 * n + 2 * len(medium) + len(small)
     data_at = (0x38 + toc + SECTOR - 1) // SECTOR * SECTOR
     name_at = data_at + len(body)
-    out = bytearray(struct.pack('<4s9IQII', ss.IGA, version, toc, n, SECTOR, 1, 0, 0, len(medium), len(small), name_at, len(names), 1))
+    out = bytearray(struct.pack('<4s9IQII', game_archives.IGA, version, toc, n, SECTOR, 1, 0, 0, len(medium), len(small), name_at, len(names), 1))
     out += bytes(4 * n)
     for i, (off, length, mode) in enumerate(recs): out += struct.pack('<4I', data_at + off, i, length, mode)
     out += struct.pack(f'<{len(medium)}H', *medium) + bytes(small)
@@ -67,8 +67,8 @@ def noise(n, seed=1):
 
 class Iga(unittest.TestCase):
     def read(self, d):
-        f = io.BytesIO(d); sector, ents = ss.iga_entries(f)
-        return {name: ss.iga_member(f, sector, off, length, blocks) for name, off, length, blocks in ents}
+        f = io.BytesIO(d); sector, ents = game_archives.iga_entries(f)
+        return {name: game_archives.iga_member(f, sector, off, length, blocks) for name, off, length, blocks in ents}
 
     def test_files_decode_from_the_small_and_the_medium_table(self):
         a, b, c = b'A' * 100, noise(BLOCK + 0x123), (b'xyz' * 0x30000)[:0x7f * SECTOR + 5]   # c: over 0x7F sectors, so the medium table
@@ -82,30 +82,30 @@ class Iga(unittest.TestCase):
         self.assertEqual(got['textures/n.igz'], raw + tail)
 
     def test_other_files_and_versions(self):
-        self.assertIsNone(ss.iga_entries(io.BytesIO(b'PAK\0' + bytes(0x40))))
-        self.assertIsNone(ss.iga_entries(io.BytesIO(ss.IGA)))
-        with self.assertRaises(SystemExit) as e: ss.iga_entries(io.BytesIO(archive([('a', b'x', 'c')], version=12)))
+        self.assertIsNone(game_archives.iga_entries(io.BytesIO(b'PAK\0' + bytes(0x40))))
+        self.assertIsNone(game_archives.iga_entries(io.BytesIO(game_archives.IGA)))
+        with self.assertRaises(SystemExit) as e: game_archives.iga_entries(io.BytesIO(archive([('a', b'x', 'c')], version=12)))
         self.assertIn('version 12', str(e.exception.code))
-        with self.assertRaises(SystemExit) as e: ss.iga_entries(io.BytesIO(archive([('a', b'x', 'c')], kind=3)))
+        with self.assertRaises(SystemExit) as e: game_archives.iga_entries(io.BytesIO(archive([('a', b'x', 'c')], kind=3)))
         self.assertIn('compression 3', str(e.exception.code))
 
     def test_a_damaged_block_stops_with_a_reason(self):
         d = bytearray(archive([('a.igz', noise(0x4000), 'c')]))
-        f = io.BytesIO(bytes(d)); sector, ((_, off, length, blocks),) = ss.iga_entries(f)
+        f = io.BytesIO(bytes(d)); sector, ((_, off, length, blocks),) = game_archives.iga_entries(f)
         d[off + 9:off + 0x40] = bytes(0x37)   # the stream's first bytes
-        with self.assertRaises(SystemExit) as e: ss.iga_member(io.BytesIO(bytes(d)), sector, off, length, blocks)
+        with self.assertRaises(SystemExit) as e: game_archives.iga_member(io.BytesIO(bytes(d)), sector, off, length, blocks)
         self.assertIn('igArchive', str(e.exception.code))
 
     def test_only_files_with_a_glslc_output_are_scanned(self):
         seen = []
-        real_open, real_glslc = ss.open, ss.glslc_shaders
+        real_open, real_glslc = shader_resources.open, shader_resources.glslc_shaders
         mag = b'\x91\x68\x86\x19'
         d = archive([('shaders/Standard.igz', b'igz' + mag + b'output', 'c'), ('textures/t.igz', b'pixels' * 50, 'c'), ('shaders/Stored.igz', mag + b'two', 'stored')])
-        ss.open = lambda path, mode='rb': io.BytesIO(d)
-        ss.glslc_shaders = lambda m, label, need=True, skip=(), sink=None: seen.append((m, label, need)) or [(label, 'ps', b'ctl', m)]
+        shader_resources.open = lambda path, mode='rb': io.BytesIO(d)
+        shader_resources.glslc_shaders = lambda m, label, need=True, skip=(), sink=None: seen.append((m, label, need)) or [(label, 'ps', b'ctl', m)]
         try:
-            found = []; ss.iga_shaders('/x/archives/shaders_nx.pak', 'archives/shaders_nx.pak', found)
-        finally: ss.open, ss.glslc_shaders = real_open, real_glslc
+            found = []; shader_resources.iga_shaders('/x/archives/shaders_nx.pak', 'archives/shaders_nx.pak', found)
+        finally: shader_resources.open, shader_resources.glslc_shaders = real_open, real_glslc
         self.assertEqual([(s[1], s[2]) for s in seen], [('/archives/shaders_nx.pak/shaders/Standard.igz', False), ('/archives/shaders_nx.pak/shaders/Stored.igz', False)])
         self.assertEqual(len(found), 2)
 

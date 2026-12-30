@@ -1,4 +1,4 @@
-"""Unity readers of shader_split.py for stripped players of more Unity versions (unityfs.KNOWN_TREES), Switch 2 programs, kernels of other renderers and bundles behind a prefix or an XOR mask.
+"""Unity readers of shader_unity.py for stripped players of more Unity versions (unityfs.KNOWN_TREES), Switch 2 programs, kernels of other renderers and bundles behind a prefix or an XOR mask.
 Made-up objects only: written from the layouts, read back the way the split's second pass reads a stripped file."""
 import contextlib
 import io
@@ -15,7 +15,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).res
 import test_split_generic as g
 from test_unity_shader_2021_3 import serialized_file, write
 import unityfs
-ss = g.ss
+import scan_cache, scan_files, scan_pool, shader_archives, shader_program, shader_unity, split_config
 SHADER, COMPUTE = unityfs.CLASS_SHADER, unityfs.CLASS_COMPUTE_SHADER
 
 # type hash: the nodes of Unity's own type tree (AssetRipper's TypeTreeDumps, counts as nxnative names them)
@@ -55,14 +55,14 @@ def bundle(x):
 
 
 def scan(d):
-    with tempfile.TemporaryDirectory() as t, mock.patch.object(ss, 'COMMON', {}), mock.patch.object(ss, 'TREES', TREES), contextlib.redirect_stdout(io.StringIO()):
+    with tempfile.TemporaryDirectory() as t, mock.patch.object(split_config, 'COMMON', {}), mock.patch.object(split_config, 'TREES', TREES), contextlib.redirect_stdout(io.StringIO()):
         p = Path(t) / 'level0'; p.write_bytes(d)
-        return ss.scan_file((str(p), p.name))
+        return scan_files.scan_file((str(p), p.name))
 
 
 class UnityVersions(unittest.TestCase):
     def setUp(self):
-        self.NVN = {ss.NV_STAGES.index('vs'): g.nvn1('vs', 1), ss.NV_STAGES.index('ps'): g.nvn1('ps', 2)}
+        self.NVN = {shader_program.NV_STAGES.index('vs'): g.nvn1('vs', 1), shader_program.NV_STAGES.index('ps'): g.nvn1('ps', 2)}
         self.want = g.keys(self.NVN.values())
 
     def test_layouts(self):
@@ -79,9 +79,9 @@ class UnityVersions(unittest.TestCase):
 
     def test_switch_2_programs(self):
         two = {0: g.nvn2('vs', 1), 1: g.nvn2('ps', 2)}; h = bytes.fromhex('57f0dd2d4ef24437b4655529a673a936')
-        self.assertEqual({k: v[1] for k, v in scan(shader_file(h, program(two, True), 27))[1].items()}, {ss.skey(*two[0]): 'vs', ss.skey(*two[1]): 'ps'})
+        self.assertEqual({k: v[1] for k, v in scan(shader_file(h, program(two, True), 27))[1].items()}, {shader_program.skey(*two[0]): 'vs', shader_program.skey(*two[1]): 'ps'})
         cut = program(two, True)[:-8]
-        with self.assertRaises(SystemExit): ss.unity_program(cut, 'x')
+        with self.assertRaises(SystemExit): shader_unity.unity_program(cut, 'x')
 
     def kernels(self, h, variants):
         layout = unityfs.KNOWN_TREES[COMPUTE, h][1]
@@ -97,9 +97,9 @@ class UnityVersions(unittest.TestCase):
         cs, cs2 = g.nvn1('cs', 5), g.nvn2('cs', 6); one = program({5: cs}, False)
         for cid, h in NODES:
             if cid != COMPUTE: continue
-            with self.subTest(h): self.assertEqual(set(self.kernels(bytes.fromhex(h), [(2, b'DXBC'), (22, one)])[1]), {ss.skey(*cs)})   # another renderer's kernel cost the file its shaders
+            with self.subTest(h): self.assertEqual(set(self.kernels(bytes.fromhex(h), [(2, b'DXBC'), (22, one)])[1]), {shader_program.skey(*cs)})   # another renderer's kernel cost the file its shaders
         for k in unityfs.KNOWN_TREES:
-            if k[1].hex().startswith('43a0948a'): self.assertEqual(set(self.kernels(k[1], [(29, program({5: cs2}, True))])[1]), {ss.skey(*cs2)})
+            if k[1].hex().startswith('43a0948a'): self.assertEqual(set(self.kernels(k[1], [(29, program({5: cs2}, True))])[1]), {shader_program.skey(*cs2)})
 
     def test_cpk_middle_member_is_retried(self):
         import cpk
@@ -111,9 +111,9 @@ class UnityVersions(unittest.TestCase):
                 path.write_bytes(b'CPK ' + bytes(12))
                 jobs = [(str(path), path.name, [('first',), ('middle',), ('last',)])]
                 def scan(jobs=jobs):
-                    cache = ss.ScanCache(str(Path(tmp) / 'resume'), 'same')
-                    return ss.pooled(ss.InProcess(ss._pool_init, ({}, {})), jobs, 1, cache=cache)[0]
-                unity = ss.unity_shaders
+                    cache = scan_cache.ScanCache(str(Path(tmp) / 'resume'), 'same')
+                    return scan_pool.pooled(scan_pool.InProcess(split_config._pool_init, ({}, {})), jobs, 1, cache=cache)[0]
+                unity = shader_unity.unity_shaders
                 unresolved = isinstance(error, unityfs.NoTree)
                 def parse(d, label, *args, error=error, unity=unity):
                     nonlocal unresolved
@@ -122,7 +122,7 @@ class UnityVersions(unittest.TestCase):
                         raise error
                     return unity(d, label, *args)
                 reads = [members[0], members[1] if unresolved else error, members[2], *members]
-                with mock.patch.object(cpk, 'read', side_effect=reads) as read, mock.patch.object(ss, 'unity_shaders', parse):
+                with mock.patch.object(cpk, 'read', side_effect=reads) as read, mock.patch.object(shader_archives, 'unity_shaders', parse):
                     _, keys, _, lost = scan()
                     self.assertEqual(set(keys), g.keys(stages[0].values()) | g.keys(stages[2].values()))
                     self.assertIsInstance(lost, tuple)
@@ -140,20 +140,20 @@ class UnityVersions(unittest.TestCase):
             with self.subTest(name): self.assertEqual(set(scan(x)[1]), self.want)
         import cpk
         found = []
-        with mock.patch.object(ss, 'COMMON', {}), mock.patch.object(cpk, 'read', lambda path, e: e[1]): ss.cpk_shaders('a.cpk', 'a.cpk', [('ui/a', d), ('b', g.junk(64))], found)
-        self.assertEqual({ss.skey(c, k) for _, _, c, k in found}, self.want)   # inside a CRI archive
+        with mock.patch.object(split_config, 'COMMON', {}), mock.patch.object(cpk, 'read', lambda path, e: e[1]): shader_archives.cpk_shaders('a.cpk', 'a.cpk', [('ui/a', d), ('b', g.junk(64))], found)
+        self.assertEqual({shader_program.skey(c, k) for _, _, c, k in found}, self.want)   # inside a CRI archive
         found, other = [], bundle(shader_file(bytes.fromhex('31c1d774d30883c78dfe966a3fc76e7e'), program({0: g.nvn1('vs', 71), 4: g.nvn1('ps', 72)}, False), 19))
-        with mock.patch.object(ss, 'COMMON', {}), mock.patch.object(cpk, 'read', lambda path, e: e[1]):
-            _, lost = ss.cpk_shaders('a.cpk', 'a.cpk', [('a', d), ('b', b'UnityFS\0'), ('c', other)], found)
-        self.assertEqual({ss.skey(c, k) for _, _, c, k in found}, self.want | g.keys([g.nvn1('vs', 71), g.nvn1('ps', 72)]))   # a damaged one between two good ones
+        with mock.patch.object(split_config, 'COMMON', {}), mock.patch.object(cpk, 'read', lambda path, e: e[1]):
+            _, lost = shader_archives.cpk_shaders('a.cpk', 'a.cpk', [('a', d), ('b', b'UnityFS\0'), ('c', other)], found)
+        self.assertEqual({shader_program.skey(c, k) for _, _, c, k in found}, self.want | g.keys([g.nvn1('vs', 71), g.nvn1('ps', 72)]))   # a damaged one between two good ones
         self.assertEqual((lost[0], lost[2]), ('unreadable', 1))
         import tempfile, pathlib
         with tempfile.TemporaryDirectory() as t:   # an entry whose length disagrees with the table's, between two good ones
             p, whole, ents = pathlib.Path(t) / 'a.cpk', b'', []
             for name, b, size in (('a', d, len(d)), ('b', b'CRILAYLA' + bytes(300), 5000), ('c', other, len(other))): ents.append((name, len(whole), len(b), size)); whole += b
             p.write_bytes(whole); found = []
-            with mock.patch.object(ss, 'COMMON', {}): _, lost = ss.cpk_shaders(str(p), 'a.cpk', ents, found)
-        self.assertEqual((len({ss.skey(c, k) for _, _, c, k in found}), lost[2]), (len(self.want) + 2, 1))
+            with mock.patch.object(split_config, 'COMMON', {}): _, lost = shader_archives.cpk_shaders(str(p), 'a.cpk', ents, found)
+        self.assertEqual((len({shader_program.skey(c, k) for _, _, c, k in found}), lost[2]), (len(self.want) + 2, 1))
         self.assertIsNone(unityfs.bundle_payload(g.junk(100) + d + b'more'))
         self.assertIsNone(unityfs.bundle_payload(g.junk(4096)))
 

@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from prepare.tests.test_split_targeted import ss, vs
+from prepare.tests.test_split_targeted import vs
+import scan_files, scan_jobs, shader_exefs, shader_program
 
 
 def nxvs(ctl, code):
@@ -26,12 +27,12 @@ class WideMvglSplit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'data.mvgl'
             path.write_bytes(header + tree + name + entry + stored)
-            jobs, loose = ss.scan_jobs([(str(path), path.name)])
+            jobs, loose = scan_jobs.scan_jobs([(str(path), path.name)])
             self.assertEqual(loose, [])
             job, = jobs
-            _, keys, _, extra = ss.scan_file(job)
-        self.assertEqual(set(keys), {ss.skey(ctl, code)})
-        self.assertEqual(keys[ss.skey(ctl, code)][:2], ('/data.mvgl/folder/a.shad', 'vs'))
+            _, keys, _, extra = scan_files.scan_file(job)
+        self.assertEqual(set(keys), {shader_program.skey(ctl, code)})
+        self.assertEqual(keys[shader_program.skey(ctl, code)][:2], ('/data.mvgl/folder/a.shad', 'vs'))
         self.assertEqual(extra, {})
 
     def test_both_record_sizes(self):
@@ -47,7 +48,7 @@ class WideMvglSplit(unittest.TestCase):
     def test_nxvs_in_main_uses_its_offsets(self):
         ctl, code = vs(1)
         data = bytes(0x40) + nxvs(ctl, code)
-        self.assertEqual(ss.raw_shaders(data, 'main', set()), [('main#NXSH@0x40', 'vs', ctl, code)])
+        self.assertEqual(shader_exefs.raw_shaders(data, 'main', set()), [('main#NXSH@0x40', 'vs', ctl, code)])
 
 
 if __name__ == '__main__':

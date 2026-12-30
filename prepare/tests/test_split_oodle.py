@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 import android_oodle
 with patch.dict(os.environ, DM_GAME='01007BB017812000'):
-    import shader_split as split
+    import scan_cache, shader_key, shader_program, shader_shared, shader_split, shader_unreal, split_decoder, ue3, uepak
 
 
 class SplitDecoder(unittest.TestCase):
@@ -57,11 +57,11 @@ class SplitDecoder(unittest.TestCase):
             host.shutdown(socket.SHUT_WR)
             def run(_):
                 bridge.start_oodle.assert_not_called()
-                self.assertIsNone(split.oodle_supposed(b'probe', 7))
-                split._OODLE[0].shown -= 3
-                self.assertEqual(split.oodle(b'zip', 3), b'raw')
-            stack.enter_context(patch.object(split, 'split', side_effect=run))
-            with contextlib.redirect_stdout(io.StringIO()) as out: split.main()
+                self.assertIsNone(split_decoder.oodle_supposed(b'probe', 7))
+                split_decoder._OODLE[0].shown -= 3
+                self.assertEqual(split_decoder.oodle(b'zip', 3), b'raw')
+            stack.enter_context(patch.object(shader_split, 'split', side_effect=run))
+            with contextlib.redirect_stdout(io.StringIO()) as out: shader_split.main()
             bridge.start_oodle.assert_called_once()
             sock.connect.assert_called_once()
             sock.getsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
@@ -69,7 +69,7 @@ class SplitDecoder(unittest.TestCase):
             self.assertIn('reading compressed game files (2 decoder requests)', out.getvalue())
             self.assertIn('current host diagnostics', out.getvalue())
             self.assertIn('decoder 2 replies, 8 bytes in, 3 bytes out', out.getvalue())
-            self.assertIsNone(split._OODLE)
+            self.assertIsNone(split_decoder._OODLE)
             with host.makefile('rb') as requests:
                 self.assertEqual(requests.read(), struct.pack('<QQ', 5, 7) + b'probe' + struct.pack('<QQ', 3, 3) + b'zip')
 
@@ -89,11 +89,11 @@ class SplitDecoder(unittest.TestCase):
              patch.object(sys, 'platform', 'android'), patch.object(sys, 'argv', ['split', 'romfs', 'main']), \
              patch.object(android_oodle, 'decoder_profile', return_value=('main', '')), \
              patch.object(socket, 'socket', return_value=peer), patch.object(socket, 'SO_PEERCRED', 17, create=True), \
-             patch.object(split, 'stage'), self.assertRaisesRegex(split.DecoderServiceError, r'^\[RED\].*another UID'):
-            split.oodle(b'zip', 3)
+             patch.object(split_decoder, 'stage'), self.assertRaisesRegex(split_decoder.DecoderServiceError, r'^\[RED\].*another UID'):
+            split_decoder.oodle(b'zip', 3)
         peer.sendall.assert_not_called()
         peer.close.assert_called_once()
-        self.assertIsNone(split._OODLE)
+        self.assertIsNone(split_decoder._OODLE)
 
     def test_dead_service_and_speculative_no_decoder(self):
         for reply in (b'', b'x', struct.pack('<Q', 8) + b'short'):
@@ -105,32 +105,32 @@ class SplitDecoder(unittest.TestCase):
                 host.shutdown(socket.SHUT_WR)
                 p = android_oodle.Decoder.__new__(android_oodle.Decoder)
                 p.sock, p.gone, p.last_log, p.requests = client, False, None, 0
-                with patch.object(sys, 'platform', 'android'), patch.object(split, '_OODLE', (p, err)):
-                    with self.assertRaisesRegex(split.DecoderServiceError, r'^\[RED\] archive decoder service'):
-                        split.ue_packages([('cooked package', lambda: split.oodle(b'zip', 8), 'export')], [])
-                    with self.assertRaises(split.DecoderServiceError): split.oodle_supposed(b'probe', 8)
+                with patch.object(sys, 'platform', 'android'), patch.object(split_decoder, '_OODLE', (p, err)):
+                    with self.assertRaisesRegex(split_decoder.DecoderServiceError, r'^\[RED\] archive decoder service'):
+                        shader_unreal.ue_packages([('cooked package', lambda: split_decoder.oodle(b'zip', 8), 'export')], [])
+                    with self.assertRaises(split_decoder.DecoderServiceError): split_decoder.oodle_supposed(b'probe', 8)
         with tempfile.TemporaryFile() as err:
             err.write(b'[dm] FATAL DM_OODLE_JOB: no streaming decoder to find\n')
             err.flush()
             p = Mock(gone=True, last_log=None)
-            with patch.object(sys, 'platform', 'android'), patch.object(split, '_OODLE', (p, err)):
-                with self.assertRaises(split.DecoderServiceError): split.oodle_supposed(b'probe', 8)
-                with self.assertRaises(split.DecoderServiceError): split.oodle(b'known', 8)
+            with patch.object(sys, 'platform', 'android'), patch.object(split_decoder, '_OODLE', (p, err)):
+                with self.assertRaises(split_decoder.DecoderServiceError): split_decoder.oodle_supposed(b'probe', 8)
+                with self.assertRaises(split_decoder.DecoderServiceError): split_decoder.oodle(b'known', 8)
 
     def test_decoder_diagnostic_keeps_a_fault_cut_by_the_head_limit(self):
         fault = '[dm] fault: code 1 (SEGV_MAPERR), read'
         log = 'host started\n' + 'x' * 1470 + '\n' + fault + '\n' + 'y' * 2000 + '\nhost ended\n'
-        with patch.object(sys, 'platform', 'android'), patch.object(split, 'oodle_said', return_value=log), \
-                self.assertRaises(split.DecoderServiceError) as stopped:
-            split.oodle_red(b'zip', 8, True)
+        with patch.object(sys, 'platform', 'android'), patch.object(split_decoder, 'oodle_said', return_value=log), \
+                self.assertRaises(split_decoder.DecoderServiceError) as stopped:
+            split_decoder.oodle_red(b'zip', 8, True)
         self.assertIn('\n' + fault + '\n', str(stopped.exception))
         self.assertIn('host started\n', str(stopped.exception))
         self.assertIn('host ended\n', str(stopped.exception))
 
     def test_pak_member_and_shader_have_separate_compression(self):
         ctl = bytearray(0x880)
-        ctl[:4] = split.CTL_MAGIC
-        code = split.GFX_MAGIC + bytes(48)
+        ctl[:4] = shader_key.CTL_MAGIC
+        code = shader_program.GFX_MAGIC + bytes(48)
         struct.pack_into('<I', ctl, 0x704, len(code))
         raw = b'LSLGSP' + struct.pack('<I', len(code)) + code + struct.pack('<I', len(ctl)) + ctl
         stored = zlib.compress(raw)
@@ -145,10 +145,10 @@ class SplitDecoder(unittest.TestCase):
         pak = Mock(mount='../../../', files={'Content/Global.ushaderbytecode': 1}, deleted=set())
         pak.copy_to.side_effect = lambda member, out, decode: out.write(decode(zlib.compress(archive), len(archive)))
         pak.path = 'Game.pak'; pak.f = MagicMock()   # (kept open by the reader stack)
-        with patch.object(split.uepak, 'Pak', return_value=pak), patch.object(split.uepak, 'Keys'), \
-             patch.object(split.uepak, 'inline_shaders', return_value=False), patch.object(split, 'oodle', decode):
+        with patch.object(uepak, 'Pak', return_value=pak), patch.object(uepak, 'Keys'), \
+             patch.object(uepak, 'inline_shaders', return_value=False), patch.object(split_decoder, 'oodle', decode):
             uniq = {}
-            taken = split.shared_shaders('.', 'main', [('Game.pak', 'Game.pak')], None, '', uniq)
+            taken = shader_shared.shared_shaders('.', 'main', [('Game.pak', 'Game.pak')], None, '', uniq)
         self.assertEqual(taken, {'Game.pak'})
         self.assertEqual([v[:4] for v in uniq.values()], [('/ue_shaders/Global.ushaderbytecode#UE0', 'ps', ctl, code)])
         self.assertEqual(calls, [len(archive), len(raw)])
@@ -180,9 +180,9 @@ class SplitDecoder(unittest.TestCase):
                 client.settimeout(0.25)
                 p.sock, p.TIMEOUT, p.requests, p.gone, p.last_log = client, 0.03, 6, False, None
                 p.stdin = p.stdout = self.enterContext(client.makefile('rwb'))
-                with patch.object(sys, 'platform', 'android'), patch.object(split, '_OODLE', (p, log)):
-                    with self.assertRaisesRegex(split.DecoderServiceError, 'request 7 .*timed out'):
-                        split.oodle(bytes(size), 8)
+                with patch.object(sys, 'platform', 'android'), patch.object(split_decoder, '_OODLE', (p, log)):
+                    with self.assertRaisesRegex(split_decoder.DecoderServiceError, 'request 7 .*timed out'):
+                        split_decoder.oodle(bytes(size), 8)
 
     def test_paced_reply_keeps_transfer_alive(self):
         client, peer = socket.socketpair()
@@ -206,7 +206,7 @@ class SplitDecoder(unittest.TestCase):
     def test_lz4_sage_record_matches_predecoded_key(self):
         import lz4.block
         code, ctl = bytes(128), bytearray(216)
-        ctl[:8] = split.uepak.CTL_NVN2
+        ctl[:8] = uepak.CTL_NVN2
         struct.pack_into('<I', ctl, 0x44, len(code))
         ctl[0x56] = 5
         raw = b'Global/Test\0' + struct.pack('<I', len(code)) + code + struct.pack('<I', len(ctl)) + ctl
@@ -216,48 +216,48 @@ class SplitDecoder(unittest.TestCase):
             return (struct.pack('<III', 2, 0, 1) + bytes(20) + struct.pack('<II', 0, 1) +
                     struct.pack('<QIIBII', 0, len(data), len(raw), 5, 0, 0) + data)
         start = Mock(side_effect=AssertionError('unexpected decoder request'))
-        compressed = list(split.ue_shaders(archive(stored), '/ue_shaders/Test', start))
-        self.assertEqual(compressed, list(split.ue_shaders(archive(raw), '/ue_shaders/Test')))
-        self.assertEqual(split.skey(*compressed[0][2:]), '1f941fd14c940bb0')
+        compressed = list(shader_unreal.ue_shaders(archive(stored), '/ue_shaders/Test', start))
+        self.assertEqual(compressed, list(shader_unreal.ue_shaders(archive(raw), '/ue_shaders/Test')))
+        self.assertEqual(shader_program.skey(*compressed[0][2:]), '1f941fd14c940bb0')
         start.assert_not_called()
 
     def test_inline_export_table_and_missing_decoder_do_not_start_service(self):
         export = struct.pack('<I', 1) + bytes(range(1, 21)) + struct.pack('<IIQQ', 1, 8, 0xb8c, 30650)
-        header = split.UE3_TAG + struct.pack('<6i', -7, 0, 0, 0, 0, 28 + len(export))
-        with patch.object(sys, 'platform', 'android'), patch.object(split, 'oodle_ask', return_value=(None, False)) as ask:
+        header = ue3.UE3_TAG + struct.pack('<6i', -7, 0, 0, 0, 0, 28 + len(export))
+        with patch.object(sys, 'platform', 'android'), patch.object(split_decoder, 'oodle_ask', return_value=(None, False)) as ask:
             for version in (-6, -7):
                 head = header[:4] + struct.pack('<i', version) + header[8:]
-                split.ue_inline_shaders(head + export, '/Game.uasset', [], 'package')
+                shader_unreal.ue_inline_shaders(head + export, '/Game.uasset', [], 'package')
                 ask.assert_not_called()
                 found = []
-                split.ue_inline_shaders(head + export + export, '/Game.uasset', found, 'package')
+                shader_unreal.ue_inline_shaders(head + export + export, '/Game.uasset', found, 'package')
                 self.assertEqual(found, [])
                 ask.assert_not_called()   # an export's offset and size are no Oodle stream, whatever their first bytes
-            with patch.object(split, '_PROBE_DECODER', split.possible_decoder(b'program without codec')):
-                split.ue_inline_shaders(export, 'unclassified package', [])
-                split.ue_inline_shaders(export, 'material.uexp', [], 'export')
+            with patch.object(split_decoder, '_PROBE_DECODER', split_decoder.possible_decoder(b'program without codec')):
+                shader_unreal.ue_inline_shaders(export, 'unclassified package', [])
+                shader_unreal.ue_inline_shaders(export, 'material.uexp', [], 'export')
                 stream = b'\x8c\x06\0\1\xf3' + bytes(500)
                 table = struct.pack('<I', 1) + bytes(range(1, 21)) + struct.pack('<II', 1, len(stream)) + stream + struct.pack('<IB', 900, 3)
                 with self.assertRaisesRegex(SystemExit, 'possible compressed shader table'):
-                    split.ue_inline_shaders(table, 'material.uexp', [], 'export')
+                    shader_unreal.ue_inline_shaders(table, 'material.uexp', [], 'export')
                 ask.assert_not_called()
-                with patch.object(split, 'oodle_red', side_effect=ValueError('strict request')):
-                    with self.assertRaisesRegex(ValueError, 'strict request'): split.oodle(b'known', 8)
+                with patch.object(split_decoder, 'oodle_red', side_effect=ValueError('strict request')):
+                    with self.assertRaisesRegex(ValueError, 'strict request'): split_decoder.oodle(b'known', 8)
                 ask.assert_called_once()
-        self.assertTrue(split.possible_decoder(b'OodleLZ_Decompress\0'))
-        self.assertTrue(split.possible_decoder(b'LZ5_decompress_safe\0'))
+        self.assertTrue(split_decoder.possible_decoder(b'OodleLZ_Decompress\0'))
+        self.assertTrue(split_decoder.possible_decoder(b'LZ5_decompress_safe\0'))
 
     def test_short_body_is_a_dead_host(self):
         proc = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(struct.pack('<Q', 8) + b'short'))
-        with patch.object(split, '_OODLE', (proc, None)):
-            self.assertEqual(split.oodle_ask(b'zip', 8), (None, True))
+        with patch.object(split_decoder, '_OODLE', (proc, None)):
+            self.assertEqual(split_decoder.oodle_ask(b'zip', 8), (None, True))
 
     def test_failed_decode_can_resume(self):
         with tempfile.TemporaryDirectory() as td:
-            c = split.ScanCache(td, 'survey')
+            c = scan_cache.ScanCache(td, 'survey')
             c.add(0, [('archive', {}, set(), ('unreadable', 'decoder exited')), ('ok', {}, set(), {})])
             c.flush()
-            retry = split.ScanCache(td, 'survey')
+            retry = scan_cache.ScanCache(td, 'survey')
             self.assertIsNone(retry.cached(0, 1))
             self.assertEqual(retry.cached(1, 1)[0][0], 'ok')
 

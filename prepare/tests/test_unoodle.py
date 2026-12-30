@@ -95,15 +95,15 @@ class Unoodle(unittest.TestCase):
                 self.assertIn('type=6(kraken) ok=1 failed=0 in=12 out=10', stats.read_text())
 
     def test_desktop_host_command(self):
-        import shader_split
+        import split_decoder
         env = dict(DM_OODLE_HOST=str(self.program), DM_OODLE_MODULES='modules', DM_OODLE_OOZ_LIB='libunoodle.so')
-        with patch.dict(os.environ, env), patch.object(shader_split, '_OODLE', None):
+        with patch.dict(os.environ, env), patch.object(split_decoder, '_OODLE', None):
             try:
-                self.assertEqual(shader_split.oodle(b'\xcc\x06abc', 3), b'abc')
-                self.assertEqual(shader_split._OODLE[0].args, [str(self.program), 'modules'])
+                self.assertEqual(split_decoder.oodle(b'\xcc\x06abc', 3), b'abc')
+                self.assertEqual(split_decoder._OODLE[0].args, [str(self.program), 'modules'])
             finally:
-                if shader_split._OODLE:
-                    proc, log = shader_split._OODLE
+                if split_decoder._OODLE:
+                    proc, log = split_decoder._OODLE
                     proc.stdin.close()
                     proc.wait(5)
                     proc.stdout.close()

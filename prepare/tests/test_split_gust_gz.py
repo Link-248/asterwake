@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '0100199023B2E000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import decomp, scan_files
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -26,27 +26,27 @@ def chunked(data, size=0x4000):
 class GustGz(unittest.TestCase):
     def test_chunks_are_joined(self):
         data = bytes(range(256)) * 200   # 51,200 bytes: three full chunks and a short one
-        self.assertEqual(ss.gust_gz(chunked(data)), data)
+        self.assertEqual(decomp.gust_gz(chunked(data)), data)
 
     def test_other_forms_are_left_alone(self):
         data = b'CRAE' + bytes(60)
-        self.assertIsNone(ss.gust_gz(data))                              # a stored CRAE archive
-        self.assertIsNone(ss.gust_gz(b'\x1f\x8b\x08\x00' + bytes(60)))   # a gzip file
-        self.assertIsNone(ss.gust_gz(chunked(data)[:-4]))                # no zero length at the end
-        self.assertIsNone(ss.gust_gz(chunked(data) + b'more'))           # bytes after the zero length
-        z = zlib.compress(data); self.assertIsNone(ss.gust_gz(struct.pack('<I', len(z) + 4) + z + b'junk' + bytes(4)))   # a chunk that is not one whole zlib stream
+        self.assertIsNone(decomp.gust_gz(data))                              # a stored CRAE archive
+        self.assertIsNone(decomp.gust_gz(b'\x1f\x8b\x08\x00' + bytes(60)))   # a gzip file
+        self.assertIsNone(decomp.gust_gz(chunked(data)[:-4]))                # no zero length at the end
+        self.assertIsNone(decomp.gust_gz(chunked(data) + b'more'))           # bytes after the zero length
+        z = zlib.compress(data); self.assertIsNone(decomp.gust_gz(struct.pack('<I', len(z) + 4) + z + b'junk' + bytes(4)))   # a chunk that is not one whole zlib stream
 
     def test_scan_reads_the_inflated_file(self):
         inner = b'archive ' + b'\x91\x68\x86\x19' + bytes(64)
         seen = []
-        real = ss.glslc_shaders
-        ss.glslc_shaders = lambda d, label, need=True, skip=(): seen.append(bytes(d)) or []
+        real = scan_files.glslc_shaders
+        scan_files.glslc_shaders = lambda d, label, need=True, skip=(): seen.append(bytes(d)) or []
         try:
             with tempfile.TemporaryDirectory() as t:
                 p = os.path.join(t, 'pe_pack.elixir.gz')
                 with open(p, 'wb') as f: f.write(chunked(inner))
-                ss.scan_file_in((p, 'Data/NX/PostEffect/pe_pack.elixir.gz'))
-        finally: ss.glslc_shaders = real
+                scan_files.scan_file_in((p, 'Data/NX/PostEffect/pe_pack.elixir.gz'))
+        finally: scan_files.glslc_shaders = real
         self.assertEqual(seen, [inner])
 
 

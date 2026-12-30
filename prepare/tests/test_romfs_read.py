@@ -78,11 +78,11 @@ class ReadImage(unittest.TestCase):
 
     def test_shader_split_reads_archive_and_refreshes_index(self):
         with patch.dict(os.environ, DM_GAME='010020D01AD24000'):
-            import shader_split
-        jobs, paths = shader_split.zip_jobs([(str(self.virtual / 'data/game.zip'), 'data/game.zip')])
+            import decomp, scan_files, shader_zip
+        jobs, paths = shader_zip.zip_jobs([(str(self.virtual / 'data/game.zip'), 'data/game.zip')])
         self.assertEqual(paths, {str(self.virtual / 'data/game.zip')})
         self.assertEqual(jobs[0][2][1], ('member',))
-        self.assertEqual(shader_split.scan_file(jobs[0])[1], {})
+        self.assertEqual(scan_files.scan_file(jobs[0])[1], {})
         # Image replacement must invalidate the process's cached index.
         (self.src / 'new').write_text('new entry'); romfs_image.pack(self.src, self.image)
         self.assertEqual((self.virtual / 'new').read_text(), 'new entry')
@@ -91,10 +91,10 @@ class ReadImage(unittest.TestCase):
     def test_zstd_file_inside_an_image(self):
         # Mario Wonder's .zs files: the zstd command cannot open a path inside the image, so unzs feeds it the bytes.
         with patch.dict(os.environ, DM_GAME='010020D01AD24000'):
-            import shader_split
+            import decomp, scan_files, shader_zip
         (self.src / 'data/table.byml.zs').write_bytes(subprocess.run(['zstd', '-c', '-q'], input=self.data, capture_output=True, check=True).stdout)
         romfs_image.pack(self.src, self.image)
-        self.assertEqual(shader_split.unzs(str(self.virtual / 'data/table.byml.zs')), self.data)
+        self.assertEqual(decomp.unzs(str(self.virtual / 'data/table.byml.zs')), self.data)
 
     def test_damaged_flag_is_read_on_files_only(self):
         with open(self.image, 'rb') as f: _, ioff, _, _ = romfs_image.HEAD.unpack(f.read(romfs_image.HEAD.size))

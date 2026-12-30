@@ -9,7 +9,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '010012101468C000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import shader_retro
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -46,16 +46,16 @@ class RetroPak(unittest.TestCase):
     def test_entry_sizes_36_52_60_are_read(self):
         for size in (36, 52, 60):
             with self.subTest(size=size):
-                self.assertEqual(ss.rfrm_shaders(pak(self.entries(), size), '/t.pak'), [])
+                self.assertEqual(shader_retro.rfrm_shaders(pak(self.entries(), size), '/t.pak'), [])
 
     def test_60_byte_entry_fields_are_found(self):
         # offset, length and stored length are read where the 52-byte layout has them: a stored length below the length is reported for that resource
         with self.assertRaisesRegex(SystemExit, r'MTRL resource 101112131415161718191a1b1c1d1e1f is stored compressed'):
-            ss.rfrm_shaders(pak(self.entries(len(self.MTRL) - 1), 60), '/t.pak')
+            shader_retro.rfrm_shaders(pak(self.entries(len(self.MTRL) - 1), 60), '/t.pak')
 
     def test_other_entry_sizes_are_refused(self):
         with self.assertRaisesRegex(SystemExit, 'none of 36, 52 or 60 bytes each'):
-            ss.rfrm_shaders(pak(self.entries(), 44), '/t.pak')
+            shader_retro.rfrm_shaders(pak(self.entries(), 44), '/t.pak')
 
 
 if __name__ == '__main__':

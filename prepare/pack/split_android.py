@@ -250,7 +250,7 @@ reading = False   # set while shader_split reads the dump: a stop before (the pr
 if __name__ == '__main__':
     try: main()
     except (OSError, ValueError) as e: stopped(f'[RED] {e}')
-    except SystemExit as e:   # shader_split.red and DecoderServiceError: a [RED] line as the code; a number is a deliberate exit
+    except SystemExit as e:   # archive_fields.red and DecoderServiceError: a [RED] line as the code; a number is a deliberate exit
         if not isinstance(e.code, str): raise
         stopped(e.code)
     except Exception as e:   # struct.error, IndexError ... from reading bytes that are not what they should be

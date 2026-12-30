@@ -13,7 +13,8 @@ from pathlib import Path
 
 import lz4.block
 
-from prepare.tests.test_split_gzip import REPO, ss
+from prepare.tests.test_split_gzip import REPO
+import game_archives, scan_files, shader_key, shader_objects, shader_split, shader_zip
 
 CHUNK = 0x10000
 
@@ -21,7 +22,7 @@ CHUNK = 0x10000
 def nvn2_stage(sph_type, code_words=0x40):
     """(control section, code area) of one NVN2 stage: a 0x80-byte SPH (word 0 the stage) and instructions, no code header; the control's version 0xc9 at +4, its own length at +0x30, the code's at +0x44"""
     code = struct.pack('<I', sph_type) + bytes(0x7c) + bytes.fromhex('0f00000000000000') * code_words
-    ctl = bytearray(0xe0); ctl[:4] = ss.CTL_MAGIC; struct.pack_into('<I', ctl, 4, 0xc9); struct.pack_into('<I', ctl, 0x30, len(ctl)); struct.pack_into('<I', ctl, 0x44, len(code))
+    ctl = bytearray(0xe0); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 4, 0xc9); struct.pack_into('<I', ctl, 0x30, len(ctl)); struct.pack_into('<I', ctl, 0x44, len(code))
     return bytes(ctl), code
 
 
@@ -61,9 +62,9 @@ class ViperZip(unittest.TestCase):
     def scan(self, data, names, rel='data.zip'):
         with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as log:
             path = Path(t) / 'data.zip'; path.write_bytes(data)
-            jobs, zips = ss.zip_jobs([(str(path), rel)])
+            jobs, zips = shader_zip.zip_jobs([(str(path), rel)])
             self.assertEqual(zips, {str(path)}); self.assertEqual(sorted(n for _, _, (_, ns) in jobs for n in ns), sorted(names))
-            result = ss.scan_file((str(path), rel, (ss.ZIP, tuple(names))))
+            result = scan_files.scan_file((str(path), rel, (game_archives.ZIP, tuple(names))))
         return result, log.getvalue()
 
     def test_chained_members_hold_the_shaders(self):
@@ -77,7 +78,7 @@ class ViperZip(unittest.TestCase):
         self.assertTrue(all('#VIPER' in v[0] for v in keys.values()))
         self.assertEqual({v[0].rsplit('/', 1)[1].split('#')[0] for v in keys.values()}, {'8a2c93ccb633872a', 'f34d11d5e85cc264', 'aa31b510cc6cebaa'})
         self.assertEqual(pairs, set())   # single-stage programs pair at draw time
-        self.assertEqual(ss.group('/data.zip/8a2c93ccb633872a'), ss.group('/data.zip/x'))
+        self.assertEqual(shader_split.group('/data.zip/8a2c93ccb633872a'), shader_split.group('/data.zip/x'))
 
     def test_a_damaged_chunk_is_a_red_line_not_an_exception(self):
         disk = bytearray(chained(viper(*nvn2_stage(0x0461)))); disk[8] ^= 0xff
@@ -87,9 +88,9 @@ class ViperZip(unittest.TestCase):
 
     def test_a_shader_binary_that_does_not_add_up_is_not_one(self):
         ctl, code = nvn2_stage(0x1462)
-        self.assertIsNone(ss.viper_shader(viper(ctl, code) + b'\0', 'x'))   # a trailing byte: the lengths do not add up
-        self.assertIsNone(ss.viper_shader(viper(ctl[:0x20], code), 'x'))   # too short a control section
-        self.assertEqual([(s, len(c), len(k)) for _, s, c, k in ss.viper_shader(viper(ctl, code), 'x')], [('ps', len(ctl), len(code))])
+        self.assertIsNone(shader_objects.viper_shader(viper(ctl, code) + b'\0', 'x'))   # a trailing byte: the lengths do not add up
+        self.assertIsNone(shader_objects.viper_shader(viper(ctl[:0x20], code), 'x'))   # too short a control section
+        self.assertEqual([(s, len(c), len(k)) for _, s, c, k in shader_objects.viper_shader(viper(ctl, code), 'x')], [('ps', len(ctl), len(code))])
 
     def test_cli_counts_the_members(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -13,7 +13,7 @@ A contributor's tests on 1.0.3 (routes and durations not recorded):
 
 | Setting | Where | Why |
 |---|---|---|
-| The shaders of `SHADERS.BNDL` | `shader_split.py` `bnd2_shaders` | the 2,112 GLSLC outputs are in zlib resources of a Criterion Bundle 2 ([GLSLC outputs in Criterion's Bundle 2 resources](../../docs/reference/shaders.md#glslc-outputs-in-criterions-bundle-2-resources)) |
+| The shaders of `SHADERS.BNDL` | `shader_resources.py` `bnd2_shaders` | the 2,112 GLSLC outputs are in zlib resources of a Criterion Bundle 2 ([GLSLC outputs in Criterion's Bundle 2 resources](../../docs/reference/shaders.md#glslc-outputs-in-criterions-bundle-2-resources)) |
 | `fps_target 60`, `present_interval display` | [`game.tsv`](game.tsv), `hle_fpslock.c` | 60 fps (30 on the Switch), see [Frame rate](#frame-rate) |
 | The frame limiter's spin cut (`main+0x4835a4`) | [`patches.py`](patches.py) | the engine's own 30 fps wait |
 | `enc_thread on` | `game.tsv`, `nvn_rec.h` | the game waits on its fence every frame; see [Frame rate](#frame-rate) |

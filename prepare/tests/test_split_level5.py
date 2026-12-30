@@ -5,11 +5,12 @@ import unittest
 from pathlib import Path
 
 from prepare.tests.test_split_targeted import vs
-from prepare.tests.test_unity_text_glslc import glslc_output, ss
+from prepare.tests.test_unity_text_glslc import glslc_output
+import decomp, scan_files, shader_blob, shader_program
 
 
 def vfs3(shader):
-    frame = ss.zstd_mod().compress(shader)
+    frame = decomp.zstd_mod().compress(shader)
     # A single-segment frame with a two-byte content size and one compressed block.
     assert frame[4] == 0x60
     block = int.from_bytes(frame[7:10], 'little')
@@ -30,7 +31,7 @@ class Level5Split(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'data.vfs'
             path.write_bytes(vfs3(glslc_output()))
-            _, keys, _, extra = ss.scan_file((str(path), path.name))
+            _, keys, _, extra = scan_files.scan_file((str(path), path.name))
         entry, = keys.values()
         self.assertEqual(entry[:2], ('/data.vfs/a.vfxo#GLSLC@0x0', 'vs'))
         self.assertEqual(extra, {})
@@ -42,9 +43,9 @@ class Level5Split(unittest.TestCase):
         struct.pack_into('<II', head, 8, 1, 1)
         struct.pack_into('<4I', head, 0x48, len(head), len(code), len(head) + len(code), len(ctl))
         found = []
-        ss.scan_blob(bytes(head) + code + ctl, '/shader.bin', found)
+        shader_blob.scan_blob(bytes(head) + code + ctl, '/shader.bin', found)
         self.assertEqual(found, [('/shader.bin#NNDX', 'vs', ctl, code)])
-        self.assertIn('#NNDX', ss.SINGLE_STAGE)
+        self.assertIn('#NNDX', shader_program.SINGLE_STAGE)
 
 
 if __name__ == '__main__':

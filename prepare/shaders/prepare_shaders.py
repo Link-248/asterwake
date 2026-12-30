@@ -17,7 +17,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 import dmsh_chain
-import shader_split as split
+import shader_program, split_config
 import versions
 
 BUILD = HERE / 'vk_android_build.py'
@@ -66,7 +66,7 @@ def record_hashes(pkg, rows):
                 nc, nb = struct.unpack_from('<II', data, a + 0x28)
                 if nc < 0x24 or 0x38 + nb + nc != b - a: continue
                 code = a + 0x38
-                if split.skey(data[code + nb:b], view[code:code + nb], data[a + 8:a + 12] == b'CSL1') == row[3]:
+                if shader_program.skey(data[code + nb:b], view[code:code + nb], data[a + 8:a + 12] == b'CSL1') == row[3]:
                     # Ordinal, file name and source path can change when one record is
                     # inserted. Only the stage prefix and the record reach job_for.
                     records[row[3]] = signature([row[0][:2], digest(view[a:b])])
@@ -74,7 +74,7 @@ def record_hashes(pkg, rows):
 
 
 def dependencies(pkg):
-    g = split.GAME
+    g = split_config.GAME
     rows, seen = {}, set()
     for line in g.table('shader_map.tsv').read_text().splitlines():
         c = line.split('\t')
@@ -244,7 +244,7 @@ class SplitEntries:
         self.proofs = self.expected = {}
 
     def prepare(self, pkg):
-        game = split.GAME
+        game = split_config.GAME
         if (os.environ.get('DM_GAMES_FIRST') != '1' or os.environ.get('DM_SPLIT_SELECTED') != '0' or
                 os.environ.get('DM_SPLIT_TARGETED') != '0' or os.environ.get('DMSH_VK_RAW') == '1' or
                 not self.index.is_absolute() or
@@ -275,7 +275,7 @@ def split_resume(cache, marker, source, entries=None):
             os.environ.get('DMSH_VK_REQUIRE_ALL') != '1' or os.environ.get('DMSH_VK_LOOSE') == '1' or
             not re.fullmatch('[0-9a-f]{64}', source)):
         return None, None
-    pkg, game = marker.parent, split.GAME
+    pkg, game = marker.parent, split_config.GAME
     contents = [[p.name, file_hash(p)] for p in sorted(pkg.glob('*.bin'))]
     for name in dmsh_chain.INPUT_TABLES:
         path = game.table(name)
@@ -383,7 +383,7 @@ def main():
     pkg = Path(sys.argv[3])
     certify, pairs = dependencies(pkg)
     proofs = certify(producer())
-    inputs = dmsh_chain.inputs(split.GAME)
+    inputs = dmsh_chain.inputs(split_config.GAME)
     n = retained_results(folder, proofs, pairs, inputs)
     print(f'Prepare: {n} translation results with matching inputs', flush=True)
     os.environ['DMSH_VK_RESULTS'] = str(folder)

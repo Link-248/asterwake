@@ -1,0 +1,72 @@
+"""Zip jobs and disputed program pairs."""
+import split_config, struct
+from game_archives import ZIP, zip_member
+from romfs import open
+from shader_blob import scan_blob
+from shader_generic import GenState, gen_add, gen_loose, gen_why
+from shader_glslc import glslc_shaders
+from shader_key import CTL_MAGIC, nvn2_ctl
+from shader_objects import VIPER_GLSLC
+from shader_program import CS_MAGIC, shader_sig, skey, stage_pairs
+
+
+def zip_jobs(candidates, parts=64):
+    """Every member of every zip archive in ranges of about equal length (Portal: the whole game in game.zip, 41,416 members, 4.6 GB inflated, Deflate or stored; its GLSLC outputs are the
+    221 nxcontent/nvsb/*.nvsb files, but no name is relied on). → ([(path, rel, (ZIP, members)), …], the zip paths). An archive zipfile cannot read is scanned as one file, as before"""
+    import zipfile
+    zs = []
+    for p, r in candidates:
+        try:
+            with open(p, 'rb') as source, zipfile.ZipFile(source) as z: zs.append((p, r, [(i.filename, i.file_size) for i in z.infolist() if not i.is_dir()]))
+        except (zipfile.BadZipFile, OSError, ValueError) as e: print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
+    jobs, step = [], sum(n for _, _, es in zs for _, n in es) / parts
+    for p, r, es in zs:
+        cur, size = [], 0
+        for nm, n in es:
+            cur.append(nm); size += n
+            if size >= step: jobs.append((p, r, (ZIP, tuple(cur)))); cur, size = [], 0
+        if cur: jobs.append((p, r, (ZIP, tuple(cur))))
+    return jobs, {p for p, _, _ in zs}
+
+def zip_stage_ok(st, ctl, code):
+    """A raw ZIP record must also hold the fields dmsh_build.job_for reads and at least one instruction after any header."""
+    if gen_why(st, ctl, code): return False
+    if nvn2_ctl(ctl):
+        if st == 'cs' and len(ctl) < 0xbc: return False   # driver constants through +0xba (u16)
+        size = struct.unpack_from('<I', ctl, 0x38)[0]   # includes the SPH for graphics
+        return (16 if st == 'cs' else 0x90) <= size <= len(code)
+    if st != 'cs': return len(code) >= 0x90   # code header, SPH, scheduling word and instruction
+    if code[:4] != CS_MAGIC: return len(code) >= 16
+    return len(code) >= 0x110 and not any(code[0x30:0x100])
+
+def zip_shaders(path, rel, names, out):
+    """A range of zip members (zip_jobs), each inflated and scanned like a loose file: scan_blob, then whole GLSLC outputs (Portal's .nvsb files: a 0x60-byte 'NVSB' header, then one
+    GLSLC output of a vertex and a pixel shader). On a generic split, also take complete raw program records from otherwise unclaimed members"""
+    import zipfile
+    raw, controls, codes = [], {}, {}
+    # Both GLSLC (check) and raw records require a control section. Search unrelated members once for the common magic.
+    magic = CTL_MAGIC if split_config.GENERIC else VIPER_GLSLC
+    with open(path, 'rb') as source, zipfile.ZipFile(source) as z:
+        for nm in names:
+            d = zip_member(z, nm); n = len(out)
+            label = f'/{rel}/{nm}'
+            scan_blob(d, label, out)
+            if len(out) != n or magic not in d: continue
+            if d[:4] != b'MSHD': out += glslc_shaders(d, label, need=False)
+            # A ZIP job bypasses scan_buffer. Accept a raw program only when its code and controls fill this entire decoded member.
+            # The last control starts within 128 KiB of the end (gen_ctl bounds both its offset to extra data and the extra length below 64 KiB).
+            if split_config.GENERIC and len(out) == n and d.find(CTL_MAGIC, -0x20000) >= 0:
+                progs = gen_loose(d, label, (), GenState(len(d), False), whole_record=True)
+                if progs and len({nvn2_ctl(c) for _, _, c, _ in progs}) == 1 and all(zip_stage_ok(*p[1:]) for p in progs):
+                    for where, st, ctl, code in progs:
+                        # Several controls can refer to the same large code area.
+                        raw.append((where, st, controls.setdefault(ctl, ctl), codes.setdefault(code, code)))
+    # Let the structured readers win on conflicting keys, regardless of member order. Build the duplicate index once per range.
+    del controls, codes
+    if raw:
+        dropped = set()
+        gen_add(out, raw, dropped)
+        # Two raw copies can disagree here and a structured copy in another range can confirm the second.
+        # Retain only the disputed variations' keys and signatures for the final decision.
+        if dropped:
+            return stage_pairs((w, s, (skey(c, k), shader_sig(c, k))) for w, s, c, k in raw if w in dropped)

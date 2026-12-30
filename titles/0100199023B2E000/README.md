@@ -54,6 +54,6 @@ No code of the game is cut, and the profile needs no run-time key: the game sets
 
 ## Found on this game
 
-- [Gust's chunked zlib `.gz` files](../../docs/reference/shaders.md#gusts-chunked-zlib-gz-files): `gust_gz` in `shader_split.py`, 921 → 1,049 shaders.
+- [Gust's chunked zlib `.gz` files](../../docs/reference/shaders.md#gusts-chunked-zlib-gz-files): `gust_gz` in `decomp.py`, 921 → 1,049 shaders.
 - [Compatible views for a mismatched declared texture type](../../docs/reference/rendering.md#compatible-views-for-a-mismatched-declared-texture-type): the cube → 2D view (`tex_fit`).
 - An SDK 18.3.2 instance of [the SDK's address-region node area](../../docs/reference/memory.md#the-sdks-address-region-node-area), cut by the SDK-wide rule.

@@ -13,7 +13,8 @@ from unittest.mock import Mock, patch
 import launcher_src
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / 'prepare/tests'), str(Path(__file__).resolve().parents[2] / 'app/tests')]
-from test_split_shared import archive, packed, pak_file, pixel, shader_table, split, split_android
+from test_split_shared import archive, packed, pak_file, pixel, shader_table, split_android
+import scan_jobs, shader_program, shader_split, shader_unreal, split_config, split_decoder
 from test_unoodle import build, LOAD
 
 GAME_WORKER = """
@@ -52,8 +53,8 @@ class NativeSplit(unittest.TestCase):
         args = ['split', str(self.rom), str(main), str(self.root / 'pkg'), *map(str, self.outputs)]
         self.enterContext(patch.object(sys, 'argv', args))
         self.enterContext(patch.object(sys, 'platform', 'android'))
-        self.enterContext(patch.object(split, 'GAME', self.game))
-        self.enterContext(patch.object(split, '_PROBE_DECODER', True))
+        self.enterContext(patch.object(split_config, 'GAME', self.game))
+        self.enterContext(patch.object(split_decoder, '_PROBE_DECODER', True))
         self.enterContext(patch.dict(os.environ, J='1', DM_SPLIT_TARGETED='0', DM_OODLE_SOCKET='test', NX_PACK_VERSION='0',
                                     DM_OODLE_OOZ_LIB=str(self.lib), DM_SPLIT_RESUME=str(self.root / 'scan')))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
@@ -61,7 +62,7 @@ class NativeSplit(unittest.TestCase):
         self.reference = self.root / 'record'
         self.reference.write_bytes(self.raw)
         self.pak(self.raw)
-        split.main()
+        shader_split.main()
         for path in self.outputs:
             self.game.table(path.name).write_bytes(path.read_bytes())
             path.unlink()
@@ -106,7 +107,7 @@ class NativeSplit(unittest.TestCase):
                 self.fail('decoder did not exit on EOF')
 
     def run_split(self):
-        split.main()
+        shader_split.main()
         for path in self.outputs:
             self.assertEqual(path.read_bytes(), self.game.table(path.name).read_bytes())
 
@@ -118,31 +119,31 @@ class NativeSplit(unittest.TestCase):
     def test_native_inline_scan_needs_no_decoder_in_main(self):
         table = shader_table([(packed(self.raw), self.raw)])
         found = []
-        with patch.object(split, '_PROBE_DECODER', False), patch.object(split, '_OOZ', object()), \
-             patch.object(split, 'oodle_supposed', return_value=self.raw) as ask:
-            split.ue_inline_shaders(table, 'Global.ushaderbytecode', found, 'global')
+        with patch.object(split_decoder, '_PROBE_DECODER', False), patch.object(split_decoder, '_OOZ', object()), \
+             patch.object(split_decoder, 'oodle_supposed', return_value=self.raw) as ask:
+            shader_unreal.ue_inline_shaders(table, 'Global.ushaderbytecode', found, 'global')
         ask.assert_called_once()
         self.assertEqual(len(found), 1)
 
     def test_export_without_oodle_does_not_probe_unknown_compression(self):
         table = shader_table([(b'unknown compression', self.raw)])
-        with patch.object(split, '_PROBE_DECODER', False), patch.object(split, '_OOZ', object()), \
-             patch.object(split, 'oodle_supposed', return_value=None) as ask:
-            split.ue_inline_shaders(table, 'export', [], 'export')
+        with patch.object(split_decoder, '_PROBE_DECODER', False), patch.object(split_decoder, '_OOZ', object()), \
+             patch.object(split_decoder, 'oodle_supposed', return_value=None) as ask:
+            shader_unreal.ue_inline_shaders(table, 'export', [], 'export')
         ask.assert_not_called()
 
     def test_different_shader_restarts_and_remembers(self):
         self.pak(b'\xcc\x0c' + pixel(2))
-        compare = split.profile_differs
+        compare = scan_jobs.profile_differs
         def with_scan_state(*args):
-            split._BYTES[b'native'] = b'native'
-            split.BAHS_VAR['native'] = 'native'
+            shader_program._BYTES[b'native'] = b'native'
+            shader_program.BAHS_VAR['native'] = 'native'
             return compare(*args)
-        with patch.dict(split._BYTES), patch.dict(split.BAHS_VAR), \
-             patch.object(split, 'profile_differs', side_effect=with_scan_state):
+        with patch.dict(shader_program._BYTES), patch.dict(shader_program.BAHS_VAR), \
+             patch.object(shader_split, 'profile_differs', side_effect=with_scan_state):
             self.run_split()
-            self.assertNotIn(b'native', split._BYTES)
-            self.assertNotIn('native', split.BAHS_VAR)
+            self.assertNotIn(b'native', shader_program._BYTES)
+            self.assertNotIn('native', shader_program.BAHS_VAR)
         self.assertEqual(self.starts, ['native', 'main'])
         self.assertTrue((self.root / 'scan/ooz.refused').is_file())
         for path in self.outputs: path.unlink()
@@ -167,26 +168,26 @@ class NativeSplit(unittest.TestCase):
         for path in self.outputs: path.unlink()
         # The same dump now has a reference for a different shader. All native groups are cached.
         self.game.table('shader_facts.tsv').write_text('different facts\n')
-        split.main()
+        shader_split.main()
         self.assertEqual(self.starts, ['native', 'main'])
 
     def test_targeted_mismatch_uses_game_decoder(self):
         self.pak(b'\xcc\x06' + pixel(2))
-        with patch.dict(os.environ, DM_SPLIT_TARGETED='1'), patch.object(split, 'profile_files', return_value=(set(), None)):
+        with patch.dict(os.environ, DM_SPLIT_TARGETED='1'), patch.object(scan_jobs, 'profile_files', return_value=(set(), None)):
             self.run_split()
         self.assertEqual(self.starts, ['native', 'main'])
 
     def test_interrupt_does_not_retry(self):
         self.pak(b'\xcc\x06' + self.raw)
-        with patch.object(split, 'profile_differs', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-            split.main()
+        with patch.object(shader_split, 'profile_differs', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            shader_split.main()
         self.assertEqual(self.starts, ['native'])
         self.assertFalse(any(path.exists() for path in self.outputs))
 
     def test_resume_without_decoder_summary_retries_once_with_game(self):
         self.pak(b'\xcc\x06' + self.raw)
-        with patch.object(split, 'profile_differs', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-            split.main()
+        with patch.object(shader_split, 'profile_differs', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            shader_split.main()
         resume = self.root / 'scan'
         self.assertTrue((resume / 'decoder.active').is_file())
         self.assertTrue(list((resume / 'shared').glob('*/*.pkl')))
@@ -197,15 +198,15 @@ class NativeSplit(unittest.TestCase):
 
     def test_failed_game_retry_does_not_publish_or_remember_refusal(self):
         self.pak(b'bad header')
-        with patch(f'{__name__}.GAME_WORKER', 'import sys; sys.exit(3)'), self.assertRaises(split.DecoderServiceError):
-            split.main()
+        with patch(f'{__name__}.GAME_WORKER', 'import sys; sys.exit(3)'), self.assertRaises(split_decoder.DecoderServiceError):
+            shader_split.main()
         self.assertEqual(self.starts, ['native', 'main'])
         self.assertFalse(any(path.exists() for path in self.outputs))
         self.assertFalse((self.root / 'scan/ooz.refused').exists())
 
     def test_unused_decoder_does_not_require_matching_tables(self):
         self.game.table('shader_map.tsv').write_text('different map\n')
-        split.main()
+        shader_split.main()
         self.assertEqual(self.starts, [])
         self.assertNotEqual(self.outputs[0].read_text(), 'different map\n')
 
@@ -217,7 +218,7 @@ class NativeSplit(unittest.TestCase):
     def test_no_reference_uses_game(self):
         self.game.table('shader_map.tsv').unlink()
         self.pak(b'bad header')
-        split.main()
+        shader_split.main()
         self.assertEqual(self.starts, ['main'])
 
 

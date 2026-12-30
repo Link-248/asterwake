@@ -227,7 +227,7 @@ def nso_text_size(path):   # the module's code segment, decompressed (NSO header
 
 
 # ---- NROs: the modules a game loads at run time (nn::ro) ----
-NRO_TOOLS = ('prepare/formats/nro_collect.py', 'prepare/formats/boot_nro.py', 'prepare/formats/decomp.py', 'prepare/formats/nso.py', 'prepare/formats/nso_syms.py', 'prepare/formats/romfs.py', 'prepare/formats/smash_arc.py', 'prepare/formats/cra.py')
+NRO_TOOLS = ('prepare/formats/nro_collect.py', 'prepare/formats/boot_nro.py', 'prepare/formats/decomp.py', 'prepare/formats/sarc.py', 'prepare/formats/archive_fields.py', 'prepare/formats/nso.py', 'prepare/formats/nso_syms.py', 'prepare/formats/romfs.py', 'prepare/formats/smash_arc.py', 'prepare/formats/cra.py')
 
 
 def rfs():   # prepare/formats/romfs.py: the os, open of plain folders and of paths inside a .nup package or a RomFS image

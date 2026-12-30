@@ -14,13 +14,13 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import scan_files, nlg
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
 
 def index(nchunk, nrec, recs=None, chunks=None, names=b'.data\0'):   # nlg_dict's layout: header, 0x18-byte records, 0x10-byte chunks, names
-    d = ss.NLG_DICT + bytes([4, 1, 1, 0]) + struct.pack('<I', 0x1000) + bytes([nchunk, nrec, names.count(b'\0'), 0])
+    d = nlg.NLG_DICT + bytes([4, 1, 1, 0]) + struct.pack('<I', 0x1000) + bytes([nchunk, nrec, names.count(b'\0'), 0])
     for r in (recs if recs is not None else [bytes(16)] * nrec): d += struct.pack('<IHH', 0, 0, 0) + r
     for c in (chunks if chunks is not None else [(0, 0, 0, 0)] * nchunk): d += struct.pack('<3IHBB', *c[:3], 0, c[3], 0)
     return d + names
@@ -28,13 +28,13 @@ def index(nchunk, nrec, recs=None, chunks=None, names=b'.data\0'):   # nlg_dict'
 
 class NlgLayout(unittest.TestCase):
     def test_known_layout_reads(self):
-        self.assertEqual(ss.nlg_dict(index(2, 1, [bytes([0, 1]) + bytes(14)]), '/a.dict'), (1, [(0, [0, 1] + [0] * 14)], [(0, 0, 0, 0), (0, 0, 0, 0)], ['.data']))
+        self.assertEqual(nlg.nlg_dict(index(2, 1, [bytes([0, 1]) + bytes(14)]), '/a.dict'), (1, [(0, [0, 1] + [0] * 14)], [(0, 0, 0, 0), (0, 0, 0, 0)], ['.data']))
 
     def test_other_layouts_are_named(self):
-        for name, d in (('cut short', index(5, 2)[:0x28]), ('header only', ss.NLG_DICT + bytes(4)),
+        for name, d in (('cut short', index(5, 2)[:0x28]), ('header only', nlg.NLG_DICT + bytes(4)),
                         ('section chunk out of range', index(2, 1, [bytes([0, 2]) + bytes(14)])), ('more records than chunks', index(1, 2))):
             with self.subTest(name), self.assertRaisesRegex(SystemExit, r"^\[RED\] /a\.dict: the index .* is not in the layout of Luigi's Mansion 3's archives"):
-                ss.nlg_dict(d, '/a.dict')
+                nlg.nlg_dict(d, '/a.dict')
 
 
 class ScanFile(unittest.TestCase):
@@ -43,7 +43,7 @@ class ScanFile(unittest.TestCase):
 
     def scan(self, path, rel):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out): r = ss.scan_file((str(path), rel))
+        with contextlib.redirect_stdout(out): r = scan_files.scan_file((str(path), rel))
         return r, out.getvalue()
 
     def test_red_line_of_a_reader(self):
@@ -55,14 +55,14 @@ class ScanFile(unittest.TestCase):
 
     def test_exception_of_a_reader(self):
         p = self.tmp / 'a.dict'; p.write_bytes(index(1, 1))
-        with mock.patch.object(ss, 'nlg_shaders', side_effect=IndexError('list index out of range')):
+        with mock.patch.object(scan_files, 'nlg_shaders', side_effect=IndexError('list index out of range')):
             (_, _, _, extra), out = self.scan(p, 'a.dict')
         self.assertEqual(extra, ('unreadable', 'a.dict: IndexError: list index out of range'))
         self.assertEqual(out, '[RED] a.dict: IndexError: list index out of range (its shaders are left out)\n')
 
     def test_interrupt_is_not_taken(self):
         p = self.tmp / 'a.dict'; p.write_bytes(index(1, 1))
-        with mock.patch.object(ss, 'nlg_shaders', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt): self.scan(p, 'a.dict')
+        with mock.patch.object(scan_files, 'nlg_shaders', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt): self.scan(p, 'a.dict')
 
     def test_split_goes_on(self):   # the whole split: the unreadable archive is reported once more at the end, the tables are written and the split exits 0
         rom = self.tmp / 'RomFS'; (rom / 'sub').mkdir(parents=True)

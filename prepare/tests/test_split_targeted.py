@@ -17,7 +17,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'app/tests'), str(REPO / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss   # its magics and skey; the splits below run it as a program, on this test's own profile
+import decomp, game_archives, romfs, scan_files, scan_jobs, shader_archives, shader_key, shader_program, shader_resources, time   # its magics and skey; the splits below run it as a program, on this test's own profile
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -42,8 +42,8 @@ def sarc(members):   # a SARC of (name, bytes) members (tools/fuzz/fuzz_shader_s
 
 def stage(sph_type, n):
     """(control section, code area) of one stage as tools/fuzz/fuzz_shader_split.py's stage makes it, with n in an instruction word so each n is another shader"""
-    code = bytearray(ss.GFX_MAGIC + bytes(0x2c)); code += struct.pack('<I', sph_type) + bytes(0x4c); code += bytes.fromhex('0f00000000000000') * 7 + struct.pack('<Q', n)
-    ctl = bytearray(0x880); ctl[:4] = ss.CTL_MAGIC; struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code))
+    code = bytearray(shader_program.GFX_MAGIC + bytes(0x2c)); code += struct.pack('<I', sph_type) + bytes(0x4c); code += bytes.fromhex('0f00000000000000') * 7 + struct.pack('<Q', n)
+    ctl = bytearray(0x880); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code))
     return bytes(ctl), bytes(code)
 
 
@@ -61,6 +61,15 @@ def bnsh(v, p):
         struct.pack_into('<QQII', d, desc + 8, at, at + len(ctl), len(code), len(ctl))
     struct.pack_into('<I', d, 0x1c, len(d))
     return bytes(d)
+
+
+class Dictionaries(unittest.TestCase):
+    def test_dictionary_without_payload(self):
+        header = bytes.fromhex('37a430ec01000000')
+        full = bytes.fromhex('37a430ec02000000') + b'dictionary'
+        data = sarc([(b'a.zsdic', header), (b'b.zsdic', full)])
+        self.assertEqual(decomp.zs_dicts(data), {2: full})   # NRO collection
+        self.assertEqual(decomp.zs_dicts(data, '/Pack/ZsDic.pack.zs'), {1: header, 2: full})
 
 
 class Targeted(unittest.TestCase):
@@ -205,9 +214,9 @@ class Targeted(unittest.TestCase):
 
     def test_the_zip_probe_opens_only_wanted_files(self):   # a large RomFS (Mario Kart World: 206,326 files) is not opened file by file before the targeted scan
         files = [(str(self.tmp / 'missing' / f'f{i}'), f'f{i}') for i in range(3)] + [(str(self.rom / 'Shader/a.bnsh'), 'Shader/a.bnsh')]
-        big, todo = ss.scan_jobs(files, {'Shader/a.bnsh'})   # the missing files would raise if they were opened
+        big, todo = scan_jobs.scan_jobs(files, {'Shader/a.bnsh'})   # the missing files would raise if they were opened
         self.assertEqual((big, [f[1] for f in todo]), ([], ['Shader/a.bnsh']))
-        with self.assertRaises(FileNotFoundError): ss.scan_jobs(files)
+        with self.assertRaises(FileNotFoundError): scan_jobs.scan_jobs(files)
 
     def test_scan_each_loose_file_once(self):
         # The archive probe needs its own short read. The later pass can read each file in one open.
@@ -216,11 +225,11 @@ class Targeted(unittest.TestCase):
         self.write('plain', b'test' * 32768)
         names = ['Shader/a.bnsh', 'Shader/pack.sarc', 'tiny', 'empty', 'plain']
         files = [(str(self.rom / r), r) for r in names]
-        with mock.patch.object(ss, 'open', wraps=ss.open) as opened, \
-             mock.patch.object(ss, 'linkdata_jobs', wraps=ss.linkdata_jobs) as index:
-            big, todo = ss.scan_jobs(files)
+        with mock.patch.object(scan_jobs, 'open', wraps=romfs.open) as opened, mock.patch.object(scan_files, 'open', opened), \
+             mock.patch.object(scan_jobs, 'linkdata_jobs', wraps=shader_resources.linkdata_jobs) as index:
+            big, todo = scan_jobs.scan_jobs(files)
             self.assertEqual((big, todo), ([], files))
-            data = [ss.scan_file(job) for job in todo]
+            data = [scan_files.scan_file(job) for job in todo]
         self.assertEqual([len(row[1]) for row in data], [2, 2, 0, 0, 0])
         self.assertEqual([row[3] for row in data], [{}] * len(files))
         self.assertEqual([c.args[0] for c in opened.call_args_list], [p for p, _ in files] * 2)
@@ -235,9 +244,9 @@ class Targeted(unittest.TestCase):
         member.write_bytes(bnsh(vs(2), ps(2)))
         package = write_nup(src, self.tmp / 'game.nup')
         path = f'{package}:base/romfs/unknown'
-        direct = ss.scan_file((str(member), 'unknown'))
-        with mock.patch.object(ss, 'open', wraps=ss.open) as opened:
-            mounted = ss.scan_file((path, 'unknown'))
+        direct = scan_files.scan_file((str(member), 'unknown'))
+        with mock.patch.object(scan_files, 'open', wraps=romfs.open) as opened:
+            mounted = scan_files.scan_file((path, 'unknown'))
         self.assertEqual(len(direct[1]), 2)
         self.assertEqual(mounted, direct)
         opened.assert_called_once_with(path, 'rb', buffering=16)
@@ -247,8 +256,8 @@ class Targeted(unittest.TestCase):
         self.write('short', b'Z')
         files = [(str(self.rom / name), name) for name in ('Model/m00.bin', 'unknown', 'short')]
         import ttdat
-        with mock.patch.object(ss, 'open', wraps=ss.open) as opened, mock.patch.object(ttdat, 'open', wraps=ttdat.open) as dat:
-            big, todo = ss.scan_jobs(files)
+        with mock.patch.object(scan_jobs, 'open', wraps=romfs.open) as opened, mock.patch.object(ttdat, 'open', wraps=ttdat.open) as dat:
+            big, todo = scan_jobs.scan_jobs(files)
         self.assertEqual([job[1] for job in big], ['unknown'])
         self.assertEqual(todo, [files[0], files[2]])
         dat.assert_not_called()
@@ -265,7 +274,7 @@ class Targeted(unittest.TestCase):
         files = [(f'{package}:base/romfs/model', 'model')]
         with mock.patch.object(nup._Zstd, '_prefix', autospec=True, side_effect=nup._Zstd._prefix) as prefix, \
              mock.patch.object(nup._Zstd, '_load', autospec=True, side_effect=nup._Zstd._load) as load:
-            self.assertEqual(ss.scan_jobs(files), ([], files))
+            self.assertEqual(scan_jobs.scan_jobs(files), ([], files))
         load.assert_not_called()
         prefix.assert_called_once_with(mock.ANY, 8)
 
@@ -274,8 +283,8 @@ class Targeted(unittest.TestCase):
         import ttdat
         p = str(self.rom / 'claimed.bin')
         self.write('claimed.bin', struct.pack('<II', 256, 32) + bytes(512))
-        with mock.patch.object(ttdat, 'is_ttdat') as check, mock.patch.object(ss, 'kpka_jobs', return_value=([], {p})):
-            self.assertEqual(ss.scan_jobs([(p, 'claimed.bin')]), ([], []))
+        with mock.patch.object(ttdat, 'is_ttdat') as check, mock.patch.object(scan_jobs, 'kpka_jobs', return_value=([], {p})):
+            self.assertEqual(scan_jobs.scan_jobs([(p, 'claimed.bin')]), ([], []))
         check.assert_not_called()
 
     def test_dat_signature_bounds_and_order(self):
@@ -289,32 +298,32 @@ class Targeted(unittest.TestCase):
         files = [(str(self.rom / str(i)), str(i)) for i in range(len(data))]
         for (_, rel), blob in zip(files, data): self.write(rel, blob)
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            big, todo = ss.scan_jobs(files)
-        self.assertEqual(big, [(p, r, (ss.TTDAT, (('one', 8, 4, 4, False),))) for p, r in files[:2]])
+            big, todo = scan_jobs.scan_jobs(files)
+        self.assertEqual(big, [(p, r, (shader_archives.TTDAT, (('one', 8, 4, 4, False),))) for p, r in files[:2]])
         self.assertEqual(todo, files[2:])
         self.assertEqual(log.getvalue().count('the DAT index cannot be read'), 1)
-        self.assertEqual(ss.scan_jobs(files, {'1'}), ([big[1]], []))
+        self.assertEqual(scan_jobs.scan_jobs(files, {'1'}), ([big[1]], []))
 
     def test_archive_candidates_preserve_order_and_failed_zip_falls_back(self):
-        heads = [ss.VZIP, ss.CRA, ss.PDAT, b'', ss.ZIP, ss.CRA, ss.VZIP, ss.PDAT]
+        heads = [game_archives.VZIP, shader_archives.CRA, shader_resources.PDAT, b'', game_archives.ZIP, shader_archives.CRA, game_archives.VZIP, shader_resources.PDAT]
         files = [(str(self.rom / str(i)), str(i)) for i in range(len(heads))]
         for (_, rel), head in zip(files, heads): self.write(rel, head)
-        groups = ss.archive_candidates(files)
+        groups = scan_jobs.archive_candidates(files)
         self.assertEqual(groups, ([files[1], files[5]], [files[0], files[4], files[6]], [files[2], files[7]], set()))
         wanted = [files[0], files[3], files[4], files[6]]
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            self.assertEqual(ss.scan_jobs(wanted), ([], wanted))
+            self.assertEqual(scan_jobs.scan_jobs(wanted), ([], wanted))
         self.assertEqual(log.getvalue().count('the zip cannot be read'), 3)
 
     def test_the_archive_probe_prints_progress(self):   # the full scan's probe of every file counts them for the phone's card ('progress: <done>/<total>')
         files = [(str(self.rom / 'Shader/a.bnsh'), f'f{i}') for i in range(1000)]
         clock = iter(range(0, 10 ** 6))
         out = io.StringIO()
-        with mock.patch.object(ss.time, 'monotonic', lambda: next(clock)), contextlib.redirect_stdout(out): ss.archive_candidates(files)
+        with mock.patch.object(time, 'monotonic', lambda: next(clock)), contextlib.redirect_stdout(out): scan_jobs.archive_candidates(files)
         lines = out.getvalue().splitlines()
         self.assertTrue(lines and all(ln.startswith('progress: ') and ln.endswith('/1000') for ln in lines), lines[:3])
         out = io.StringIO()
-        with contextlib.redirect_stdout(out): ss.archive_candidates(files[:999])   # a small RomFS: no lines
+        with contextlib.redirect_stdout(out): scan_jobs.archive_candidates(files[:999])   # a small RomFS: no lines
         self.assertEqual(out.getvalue(), '')
 
     def test_no_map_takes_the_full_scan(self):
@@ -324,7 +333,7 @@ class Targeted(unittest.TestCase):
         self.same(full, t)
 
     @staticmethod
-    def key(s): return ss.skey(*s)
+    def key(s): return shader_program.skey(*s)
 
 
 if __name__ == '__main__': unittest.main()

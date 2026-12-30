@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fuzz the in-memory shader container readers of prepare/shaders/shader_split.py, dispatched as scan_file does for a loose file: scan_blob (BNSH, BAHS, MSHD, SARC and Yaz0
+"""Fuzz the in-memory shader container readers of prepare/shaders/shader_blob.py, dispatched as scan_file does for a loose file: scan_blob (BNSH, BAHS, MSHD, SARC and Yaz0
 around them, and the others it recognizes by magic), then glslc_shaders when nothing was found, sdf_shaders for 'SDF\\0' (RE Engine) and arh_entries for 'arh1' (Monolith's
 index), and uniq_keys / var_pairs over what they return.
 Seeds: one synthetic shader pair (a 0x880-byte control section and a small code area per stage, vertex and pixel), wrapped as a BNSH, a BAHS with its binary and program arrays,
@@ -12,11 +12,13 @@ import sys
 
 import fuzzlib
 
-ss = fuzzlib.import_shader_split()
+fuzzlib.import_shader_split()
+import bundle_members, decomp, game_archives, kpka, nlg, shader_monolith
+import monolith, shader_blob, shader_capcom, shader_glslc, shader_key, shader_program
 
 HARNESS = 'shader_split'
-fuzzlib.guard(ss)
-CTL, GFX, GLSLC = ss.CTL_MAGIC, ss.GFX_MAGIC, b'\x91\x68\x86\x19'
+fuzzlib.guard(bundle_members, decomp, game_archives, kpka, nlg, shader_monolith, shader_program)
+CTL, GFX, GLSLC = shader_key.CTL_MAGIC, shader_program.GFX_MAGIC, b'\x91\x68\x86\x19'
 
 
 def stage(sph_type):
@@ -117,15 +119,15 @@ def seeds():
 
 def check(data):
     try:
-        if data[:4] == b'SDF\0': found = ss.sdf_shaders(data, '/fuzz.sdf')
-        elif data[:4] == b'arh1': ss.arh_entries(data); return
+        if data[:4] == b'SDF\0': found = shader_capcom.sdf_shaders(data, '/fuzz.sdf')
+        elif data[:4] == b'arh1': monolith.arh_entries(data); return
         else:
-            found = []; ss.scan_blob(data, '/fuzz', found)
-            if not found and data[:4] != b'MSHD' and GLSLC in data: found += ss.glslc_shaders(data, '/fuzz', need=False)
-        ss.uniq_keys(found); ss.var_pairs(found)
+            found = []; shader_blob.scan_blob(data, '/fuzz', found)
+            if not found and data[:4] != b'MSHD' and GLSLC in data: found += shader_glslc.glslc_shaders(data, '/fuzz', need=False)
+        shader_program.uniq_keys(found); shader_program.var_pairs(found)
     except SystemExit as e:
         if not str(e).startswith('[RED] '): raise   # red(): the declared rejection
-    finally: ss.BAHS_VAR.clear()
+    finally: shader_program.BAHS_VAR.clear()
 
 
 if __name__ == '__main__':

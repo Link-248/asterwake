@@ -2177,7 +2177,7 @@ static const dmsh_vk_entry *main_find(uint64_t key) {
 }
 
 // A split with several structured NVN2 compute layouts for one key has no base entry.
-// Only hash on a miss or an incompatible legacy workgroup. Match shader_split.compute_key.
+// Only hash on a miss or an incompatible legacy workgroup. Match shader_key.compute_key.
 // Bindings, live requests and captures all need the same identity, even without a prepared library.
 static int local_match(const dmsh_vk_entry *e, const uint32_t dims[4]) {
     return e && e->stage == DMSH_VK_STAGE_CS && e->local[0] == dims[0] && e->local[1] == dims[1] && e->local[2] == dims[2];

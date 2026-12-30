@@ -10,6 +10,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 TOOLS = REPO / 'prepare/shaders'
@@ -31,15 +32,8 @@ def vk_functions(*names):
 NS = vk_functions('record_key', 'locate')
 SKEY = shader_key.skey
 
-
-def split_empty_record():
-    """shader_split.py's EMPTY_RECORD: the record DM_SPLIT_SELECTED writes for a shader whose code the package does not keep (no code area, no control section)"""
-    tree = ast.parse((TOOLS / 'shader_split.py').read_text())
-    node = next(n for n in tree.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'EMPTY_RECORD' for t in n.targets))
-    return eval(compile(ast.Expression(node.value), 'shader_split.py', 'eval'), {'bytes': bytes})
-
-
-EMPTY = split_empty_record()
+with patch.dict(os.environ, DM_GAME='01007BB017812000'):
+    from shader_program import EMPTY_RECORD as EMPTY
 
 
 def nvn2_ctl(tag):   # an NVN2 control section (version 0xc9), its own length at +0x30, which the key hashes as zero

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fuzz prepare/formats/nso.py's load, the one loader of NSO and NRO modules that every tool reads a game's modules through (shader_split.nso_image, uepak.nso_image, patch_nso.py and
+"""Fuzz prepare/formats/nso.py's load, the one loader of NSO and NRO modules that every tool reads a game's modules through (shader_exefs.nso_image, uepak.nso_image, patch_nso.py and
 the others call it).
 Seeds: an NSO0 with three small segments, text LZ4-compressed, ro and data stored (and the same with every segment compressed), and an NRO0 of three one-page segments.
 Clean rejection: nso.Error (a ValueError), which load raises for every module it does not read. The loaded image must have the length its segments lay out (the data segment's

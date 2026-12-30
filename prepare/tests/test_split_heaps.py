@@ -11,7 +11,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '010029B0118E8000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import game_archives, shader_resources
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -32,34 +32,34 @@ class HeapsPak(unittest.TestCase):
         for version in 0, 1:
             data = b'firstsecond!'
             d = pak(folder('', [file_entry('a.png', 0, 5), folder('sub', [file_entry('shaders.cache.nx', 5, 7, wide=True)])]), data, version)
-            got = ss.heaps_pak_files(io.BytesIO(d))
+            got = game_archives.heaps_pak_files(io.BytesIO(d))
             assert got is not None, 'a Heaps archive was not read as one'
             self.assertEqual([(n, s) for n, _, s in got], [('/a.png', 5), ('/sub/shaders.cache.nx', 7)])
             self.assertEqual(d[got[1][1]:got[1][1] + got[1][2]], b'second!')
 
     def test_other_files_are_not_heaps_archives(self):
         for d in (b'PAK', b'PAK\x09' + bytes(40), b'PACK' + bytes(40), b'PAK\0' + struct.pack('<ii', 0x7fffffff, 0) + bytes(40)):
-            self.assertIsNone(ss.heaps_pak_files(io.BytesIO(d)))
+            self.assertIsNone(game_archives.heaps_pak_files(io.BytesIO(d)))
         no_data = pak(folder('', [file_entry('a', 0, 1)]), b'x').replace(b'DATA', b'NOPE')
-        self.assertIsNone(ss.heaps_pak_files(io.BytesIO(no_data)))
+        self.assertIsNone(game_archives.heaps_pak_files(io.BytesIO(no_data)))
         too_many = pak(name('', 1) + struct.pack('<i', 100) + file_entry('a', 0, 1), b'x')   # a folder counting more children than the header holds
-        self.assertIsNone(ss.heaps_pak_files(io.BytesIO(too_many)))
+        self.assertIsNone(game_archives.heaps_pak_files(io.BytesIO(too_many)))
 
 
 class HeapsCache(unittest.TestCase):
     def test_each_comment_is_decoded_and_scanned(self):
         seen = []
-        real, ss.glslc_shaders = ss.glslc_shaders, lambda d, label, need=True, skip=(): seen.append((d, label, need)) or [(label, 'ps', b'c', d)]
+        real, shader_resources.glslc_shaders = shader_resources.glslc_shaders, lambda d, label, need=True, skip=(): seen.append((d, label, need)) or [(label, 'ps', b'c', d)]
         try:
             d = b'#version 140\nvoid main() {}\n//BIN=' + base64.b64encode(b'output one') + b'#\n\n\xff\0\0\0\0#version 140\n//BIN=' + base64.b64encode(b'output two!') + b'#\n\n'
-            found = ss.heaps_shaders(d, '/res.pak/shaders.cache.nx')
-        finally: ss.glslc_shaders = real
+            found = shader_resources.heaps_shaders(d, '/res.pak/shaders.cache.nx')
+        finally: shader_resources.glslc_shaders = real
         self.assertEqual([s[0] for s in seen], [b'output one', b'output two!'])
         self.assertTrue(all(not s[2] for s in seen))
         self.assertEqual(len(found), 2)
 
     def test_no_output_is_named(self):
-        with self.assertRaises(SystemExit) as e: ss.heaps_shaders(b'#version 140\nvoid main() {}\n', '/x.pak/shaders.cache.nx')
+        with self.assertRaises(SystemExit) as e: shader_resources.heaps_shaders(b'#version 140\nvoid main() {}\n', '/x.pak/shaders.cache.nx')
         self.assertIn('//BIN=', str(e.exception.code))
 
 

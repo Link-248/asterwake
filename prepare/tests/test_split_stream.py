@@ -16,7 +16,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '0400A3A01EE4C000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import kt_archive, scan_cache, scan_files, shader_key, shader_program, shader_resources, shader_split, split_config, split_progress
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -24,7 +24,7 @@ else: os.environ['DM_GAME'] = _had
 def nvn2_output(stage_bits, seed, size=0x100):
     """One NVN2 GLSLC output of one stage (glslc_layout's NVN2 form): header, one GPU code section header at +0xa8, its data (control section, then code area)"""
     code = bytearray(size); struct.pack_into('<I', code, 0, stage_bits << 10 | 1); code[0x80:0x84] = struct.pack('<I', seed)
-    ctl = bytearray(0x60); ctl[:4] = ss.CTL_MAGIC; ctl[4:8] = b'\xc9\0\0\0'; struct.pack_into('<I', ctl, 0x44, len(code))
+    ctl = bytearray(0x60); ctl[:4] = shader_key.CTL_MAGIC; ctl[4:8] = b'\xc9\0\0\0'; struct.pack_into('<I', ctl, 0x44, len(code))
     data = bytes(ctl) + bytes(code); soff = 0xa8 + 0x98
     sec = bytearray(0x98); struct.pack_into('<3I', sec, 0, len(data), soff, 0); struct.pack_into('<4I', sec, 0x30, 0, len(ctl), len(code), len(ctl))
     h = bytearray(0xa8); h[:4] = b'\x91\x68\x86\x19'; struct.pack_into('<I', h, 0x30, 0xc9); struct.pack_into('<I', h, 0x5c, soff + len(data)); struct.pack_into('<I', h, 0x64, 1)
@@ -39,12 +39,12 @@ def entry(data, flags=0x400000):
             z = zlib.compress(data[i:i + 0x4000]); stored += struct.pack('<H', len(z)) + bytes(8) + z
         stored += bytes(10)
     else: stored = data
-    head = bytearray(0x40); head[:8] = ss.IDRK; struct.pack_into('<QQQ', head, 8, 0x40 + len(stored), len(stored), len(data)); struct.pack_into('<I', head, 0x2c, flags)
+    head = bytearray(0x40); head[:8] = kt_archive.IDRK; struct.pack_into('<QQQ', head, 8, 0x40 + len(stored), len(stored), len(data)); struct.pack_into('<I', head, 0x2c, flags)
     return bytes(head) + stored
 
 
 def fdata(containers):
-    return ss.PDRK + struct.pack('<Q', 0x10) + b''.join(entry(c) for c in containers)
+    return kt_archive.PDRK + struct.pack('<Q', 0x10) + b''.join(entry(c) for c in containers)
 
 
 PS, VS = 5, 1
@@ -58,7 +58,7 @@ class Stream(unittest.TestCase):
         self.path = self.tmp / '0x38f972af.fdata'; self.path.write_bytes(fdata([G2S_A, G2S_B]))
 
     def scan(self):
-        with contextlib.redirect_stdout(io.StringIO()): return ss.scan_file((str(self.path), 'motor/0x38f972af.fdata'))
+        with contextlib.redirect_stdout(io.StringIO()): return scan_files.scan_file((str(self.path), 'motor/0x38f972af.fdata'))
 
     def test_one_copy_of_each_key(self):
         rel, keys, pairs, extra = self.scan()
@@ -69,26 +69,26 @@ class Stream(unittest.TestCase):
 
     def test_spooled_container_reads_the_same(self):
         whole = self.scan()
-        with mock.patch.object(ss, 'SPOOL', 16):   # every container through a temporary file
+        with mock.patch.object(shader_resources, 'SPOOL', 16):   # every container through a temporary file
             spooled = self.scan()
         self.assertEqual(whole, spooled)
 
     def test_full_prepare_keeps_less_and_writes_identical_files_after_resume(self):
         def outputs(result, folder):
             with contextlib.redirect_stdout(io.StringIO()):
-                tables = ss.split_tables([result], [], [], [], 1, {}, {}, None)
+                tables = shader_split.split_tables([result], [], [], [], 1, {}, {}, None)
                 out = self.tmp / folder
-                ss.write_outputs(tables, out / 'pkg', *(out / n for n in ('map', 'facts', 'pairs', 'extra')))
+                shader_split.write_outputs(tables, out / 'pkg', *(out / n for n in ('map', 'facts', 'pairs', 'extra')))
                 return {p.relative_to(out): p.read_bytes() for p in out.rglob('*') if p.is_file()}
 
         large = b'_S2G3000' + bytes(8) + b''.join(nvn2_output(PS, i, 0x8000) for i in (1, 2, 1))
         self.path.write_bytes(fdata([large, G2S_A]))
         raw = self.scan()
         reference = outputs(raw, 'reference')
-        with mock.patch.object(ss, 'PREPARE_SCAN', object()), mock.patch.object(ss, '_BYTES', {}):
+        with mock.patch.object(split_config, 'PREPARE_SCAN', object()), mock.patch.object(shader_program, '_BYTES', {}):
             scanned = self.scan()
             again = self.scan()
-            saved = ss.ScanCache(str(self.tmp / 'resume'), 'one')
+            saved = scan_cache.ScanCache(str(self.tmp / 'resume'), 'one')
             saved.add(0, [scanned, again])
             saved.flush()
             self.assertEqual(len(scanned[1]), 4)
@@ -97,82 +97,82 @@ class Stream(unittest.TestCase):
                 original = raw[1][key][3]
                 self.assertEqual(v[3][:0x80], original[:0x80])
                 self.assertIs(v[3], again[1][key][3])
-                if len(original) > 4096: self.assertNotIn(original, ss._BYTES)
+                if len(original) > 4096: self.assertNotIn(original, shader_program._BYTES)
                 else: self.assertEqual(original, v[3])
-        with mock.patch.object(ss, 'PREPARE_SCAN', object()), mock.patch.object(ss, '_BYTES', {}), contextlib.redirect_stdout(io.StringIO()):
-            restored = ss.ScanCache(saved.d, 'one').cached(0, 2)
+        with mock.patch.object(split_config, 'PREPARE_SCAN', object()), mock.patch.object(shader_program, '_BYTES', {}), contextlib.redirect_stdout(io.StringIO()):
+            restored = scan_cache.ScanCache(saved.d, 'one').cached(0, 2)
             self.assertEqual(restored, [scanned, again])
         self.assertEqual(reference, outputs(scanned, 'fresh'))
         self.assertEqual(reference, outputs(restored[1], 'resumed'))
 
     def test_selected_mesh_and_incompressible_areas_stay_raw(self):
-        ctl = ss.CTL_MAGIC + bytes(0x5c)
-        with mock.patch.object(ss, 'PREPARE_SCAN', object()), mock.patch.object(ss, '_BYTES', {}):
+        ctl = shader_key.CTL_MAGIC + bytes(0x5c)
+        with mock.patch.object(split_config, 'PREPARE_SCAN', object()), mock.patch.object(shader_program, '_BYTES', {}):
             for st in ('ts', 'ms'):
-                self.assertEqual(ss.entry('/a', st, ctl, bytes(8192), 'a')[3], bytes(8192))
+                self.assertEqual(shader_program.entry('/a', st, ctl, bytes(8192), 'a')[3], bytes(8192))
             noise = random.Random(1).randbytes(16384)
-            self.assertEqual(ss.entry('/a', 'ps', ctl, noise, 'a')[3], noise)
-            with mock.patch.object(ss, 'KEEP', {'a'}):
-                self.assertEqual(ss.entry('/a', 'ps', ctl, bytes(8192), 'a')[3], bytes(8192))
-                self.assertEqual(ss.entry('/b', 'ps', ctl, bytes(8192), 'b')[3], bytes(0x80))
+            self.assertEqual(shader_program.entry('/a', 'ps', ctl, noise, 'a')[3], noise)
+            with mock.patch.object(split_config, 'KEEP', {'a'}):
+                self.assertEqual(shader_program.entry('/a', 'ps', ctl, bytes(8192), 'a')[3], bytes(8192))
+                self.assertEqual(shader_program.entry('/b', 'ps', ctl, bytes(8192), 'b')[3], bytes(0x80))
 
     def test_bad_compressed_area_loses_only_that_batch(self):
-        with mock.patch.object(ss, 'PREPARE_SCAN', object()), mock.patch.object(ss, '_BYTES', {}), contextlib.redirect_stdout(io.StringIO()):
-            v = ss.entry('/a', 'ps', ss.CTL_MAGIC + bytes(0x5c), bytes(8192), 'k')
-            cache = ss.ScanCache(str(self.tmp / 'resume'), 'one')
+        with mock.patch.object(split_config, 'PREPARE_SCAN', object()), mock.patch.object(shader_program, '_BYTES', {}), contextlib.redirect_stdout(io.StringIO()):
+            v = shader_program.entry('/a', 'ps', shader_key.CTL_MAGIC + bytes(0x5c), bytes(8192), 'k')
+            cache = scan_cache.ScanCache(str(self.tmp / 'resume'), 'one')
             for i, code in enumerate((v[3], v[3][:-1], v[3], b'!' + v[3][1:])):
                 meta = v[4] if i != 2 else v[4][:3] + (1 << 50,)
                 cache.add(i, [('a', {'k': (*v[:3], code, meta)}, set(), {})])
                 cache.flush()
-            self.assertEqual(set(ss.ScanCache(cache.d, 'one').have), {0})
+            self.assertEqual(set(scan_cache.ScanCache(cache.d, 'one').have), {0})
 
     def test_shared_header_and_compute_layouts_survive_a_damaged_neighbor(self):
-        with mock.patch.object(ss, 'PREPARE_SCAN', object()), mock.patch.object(ss, '_BYTES', {}), contextlib.redirect_stdout(io.StringIO()):
-            v = ss.entry('/a', 'cs', ss.CTL_MAGIC + bytes(0x75c), bytes(8192), 'k')
+        with mock.patch.object(split_config, 'PREPARE_SCAN', object()), mock.patch.object(shader_program, '_BYTES', {}), contextlib.redirect_stdout(io.StringIO()):
+            v = shader_program.entry('/a', 'cs', shader_key.CTL_MAGIC + bytes(0x75c), bytes(8192), 'k')
             bad = (*v[:3], v[3][:-1], v[4])
             restored = {}
-            cache = ss.ScanCache(str(self.tmp / 'shared'), 'one', restore=restored.__setitem__)
+            cache = scan_cache.ScanCache(str(self.tmp / 'shared'), 'one', restore=restored.__setitem__)
             cache.add(0, [('a', b'header', set(), {})])
             cache.flush()
             for i, layout in enumerate((v, bad), 1):
                 cache.add(i, [('a', {'k': (i, (*v, {0: v, 1: layout}))}, set(), {})])
                 cache.flush()
-            ss.ScanCache(cache.d, 'one', restore=restored.__setitem__)
+            scan_cache.ScanCache(cache.d, 'one', restore=restored.__setitem__)
             self.assertEqual(set(restored), {0, 1})
             self.assertEqual(restored[0][1], b'header')
-            self.assertEqual(ss.entry_code(restored[1][1]['k'][1][5][1]), bytes(8192))
+            self.assertEqual(shader_program.entry_code(restored[1][1]['k'][1][5][1]), bytes(8192))
 
     def test_selected_keeps_only_their_code(self):
         _, keys, _, _ = self.scan()
         keep = sorted(keys)[:1]
-        with mock.patch.object(ss, 'KEEP', set(keep)): _, sel, _, _ = self.scan()
+        with mock.patch.object(split_config, 'KEEP', set(keep)): _, sel, _, _ = self.scan()
         self.assertEqual(sorted(sel), sorted(keys), 'the same keys, so the same tables')
         for k, v in sel.items():
             self.assertEqual(v[4][:2], keys[k][4][:2], 'the same digest and record check')
             if k in keep: self.assertEqual(v[:4], keys[k][:4])
             else: self.assertEqual((len(v[2]), len(v[3]), v[4][2]), (0x60, 0x80, False), 'the first bytes only: the tables need no more')
-        self.assertEqual(ss.ps_inputs(sel[sorted(keys)[-1]][3]), ss.ps_inputs(keys[sorted(keys)[-1]][3]))
+        self.assertEqual(shader_program.ps_inputs(sel[sorted(keys)[-1]][3]), shader_program.ps_inputs(keys[sorted(keys)[-1]][3]))
 
     def test_progress_inside_a_large_file(self):
         out = io.StringIO()
-        with mock.patch.object(ss, 'AT', (3, 79)), mock.patch.object(ss, 'LARGE', 16), contextlib.redirect_stdout(out):
-            at = ss.InFile('x', 1000); at.t -= 5; at.now(410)
+        with mock.patch.object(split_progress, 'AT', (3, 79)), mock.patch.object(split_progress, 'LARGE', 16), contextlib.redirect_stdout(out):
+            at = split_progress.InFile('x', 1000); at.t -= 5; at.now(410)
         self.assertEqual(out.getvalue(), 'progress: 3/79 41%\n')
         out = io.StringIO()
-        with mock.patch.object(ss, 'AT', None), contextlib.redirect_stdout(out):
-            at = ss.InFile('x', 1 << 40); at.t -= 5; at.now(10)
+        with mock.patch.object(split_progress, 'AT', None), contextlib.redirect_stdout(out):
+            at = split_progress.InFile('x', 1 << 40); at.t -= 5; at.now(10)
         self.assertEqual(out.getvalue(), '', 'not in a pool worker (J > 1)')
 
     def test_prepare_names_the_work_before_a_large_read_without_paths(self):
         out = io.StringIO()
-        with mock.patch.object(ss, 'PREPARE_SCAN', object()), mock.patch.object(ss, 'AT', (3, 79)), \
+        with mock.patch.object(split_config, 'PREPARE_SCAN', object()), mock.patch.object(split_progress, 'AT', (3, 79)), \
                 contextlib.redirect_stdout(out):
-            ss.InFile('/secret/game.fdata', 700 << 20)
-            cache = ss.ScanCache(str(self.tmp / 'secret'), 'one')
+            split_progress.InFile('/secret/game.fdata', 700 << 20)
+            cache = scan_cache.ScanCache(str(self.tmp / 'secret'), 'one')
             cache.add(0, [self.scan()])
             cache.flush()
-            with mock.patch.object(ss, 'LARGE', 1):
-                resumed = ss.ScanCache(cache.d, 'one')
+            with mock.patch.object(split_progress, 'LARGE', 1):
+                resumed = scan_cache.ScanCache(cache.d, 'one')
         self.assertEqual(set(resumed.have), {0})
         self.assertIn('split: reading file 4/79 (700 MiB)', out.getvalue())
         self.assertIn('split: restoring batch 0 (', out.getvalue())
@@ -182,7 +182,7 @@ class Stream(unittest.TestCase):
 class Signature(unittest.TestCase):
     """shader_sig agrees with same_shader, which compared the bytes of two copies"""
     def ctl(self, n=0x880, own=0x880, tail=b''):
-        c = bytearray(n); c[:4] = ss.CTL_MAGIC; struct.pack_into('<I', c, 0x20, own); return bytes(c) + tail
+        c = bytearray(n); c[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', c, 0x20, own); return bytes(c) + tail
 
     def test_agrees(self):
         code = b'\x78\x56\x34\x12' + bytes(0x60)
@@ -192,11 +192,11 @@ class Signature(unittest.TestCase):
                         ('other control byte', (self.ctl()[:0x100] + b'\1' + self.ctl()[0x101:], code))):
             with self.subTest(name):
                 x = a if name != 'bytes past its own length' else (self.ctl(0x880, 0x800), code)
-                self.assertEqual(ss.shader_sig(*x) == ss.shader_sig(*b), ss.same_shader(x, b))
+                self.assertEqual(shader_program.shader_sig(*x) == shader_program.shader_sig(*b), shader_program.same_shader(x, b))
 
-    @mock.patch.object(ss, 'KEY_SKIP', (0x770, 0x78))
+    @mock.patch.object(split_config, 'KEY_SKIP', (0x770, 0x78))
     def test_embedded_assembly_does_not_change_the_program(self):
-        code = ss.GFX_MAGIC + bytes(0x3fc)
+        code = shader_program.GFX_MAGIC + bytes(0x3fc)
 
         def control(tag, operands):
             text = b'!!NVfp5.0\n' + b' ' * 64 + b'MUL R0, ' + operands + b';\nEND\n'
@@ -208,54 +208,54 @@ class Signature(unittest.TestCase):
             return bytes(ctl)
 
         a, b = control(1, b'R1, R2'), control(2, b'R2, R1')
-        key = ss.skey(a, code)
-        self.assertEqual(key, ss.skey(b, code))
+        key = shader_program.skey(a, code)
+        self.assertEqual(key, shader_program.skey(b, code))
         for keep in (None, set()):
-            with self.subTest(keep=keep), mock.patch.object(ss, 'KEEP', keep), contextlib.redirect_stdout(io.StringIO()):
-                first, second = ss.Shaders(), ss.Shaders()
+            with self.subTest(keep=keep), mock.patch.object(split_config, 'KEEP', keep), contextlib.redirect_stdout(io.StringIO()):
+                first, second = shader_program.Shaders(), shader_program.Shaders()
                 first.append(('/a', 'ps', a, code))
                 second.append(('/b', 'ps', b, code))
                 first.append(('/b', 'ps', b, code))
                 self.assertEqual(len(first.uniq), 1)
                 jobs = [('a', first.uniq, set(), {}), ('b', second.uniq, set(), {})]
-                self.assertEqual(ss.split_tables(jobs, [], [], [], 1, {}, {}, None)['order'], [key])
+                self.assertEqual(shader_split.split_tables(jobs, [], [], [], 1, {}, {}, None)['order'], [key])
 
-        self.assertTrue(ss.same_shader((a, code), (b, code)))
+        self.assertTrue(shader_program.same_shader((a, code), (b, code)))
         for offset in (0x90, 0x300):   # instruction and embedded constant
             other = code[:offset] + b'\1' + code[offset + 1:]
-            self.assertNotEqual(key, ss.skey(a, other))
-            self.assertNotEqual(ss.shader_sig(a, code), ss.shader_sig(a, other))
+            self.assertNotEqual(key, shader_program.skey(a, other))
+            self.assertNotEqual(shader_program.shader_sig(a, code), shader_program.shader_sig(a, other))
         for offset in (0x890, 0x8ff):   # binary data inside or after the declared listing
             other = b[:offset] + b'\1' + b[offset + 1:]
-            self.assertEqual(key, ss.skey(other, code))
+            self.assertEqual(key, shader_program.skey(other, code))
             with self.assertRaisesRegex(SystemExit, 'is the same but'):
-                ss.Shaders().extend([('/a', 'ps', a, code), ('/c', 'ps', other, code)])
+                shader_program.Shaders().extend([('/a', 'ps', a, code), ('/c', 'ps', other, code)])
 
     def test_incomplete_search_rescans_only_stale_signatures(self):
-        ctl, code = self.ctl(0x900, 0x900), ss.GFX_MAGIC + bytes(0x1ffc)
-        key = ss.skey(ctl, code)
+        ctl, code = self.ctl(0x900, 0x900), shader_program.GFX_MAGIC + bytes(0x1ffc)
+        key = shader_program.skey(ctl, code)
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, DM_SPLIT_MISSING='1'), contextlib.redirect_stdout(io.StringIO()), \
-                mock.patch.object(ss, 'PREPARE_SCAN', object()), mock.patch.object(ss, '_BYTES', {}):
-            cache = ss.ScanCache(d, 'old', jobs=['a', 'b'])
-            old = ss.entry('/a', 'ps', ctl, code, key, sig=b'old digest including text')
-            current = ss.entry('/b', 'ps', ctl, code, key)
+                mock.patch.object(split_config, 'PREPARE_SCAN', object()), mock.patch.object(shader_program, '_BYTES', {}):
+            cache = scan_cache.ScanCache(d, 'old', jobs=['a', 'b'])
+            old = shader_program.entry('/a', 'ps', ctl, code, key, sig=b'old digest including text')
+            current = shader_program.entry('/b', 'ps', ctl, code, key)
             self.assertLess(len(current[3]), len(code))
             cache.add(0, [('a', {key: old}, set(), {}), ('b', {key: current}, set(), {})])
             cache.flush()
-            self.assertEqual(set(ss.ScanCache(d, 'new', jobs=['a', 'b']).have), {1})
+            self.assertEqual(set(scan_cache.ScanCache(d, 'new', jobs=['a', 'b']).have), {1})
 
     def test_a_key_twice_with_other_bytes_ends_the_split(self):
-        s = ss.Shaders()
+        s = shader_program.Shaders()
         ctl = self.ctl(); code = b'\x78\x56\x34\x12' + bytes(0x60)
         s.append(('/a', 'ps', ctl, code)); s.append(('/b', 'ps', ctl, code))
         self.assertEqual((len(s), len(s.uniq)), (2, 1))
-        with mock.patch.object(ss, 'skey', return_value=next(iter(s.uniq))), self.assertRaisesRegex(SystemExit, 'is the same but'):
+        with mock.patch.object(shader_program, 'skey', return_value=next(iter(s.uniq))), self.assertRaisesRegex(SystemExit, 'is the same but'):
             s.append(('/c', 'ps', ctl, code + b'\1'))
 
     def test_empty_record(self):
-        self.assertEqual(len(ss.EMPTY_RECORD), 0x38)
-        self.assertIsNone(ss.record_problem(self.ctl(), b'\x78\x56\x34\x12' + bytes(0x60)))
-        self.assertIn('control magic', ss.record_problem(self.ctl(), ss.CTL_MAGIC + bytes(0x60)))
+        self.assertEqual(len(shader_program.EMPTY_RECORD), 0x38)
+        self.assertIsNone(shader_program.record_problem(self.ctl(), b'\x78\x56\x34\x12' + bytes(0x60)))
+        self.assertIn('control magic', shader_program.record_problem(self.ctl(), shader_key.CTL_MAGIC + bytes(0x60)))
 
 
 if __name__ == '__main__':

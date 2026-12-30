@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/fuzz'))
 import fuzz_shader_split as fz
 
-ss = fz.ss
+import scan_files, shader_monolith, shader_nintendo, shader_program
 
 
 def pack(start, stages):
@@ -27,12 +27,12 @@ def pack(start, stages):
 
 class NdsrRecords(unittest.TestCase):
     def tearDown(self):
-        ss.BAHS_VAR.clear()
+        shader_program.BAHS_VAR.clear()
 
     def test_short_empty_packs_do_not_raise_on_partial_records(self):
         for size in range(4, 0x125):
             with self.subTest(size=size):
-                self.assertEqual(ss.ndsr_shaders(b'NDSR' + bytes(size - 4), '/empty'), [])
+                self.assertEqual(shader_nintendo.ndsr_shaders(b'NDSR' + bytes(size - 4), '/empty'), [])
 
     def test_short_shader_is_kept_for_both_record_starts(self):
         for start in (0x10, 0x14):
@@ -40,17 +40,17 @@ class NdsrRecords(unittest.TestCase):
             self.assertEqual(len(data), 0x108)
             for tail in range(16):
                 with self.subTest(start=start, tail=tail):
-                    self.assertEqual(ss.ndsr_shaders(data + bytes(tail), '/short'),
+                    self.assertEqual(shader_nintendo.ndsr_shaders(data + bytes(tail), '/short'),
                                      [(f'/short#NDSR@{offset:#x}', 'vs', ctl, code)])
 
     def test_vertex_pixel_pair_is_preserved_for_both_record_starts(self):
         for start in (0x10, 0x14):
             with self.subTest(start=start):
                 data, shaders = pack(start, [0x0461, 0x1462])
-                found = ss.ndsr_shaders(data, '/pair')
+                found = shader_nintendo.ndsr_shaders(data, '/pair')
                 self.assertEqual(found, [(f'/pair#NDSR@{offset:#x}', stage, ctl, code)
                                          for stage, (offset, ctl, code) in zip(('vs', 'ps'), shaders)])
-                self.assertEqual(ss.BAHS_VAR, {'/pair#NDSR@0x40': '/pair#NDSR#0x40',
+                self.assertEqual(shader_program.BAHS_VAR, {'/pair#NDSR@0x40': '/pair#NDSR#0x40',
                                               '/pair#NDSR@0x108': '/pair#NDSR#0x40'})
 
     def test_lone_data_entry_between_shaders(self):
@@ -67,21 +67,21 @@ class NdsrRecords(unittest.TestCase):
             shaders.append((offset, bytes(ctl), code))
         data += bytes(16)
         for j, e in enumerate(entries): struct.pack_into('<2I', data, 0x14 + 8 * j, *e)
-        found = ss.ndsr_shaders(bytes(data), '/vr')
+        found = shader_nintendo.ndsr_shaders(bytes(data), '/vr')
         self.assertEqual([(w, c, k) for w, _, c, k in found], [(f'/vr#NDSR@{o:#x}', c, k) for o, c, k in shaders])
 
     def test_pack_as_decoded_archive_member_is_scanned(self):
         # Monolith's archives (Xenoblade Chronicles X's stso.ard) hold ndsr.pck as an XBC1 member: its decoded bytes reach monolith_shaders
         data, _ = pack(0x10, [0x0461, 0x1462]); out = []
-        ss.monolith_shaders(data, '/stso.ard#XBC1@0x0', out)
-        self.assertEqual(out, ss.ndsr_shaders(data, '/stso.ard#XBC1@0x0'))
+        shader_monolith.monolith_shaders(data, '/stso.ard#XBC1@0x0', out)
+        self.assertEqual(out, shader_nintendo.ndsr_shaders(data, '/stso.ard#XBC1@0x0'))
         self.assertEqual(len(out), 2)
 
     def test_archive_member_without_ndsr_shaders_keeps_the_other_scans(self):
         # A member that starts with NDSR and gives no shader is searched as any other: here for an XBC1 stream inside it
         data, _ = pack(0x10, [0x0461, 0x1462]); out = []
-        ss.monolith_shaders(b'NDSR' + bytes(0x3c) + b'xbc1' + struct.pack('<3I', 0, len(data), len(data)) + bytes(32) + data, '/a.ard', out)
-        self.assertEqual(out, ss.ndsr_shaders(data, '/a.ard#XBC1@0x40'))
+        shader_monolith.monolith_shaders(b'NDSR' + bytes(0x3c) + b'xbc1' + struct.pack('<3I', 0, len(data), len(data)) + bytes(32) + data, '/a.ard', out)
+        self.assertEqual(out, shader_nintendo.ndsr_shaders(data, '/a.ard#XBC1@0x40'))
         self.assertEqual(len(out), 2)
 
     def test_loose_pack_file_is_scanned(self):
@@ -92,8 +92,8 @@ class NdsrRecords(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, 'lower_left.ndsr')
             with open(p, 'wb') as f: f.write(data)
-            rel, keys, pairs, _ = ss.scan_file_in((p, 'ndsr/lower_left.ndsr'))
-        self.assertEqual(set(keys), {ss.skey(ctl, code) for _, ctl, code in shaders})
+            rel, keys, pairs, _ = scan_files.scan_file_in((p, 'ndsr/lower_left.ndsr'))
+        self.assertEqual(set(keys), {shader_program.skey(ctl, code) for _, ctl, code in shaders})
         self.assertEqual(len(pairs), 1)
 
 

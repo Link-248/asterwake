@@ -10,7 +10,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/fuzz'))
 import fuzz_shader_split as fz   # its builders (SARC, BNSH) and shader_split with a profile
-ss = fz.ss
+import decomp, sarc, shader_blob
 
 
 def yaz0(b):
@@ -40,7 +40,7 @@ def fanout(member, n=8, pad=0):
 class Nesting(unittest.TestCase):
     def scan(self, d):
         out = []
-        with mock.patch.object(ss, 'scan_blob', wraps=ss.scan_blob) as calls: ss.scan_blob(d, '/UI/EUde/race.sarc', out)
+        with mock.patch.object(shader_blob, 'scan_blob', wraps=shader_blob.scan_blob) as calls: shader_blob.scan_blob(d, '/UI/EUde/race.sarc', out)
         return out, calls.call_count
 
     def test_compressed_member_is_not_overlap(self):
@@ -62,16 +62,16 @@ class Nesting(unittest.TestCase):
         for _ in range(6): d = fanout(yaz0(d), pad=0x4000)
         calls = []
         with self.assertRaisesRegex(SystemExit, 'more than 16 times the file'):
-            with mock.patch.object(ss, 'scan_blob', wraps=ss.scan_blob) as m:
-                try: ss.scan_blob(d, '/fanout', [])
+            with mock.patch.object(shader_blob, 'scan_blob', wraps=shader_blob.scan_blob) as m:
+                try: shader_blob.scan_blob(d, '/fanout', [])
                 finally: calls.append(m.call_count)
         self.assertLess(calls[0], 200)
 
     def test_yaz0_expansion_is_charged_before_it_is_decoded(self):
         # one member, no overlap, that expands about 87 times: the second budget stops it from its header, without decoding it
         d = fz.sarc([(b'bomb.szs', yaz0(bytes(4 << 20)))])
-        with mock.patch.object(ss, 'yaz0', wraps=ss.yaz0) as dec, self.assertRaisesRegex(SystemExit, 'Yaz0 archive members expand to more than 16 times the file'):
-            ss.scan_blob(d, '/bomb.sarc', [])
+        with mock.patch.object(shader_blob, 'yaz0', wraps=decomp.yaz0) as dec, self.assertRaisesRegex(SystemExit, 'Yaz0 archive members expand to more than 16 times the file'):
+            shader_blob.scan_blob(d, '/bomb.sarc', [])
         self.assertEqual(dec.call_count, 0)
 
 
@@ -79,7 +79,7 @@ class MemberNames(unittest.TestCase):
     def test_names_and_time(self):   # each name ends at its own NUL; splitting the rest of the archive per member made Fire Emblem Fortune's Weave's 9.8 MB layout SARC take 6 minutes
         members = [(b'tex%04d.bntx' % i, bytes(0x4000)) for i in range(800)]
         archive = fz.sarc(members)   # built outside the timing: only the member reading is measured (about 1 ms here, 47 s with the per-member split)
-        t = time.monotonic(); got = list(ss.sarc_members(archive)); took = time.monotonic() - t
+        t = time.monotonic(); got = list(sarc.sarc_members(archive)); took = time.monotonic() - t
         self.assertEqual(got, [(n.decode(), m) for n, m in members])
         self.assertLess(took, 1.0)
 

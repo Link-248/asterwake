@@ -2,7 +2,7 @@
 Only a complete decode is offered to the program finder. All trials in a split run in its parent, including retries."""
 import contextlib
 import contextvars
-import re
+from decomp import FileLimit, Limit, STEP, _CONTINUATION, lz4_append
 import struct
 import zlib
 
@@ -14,7 +14,6 @@ FILE_BYTES, FILE_TRIES = 32 << 20, 1024
 SEARCH_BYTES, SEARCH_TRIES = 512 << 20, 1 << 20
 SEARCH_FILES = 65536                # paths with live counters, including archive ranges and retries
 FILE_INPUT, SEARCH_INPUT = 64 << 20, 1 << 30
-STEP = 64 << 10
 WINDOW_LOG = 23                     # zstd inside a trial, at most 8 MiB of history
 BLOCK_BYTES = 4 << 20                 # stored LZ4 length
 BACK = 64 << 10                     # from the first literal marker back to the length
@@ -28,14 +27,6 @@ SEARCH_PROGRAMS, SEARCH_RECORD_BYTES = 65536, 128 << 20
 MAX_WORK_BYTES = FILE_BYTES + (1 << WINDOW_LOG) + 4 * STEP
 MAX_FILE_PAYLOAD = MAX_WORK_BYTES + FILE_RECORD_BYTES
 MAX_SEARCH_PAYLOAD = MAX_WORK_BYTES + SEARCH_RECORD_BYTES   # trials run one at a time
-
-
-class Limit(Exception):
-    """The caller keeps completed records and reports this file as unreadable."""
-
-
-class FileLimit(Limit):
-    """The file's own probing allowance ran out, independently of the rest of the search."""
 
 
 class Search:
@@ -136,48 +127,6 @@ class Budget:
             if b.programs <= 0 or size > b.records: raise Limit(name + ' shader records')
             b.programs -= 1
             b.records -= size
-
-
-_CONTINUATION = re.compile(rb'\xff*')
-
-
-def lz4_append(src, out, end, budget=None, base=0):
-    """One raw LZ4 block, with the last 64 KiB of out as its dictionary. end is the output ceiling.
-    Literal and match lengths of 15 continue in bytes until one isn't 255. The last sequence has only literals.
-    The last match starts at least 12 bytes before the end and leaves at least five literals."""
-    i, stop, last = 0, len(src), None
-    while i < stop:
-        if budget:
-            if not budget.sequences: raise FileLimit('file LZ4 sequences')
-            budget.sequences -= 1
-        token = src[i]; i += 1
-        lit = token >> 4
-        if lit == 15:
-            k = _CONTINUATION.match(src, i).end()
-            lit += (k - i) * 255; i = k
-            if i == stop: return False
-            lit += src[i]; i += 1
-        if i + lit > stop: return False
-        if lit > end - len(out): raise Limit('decoded bytes')
-        out += src[i:i + lit]; i += lit
-        if i == stop: return last is None or lit >= 5 and len(out) - last >= 12
-        if i + 2 > stop: return False
-        offset = src[i] | src[i + 1] << 8; i += 2
-        if not 0 < offset <= len(out) - base: return False
-        size = (token & 15) + 4
-        if size == 19:
-            k = _CONTINUATION.match(src, i).end()
-            size += (k - i) * 255; i = k
-            if i == stop: return False
-            size += src[i]; i += 1
-        if size > end - len(out): raise Limit('decoded bytes')
-        last = len(out)
-        while size:
-            n = min(size, STEP)
-            start = len(out) - offset
-            out += out[start:start + n] if offset >= n else (out[start:] * (n // offset + 1))[:n]
-            size -= n
-    return False
 
 
 def lz4_start(d, s, end):

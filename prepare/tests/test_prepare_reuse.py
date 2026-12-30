@@ -15,6 +15,7 @@ with patch.dict(os.environ, DM_GAME='0400486024DEC000'):
     import prepare_shaders as shaders
     import prepare_split
     import pack_android
+    import decomp, shader_program, split_config
 
 
 class Prepare(unittest.TestCase):
@@ -25,7 +26,7 @@ class Prepare(unittest.TestCase):
 
     def test_decode_bounds_and_multiple_frames(self):
         scan = prepare_split.PrepareScan(None, 1, None)
-        zstd = prepare_split.split.zstd_mod()
+        zstd = decomp.zstd_mod()
         frame = zstd.compress(b'hello')
         self.assertEqual(scan.decode(frame, None), b'hello')
         self.assertIsNone(scan.decode(frame[:-1], None))
@@ -43,9 +44,8 @@ class Prepare(unittest.TestCase):
     def test_split_cache_replaces_changed_content_and_rejects_a_torn_entry(self):
         from prepare.tests.test_split_targeted import bnsh, ps, vs
         scan = prepare_split.PrepareScan(None, 1, self.root)
-        split = prepare_split.split
         def read(n):
-            return scan.buffer(bnsh(vs(1), ps(n)), 'shader.zs', 'shader.zs', split.ZSTD_MAGIC, split.Shaders(), {})
+            return scan.buffer(bnsh(vs(1), ps(n)), 'shader.zs', 'shader.zs', decomp.ZSTD_MAGIC, shader_program.Shaders(), {})
         original = read(1)
         self.assertEqual(read(1), original)
         self.assertEqual(scan.hits, 1)
@@ -59,22 +59,21 @@ class Prepare(unittest.TestCase):
         self.assertEqual(scan.hits, 2)
 
     def test_masked_control_bytes_are_still_translation_inputs(self):
-        split = prepare_split.split
         ctl = bytearray(0x880)
         struct.pack_into('<I', ctl, 0x20, len(ctl))
         code = b'code'
-        with patch.object(split, 'KEY_SKIP', (0x770, 4)):
-            key = split.skey(bytes(ctl), code)
+        with patch.object(split_config, 'KEY_SKIP', (0x770, 4)):
+            key = shader_program.skey(bytes(ctl), code)
             path = self.root / 'ps_test.bin'
             rows = {(path.name, 0): [path.name, '0', 'pixel', key, '/source']}
-            path.write_bytes(split.package_record(ctl, code))
+            path.write_bytes(shader_program.package_record(ctl, code))
             first = shaders.record_hashes(self.root, rows)
             self.assertIn(key, first)
             ctl[0x770] = 9
-            self.assertEqual(split.skey(bytes(ctl), code), key)
-            path.write_bytes(split.package_record(ctl, code))
+            self.assertEqual(shader_program.skey(bytes(ctl), code), key)
+            path.write_bytes(shader_program.package_record(ctl, code))
             self.assertNotEqual(shaders.record_hashes(self.root, rows)[key], first[key])
-            path.write_bytes(split.EMPTY_RECORD)
+            path.write_bytes(shader_program.EMPTY_RECORD)
             self.assertFalse(shaders.record_hashes(self.root, rows))
 
     def result(self, key):
@@ -84,14 +83,14 @@ class Prepare(unittest.TestCase):
         return p
 
     def test_generated_version_label_changes_the_stamp_but_not_translation(self):
-        g = type(shaders.split.GAME)(shaders.split.GAME.dir)
+        g = type(split_config.GAME)(split_config.GAME.dir)
         g.dir = self.root
         g.rows = [('shader_versions', ['v0']), ('nvn_control', ['a'])]
         v, p, c = ['%016x' % i for i in (1, 2, 3)]
         g.table('shader_map.tsv').write_text(''.join(f'ps.bin\t{i}\tt\t{k}\tsrc\n' for i, k in enumerate((v, p, c))))
         g.table('shader_pairs.tsv').write_text(f'{v} {p}\n')
         records = {v: 'vertex', p: 'pixel', c: 'compute'}
-        with patch.object(shaders.split, 'GAME', g), patch.object(shaders, 'record_hashes', return_value=records):
+        with patch.object(split_config, 'GAME', g), patch.object(shaders, 'record_hashes', return_value=records):
             def proofs(tool='tool'):
                 return shaders.dependencies(self.root)[0](tool)
             stamp, original = shaders.dmsh_chain.inputs(g), proofs()
@@ -155,13 +154,13 @@ class Prepare(unittest.TestCase):
         marker.write_text('a' * 64)
         data = pkg / 'ps.bin'
         data.write_bytes(b'one')
-        game = type(shaders.split.GAME)(shaders.split.GAME.dir)
+        game = type(split_config.GAME)(split_config.GAME.dir)
         game.dir = self.root / 'profile'
         game.dir.mkdir()
         results = self.root / 'job'
         argv = ['builder', '--target', 'vulkan', str(pkg), 'out']
         with patch.dict(os.environ, DMSH_VK_RESULTS=str(results), DMSH_VK_REQUIRE_ALL='1', DMSH_VK_LOOSE='0'), \
-                patch.object(sys, 'argv', argv), patch.object(shaders.split, 'GAME', game), \
+                patch.object(sys, 'argv', argv), patch.object(split_config, 'GAME', game), \
                 patch.object(shaders, 'producer', return_value='tool') as producer:
             def setup(cache='enabled'):
                 return shaders.split_resume(cache, marker, marker.read_text())
@@ -270,7 +269,7 @@ class Prepare(unittest.TestCase):
                 self.assertEqual([f.stem for f in self.root.glob('*.r')], ['compute'])
 
     def test_certificates_preserve_mesh_dual_and_pixel_dependencies(self):
-        g = type(shaders.split.GAME)(shaders.split.GAME.dir)
+        g = type(split_config.GAME)(split_config.GAME.dir)
         g.dir, g.rows = self.root, []
         v, p, m, c = ['%016x' % i for i in range(4)]
         records = {k: shaders.digest(k.encode()) for k in (v, p, m, c)}
@@ -279,7 +278,7 @@ class Prepare(unittest.TestCase):
         g.table('dual_want.tsv').write_text(p + '\n')
         def sig(items):
             return shaders.digest(json.dumps(items, sort_keys=True, separators=(',', ':')).encode())
-        with patch.object(shaders.split, 'GAME', g), patch.object(shaders, 'record_hashes', return_value=records):
+        with patch.object(split_config, 'GAME', g), patch.object(shaders, 'record_hashes', return_value=records):
             for size in (32, 64):
                 fact = json.dumps(dict(mesh=True, pair=[p], size=size))
                 g.table('shader_facts.tsv').write_text(f'{m}\t{fact}\n')

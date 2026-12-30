@@ -14,7 +14,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import shader_split as split
+import archive_fields, decomp, romfs, scan_cache, scan_files, scan_pool, shader_archives, shader_split, split_config, split_decoder
 import nup
 
 INPUT_LIMIT = 8 << 20
@@ -39,31 +39,31 @@ class NoLz4:
     """lz4's C module does not load in a second interpreter: whatever file needs it goes to the main one, before a reader takes the ImportError for a Python without lz4"""
     @staticmethod
     def find_spec(name, path=None, target=None):
-        if name.partition('.')[0] == 'lz4': raise split.ForParent
+        if name.partition('.')[0] == 'lz4': raise split_decoder.ForParent
 
 
 def start_worker(s):
-    split.IN_WORKER = True
+    split_config.IN_WORKER = True
     sys.meta_path.insert(0, NoLz4)
-    split.KEEP, split.GENERIC = s['keep'], s['generic']
-    split._pool_init(s['common'], {}, s['zdicts'])
-    split.PREPARE_SCAN = PrepareScan(split.InProcess(int, ()), 1, s['cache'], s['share'])
+    split_config.KEEP, split_config.GENERIC = s['keep'], s['generic']
+    split_config._pool_init(s['common'], {}, s['zdicts'])
+    split_config.PREPARE_SCAN = PrepareScan(scan_pool.InProcess(int, ()), 1, s['cache'], s['share'], s['sources'])
 
 
 def scan_in_worker(jobs):
     """→ pickled (results with None for a file only the main interpreter may scan, frames decoded, cached results used, what the scan printed)"""
-    scan = split.PREPARE_SCAN
+    scan = split_config.PREPARE_SCAN
     hits, decoded, results, said = scan.hits, scan.decoded, [], io.StringIO()
     with nup.held():
         for job in jobs:
-            if len(job) > 2 and not split.is_cpk_job(job):
+            if len(job) > 2 and not shader_archives.is_cpk_job(job):
                 results.append(None)
                 continue
             job_said = io.StringIO()
             try:
                 with contextlib.redirect_stdout(job_said):
                     results += scan.batch([job])
-            except split.ForParent:
+            except split_decoder.ForParent:
                 results.append(None)
             else:
                 said.write(job_said.getvalue())
@@ -129,7 +129,7 @@ class FileWorkers:
 
 @functools.lru_cache(maxsize=8)
 def prepared_dictionary(data):
-    return split.zstd_mod().ZstdDict(data)
+    return decomp.zstd_mod().ZstdDict(data)
 
 
 def search_tools():
@@ -151,23 +151,25 @@ def search_tools():
 
 
 class PrepareScan:
-    def __init__(self, threads, width, cache, share=1):
+    def __init__(self, threads, width, cache, share=1, sources=None):
         self.threads, self.width = threads, width
         self.cache = cache
+        self.sources = sources
         self.hits = self.decoded = 0
         self.known, self.empty = {}, set()
         if cache:
             cache.mkdir(parents=True, exist_ok=True)
             self.used = sum(p.stat().st_size for p in cache.iterdir() if p.is_file())
             self.limit = self.used + (CACHE_LIMIT - self.used) // share   # share: the workers that add to the folder, each its part of the room
-            h = hashlib.sha256(repr((sys.version, split.KEY_SKIP, sorted(split.KEEP) if split.KEEP is not None else None)).encode())
+            h = hashlib.sha256(repr((sys.version, split_config.KEY_SKIP, sorted(split_config.KEEP) if split_config.KEEP is not None else None)).encode())
             # Cached BNSH variations read the decoded bytes, source label and these two profile settings.
-            for path in (Path(__file__), Path(split.__file__)):
-                h.update(hashlib.sha256(Path(path).read_bytes()).digest())
+            # Share one source walk with the empty-file cache and every interpreter of this run.
+            if self.sources is None: self.sources = search_tools()
+            h.update(self.sources)
             self.tools = h.digest()
 
     def decode(self, data, dictionary):
-        zstd = split.zstd_mod()
+        zstd = decomp.zstd_mod()
         try:
             decoder = zstd.ZstdDecompressor(zstd_dict=prepared_dictionary(dictionary) if dictionary else None,
                                             options={zstd.DecompressionParameter.window_log_max: 24})
@@ -182,15 +184,15 @@ class PrepareScan:
         if not self.threads or len(job) != 2 or not job[0].lower().endswith(('.zs', '.zst')):
             return None
         try:
-            with split.open(job[0], 'rb') as f:
+            with romfs.open(job[0], 'rb') as f:
                 header = f.read(18)
-                if header[:4] != split.ZSTD_MAGIC or (split.frame_size(header) or OUTPUT_LIMIT + 1) > OUTPUT_LIMIT:
+                if header[:4] != decomp.ZSTD_MAGIC or (decomp.frame_size(header) or OUTPUT_LIMIT + 1) > OUTPUT_LIMIT:
                     return None
-                dictionary_id = split.zs_dict_id(header)
-                dictionary = split.ZDICTS.get(dictionary_id)
+                dictionary_id = decomp.zs_dict_id(header)
+                dictionary = decomp.ZDICTS.get(dictionary_id)
                 if dictionary_id and (not dictionary or len(dictionary) > 1 << 20):
                     return None
-                if split.os.path.getsize(job[0]) > INPUT_LIMIT:
+                if romfs.os.path.getsize(job[0]) > INPUT_LIMIT:
                     return None
                 data = header + f.read(INPUT_LIMIT - len(header) + 1)
         except OSError:
@@ -200,7 +202,7 @@ class PrepareScan:
 
     def buffer(self, raw, path, rel, head, found, trees):
         # These BNSH variations are self-contained. A Unity file can borrow type trees.
-        cacheable = (self.cache and not split.GENERIC and head[:4] == split.ZSTD_MAGIC and raw.startswith((b'YB', b'FSHA', b'BNSH'))
+        cacheable = (self.cache and not split_config.GENERIC and head[:4] == decomp.ZSTD_MAGIC and raw.startswith((b'YB', b'FSHA', b'BNSH'))
                      and (raw[8:11] != bytes(3) or not __import__('unityfs').is_serialized(raw)))
         if cacheable:
             slot = hashlib.sha256(os.fsencode(rel))
@@ -213,12 +215,12 @@ class PrepareScan:
                     if f.read(32) == key:
                         checksum, body = f.read(32), f.read()
                         if hashlib.sha256(body).digest() == checksum:
-                            result = split.ResultUnpickler(io.BytesIO(body)).load()
+                            result = scan_cache.ResultUnpickler(io.BytesIO(body)).load()
                             self.hits += 1
                             return result
             except OSError:
                 pass
-        result = split.scan_buffer(raw, path, rel, head, found, trees)
+        result = scan_files.scan_buffer(raw, path, rel, head, found, trees)
         if not cacheable or not result[1] or result[3]: return result
         if not all('#BNSH@' in label and '#var' in label for label, _, _ in found.seen): return result
         room = min(64 << 20, self.limit - self.used + previous)
@@ -241,8 +243,8 @@ class PrepareScan:
         return result
 
     def _workers(self, width, common, zdicts):
-        return FileWorkers(self, width, dict(env=dict(os.environ), argv=sys.argv, path=sys.path, keep=split.KEEP, generic=split.GENERIC, common=common,
-                                             zdicts=zdicts, cache=self.cache, share=width))
+        return FileWorkers(self, width, dict(env=dict(os.environ), argv=sys.argv, path=sys.path, keep=split_config.KEEP, generic=split_config.GENERIC, common=common,
+                                             zdicts=zdicts, cache=self.cache, share=width, sources=self.sources))
 
     def file_workers(self, files, common, zdicts):
         """The workers for the game's loose files, or None: one worker allowed, few files, a split ZIP (each interpreter would check all of it), no interpreters"""
@@ -253,7 +255,7 @@ class PrepareScan:
         """The workers for self-contained archive ranges (CRI CPK jobs), or None: one worker allowed, fewer than two uncached CPK ranges, a split ZIP, or no interpreters"""
         if self.width < 2 or (len(sys.argv) > 1 and '.zip.001' in sys.argv[1].lower()) or not hasattr(concurrent.futures, 'InterpreterPoolExecutor'): return None
         have = cache.have if cache else ()
-        cpk_todo = sum(1 for i, j in enumerate(jobs) if i not in have and split.is_cpk_job(j))
+        cpk_todo = sum(1 for i, j in enumerate(jobs) if i not in have and shader_archives.is_cpk_job(j))
         if cpk_todo < 2: return None
         return self._workers(min(self.width, cpk_todo), common, zdicts)
 
@@ -263,14 +265,14 @@ class PrepareScan:
     EMPTY, KEY = 'files-without-shaders', 12
 
     def file_key(self, path, rel):
-        return hashlib.blake2b(repr((rel, split.content_identity(path))).encode('utf-8', 'surrogatepass'), digest_size=self.KEY).digest()
+        return hashlib.blake2b(repr((rel, romfs.content_identity(path))).encode('utf-8', 'surrogatepass'), digest_size=self.KEY).digest()
 
     def may_hold(self, files, common, zdicts):
         """The files left to search: files itself when nothing is known of them"""
         self.known = {}
         if not self.cache: return files
-        self.searched = hashlib.sha256(search_tools() + repr((split.KEY_SKIP, sorted(split.KEEP) if split.KEEP is not None else None, split.GENERIC,
-            os.environ.get('DM_SPLIT_NVN'), split._PROBE_DECODER, common, sorted((k, hashlib.sha256(v).digest()) for k, v in zdicts.items()))).encode()).digest()
+        self.searched = hashlib.sha256(self.sources + repr((split_config.KEY_SKIP, sorted(split_config.KEEP) if split_config.KEEP is not None else None, split_config.GENERIC,
+            os.environ.get('DM_SPLIT_NVN'), split_decoder._PROBE_DECODER, common, sorted((k, hashlib.sha256(v).digest()) for k, v in zdicts.items()))).encode()).digest()
         try: data = (self.cache / self.EMPTY).read_bytes()
         except OSError: data = b''
         keys = data[32:] if data[:32] == self.searched else b''
@@ -301,7 +303,7 @@ class PrepareScan:
                 item = pending.popleft()
                 raw = item.result() if item else None
                 if raw is not None: self.decoded += 1
-                results.append(split.scan_file(job, raw))
+                results.append(scan_files.scan_file(job, raw))
                 del item, raw
                 if completed: completed(len(results), results[-1])
         return results
@@ -314,7 +316,7 @@ def main():
     os.environ['J'] = '1'
     with concurrent.futures.ThreadPoolExecutor(width) as pool, nup.held():
         scan = PrepareScan(pool if width > 1 else None, width, Path(cache) if cache else None)
-        split.PREPARE_SCAN = scan
+        split_config.PREPARE_SCAN = scan
         try:
             root, main, pkg = map(Path, sys.argv[1:4])
             marker = pkg / '.split-source'
@@ -326,16 +328,16 @@ def main():
                 source = split_romfs.shader_source(image, main.parent)
             if tool == 'shader_split.py':
                 import nso
-                try: split.main()
-                except nso.Error as e: split.red(str(e))
+                try: shader_split.main()
+                except nso.Error as e: archive_fields.red(str(e))
             else:
                 runpy.run_path(str(HERE.parent / 'pack/split_android.py'), run_name='__main__')
             if source:
                 if source != split_romfs.shader_source(image, main.parent):
-                    split.red('staged modules changed during shader split')
+                    archive_fields.red('staged modules changed during shader split')
                 marker.write_text(source)
         finally:
-            split.PREPARE_SCAN = None
+            split_config.PREPARE_SCAN = None
         print(f'split: {width} workers, {scan.decoded} frames, {scan.hits} scan results kept', flush=True)
 
 

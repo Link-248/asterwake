@@ -9,14 +9,14 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 os.environ.setdefault('DM_GAME', '010015100B514000')
-import shader_split as split
+import shader_key, shader_objects, shader_program
 import vbf
 
 
 def program(stage):
-    code = bytearray(0x100); code[:4] = split.GFX_MAGIC
+    code = bytearray(0x100); code[:4] = shader_program.GFX_MAGIC
     struct.pack_into('<I', code, 0x30, {'vs': 1, 'ps': 5}[stage] << 10)
-    ctl = bytearray(0x880); ctl[:4] = split.CTL_MAGIC
+    ctl = bytearray(0x880); ctl[:4] = shader_key.CTL_MAGIC
     struct.pack_into('<I', ctl, 0x20, len(ctl))
     struct.pack_into('<I', ctl, 0x704, len(code))
     return bytes(code + ctl)
@@ -44,13 +44,13 @@ class Vbf(unittest.TestCase):
     def test_effect_and_loose_programs_use_same_key(self):
         vs, ps = program('vs'), program('ps')
         effect = b'RYHP' + bytes(9) + vs + bytes(7) + ps
-        found = split.phyre_shaders(effect, 'effect')
+        found = shader_objects.phyre_shaders(effect, 'effect')
         self.assertEqual([x[1] for x in found], ['vs', 'ps'])
         loose = struct.pack('<II', 0x100, 0x880) + vs
-        self.assertEqual(split.skey(*found[0][2:]), split.skey(*split.phyre_shaders(loose, 'loose')[0][2:]))
+        self.assertEqual(shader_program.skey(*found[0][2:]), shader_program.skey(*shader_objects.phyre_shaders(loose, 'loose')[0][2:]))
         bad = bytearray(effect); struct.pack_into('<I', bad, 13 + 0x100 + 0x704, 0x104)
-        self.assertEqual([x[1] for x in split.phyre_shaders(bad, 'bad')], ['ps'])
-        self.assertEqual(split.phyre_shaders(b'RYHP' + split.CTL_MAGIC, 'short'), [])
+        self.assertEqual([x[1] for x in shader_objects.phyre_shaders(bad, 'bad')], ['ps'])
+        self.assertEqual(shader_objects.phyre_shaders(b'RYHP' + shader_key.CTL_MAGIC, 'short'), [])
 
 
 if __name__ == '__main__': unittest.main()

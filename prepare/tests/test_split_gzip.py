@@ -14,7 +14,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/fuzz'))
 import fuzz_shader_split as fz
-ss = fz.ss
+import decomp, scan_files
 
 
 def archive():
@@ -29,7 +29,7 @@ class GzipSources(unittest.TestCase):
     def scan(self, data, name='Shaders/Shaders.arc.gz'):
         with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as log:
             path = Path(t) / 'source'; path.write_bytes(data)
-            result = ss.scan_file((str(path), name))
+            result = scan_files.scan_file((str(path), name))
         return result, log.getvalue()
 
     def test_magic_not_filename_selects_gzip(self):
@@ -45,7 +45,7 @@ class GzipSources(unittest.TestCase):
 
     def test_gzip_timestamp_is_not_an_inner_compression_header(self):
         raw = archive(); expected = self.scan(raw)
-        for magic in (ss.ZSTD_MAGIC, ss.LZ4_FRAME_MAGIC):
+        for magic in (decomp.ZSTD_MAGIC, decomp.LZ4_FRAME_MAGIC):
             with self.subTest(timestamp=magic.hex()):
                 self.assertEqual(self.scan(gzip.compress(raw, mtime=int.from_bytes(magic, 'little'))), expected)
 
@@ -66,18 +66,18 @@ class GzipSources(unittest.TestCase):
 
     def test_compressible_file_without_shaders_is_not_unreadable(self):
         data = gzip.compress(bytes(4 << 20))   # about 1000x, far beyond NEST times the file: an unreadable file would stop a registered game's build
-        self.assertGreater(4 << 20, ss.NEST * len(data))
+        self.assertGreater(4 << 20, decomp.NEST * len(data))
         (_, keys, pairs, extra), log = self.scan(data)
         self.assertEqual((keys, pairs, extra, log), ({}, set(), {}, ''))
 
     def test_decoded_byte_budget_allows_exact_limit(self):
-        with mock.patch.object(ss, 'GZIP_FLOOR', 1 << 20):
+        with mock.patch.object(decomp, 'GZIP_FLOOR', 1 << 20):
             (_, keys, pairs, extra), log = self.scan(gzip.compress(bytes(1 << 20)))
         self.assertEqual((keys, pairs, extra, log), ({}, set(), {}, ''))
 
     def test_decoded_byte_budget_counts_all_members(self):
         for data in [gzip.compress(bytes((1 << 20) + 1)), gzip.compress(bytes(1 << 20)) + gzip.compress(b'x')]:
-            with self.subTest(members=len(data)), mock.patch.object(ss, 'GZIP_FLOOR', 1 << 20):
+            with self.subTest(members=len(data)), mock.patch.object(decomp, 'GZIP_FLOOR', 1 << 20):
                 (_, keys, pairs, extra), log = self.scan(data)
                 self.assertEqual((keys, pairs), ({}, set())); self.assertIsInstance(extra, tuple); self.assertEqual(extra[0], 'unreadable')
                 self.assertIn('expands beyond', extra[1]); self.assertIn('0x100000', log)

@@ -23,7 +23,7 @@
 #   and the library is written from the result files. Pixel shaders go first; the vertex shaders' padding reads their inputs from the pixel shaders' results.
 #   Progress lines on stdout: "progress <done> <total> <stage>" (stage translate, library, done); the total is the shader count from the profile's shader_map.tsv, known
 #   before any translation
-# The package: each shader is read from the record the profile's shader_map.tsv names, once its hash (shader_split.py skey) is checked to be the key; a record that is not
+# The package: each shader is read from the record the profile's shader_map.tsv names, once its hash (shader_program.py skey) is checked to be the key; a record that is not
 #   (a package of another split: the map's numbering depends on what was scanned, base, update and DLC RomFS) is looked up by its key in the package's files of its stage,
 #   and a key the package does not hold stops the build before any translation (locate)
 # Output: dmsh_vk.lib (the library), index.json (the same reflection as JSON, for tools), inputs.tsv (game and profile inputs),
@@ -145,7 +145,7 @@ def check_translator(xlate=None):
 
 def record_key(rec, skey):
     """The key of one package record ('BTCDBTCD', +0x28 control length, +0x2c code length, from +0x38 the code area then the control section: shader_split.py), or None
-    when the record is not one, or holds no shader: a selected split's empty record (shader_split.py EMPTY_RECORD, DM_SPLIT_SELECTED) has no control section, and a
+    when the record is not one, or holds no shader: a selected split's empty record (shader_program.py EMPTY_RECORD, DM_SPLIT_SELECTED) has no control section, and a
     section shorter than 0x24 bytes does not hold its own length (+0x20), which the key reads"""
     if len(rec) < 0x38 or rec[:8] != b'BTCDBTCD': return None
     tl, cl = struct.unpack_from('<2I', rec, 0x28)
@@ -264,7 +264,7 @@ DUAL_WANT = {l.split()[0] for l in open(_dw) if l.strip() and not l.lstrip().sta
 STAGE = {'vs': VK['STAGE_VS'], 'hs': VK['STAGE_TCS'], 'ds': VK['STAGE_TES'], 'gs': VK['STAGE_GS'], 'ps': VK['STAGE_FS'], 'cs': VK['STAGE_CS'], 'ts': VK['STAGE_TS'], 'ms': VK['STAGE_MS']}
 BIND_RANGE = {**STAGE, 'cs': VK['STAGE_VS'], 'ts': VK['STAGE_TCS'], 'ms': VK['STAGE_VS']}   # the stage whose set-0 binding range a stage's bindings use (dmsh_abi_vk.h)
 SSBO = {'vs': abi.C0_SSBO_VS, 'cs': abi.C0_SSBO_CS, 'gs': abi.C0_SSBO_GS, 'ps': abi.C0_SSBO_PS, 'ts': abi.C0_SSBO_TS, 'ms': abi.C0_SSBO_MS}
-# NVN2 mesh programs' per-primitive outputs (shader_split.py mesh_facts: "mesh" after -1, codes 4 + 4 g + c) → their pixel shaders' inputs at those locations
+# NVN2 mesh programs' per-primitive outputs (shader_program.py mesh_facts: "mesh" after -1, codes 4 + 4 g + c) → their pixel shaders' inputs at those locations
 # (vk_android_spv.py per_primitive_inputs). For a pixel shader also paired with a vertex shader, only the native mesh copies get these decorations.
 MESH_PRIM = collections.defaultdict(set); _prim_of = collections.defaultdict(dict)
 for _k, _f in FACTS.items():

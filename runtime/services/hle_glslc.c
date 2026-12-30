@@ -88,7 +88,7 @@ static void capture(const void *obj, uintptr_t caller_sp) {
 
 // Every program the game makes in the same start (nvnProgramSetShaders), wherever its shaders came from: Azure Striker Gunvolt's title draws with shaders it neither compiles nor keeps in a
 // file the split can read. One file a program, in the form of a GLSLC output as far as the launcher checks it (magic, whole length at +0x44, name = the hash): "NVNP" at +4, the stage count
-// at +8, {control length, code length} of each stage from +0xc, and from +0x48 each stage's control bytes and code (shader_split.py saved_program)
+// at +8, {control length, code length} of each stage from +0xc, and from +0x48 each stage's control bytes and code (shader_glslc.py saved_program)
 enum { PROGRAM_HEADER = 0x48, PROGRAM_STAGES = 6, PROGRAM_CAP = 8192 };   // ponytail: a ceiling on the files of one start; the rest is asked for in play
 void dm_glslc_save_program(int n, const void *const *ctl, const uint32_t *nctl, const void *const *code, const uint32_t *ncode) {
     static _Atomic unsigned saved;

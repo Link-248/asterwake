@@ -11,12 +11,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/fuzz'))
 import fuzzlib
-ss = fuzzlib.import_shader_split()
+fuzzlib.import_shader_split()
+import shader_glslc, shader_key, shader_program
 
 
 def nvn2(stage=5, code=bytes(0x100)):
     """An NVN2 control section (0xd8 bytes: magic, version 0xc9, +0x40 c1 start, +0x44 code length, +0x56 stage, +0x58 thread group) and its code area"""
-    ctl = bytearray(0xd8); ctl[:8] = ss.CTL_MAGIC + b'\xc9\0\0\0'
+    ctl = bytearray(0xd8); ctl[:8] = shader_key.CTL_MAGIC + b'\xc9\0\0\0'
     struct.pack_into('<2I', ctl, 0x40, len(code), len(code)); ctl[0x56] = stage; struct.pack_into('<3I', ctl, 0x58, 32, 1, 1)
     return bytes(ctl), code
 
@@ -25,16 +26,16 @@ class NvnDumps(unittest.TestCase):
     def dumps(self, files):
         with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as log:
             for name, data in files.items(): (Path(t) / name).write_bytes(data)
-            return ss.nvn_dumps(t), log.getvalue()
+            return shader_glslc.nvn_dumps(t), log.getvalue()
 
     def test_saved_shader_is_taken_under_its_key(self):
-        ctl, code = nvn2(); k = ss.skey(ctl, code)
+        ctl, code = nvn2(); k = shader_program.skey(ctl, code)
         out, log = self.dumps({k + '.ctl': ctl + bytes(0x880 - 0xd8), k + '.code': code})   # the host's copy is longer than the section
         self.assertEqual([(w, s, c, k2) for w, s, c, k2 in out], [(f'/nvn_shdump/{k}', 'cs', ctl, code)])
         self.assertNotIn('[RED]', log)
 
     def test_short_section_and_wrong_name_are_left_out(self):
-        ctl, code = nvn2(); k = ss.skey(ctl, code)
+        ctl, code = nvn2(); k = shader_program.skey(ctl, code)
         out, log = self.dumps({k + '.ctl': ctl[:0x48], k + '.code': code, '0123456789abcdef.ctl': ctl, '0123456789abcdef.code': code})
         self.assertEqual(out, [])
         self.assertIn('less than 0xd8 bytes', log); self.assertIn('do not hash to the file name', log)
@@ -47,19 +48,19 @@ class NvnDumps(unittest.TestCase):
                 struct.pack_into('<2I', d, 0xc + 8 * i, len(ctl), len(code)); d += ctl + code
             struct.pack_into('<I', d, 0x44, len(d)); return bytes(d)
         ctl, code = nvn2()
-        self.assertEqual(ss.saved_program(saved((ctl, code)), '/glslc_capture/a'), [('/glslc_capture/a#GLSLC@0x0', 'cs', ctl, code)])
-        self.assertIsNone(ss.saved_program(b'\x91\x68\x86\x19' + bytes(0x60), '/a'))
+        self.assertEqual(shader_glslc.saved_program(saved((ctl, code)), '/glslc_capture/a'), [('/glslc_capture/a#GLSLC@0x0', 'cs', ctl, code)])
+        self.assertIsNone(shader_glslc.saved_program(b'\x91\x68\x86\x19' + bytes(0x60), '/a'))
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            self.assertEqual(ss.saved_program(saved((ctl, code))[:-4], '/a'), [])
+            self.assertEqual(shader_glslc.saved_program(saved((ctl, code))[:-4], '/a'), [])
         self.assertIn('cut short', log.getvalue())
         stages = [(c, bytes(k)) for c, k in (nvn2(1), nvn2(2))]
-        with unittest.mock.patch.object(ss, 'check', lambda *a: None), unittest.mock.patch.object(ss, 'glslc_stage', lambda c, k: {1: 'ps', 2: 'vs'}[c[0x56]]):
-            two = ss.saved_program(saved(*stages), '/b')
-        self.assertEqual(ss.var_pairs(two), {(ss.skey(*stages[1]), ss.skey(*stages[0]))})
+        with unittest.mock.patch.object(shader_glslc, 'check', lambda *a: None), unittest.mock.patch.object(shader_glslc, 'glslc_stage', lambda c, k: {1: 'ps', 2: 'vs'}[c[0x56]]):
+            two = shader_glslc.saved_program(saved(*stages), '/b')
+        self.assertEqual(shader_program.var_pairs(two), {(shader_program.skey(*stages[1]), shader_program.skey(*stages[0]))})
 
     def test_no_folder(self):
         self.assertEqual(self.dumps({})[0], [])
-        self.assertEqual(ss.nvn_dumps('/nonexistent/nvn_shdump'), [])
+        self.assertEqual(shader_glslc.nvn_dumps('/nonexistent/nvn_shdump'), [])
 
 
 class TaskMesh(unittest.TestCase):
@@ -78,7 +79,7 @@ class TaskMesh(unittest.TestCase):
         code = bytearray(code)
         code[0x80 + 0x35] = 1
         def layout():
-            return ss.mesh_facts('m', 'ms', ctl, bytes(code), {}, set()).get('mesh')
+            return shader_program.mesh_facts('m', 'ms', ctl, bytes(code), {}, set()).get('mesh')
         self.assertEqual(layout(), [128, 64, 256, 0, 1, 2, 3, 4, 5, -1, -4, 8])
         code[0x80 + 0x36] = 0
         self.assertEqual(layout()[-2:], [-1, -4])
@@ -93,7 +94,7 @@ class TaskMesh(unittest.TestCase):
         keys = {'p': ('/a', 'ps', b'', bytes(ps))}
         def layout(keys=keys):
             with contextlib.redirect_stdout(io.StringIO()) as log:
-                return ss.mesh_facts('m', 'ms', ctl, bytes(code), keys, {('m', k, 'mesh') for k in keys}).get('mesh'), log.getvalue()
+                return shader_program.mesh_facts('m', 'ms', ctl, bytes(code), keys, {('m', k, 'mesh') for k in keys}).get('mesh'), log.getvalue()
         mesh, log = layout()
         self.assertEqual(mesh, [128, 64, 256, 0, 1, 2, 3, 4, 5, 4 + 4 * 3, -1, 8, -2, 2]); self.assertIn('clip distance 0 not applied', log)
         code[0x48] = 0x03; code[0x80 + 0x35] = 1   # two of them share the location; PrimitiveId keeps its plane
@@ -110,18 +111,18 @@ class TaskMesh(unittest.TestCase):
     def test_points(self):   # a points program (control +0x5f = 1) with the point size (byte 0x35 bit 3) before position, as Ocarina of Time's 28f82c129deea140
         ctl, code = self.mesh(); ctl, code = bytearray(ctl), bytearray(code)
         ctl[0x5f] = 1; code[0x35] = 0xf8; code[0x36] = 0; struct.pack_into('<I', ctl, 0x64, 0)
-        f = ss.mesh_facts('m', 'ms', bytes(ctl), bytes(code), {}, set())
+        f = shader_program.mesh_facts('m', 'ms', bytes(ctl), bytes(code), {}, set())
         self.assertEqual((f['mesh'], f['mesh_topology']), ([128, 64, 256, 132, 0, 1, 2, 3], 1))
-        ctl[0x5f] = 3; self.assertNotIn('mesh_topology', ss.mesh_facts('m', 'ms', bytes(ctl), bytes(code), {}, set()))   # triangles, the default, are not written
+        ctl[0x5f] = 3; self.assertNotIn('mesh_topology', shader_program.mesh_facts('m', 'ms', bytes(ctl), bytes(code), {}, set()))   # triangles, the default, are not written
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            ctl[0x5f] = 2; self.assertNotIn('mesh', ss.mesh_facts('m', 'ms', bytes(ctl), bytes(code), {}, set()))
+            ctl[0x5f] = 2; self.assertNotIn('mesh', shader_program.mesh_facts('m', 'ms', bytes(ctl), bytes(code), {}, set()))
         self.assertIn('neither points (1) nor triangles (3)', log.getvalue())
 
     def test_stage_byte(self):
         ctl, code = self.mesh()
-        self.assertEqual(ss.nvn2_stage(ctl, code), 'ms')
-        self.assertEqual(ss.nvn2_stage(nvn2(6)[0], code), 'ts')
-        self.assertEqual(ss.nvn2_stage(nvn2(0)[0], code), 'vs')
+        self.assertEqual(shader_program.nvn2_stage(ctl, code), 'ms')
+        self.assertEqual(shader_program.nvn2_stage(nvn2(6)[0], code), 'ts')
+        self.assertEqual(shader_program.nvn2_stage(nvn2(0)[0], code), 'vs')
 
     def test_mesh_partners_can_read_different_components(self):
         ctl, code = self.mesh()
@@ -131,7 +132,7 @@ class TaskMesh(unittest.TestCase):
             keys = {k: ('/a', 'ps', b'', bytes(0x18) + bytes([0x06, mask]) + bytes(30))
                     for k, mask in [('p', first), ('q', second)]}
             with contextlib.redirect_stdout(io.StringIO()) as log:
-                f = ss.mesh_facts('m', 'ms', ctl, bytes(code), keys, {('m', k, 'mesh') for k in keys})
+                f = shader_program.mesh_facts('m', 'ms', ctl, bytes(code), keys, {('m', k, 'mesh') for k in keys})
             return f['mesh'], log.getvalue()
 
         # Both partners read xyz flat. Only one reads w. Unused outputs retain their plane.
@@ -152,13 +153,13 @@ class TaskMesh(unittest.TestCase):
         ps[0x19] = 0x01                                   # generic 1: x flat
         ps[0x1a] = 0x02                                   # generic 2: x perspective, written by neither
         keys = {'m': ('/a', 'ms', ctl, code), 'p': ('/a', 'ps', b'', bytes(ps))}
-        f = ss.mesh_facts('m', 'ms', ctl, code, keys, {('m', 'p', 'mesh')})
+        f = shader_program.mesh_facts('m', 'ms', ctl, code, keys, {('m', 'p', 'mesh')})
         # planes 0-3 position, 4 / 5 generic 0 x y; generic 0 y is written per vertex, so only generic 1 x is per primitive; generic 2 is padded
         self.assertEqual(f, {'local': [32, 1, 1], 'shared': 0, 'mesh': [128, 64, 256, 0, 1, 2, 3, 4, 5, -1, 8, -2, 2], 'pair': ['p']})
         with contextlib.redirect_stdout(io.StringIO()) as log:   # a pixel shader whose flat inputs are not the second header's values: a red line, the header's layout kept
-            ps[0x19] = 0x02; g = ss.mesh_facts('m', 'ms', ctl, code, {**keys, 'p': ('/a', 'ps', b'', bytes(ps))}, {('m', 'p', 'mesh')})
+            ps[0x19] = 0x02; g = shader_program.mesh_facts('m', 'ms', ctl, code, {**keys, 'p': ('/a', 'ps', b'', bytes(ps))}, {('m', 'p', 'mesh')})
         self.assertIn('[RED] mesh program m', log.getvalue()); self.assertEqual(g['mesh'][:11], f['mesh'][:11])
-        t = ss.mesh_facts('t', 'ts', nvn2(6)[0], code, keys, {('t', 'm', 'task')})
+        t = shader_program.mesh_facts('t', 'ts', nvn2(6)[0], code, keys, {('t', 'm', 'task')})
         self.assertEqual(t['mesh'], [0, 0, 0]); self.assertEqual(t['pair'], ['m'])
 
 

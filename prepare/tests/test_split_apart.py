@@ -13,7 +13,7 @@ import zlib
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
 import test_split_generic as g
-ss = g.ss
+import scan_files, shader_archives, shader_generic, shader_program, split_config, unmarked
 
 
 def loose(a, first=False):
@@ -63,17 +63,17 @@ class Apart(unittest.TestCase):
     P = g.nvn1('ps', 3)
 
     def setUp(self):
-        self.enterContext(mock.patch.object(ss, 'GENERIC', True))
+        self.enterContext(mock.patch.object(split_config, 'GENERIC', True))
         self.enterContext(mock.patch.dict(os.environ, DM_SPLIT_NVN=''))
 
     def scan(self, d):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             p = Path(tmp) / 'a.bin'
             p.write_bytes(d)
-            return ss.scan_file((str(p), p.name))
+            return scan_files.scan_file((str(p), p.name))
 
     def left_out(self, d, kept=(), *, leftovers=0):
-        progs, short = ss.generic_programs(d, '/a.bin')
+        progs, short = shader_generic.generic_programs(d, '/a.bin')
         self.assertEqual(g.found_keys(progs), g.keys(kept))
         self.assertIsNotNone(short)
         _, keys, pairs, status = self.scan(d)
@@ -98,13 +98,13 @@ class Apart(unittest.TestCase):
             self.left_out(b[1] + z + a[0] + bytes(2) + a[1])
             # Here the control's stage byte rules out the other side.
             d = a[1] + z + a[0] + z + g.nvn2(other, 3)[1]
-            progs, short = ss.generic_programs(d, '/aligned')
+            progs, short = shader_generic.generic_programs(d, '/aligned')
             self.assertEqual(([p[2:] for p in progs], short), ([a], None))
 
     def test_an_exact_match_owns_its_code(self):
         a, b, z = self.A, self.B, bytes(5)
         self.left_out(a[0] + a[1] + z + b[0], [a])
-        progs, short = ss.generic_programs(a[0] + a[1] + z + b[0], '/known', known={ss.key_ctl(a[0])})
+        progs, short = shader_generic.generic_programs(a[0] + a[1] + z + b[0], '/known', known={shader_program.key_ctl(a[0])})
         self.assertEqual(progs, [])
         self.assertIsNotNone(short)
         self.left_out(a[0] + a[1] + b[0])   # two equal claims on one area
@@ -116,7 +116,7 @@ class Apart(unittest.TestCase):
                 self.left_out(run + bytes(601) + suffix, [p])
         # When both ends leave a unique assignment the old readers still get both.
         for run in (a[0] + a[1] + b[0] + b[1], a[1] + a[0] + b[1] + b[0]):
-            progs, short = ss.generic_programs(run, '/forced')
+            progs, short = shader_generic.generic_programs(run, '/forced')
             self.assertEqual(([p[2:] for p in progs], short), ([a, b], None))
 
     def test_overlapping_code_areas(self):
@@ -129,11 +129,11 @@ class Apart(unittest.TestCase):
         # The sum of B and P's lengths reaches the start of A's code. Both program headers pass.
         d = a[0] + a[1] + p[1] + b[0] + p[0]
         self.left_out(d)
-        progs, short = ss.generic_programs(d, '/known', known={ss.key_ctl(a[0])})
+        progs, short = shader_generic.generic_programs(d, '/known', known={shader_program.key_ctl(a[0])})
         self.assertEqual(progs, [])
         self.assertIsNotNone(short)
         # With their own code areas, both stages of the run still belong together.
-        self.assertEqual(g.found_keys(ss.generic_programs(a[1] + a[0] + g.record([b, p]), '/ok')[0]), g.keys([b, p]))
+        self.assertEqual(g.found_keys(shader_generic.generic_programs(a[1] + a[0] + g.record([b, p]), '/ok')[0]), g.keys([b, p]))
 
     def test_a_run_cannot_borrow_a_readers_last_stage(self):
         from prepare.tests.test_split_targeted import bnsh
@@ -141,13 +141,13 @@ class Apart(unittest.TestCase):
         # The apparent two-stage record starts with the last code area owned by the BNSH.
         d = bnsh(a, p) + b[1] + g.nvn1('ps', 4)[0] + b[0]
         _, keys, pairs, status = self.scan(d)
-        self.assertEqual((set(keys), pairs), (g.keys([a, p]), {(ss.skey(*a), ss.skey(*p))}))
+        self.assertEqual((set(keys), pairs), (g.keys([a, p]), {(shader_program.skey(*a), shader_program.skey(*p))}))
         self.assertEqual(status, ('unreadable', '/a.bin: 2 control section(s) with no code area the layout gives'))
 
     def test_the_header_and_size_cannot_tell_which_one(self):
         a, b = self.A, self.B
-        self.assertEqual(ss.gen_stage(a[0], a[1], False), ss.gen_stage(a[0], b[1], False))
-        self.assertNotEqual(ss.skey(*a), ss.skey(a[0], b[1]))
+        self.assertEqual(shader_generic.gen_stage(a[0], a[1], False), shader_generic.gen_stage(a[0], b[1], False))
+        self.assertNotEqual(shader_program.skey(*a), shader_program.skey(a[0], b[1]))
         self.left_out(a[0] + bytes(600) + b[1], leftovers=1)
         self.left_out(a[0] + bytes(600) + b[0] + bytes(600) + a[1] + b[1], leftovers=2)
         self.left_out(a[0] + bytes(600) + g.nvn1('vs', 1, n=0x500)[1], leftovers=1)
@@ -159,7 +159,7 @@ class Apart(unittest.TestCase):
         self.assertEqual(len(d), 263040)
         tracemalloc.start()
         try:
-            progs, short = ss.generic_programs(d, '/ambiguous')
+            progs, short = shader_generic.generic_programs(d, '/ambiguous')
             peak = tracemalloc.get_traced_memory()[1]
         finally: tracemalloc.stop()
         self.assertFalse(progs)
@@ -169,12 +169,12 @@ class Apart(unittest.TestCase):
     def indexed(self, d, expect):
         for data in (d, zlib.compress(d)):
             with self.subTest(head=data[:16]):
-                progs, short = ss.generic_programs(data, '/a.bin')
+                progs, short = shader_generic.generic_programs(data, '/a.bin')
                 self.assertIsNone(short)
                 self.assertEqual([v[2:] for v in progs], expect)
                 _, keys, pairs, status = self.scan(data)
                 self.assertEqual([v[2:4] for v in keys.values()], expect)
-                self.assertEqual(pairs, {(ss.skey(*self.A), ss.skey(*self.P))} if len(expect) > 1 else set())
+                self.assertEqual(pairs, {(shader_program.skey(*self.A), shader_program.skey(*self.P))} if len(expect) > 1 else set())
                 self.assertEqual(status, {})
 
     def test_hbh1_offsets_are_relative_to_nxgl(self):
@@ -199,7 +199,7 @@ class Apart(unittest.TestCase):
         for data in (d, zlib.compress(d)):
             _, keys, pairs, status = self.scan(data)
             self.assertEqual([v[2:4] for v in keys.values()], [a, p])
-            self.assertEqual(pairs, {(ss.skey(*a), ss.skey(*p))})
+            self.assertEqual(pairs, {(shader_program.skey(*a), shader_program.skey(*p))})
             self.assertEqual(status, {})
         self.left_out(replace(d, 12, len(d) + 1))   # the table is damaged, the neighbours are still there
         self.left_out(replace(d, len(d) - len(p[1]) + 0x30, g.SPH1['vs']))
@@ -212,14 +212,14 @@ class Apart(unittest.TestCase):
         # When the table and the old layout agree, keep the original source and priority.
         for k in (end, (end + 255) & ~255):
             data = replace(d[:k] + a[1], 12, k)
-            progs, short = ss.generic_programs(data, '/aligned')
+            progs, short = shader_generic.generic_programs(data, '/aligned')
             self.assertEqual((progs, short), ([('/aligned#FOUND@0x20', 'vs', *a)], None))
 
     def cpk_member(self, data):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             path = Path(tmp) / 'a.cpk'
-            path.write_bytes(ss.CPK + bytes(12) + data)
-            return ss.scan_file((str(path), path.name, [('a', 16, len(data), len(data))]))
+            path.write_bytes(shader_archives.CPK + bytes(12) + data)
+            return scan_files.scan_file((str(path), path.name, [('a', 16, len(data), len(data))]))
 
     def test_nxgl_in_a_cpk_member(self):
         _, keys, pairs, extra = self.cpk_member(hbh(self.A))
@@ -236,12 +236,12 @@ class Apart(unittest.TestCase):
 
     def test_cpk_ranges_and_loose_tables_share_their_limits(self):
         import cpk
-        u = ss.unmarked
+        u = unmarked
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cpk, 'read', side_effect=[hbh(self.A), hbh(self.B)]):
             path = Path(tmp) / 'a.cpk'
-            path.write_bytes(ss.CPK + bytes(12))
+            path.write_bytes(shader_archives.CPK + bytes(12))
             with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(u, 'FILE_PROGRAMS', 1), u.search():
-                one, two = [ss.scan_file((str(path), path.name, [(name,)])) for name in ('a', 'b')]
+                one, two = [scan_files.scan_file((str(path), path.name, [(name,)])) for name in ('a', 'b')]
             self.assertEqual((set(one[1]), one[3]), (g.keys([self.A]), {}))
             self.assertEqual((two[1], two[3][0]), ({}, 'unreadable'))
             self.assertIn('budget', two[3][1])
@@ -254,7 +254,7 @@ class Apart(unittest.TestCase):
         z = zlib.compressobj(wbits=-15)
         data = z.compress(primitive(a, p)) + z.flush()
         _, keys, pairs, extra = self.scan(data)
-        self.assertEqual((set(keys), pairs, extra), (g.keys([a, p]), {(ss.skey(*a), ss.skey(*p))}, {}))
+        self.assertEqual((set(keys), pairs, extra), (g.keys([a, p]), {(shader_program.skey(*a), shader_program.skey(*p))}, {}))
         with mock.patch.dict(os.environ, DM_SPLIT_NVN='2'):
             self.assertEqual(self.scan(data)[1:], ({}, set(), {}))
             self.assertEqual(self.scan(hbh(a))[1:], ({}, set(), {}))
@@ -268,7 +268,7 @@ class Apart(unittest.TestCase):
 
     def test_already_read_aligned_record_keeps_its_label(self):
         ctl, code = self.A
-        progs, short = ss.generic_programs(code + bytes(5) + ctl, '/aligned')
+        progs, short = shader_generic.generic_programs(code + bytes(5) + ctl, '/aligned')
         self.assertEqual((progs, short), ([('/aligned#FOUND@0x105', 'vs', ctl, code)], None))
         # New trials cannot infer a separation by rounding the position.
         z = zlib.compressobj(wbits=-15)
@@ -317,12 +317,12 @@ class Apart(unittest.TestCase):
         for d, words in ((hbh(self.A), (0, 0x24, 0x28, 72, 76, 80, 84)), (primitive(self.A, self.P), range(0, 16, 4)),
                          (object_file(self.A, self.P), range(0, 24, 4)), (loose(self.A), range(0, 16, 4))):
             for n in range(min(len(d), 128)):
-                self.assertFalse(ss.generic_programs(d[:n], '/cut')[0])
+                self.assertFalse(shader_generic.generic_programs(d[:n], '/cut')[0])
             for off in words:
-                self.assertFalse(ss.generic_programs(replace(d, off, 0xffffffff), '/bad')[0])
+                self.assertFalse(shader_generic.generic_programs(replace(d, off, 0xffffffff), '/bad')[0])
         # The three words following the HBH1 magic are not index fields. Its offsets live at 0x24 and 0x28.
         for off in (4, 8, 12):
-            self.assertEqual(g.found_keys(ss.generic_programs(replace(hbh(self.A), off, 0xffffffff), '/a')[0]), g.keys([self.A]))
+            self.assertEqual(g.found_keys(shader_generic.generic_programs(replace(hbh(self.A), off, 0xffffffff), '/a')[0]), g.keys([self.A]))
 
 
 if __name__ == '__main__': unittest.main()

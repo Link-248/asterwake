@@ -8,7 +8,7 @@ import zlib
 import lz4.block
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import shader_split
+import game_freak
 
 
 def gfpak(entries):
@@ -25,27 +25,23 @@ def gfpak(entries):
 class GfpakTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
-        self.real_oodle = shader_split.oodle
         def fake_oodle(comp, n):   # stands in for the game's decoder in the host (DM_OODLE_SERVE)
             self.calls.append((bytes(comp), n)); return b'K' * n
-        shader_split.oodle = fake_oodle
-
-    def tearDown(self):
-        shader_split.oodle = self.real_oodle
+        self.oodle = fake_oodle
 
     def test_entries_by_compression(self):
         # Sword's entries are LZ4; Pokémon Legends: Arceus's are Oodle Kraken (compression 3)
         raw = b'BNSH' + bytes(60)
         d = gfpak([(0, len(raw), raw), (1, len(raw), zlib.compress(raw)), (2, len(raw), lz4.block.compress(raw, store_size=False)),
                    (3, 0x40, b'kraken stream')])
-        got = list(shader_split.gfpak_members(d, 'sample.gfpak'))
+        got = list(game_freak.gfpak_members(d, 'sample.gfpak', self.oodle))
         self.assertEqual(got, [('#0', raw), ('#1', raw), ('#2', raw), ('#3', b'K' * 0x40)])
         self.assertEqual(self.calls, [(b'kraken stream', 0x40)])   # only the Oodle entry goes to the decoder
 
     def test_unknown_compression_stops(self):
         d = gfpak([(4, 8, b'????????')])
         with self.assertRaisesRegex(SystemExit, 'entry 0 has compression 4'):
-            list(shader_split.gfpak_members(d, 'sample.gfpak'))
+            list(game_freak.gfpak_members(d, 'sample.gfpak', self.oodle))
 
 
 if __name__ == '__main__':

@@ -24,6 +24,7 @@ sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa:
 import versions
 GAME = '0400A3A01EE4C000'
 with patch.dict(os.environ, DM_GAME=GAME):
+    import shader_key, shader_program, split_config
     import shader_layer as L   # shader_split reads the profile on import
 
 
@@ -45,8 +46,8 @@ class Layer(unittest.TestCase):
 
     def put(self, stage_byte, seed, name=None):
         ctl, code = nvn2(stage_byte, seed)
-        L.S.KEY_SKIP = (0, 0)
-        key = L.S.skey(ctl, code)
+        split_config.KEY_SKIP = (0, 0)
+        key = shader_program.skey(ctl, code)
         (self.req / f'{name or key}.ctl').write_bytes(ctl); (self.req / f'{name or key}.code').write_bytes(code)
         return key
 
@@ -54,7 +55,7 @@ class Layer(unittest.TestCase):
         reqs = {}
         for stage, seed in [('vs', 3), ('ps', 2), ('vs', 1)]:
             ctl, code = nvn2(1 if stage == 'vs' else 4, seed)
-            reqs[L.S.skey(ctl, code)] = (ctl, code, stage)
+            reqs[shader_program.skey(ctl, code)] = (ctl, code, stage)
         for entries in (reqs, dict(reversed(reqs.items())), dict(list(reqs.items())[:1])):
             pkg, profiles = L.make_inputs(self.game, entries, [], self.d / 'work')
             rows = (profiles / GAME / 'shader_map.tsv').read_text().splitlines()[1:]
@@ -64,7 +65,7 @@ class Layer(unittest.TestCase):
                 path = pkg / f'{st}_req.bin'
                 self.assertEqual(path.exists(), bool(keys))
                 if keys:
-                    self.assertEqual(path.read_bytes(), b''.join(L.S.package_record(*entries[k][:2]) for k in keys))
+                    self.assertEqual(path.read_bytes(), b''.join(shader_program.package_record(*entries[k][:2]) for k in keys))
                     expected.extend([path.name, str(i), L.LONG[st], k] for i, k in enumerate(keys))
             self.assertEqual([row.split('\t')[:4] for row in rows], expected)
 
@@ -76,7 +77,7 @@ class Layer(unittest.TestCase):
             code[-1] = stage_byte + primitive; code[0x35] = 0xf0; code[0x36] = 0x0f   # position and generic vector 0 (the last byte: the key does not cover the stage)
             if primitive: code[0x80 + 0x35] = primitive & 1; code[0x80 + 0x36] = primitive & 0xf0
             return bytes(ctl), bytes(code), {7: 'ms', 6: 'ts'}[stage_byte]
-        reqs = {L.S.skey(*m[:2]): m for m in (mesh(7), mesh(6), mesh(7, 1), mesh(7, 0xf0))}
+        reqs = {shader_program.skey(*m[:2]): m for m in (mesh(7), mesh(6), mesh(7, 1), mesh(7, 0xf0))}
         plain, task, number, vector = reqs
         _, profiles = L.make_inputs(self.game, reqs, [], self.d / 'work')
         facts = {k: json.loads(v) for k, v in (r.split('\t') for r in (profiles / GAME / 'shader_facts.tsv').read_text().splitlines()) if k in reqs}
@@ -84,7 +85,7 @@ class Layer(unittest.TestCase):
         self.assertEqual(facts[task]['mesh'], [0, 0, 16])
         self.assertEqual(facts[number]['mesh'][11:], [-1, -4])   # the primitive number, which 490 of PRAGMATA's 535 mesh programs write
         self.assertEqual(facts[vector]['mesh'][11:], [-1, 8, 9, 10, 11])
-        ctl, code, _ = mesh(7); code = code[:0x30]; key = L.S.skey(ctl, code)
+        ctl, code, _ = mesh(7); code = code[:0x30]; key = shader_program.skey(ctl, code)
         (self.req / f'{key}.ctl').write_bytes(ctl); (self.req / f'{key}.code').write_bytes(code)
         found, bad, _ = L.read_requests(self.req, self.game)
         self.assertEqual(list(found), []); self.assertIn('short NVN2 mesh program', bad[0])   # one such program must not end the whole run
@@ -97,7 +98,7 @@ class Layer(unittest.TestCase):
                 struct.pack_into('<HHHBBHHI', ctl, 0x58, 32, 16, 0, 0, 3, 64, 126, 0x80); code[0x35] = 0xf0; code[0x36] = 0x0f; code[0x80 + 0x36] = 0xf0
             else: struct.pack_into('<I', code, 0, {1: 0x461, 4: 0x1462}[byte])   # the program header names the stage
             for g in flat: code[0x18 + g] = 0x55
-            return L.S.skey(bytes(ctl), bytes(code)), (bytes(ctl), bytes(code), {1: 'vs', 7: 'ms', 4: 'ps'}[byte])
+            return shader_program.skey(bytes(ctl), bytes(code)), (bytes(ctl), bytes(code), {1: 'vs', 7: 'ms', 4: 'ps'}[byte])
         profile = self.d / '0400000000010000'; profile.mkdir(); (profile / 'game.tsv').write_text('title_id\t' + profile.name + '\n')
         game = L.G.Game(profile)
         (m, ms), (p, ps), (q, qs), (v, vs) = stage(7, 1), stage(4, 2, (0, 1)), stage(4, 3, (1, 3)), stage(1, 4)
@@ -170,12 +171,12 @@ class Layer(unittest.TestCase):
     def test_layout_request_keeps_identity(self):
         from test_vk_android_locate import NS as vk
         ctl, code = nvn2(5, 20)
-        base = L.S.skey(ctl, code)
+        base = shader_program.skey(ctl, code)
         controls = (ctl, ctl[:0x58] + struct.pack('<I', 1) + ctl[0x5c:])
-        keys = {L.S.compute_key(base, c) for c in controls}
+        keys = {shader_key.compute_key(base, c) for c in controls}
         self.assertEqual(len(keys), 2)
         for c in controls:
-            k = L.S.compute_key(base, c)
+            k = shader_key.compute_key(base, c)
             (self.req / f'{k}.ctl').write_bytes(c)
             (self.req / f'{k}.code').write_bytes(code)
         requests, bad, pairs = L.read_requests(self.req, self.game)
@@ -183,8 +184,8 @@ class Layer(unittest.TestCase):
         self.assertEqual(set(requests), keys)
         pkg, _ = L.make_inputs(self.game, requests, pairs, self.d / 'w')
         records = [b'BTCDBTCD'+r for r in (pkg / 'cs_req.bin').read_bytes().split(b'BTCDBTCD')[1:]]
-        self.assertEqual([vk['record_key'](r, L.S.skey) for r in records], sorted(keys))
-        k = L.S.compute_key(base, ctl)
+        self.assertEqual([vk['record_key'](r, shader_program.skey) for r in records], sorted(keys))
+        k = shader_key.compute_key(base, ctl)
         (self.req / f'{k}.ctl').write_bytes(controls[1])
         requests, bad, _ = L.read_requests(self.req, self.game)
         self.assertNotIn(k, requests)
@@ -300,7 +301,7 @@ class Layer(unittest.TestCase):
         self.assertEqual([requests[k][2] for k, _, _ in stages], ['vs', 'ps', 'cs', 'cs'])
         pkg, profiles = L.make_inputs(game, requests, pairs, self.d / 'work')
         for key, ctl, code in stages:
-            rec = L.S.package_record(ctl, code)
+            rec = shader_program.package_record(ctl, code)
             self.assertIn(bytes(rec), (pkg / f'{requests[key][2]}_req.bin').read_bytes())
         facts = dict(l.split('\t') for l in (profiles / game.id / 'shader_facts.tsv').read_text().splitlines())
         self.assertEqual(json.loads(facts[bare]), {'local': [8, 4, 2], 'shared': 32})

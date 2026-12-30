@@ -10,23 +10,23 @@ import unittest
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import shader_split as split
+import decomp, scan_files, shader_generic, shader_key, shader_program, shader_resources, shader_split, split_config
 
 
 def shader(stage):
     ctl, code = bytearray(0x880), bytearray(0x100)
-    ctl[:4] = split.CTL_MAGIC
+    ctl[:4] = shader_key.CTL_MAGIC
     struct.pack_into('<I', ctl, 0x20, len(ctl))
     struct.pack_into('<I', ctl, 0x704, len(code))
-    code[:4] = split.CS_MAGIC if stage == 'cs' else split.GFX_MAGIC
+    code[:4] = shader_program.CS_MAGIC if stage == 'cs' else shader_program.GFX_MAGIC
     if stage != 'cs':
-        struct.pack_into('<I', code, 0x30, (split.STAGES.index(stage) + 1) << 10 | 1)
+        struct.pack_into('<I', code, 0x30, (shader_program.STAGES.index(stage) + 1) << 10 | 1)
     if stage == 'ps': struct.pack_into('<I', code, 0x48, 1)   # reads generic location 0
     return bytes(ctl), bytes(code)
 
 
 def record(raw, flags=0x48, legacy=False):
-    packed = zlib.compress(raw) if legacy else split.zstd_mod().compress(raw)
+    packed = zlib.compress(raw) if legacy else decomp.zstd_mod().compress(raw)
     return struct.pack('<5I', 0xabcd00c5 if legacy else 0xabcd00c6, flags, 0, len(raw), len(packed)) + packed
 
 
@@ -42,14 +42,14 @@ class SnowdropTests(unittest.TestCase):
         struct.pack_into('<3I', ctl, 0x748, 8, 8, 1)
         code[:4] = b'\x11\x07\x20\xe2'
         data = archive(record(b'x' + ctl + code, legacy=True), record(b''.join(shader('ps'))))
-        found = split.snowdrop_shaders(data, '/both encodings', split.GenState(0, False))
+        found = shader_resources.snowdrop_shaders(data, '/both encodings', shader_generic.GenState(0, False))
         self.assertEqual([s for _, s, _, _ in found], ['cs', 'ps'])
         self.assertEqual(found[0][2:], (bytes(ctl), bytes(code)))
 
     def test_zlib_cache_records_inside_zstd_archive_chunks(self):
         raw = record(b''.join(shader('ps')), legacy=True)
-        data = archive(split.zstd_mod().compress(raw), record(b''.join(shader('vs'))))
-        found = split.snowdrop_shaders(data, '/nested', split.GenState(0, False))
+        data = archive(decomp.zstd_mod().compress(raw), record(b''.join(shader('vs'))))
+        found = shader_resources.snowdrop_shaders(data, '/nested', shader_generic.GenState(0, False))
         self.assertEqual([s for _, s, _, _ in found], ['vs', 'ps'])
         nested = [f for f in found if '#SDFZSTD@' in f[0]]
         self.assertEqual(len(nested), 1)
@@ -59,52 +59,52 @@ class SnowdropTests(unittest.TestCase):
         # An incompressible cache crosses zstd blocks: its literal c5 header must
         # not be read directly across the outer frame's block headers.
         raw = record(random.Random(0).randbytes(0x50000) + b''.join(shader('ps')), legacy=True)
-        data = archive(split.zstd_mod().compress(raw))
-        found = split.snowdrop_shaders(data, '/large wrapped cache', split.GenState(0, False))
+        data = archive(decomp.zstd_mod().compress(raw))
+        found = shader_resources.snowdrop_shaders(data, '/large wrapped cache', shader_generic.GenState(0, False))
         self.assertEqual(len(found), 1)
         self.assertIn('#SDFZSTD@', found[0][0])
         self.assertEqual(found[0][2:], shader('ps'))
 
     def test_false_frame_magic_and_non_shader_chunks_are_ignored(self):
-        data = archive(split.ZSTD_MAGIC + b'not a frame', split.zstd_mod().compress(b'other asset'))
-        self.assertEqual(split.snowdrop_shaders(data, '/other assets', split.GenState(0, False)), [])
+        data = archive(decomp.ZSTD_MAGIC + b'not a frame', decomp.zstd_mod().compress(b'other asset'))
+        self.assertEqual(shader_resources.snowdrop_shaders(data, '/other assets', shader_generic.GenState(0, False)), [])
 
     def test_byte_packed_secondary_stages_and_separable_pairs(self):
         # A control can be at an unaligned offset; a single asset may hold two stages.
         raw = b'asset reflection\0x' + b''.join(shader('vs')) + b'variant' + b''.join(shader('ps'))
         data = archive(record(raw), record(b'x' + b''.join(shader('cs')), flags=0x404))
-        found = split.snowdrop_shaders(data, '/arbitrary-name', split.GenState(0, False))
+        found = shader_resources.snowdrop_shaders(data, '/arbitrary-name', shader_generic.GenState(0, False))
         self.assertEqual([s for _, s, _, _ in found], ['vs', 'ps', 'cs'])
         for (_, stage, ctl, code) in found:
             self.assertEqual((ctl, code), shader(stage))
-        self.assertEqual(split.var_pairs(found), set())
-        self.assertEqual(len(split.separable_pairs(split.uniq_keys(found))[0]), 1)
+        self.assertEqual(shader_program.var_pairs(found), set())
+        self.assertEqual(len(shader_program.separable_pairs(shader_program.uniq_keys(found))[0]), 1)
 
     def test_scan_selects_by_berg_magic(self):
         data = archive(record(b''.join(shader('ps'))))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'without-extension'
             path.write_bytes(data)
-            rel, keys, pairs, trees = split.scan_file((str(path), 'without-extension'))
+            rel, keys, pairs, trees = scan_files.scan_file((str(path), 'without-extension'))
         self.assertEqual(rel, 'without-extension')
         self.assertEqual(len(keys), 1)
         self.assertEqual(pairs, set())
         self.assertEqual(trees, {})
 
     def test_bare_frames_and_false_control_magics_are_not_shaders(self):
-        data = archive(split.zstd_mod().compress(b''.join(shader('ps'))), record(b'other asset' + split.CTL_MAGIC + bytes(8)))
-        self.assertEqual(split.snowdrop_shaders(data, '/other assets', split.GenState(0, False)), [])
+        data = archive(decomp.zstd_mod().compress(b''.join(shader('ps'))), record(b'other asset' + shader_key.CTL_MAGIC + bytes(8)))
+        self.assertEqual(shader_resources.snowdrop_shaders(data, '/other assets', shader_generic.GenState(0, False)), [])
 
     def test_record_bounds_and_decoded_length_are_checked(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
                 data = archive(record(b''.join(shader('vs')), legacy=legacy))
                 with self.assertRaisesRegex(SystemExit, 'stored bytes out of bounds'):
-                    split.snowdrop_shaders(data[:-1], '/truncated', split.GenState(0, False))
+                    shader_resources.snowdrop_shaders(data[:-1], '/truncated', shader_generic.GenState(0, False))
                 bad = bytearray(data)
                 struct.pack_into('<I', bad, 56 + 12, 1)
                 with self.assertRaisesRegex(SystemExit, 'expected 1 raw bytes'):
-                    split.snowdrop_shaders(bytes(bad), '/bad raw size', split.GenState(0, False))
+                    shader_resources.snowdrop_shaders(bytes(bad), '/bad raw size', shader_generic.GenState(0, False))
 
     def test_dlc_romfs_has_no_main_and_joins_the_shader_union(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -121,8 +121,8 @@ class SnowdropTests(unittest.TestCase):
             struct.pack_into('<I', nso, 0x60, 0x1000)
             main = root / 'main'; main.write_bytes(nso)
             outputs = [root / n for n in ('pkg', 'map.tsv', 'facts.tsv', 'pairs.tsv', 'pso.tsv')]
-            result = subprocess.run([sys.executable, str(Path(split.__file__)), str(romfs), str(main), *map(str, outputs), str(dlc)],
-                                    env=dict(os.environ, DM_GAME=split.GAME.id, J='1'), capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(Path(shader_split.__file__)), str(romfs), str(main), *map(str, outputs), str(dlc)],
+                                    env=dict(os.environ, DM_GAME=split_config.GAME.id, J='1'), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('shaders: 1', result.stdout)
             self.assertIn('/aoc/7/content#SNOWDROP@', outputs[1].read_text())

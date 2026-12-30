@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 import test_split_shared as fixture  # noqa: E402
+import split_decoder, time
 from test_uepak_iostore import chunk_id, container
 
 
@@ -17,7 +18,6 @@ class ArchiveProgress(unittest.TestCase):
         case = fixture.PrepareShared()
         case.setUp()
         self.addCleanup(case.doCleanups)
-        split = fixture.split
         pak = case.rom / 'Game.pak'
         global_shader = fixture.inline(fixture.pixel(1))
         fixture.pak_file(pak, [('Engine/GlobalShaderCache-GLSL_SWITCH.bin', global_shader)])
@@ -37,8 +37,8 @@ class ArchiveProgress(unittest.TestCase):
                     emitted.append((now, text.split(maxsplit=6)))
                 return super().write(text)
 
-        with patch.object(sys, 'argv', case.argv), patch.object(split.time, 'monotonic', side_effect=lambda: now), \
-             patch.object(split, 'oodle', side_effect=decode), contextlib.redirect_stdout(Output()):
+        with patch.object(sys, 'argv', case.argv), patch.object(time, 'monotonic', side_effect=lambda: now), \
+             patch.object(split_decoder, 'oodle', side_effect=decode), contextlib.redirect_stdout(Output()):
             fixture.split_android.main()
         total = len(global_shader) + 2 * len(chunk)
         values = [int(line[1]) for _, line in emitted]

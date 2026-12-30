@@ -35,7 +35,7 @@ T0 = time.time()
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 if '--game' in sys.argv: os.environ.setdefault('DM_GAME', sys.argv[sys.argv.index('--game') + 1])   # (shader_split.py and the build tool read the profile of DM_GAME when imported)
-import shader_split as S   # noqa: E402
+import shader_key, shader_program, split_config   # noqa: E402
 import game as G           # noqa: E402
 import dmsh_chain          # noqa: E402
 import versions            # noqa: E402
@@ -87,7 +87,7 @@ def read_requests(req, game, now=None, grace=GRACE_S, with_size=False, links=Non
     A pair of files whose bytes do not hash to the name (a control file cut short when the game's process was stopped, a code file gone) is a problem; when it is older than
     grace seconds its files are removed, so the host writes the request again when the game next asks for the program (it skips a key whose .ctl exists); a younger one may be
     being written and is left for the next run"""
-    S.KEY_SKIP = tuple(int(x, 0) for x in game.get('shader_key_skip', '0+0').split('+'))
+    split_config.KEY_SKIP = tuple(int(x, 0) for x in game.get('shader_key_skip', '0+0').split('+'))
     now = time.time() if now is None else now
     found, bad = [], []
     for c in Path(req).glob('*.ctl'):
@@ -100,15 +100,15 @@ def read_requests(req, game, now=None, grace=GRACE_S, with_size=False, links=Non
             if not code_p.is_file(): why = 'no .code'
             else:
                 ctl, code = c.read_bytes(), code_p.read_bytes()
-                if not S.matches_key(key, ctl, code): why = f'its bytes hash to {S.skey(ctl, code)}'
-                elif not (st := S.glslc_stage(ctl, code)): why = 'no stage'
+                if not shader_program.matches_key(key, ctl, code): why = f'its bytes hash to {shader_program.skey(ctl, code)}'
+                elif not (st := shader_program.glslc_stage(ctl, code)): why = 'no stage'
                 else:
-                    if st == 'cs' and S.nvn2_ctl(ctl) and len(ctl) < 0xbc:
+                    if st == 'cs' and shader_key.nvn2_ctl(ctl) and len(ctl) < 0xbc:
                         why = 'short NVN2 compute control'   # job_for reads the driver tables through +0xbb
                     elif st in ('ts', 'ms') and (len(ctl) < 0x68 or len(code) < 0x50): why = 'short NVN2 mesh program'   # mesh_facts reads both headers
-                    elif st == 'cs' or not S.nvn2_ctl(ctl):
-                        why = S.check(key, st, ctl, code)
-                        if not why and st == 'cs' and not all(S.compute_facts(ctl)['local']): why = 'empty compute workgroup'
+                    elif st == 'cs' or not shader_key.nvn2_ctl(ctl):
+                        why = shader_program.check(key, st, ctl, code)
+                        if not why and st == 'cs' and not all(shader_key.compute_facts(ctl)['local']): why = 'empty compute workgroup'
                     if not why: out[key] = (ctl, code, st)
         except Exception as e: why = f'{type(e).__name__}: {e}'   # (a file cut short can fail any of the readers: struct.error, IndexError, ...)
         if why is None: continue
@@ -240,10 +240,10 @@ def add_partners(new, row):
 def compute_defaults(game, reqs, pairs=()):
     """Only fields the split did not supply, and a mesh program's new pixel shaders. Keep complete tables byte-identical, including manual answers. A task or mesh program the
     split missed has its layout read here too: without one it cannot be translated"""
-    defaults = {k: S.compute_facts(ctl) for k, (ctl, _, st) in reqs.items() if st == 'cs'}
+    defaults = {k: shader_key.compute_facts(ctl) for k, (ctl, _, st) in reqs.items() if st == 'cs'}
     codes = {k: (None, None, None, code) for k, (_, code, st) in reqs.items() if st == 'ps'}   # (mesh_facts reads the inputs of the pixel shaders)
     late = mesh_partners(reqs, pairs)
-    defaults |= {k: S.mesh_facts(k, st, ctl, code, codes, [(k, p, 'mesh') for p in late.get(k, ())]) for k, (ctl, code, st) in reqs.items() if st in ('ts', 'ms')}
+    defaults |= {k: shader_program.mesh_facts(k, st, ctl, code, codes, [(k, p, 'mesh') for p in late.get(k, ())]) for k, (ctl, code, st) in reqs.items() if st in ('ts', 'ms')}
     src = game.table('shader_facts.tsv')
     if defaults and src.is_file():
         for line in src.read_text().splitlines():
@@ -286,7 +286,7 @@ def make_inputs(game, reqs, pairs, work, defaults=None):
         with (pkg / name).open('wb', buffering=256 << 10) as f:
             for i, k in enumerate(keys):
                 ctl, code, _ = reqs[k]
-                f.write(S.package_record(ctl, code, st == 'cs' and S.nvn2_ctl(ctl) and S.skey(ctl, code) != k))
+                f.write(shader_program.package_record(ctl, code, st == 'cs' and shader_key.nvn2_ctl(ctl) and shader_program.skey(ctl, code) != k))
                 rows.append(f'{name}\t{i}\t{LONG[st]}\t{k}\trequested at run time')
     # Both generations capture the workgroup and shared memory, even for a key missing from the split.
     if defaults is None: defaults = compute_defaults(game, reqs)
@@ -515,8 +515,8 @@ def main(argv=None):
     # built.tsv describes the last publication. The state saved before translation can belong
     # to an interrupted replacement, so it is only evidence for individual result files.
     # A legacy key also omits the driver table. Keep those bytes out of the translator's facts.
-    provenance = {k: dict(defaults.get(k, {}), driver=S.compute_layout(ctl)[2].hex())
-                  for k, (ctl, _, st) in reqs.items() if st == 'cs' and S.nvn2_ctl(ctl)}
+    provenance = {k: dict(defaults.get(k, {}), driver=shader_key.compute_layout(ctl)[2].hex())
+                  for k, (ctl, _, st) in reqs.items() if st == 'cs' and shader_key.nvn2_ctl(ctl)}
     stamps = {k: json.dumps(v, sort_keys=True, separators=(',', ':')) for k, v in provenance.items()}
     def changed(k):
         row = built.get(k, ())

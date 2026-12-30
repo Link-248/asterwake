@@ -5,7 +5,8 @@ import unittest
 import zlib
 from pathlib import Path
 
-from prepare.tests.test_split_targeted import ss, vs
+from prepare.tests.test_split_targeted import vs
+import scan_files, shader_program
 
 
 def archive(shader, packed):
@@ -29,8 +30,8 @@ class VbfSplit(unittest.TestCase):
             for kind, packed in (('zlib', zlib.compress(shader)), ('lz4', lz4)):
                 with self.subTest(kind=kind):
                     path.write_bytes(archive(shader, packed))
-                    _, keys, _, extra = ss.scan_file((str(path), path.name))
-                    self.assertEqual(set(keys), {ss.skey(ctl, code)})
+                    _, keys, _, extra = scan_files.scan_file((str(path), path.name))
+                    self.assertEqual(set(keys), {shader_program.skey(ctl, code)})
                     self.assertEqual(extra, {})
 
 

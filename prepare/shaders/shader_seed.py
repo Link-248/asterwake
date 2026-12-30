@@ -4,11 +4,11 @@
 Usage: shader_seed.py --game <title ID> --root <layer folder> --first <shader_first.tsv> --romfs <spec> [--main <spec>] [--limit N] [--dry-run] [--jobs J]
 
 --first: rows `key<TAB>stage` ('#' comments), most wanted first. For each key not requested yet, <root>/req/<key>.code and then <key>.ctl are written (the control section cut to the
-host's snapshot length, the code unchanged; a .ctl is renamed into place last, so a request is whole when its .ctl exists), only when skey(ctl, code) of shader_split.py is the key.
+host's snapshot length, the code unchanged; a .ctl is renamed into place last, so a request is whole when its .ctl exists), only when skey(ctl, code) of shader_program.py is the key.
 The .ctl files' times run in the list's order, a few minutes in the past, so a build takes the list in its order (shader_layer.py read_requests sorts by that time) and every
 request the game writes later is younger. The profile's pairs (shader_pairs.tsv) of two requested keys are appended to req/pairs.tsv, each once.
 --romfs / --main: what shader_split.py takes (a folder, `game.nup:update/<v>/romfs`, `game.nup`, comma lists, the base game first). The records come from the RomFS files the profile's
-shader_map.tsv names for the keys, read by shader_split.py's own readers (scan_jobs, scan_file; the phone's targeted split). A key whose source is no RomFS file (main's, a captured
+shader_map.tsv names for the keys, read by the split's own readers (scan_jobs.scan_jobs, scan_files.scan_file; the phone's targeted split). A key whose source is no RomFS file (main's, a captured
 one) or that is not found is counted and left out. Environment as the phone's split: DM_NUP_FD, J (workers; --jobs, default 2).
 Exit 0 (seeded, or nothing to do), 2 a bad argument, 130 stopped (SIGINT: what was written is whole; the run can be repeated)."""
 import argparse
@@ -21,14 +21,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 if '--game' in sys.argv[:-1]: os.environ.setdefault('DM_GAME', sys.argv[sys.argv.index('--game') + 1])   # (shader_split.py reads the profile of DM_GAME when imported)
-os.environ['DM_SPLIT_SELECTED'] = '0'   # the records are kept whole (shader_split.py keep_set)
-import shader_split as S   # noqa: E402
+os.environ['DM_SPLIT_SELECTED'] = '0'   # the records are kept whole (split_config.py keep_set)
+import decomp, nup, scan_jobs, scan_pool, shader_exefs, shader_key, shader_program, split_config   # noqa: E402
+from romfs import os as romfs_os
 import shader_layer as L   # noqa: E402
 
 NVN2_CTL_LEN = 0xd8   # nvn_program.c nvn_pk_capture: NVN2_CAPTURE_SIZE (NVN1 keeps ctl_len bytes)
 AGE_S = 300           # the newest seed's age: past L.GRACE_S, so no run takes it for a request still being written
 STEP_S = 0.001        # between two seeds' times: the list's order
-NOT_ROMFS = S.NOT_ROMFS
+NOT_ROMFS = scan_jobs.NOT_ROMFS
 
 
 class Bad(Exception): pass
@@ -59,7 +60,7 @@ def read_sources(map_path, keys):
 
 def rel_of(source, rels):
     """The RomFS file of a map source ('/Shader/a.bfsha.zs#BNSH@0x10#var0', '/Lib/x.sarc.zs/member#BAHS...': the longest prefix ending at '/' or '#' or the end that is a file), None for
-    main's and the captured ones (shader_split.py profile_files)"""
+    main's and the captured ones (scan_jobs.py profile_files)"""
     if not source.startswith('/') or source.startswith(NOT_ROMFS): return None
     s = source[1:]
     return next((s[:i] for i in [i for i, ch in enumerate(s) if ch in '/#'] + [len(s)] if s[:i] in rels), None)
@@ -67,12 +68,12 @@ def rel_of(source, rels):
 
 def list_files(romfs_l):
     """[(path, relative path)] of the RomFS list (shader_split.py main: the later versions' paths carry their folder's name), and the zstd dictionaries"""
-    romfs_v = [S.nup.default_romfs(r) for r in romfs_l.split(',')]
+    romfs_v = [nup.default_romfs(r) for r in romfs_l.split(',')]
     files = []
     for i, romfs in enumerate(romfs_v):
         tag = os.path.basename(os.path.dirname(os.path.abspath(romfs))) if i else ''
-        files += sorted(((os.path.join(dp, f), (tag + '/' if tag else '') + S.posix_rel(os.path.join(dp, f), romfs)) for dp, _, fs in S.os.walk(romfs) for f in fs), key=lambda t: t[1])
-    return files, {k: v for r in romfs_v for k, v in S.zs_dicts(r).items()}
+        files += sorted(((os.path.join(dp, f), (tag + '/' if tag else '') + scan_jobs.posix_rel(os.path.join(dp, f), romfs)) for dp, _, fs in romfs_os.walk(romfs) for f in fs), key=lambda t: t[1])
+    return files, {k: v for r in romfs_v for k, v in decomp.romfs_dicts(r).items()}
 
 
 def scan_files(files, zdicts, want, romfs_l, main_l, jobs):
@@ -82,23 +83,23 @@ def scan_files(files, zdicts, want, romfs_l, main_l, jobs):
     if mains:
         try:
             import unityfs
-            common = unityfs.common_strings(S.nso_image(mains[0]))
+            common = unityfs.common_strings(shader_exefs.nso_image(mains[0]))
         except (ValueError, ImportError, OSError): common = None
-        try: nros = S.runtime_nros(S.nup.default_romfs(romfs_l.split(',')[0]), mains[0])
+        try: nros = shader_exefs.runtime_nros(nup.default_romfs(romfs_l.split(',')[0]), mains[0])
         except Exception: nros = []
-    big, todo = S.scan_jobs(files, want, mains, nros)
+    big, todo = scan_jobs.scan_jobs(files, want, mains, nros)
     batches = [[j] for j in big + todo]
-    with S.pool(jobs, common, {}, zdicts) as ex:
-        if isinstance(ex, S.InProcess):
+    with scan_pool.pool(jobs, common, {}, zdicts) as ex:
+        if isinstance(ex, scan_pool.InProcess):
             for b in batches:
-                for rel, uniq, _, _ in S.scan_batch(b): yield rel, uniq
+                for rel, uniq, _, _ in scan_pool.scan_batch(b): yield rel, uniq
             return
-        pending = {ex.submit(S.scan_batch_spilled, b) for b in batches}
+        pending = {ex.submit(scan_pool.scan_batch_spilled, b) for b in batches}
         try:
             while pending:
                 done, pending = cf.wait(pending, timeout=0.5, return_when=cf.FIRST_COMPLETED)
                 for f in done:
-                    for rel, uniq, _, _ in S.unspill(f.result()): yield rel, uniq
+                    for rel, uniq, _, _ in scan_pool.unspill(f.result()): yield rel, uniq
         finally:
             for f in pending: f.cancel()
 
@@ -109,7 +110,7 @@ def include_layouts(uniq, wanted):
     for base, entry in uniq.items():
         if entry[1] != 'cs': continue
         for v in (entry[5].values() if len(entry) > 5 else (entry,)):
-            key = S.compute_key(base, v[2])
+            key = shader_key.compute_key(base, v[2])
             if key in wanted: extra[key] = v
     uniq.update(extra)
 
@@ -117,9 +118,9 @@ def include_layouts(uniq, wanted):
 def record(key, entry):
     """(control, code) as the host writes a request, or why the record is no request of that key: None when it is not the key's"""
     st, ctl, code = entry[1], bytes(entry[2]), bytes(entry[3])
-    cut = ctl[:NVN2_CTL_LEN if S.nvn2_ctl(ctl) else S.ctl_len(ctl)]
-    if not S.matches_key(key, cut, code): return None
-    if not S.glslc_stage(cut, code): return None
+    cut = ctl[:NVN2_CTL_LEN if shader_key.nvn2_ctl(ctl) else shader_key.ctl_len(ctl)]
+    if not shader_program.matches_key(key, cut, code): return None
+    if not shader_program.glslc_stage(cut, code): return None
     return cut, code
 
 
@@ -159,7 +160,7 @@ def seed(game, root, first, rom, main=None, limit=None, dry=False, jobs=2, out=p
     """→ (seeded, not found, already requested, pairs)"""
     rows = read_first(first, limit)
     req = Path(root) / 'req'
-    S.KEY_SKIP = tuple(int(x, 0) for x in game.get('shader_key_skip', '0+0').split('+'))
+    split_config.KEY_SKIP = tuple(int(x, 0) for x in game.get('shader_key_skip', '0+0').split('+'))
     order = {k: i for i, (k, _) in enumerate(rows)}
     already = {k for k in order if (req / f'{k}.ctl').is_file()}
     todo = [k for k in order if k not in already]

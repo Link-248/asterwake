@@ -2,7 +2,7 @@
 2021.3.26f1, whose serialized files and asset bundles all come without type trees). A synthetic Shader object is written field by field from the layout,
 with values in the three fields the layout adds to 2021.2's (a program's m_PlayerSubPrograms and m_ParameterBlobIndices, the Shader's stageCounts), put in
 a serialized file without type trees, and read back the way the shader split's second pass reads a stripped file: the tree comes from KNOWN_TREES by the
-type hash. The object must read to its exact end, the 2021.2 layout must not read it so, and shader_split.unity_code_blobs must take the player programs'
+type hash. The object must read to its exact end, the 2021.2 layout must not read it so, and shader_unity.unity_code_blobs must take the player programs'
 blob indices. No game files needed."""
 import os
 import struct
@@ -13,7 +13,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import shader_unity
 import unityfs
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
@@ -140,7 +140,7 @@ class Layout(unittest.TestCase):
         d = serialized_file([shader_bytes()])
         trees = {k: unityfs.known_tree(*k) for k in unityfs.KNOWN_TREES}
         (_, _, o), = unityfs.serialized_objects(d, {}, {unityfs.CLASS_SHADER}, trees)
-        self.assertEqual(ss.unity_code_blobs(o), {0, 2, 3})   # blobs 1 and 4 hold parameters, not code
+        self.assertEqual(shader_unity.unity_code_blobs(o), {0, 2, 3})   # blobs 1 and 4 hold parameters, not code
 
 
 if __name__ == '__main__':

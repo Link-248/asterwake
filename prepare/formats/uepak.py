@@ -30,7 +30,7 @@
 #   game's own decoder reads it (hle_oodle.c, through a decode function given to Pak.read).
 # Unreal Engine 4.27 with bShareMaterialShaderCode off (OCTOPATH TRAVELER II: Majesty/Content/Paks/Majesty-Switch.pak, version 11, 3.3 GB / 376,601 files, index not encrypted, Zlib blocks)
 #   has no shader code archive at all: each material keeps its shaders in its own cooked package (.uexp) and the engine's global shaders are in Engine/GlobalShaderCache-SF_GLSL_SWITCH.bin,
-#   every shader an LSLG record stored without compression, as in a legacy pak (inline_shaders; shader_split.py ue_legacy_jobs reads them). Zlib and LZ4 blocks are decoded here (Pak.read).
+#   every shader an LSLG record stored without compression, as in a legacy pak (inline_shaders; shader_unreal.py ue_legacy_jobs reads them). Zlib and LZ4 blocks are decoded here (Pak.read).
 #   Unreal Engine 5.4 for the Switch 2 (Yoshi and the Mysterious Book: PJ045-Sage.utoc / .ucas, TOC version 6) does the same with export chunks of Unreal Engine 5's numbering, each shader an Oodle stream holding an NVN2 record with no LSLG (shader_map_entries, sage_record).
 #   With IoStore on as well (Mario & Luigi: Brothership: Vermillion-Switch.utoc / .ucas, Oodle in 256 KB blocks, TOC version 3) the cooked packages are the container's export bundles (Toc.export_bundles,
 #   named by Toc.names); the pak beside it keeps everything else, the global shader cache too.
@@ -415,7 +415,7 @@ def find_key(img, lo, hi, pak, first=()):
 class Keys:
     """The AES keys of a game's paks, from its mains (the ExeFS main of each version, base game first): keys(pak) → None for a pak whose index is not encrypted, else the key find_key finds,
     trying each main in turn; ValueError when none opens it. Each main is loaded once, at the first encrypted pak, and a key found is tried first on the next pak, so a game's
-    second pak or version does not search main again (the shader code archives, job; the paks with the shaders inline, shader_split.py ue_legacy_jobs)"""
+    second pak or version does not search main again (the shader code archives, job; the paks with the shaders inline, shader_unreal.py ue_legacy_jobs)"""
     def __init__(self, mains):
         self.mains, self.imgs, self.found, self.by_guid = list(mains), {}, [], {}
     def __call__(self, pak):
@@ -575,7 +575,7 @@ class Pak:
         return dict(off=off, raw=raw, size=size, method=self.methods[meth - 1] if meth else '', encrypted=enc, block_size=bsz, blocks=blocks), r.o
     def read(self, path, decode=None, *, progress=None):
         """A file's bytes, block by block (each block holds block_size raw bytes, the last one the rest). Zlib and LZ4 blocks are decoded here (OCTOPATH TRAVELER II: Zlib); any other
-        method needs decode(block bytes, raw length) → bytes: the game's own decoder in the Mac host (shader_split.py oodle); Octopath Traveler 0's archives go through the Oodle job instead"""
+        method needs decode(block bytes, raw length) → bytes: the game's own decoder in the Mac host (split_decoder.py oodle); Octopath Traveler 0's archives go through the Oodle job instead"""
         return b''.join(self._chunks(path, decode, progress))
     def copy_to(self, path, out, decode=None):
         """Copy a member with bounded reads, including when the pak stores it uncompressed."""
@@ -593,7 +593,8 @@ class Pak:
             return
         import zlib
         bad = (zlib.error,)   # a block its decoder refuses
-        if e['method'] == 'Zlib': decode = zlib_block
+        if e['method'] == 'Zlib':
+            from decomp import zlib_block as decode
         elif e['method'] == 'LZ4': import lz4.block; decode = lambda b, k: lz4.block.decompress(b, uncompressed_size=lz4_raw(b, k, path)); bad = (lz4.block.LZ4BlockError,)
         elif not decode: raise ValueError(f'{path} is {e["method"]}-compressed in the pak')
         left = e['raw']
@@ -609,13 +610,6 @@ class Pak:
             left -= k
             if progress: progress(k)
             yield b
-
-def zlib_block(b, k):
-    """A Zlib block of k raw bytes: inflated no further than k (a damaged stream could inflate about 1,000 times its size), short when the stream ends early"""
-    import zlib
-    z = zlib.decompressobj(); out = z.decompress(b, max(k, 1))   # (a max_length of 0 means no limit)
-    if not z.eof: raise zlib.error(f'the stream does not end within its {k:#x} raw bytes')
-    return out
 
 def archive_layout(b, what):
     """Checked byte ranges for the six version 2 tables and the start of the payload."""
@@ -812,7 +806,9 @@ class Toc:
                 if codec == 'oodle':
                     if not decode: raise ValueError(f'{self.path}: chunk {i} is Oodle-compressed and no decoder was given')
                     d = decode(d, raw)
-                elif codec == 'zlib': d = zlib_block(d, raw)
+                elif codec == 'zlib':
+                    from decomp import zlib_block
+                    d = zlib_block(d, raw)
                 elif codec == 'lz4':
                     import lz4.block
                     d = lz4.block.decompress(d, uncompressed_size=lz4_raw(d, raw, self.path))
@@ -977,7 +973,7 @@ def paks(romfs):
     return sorted(os.path.join(dp, f) for dp, _, fs in os.walk(romfs) for f in fs if f.endswith('.pak'))
 
 def inline_in_containers(path):
-    """Whether the containers in a pak's folder hold its cooked packages with their shaders inline: export bundles, the only part shader_split.py ue_legacy_jobs reads and only from this folder, and
+    """Whether the containers in a pak's folder hold its cooked packages with their shaders inline: export bundles, the only part shader_unreal.py ue_legacy_jobs reads and only from this folder, and
     no shader libraries, which every Unreal Engine 5 container with shared shader code has beside its export bundles (FINAL FANTASY RESONANCE)"""
     folder = os.path.dirname(os.path.abspath(path))
     tocs = [t for t in io_tocs(folder) if os.path.dirname(t.path) == folder]

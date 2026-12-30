@@ -10,7 +10,8 @@ from unittest.mock import patch
 import zlib
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
-from test_split_shared import pixel, split
+from test_split_shared import pixel
+import scan_jobs, shader_unreal, split_decoder
 from test_uepak_v7 import fstr
 import uepak
 
@@ -63,20 +64,20 @@ class PakV6(unittest.TestCase):
             make_pak(path, [(name, cooked, False), ('Content/Second.uexp', b'other', True),
                             ('Content/audio.dat', b'opaque', False)])
             files = [(str(path), path.name)]
-            with patch.object(split, 'map_sources', return_value={f'{path.name}#{name}#UEc', f'{path.name}#BNSH@0xa3d#var0'}):
-                names = split.ue_map_entries(files)
+            with patch.object(scan_jobs, 'map_sources', return_value={f'{path.name}#{name}#UEc', f'{path.name}#BNSH@0xa3d#var0'}):
+                names = scan_jobs.ue_map_entries(files)
             self.assertEqual(names, {path.name: {name}})
             with contextlib.redirect_stdout(io.StringIO()):
-                jobs, taken = split.ue_legacy_jobs(files, names=names)
-                full, _ = split.ue_legacy_jobs(files, names={path.name: {'Content/Missing.uexp'}})
+                jobs, taken = shader_unreal.ue_legacy_jobs(files, names=names)
+                full, _ = shader_unreal.ue_legacy_jobs(files, names={path.name: {'Content/Missing.uexp'}})
             self.assertEqual(taken, {str(path)})
             self.assertEqual([n for _, _, (_, members) in jobs for n in members], [name])
             self.assertEqual([n for _, _, (_, members) in full for n in members], [name, 'Content/Second.uexp'])
             shaders = []
-            with patch.dict(split._PAKS), patch.object(split, 'oodle_supposed', return_value=raw) as decode:
+            with patch.dict(shader_unreal._PAKS), patch.object(split_decoder, 'oodle_supposed', return_value=raw) as decode:
                 try:
-                    self.assertIsNone(split.ue_legacy_shaders(str(path), path.name, (name,), shaders))
+                    self.assertIsNone(shader_unreal.ue_legacy_shaders(str(path), path.name, (name,), shaders))
                 finally:
-                    split._PAKS[str(path)].f.close()
+                    shader_unreal._PAKS[str(path)].f.close()
                 decode.assert_called_once_with(stream, len(raw))
             self.assertEqual([(label, stage) for label, stage, _, _ in shaders], [(f'/{path.name}#{name}#UEc', 'ps')])

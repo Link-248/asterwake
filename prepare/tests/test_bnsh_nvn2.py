@@ -7,12 +7,12 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import shader_split as split
+import shader_key, shader_nintendo, shader_program, shader_split
 
 
 def ctl(stage, n):
     c = bytearray(0xe0)
-    c[:4] = split.CTL_MAGIC; c[4:8] = b'\xc9\0\0\0'
+    c[:4] = shader_key.CTL_MAGIC; c[4:8] = b'\xc9\0\0\0'
     struct.pack_into('<II', c, 0x40, n, n)
     c[0x56] = stage
     return bytes(c)
@@ -43,16 +43,16 @@ class Nvn2SlotTests(unittest.TestCase):
     def test_stage_programs_beside_the_unchanged_pairs(self):
         # Two variations of the same pair, one of them seen twice in a file and again in a second file.
         def program(name, slots):
-            found = split.bnsh_shaders(bnsh(slots), 0, name)
-            return (name, split.last_entries(found), split.var_pairs(found), {}), {s: split.skey(c, k) for _, s, c, k in found}
+            found = shader_nintendo.bnsh_shaders(bnsh(slots), 0, name)
+            return (name, shader_program.last_entries(found), shader_program.var_pairs(found), {}), {s: shader_program.skey(c, k) for _, s, c, k in found}
         pair = {0: (0, 1), 4: (1, 2)}
         g, gs = program('a', {**pair, 3: (2, 3)})
         t, ts = program('a', {**pair, 1: (3, 4), 2: (4, 5)})
         plain, ps = program('b', {**pair, 4: (1, 6)})
         depth, ds = program('b', {0: pair[0], 3: (2, 7)})
         def publish(rows, folder):
-            tables = split.split_tables(rows, [], [], [], 1, None, {}, None)
-            split.write_outputs(tables, folder, None, None, None, None)
+            tables = shader_split.split_tables(rows, [], [], [], 1, None, {}, None)
+            shader_split.write_outputs(tables, folder, None, None, None, None)
             return tables
         with tempfile.TemporaryDirectory() as d:
             a = publish([plain, t, g, g, ('c', *g[1:]), depth], d)
@@ -66,28 +66,28 @@ class Nvn2SlotTests(unittest.TestCase):
             self.assertFalse(stage.exists() and stage.stat().st_size)
 
     def test_task_and_mesh_slots(self):
-        found = split.bnsh_shaders(bnsh({4: (0, 1), 7: (6, 2), 8: (7, 3)}), 0, 'Shader/x.bfsha')
+        found = shader_nintendo.bnsh_shaders(bnsh({4: (0, 1), 7: (6, 2), 8: (7, 3)}), 0, 'Shader/x.bfsha')
         self.assertEqual(sorted(st for _, st, _, _ in found), ['ms', 'ps', 'ts'])
         self.assertEqual({st: code[0] for _, st, _, code in found}, {'ps': 1, 'ts': 2, 'ms': 3})
 
     def test_mesh_pair_is_listed_for_preparation(self):
         """The mesh shader stands in the vertex shader's column; the task shader is no part of the list, and the vertex tables stay without both"""
-        found = split.bnsh_shaders(bnsh({4: (0, 1), 7: (6, 2), 8: (7, 3)}), 0, 'Shader/x.bfsha')
-        tables = split.split_tables([('a', split.last_entries(found), split.var_pairs(found), {})], [], [], [], 1, None, {}, None)
-        key = {st: split.skey(c, code) for _, st, c, code in found}
+        found = shader_nintendo.bnsh_shaders(bnsh({4: (0, 1), 7: (6, 2), 8: (7, 3)}), 0, 'Shader/x.bfsha')
+        tables = shader_split.split_tables([('a', shader_program.last_entries(found), shader_program.var_pairs(found), {})], [], [], [], 1, None, {}, None)
+        key = {st: shader_program.skey(c, code) for _, st, c, code in found}
         with tempfile.TemporaryDirectory() as d:
-            split.write_outputs(tables, d, None, None, None, None)
+            shader_split.write_outputs(tables, d, None, None, None, None)
             self.assertEqual((Path(d) / 'source-programs.tsv').read_text(), f'{key["ms"]}\t{key["ps"]}\t1\n')
         self.assertNotIn(key['ms'], tables['pairs'] + tables['pso'])
 
     def test_other_words_left_alone(self):
         """past slot 5, a word that points outside the file or at no NVN2 control section is not a stage record"""
         d = bytearray(bnsh({4: (0, 1), 6: 0x10_0000, 8: 0x40}))
-        found = split.bnsh_shaders(bytes(d), 0, 'x')
+        found = shader_nintendo.bnsh_shaders(bytes(d), 0, 'x')
         self.assertEqual([st for _, st, _, _ in found], ['ps'])
 
     def test_six_stages_as_before(self):
-        found = split.bnsh_shaders(bnsh({0: (0, 4), 4: (0, 5)}), 0, 'x')
+        found = shader_nintendo.bnsh_shaders(bnsh({0: (0, 4), 4: (0, 5)}), 0, 'x')
         self.assertEqual([st for _, st, _, _ in found], ['vs', 'ps'])
 
 

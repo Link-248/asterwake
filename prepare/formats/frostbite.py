@@ -16,7 +16,7 @@ it); nothing here needs it.
   meta offset, meta size, a SHA-1 per item, then the ebx {u32 name, u32 size}, the res {u32 name, u32 size}, the res types (u32 each, name_hash of the type's name), 16 bytes of meta and
   a u64 id per res, the chunks {16-byte GUID, u32 logical offset, u32 logical size}, the names.
 · An item's stored data is a run of blocks: {u32 big-endian size (low 24 bits), u8 codec, u8 0x70 | bits 16..19 of the stored size, u16 big-endian stored size bits 0..15} and the
-  stored bytes. Codec 0 is stored as it is, 0x19 Oodle (Leviathan, 8C 0C), which only the game's own decoder reads (shader_split.py oodle). Blocks hold at most 256 KB.
+  stored bytes. Codec 0 is stored as it is, 0x19 Oodle (Leviathan, 8C 0C), which only the game's own decoder reads (split_decoder.py oodle). Blocks hold at most 256 KB.
 · A CompiledBytecode resource (shaders/bytecode/<guid>) is a 0x20-byte header (u8 5, u8 stage: 0 vertex, 1 pixel, 5 compute; …) and a VNVN record, fb::NvnCustomShaderData
   (Engine.Render.Core2.PlatformNvn.nro, NvnCustomShaderData::read): 'VNVN', u32 size, u16 version (9), …, a byte from version 3 on, four lists of register mappings {u16 count, 4 bytes
   each}, one list {u16 count, 8 bytes each}, then {u32 code offset, u32 code length, u32 control offset, u32 control length, u64 GPU code bits}, offsets from the record. The code area and

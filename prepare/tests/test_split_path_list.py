@@ -14,7 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss   # noqa: E402
+import shader_key, shader_program, shader_split   # noqa: E402
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -25,8 +25,8 @@ ODD = 'Yoru, Tomosu [0100C2901153C000] (夜、灯す), v0'   # a comma, brackets
 
 
 def stage(sph_type, n):   # (control section, code area) of one stage (test_split_targeted.py's)
-    code = bytearray(ss.GFX_MAGIC + bytes(0x2c)); code += struct.pack('<I', sph_type) + bytes(0x4c); code += bytes.fromhex('0f00000000000000') * 7 + struct.pack('<Q', n)
-    ctl = bytearray(0x880); ctl[:4] = ss.CTL_MAGIC; struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code))
+    code = bytearray(shader_program.GFX_MAGIC + bytes(0x2c)); code += struct.pack('<I', sph_type) + bytes(0x4c); code += bytes.fromhex('0f00000000000000') * 7 + struct.pack('<Q', n)
+    ctl = bytearray(0x880); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code))
     return bytes(ctl), bytes(code)
 
 
@@ -64,11 +64,11 @@ class PathList(unittest.TestCase):
 
     def test_path_list(self):
         a, b = str(self.tmp / 'one, two'), str(self.tmp / 'three')
-        self.assertEqual(ss.path_list(f'{a},{b}'), [str(self.tmp / 'one'), ' two', b], 'neither is there: parted at every comma, as before')
+        self.assertEqual(shader_split.path_list(f'{a},{b}'), [str(self.tmp / 'one'), ' two', b], 'neither is there: parted at every comma, as before')
         os.mkdir(a)
-        self.assertEqual(ss.path_list(a), [a], 'a path that is there is one path, whatever it holds')
-        self.assertEqual(ss.path_list(a + ss.LIST_SEP + b), [a, b], 'the separator parts a list, and a comma is then a character of a path')
-        self.assertEqual(ss.path_list('x/romfs,y/romfs'), ['x/romfs', 'y/romfs'])
+        self.assertEqual(shader_split.path_list(a), [a], 'a path that is there is one path, whatever it holds')
+        self.assertEqual(shader_split.path_list(a + shader_split.LIST_SEP + b), [a, b], 'the separator parts a list, and a comma is then a character of a path')
+        self.assertEqual(shader_split.path_list('x/romfs,y/romfs'), ['x/romfs', 'y/romfs'])
 
     def test_one_dump_named_with_a_comma(self):   # what pack_android.py and the phone's split pass: one RomFS, one main
         rom, main = self.dump(ODD, 1)
@@ -92,7 +92,7 @@ class PathList(unittest.TestCase):
         r0, m0 = self.dump(ODD, 1)
         r1, m1 = self.dump('v65536, update', 2)
         dlc = self.tmp / 'dlc, [0001]' / '1'; (dlc / 'Shader').mkdir(parents=True); (dlc / 'Shader' / 's3.bnsh').write_bytes(bnsh(3))
-        sep = ss.LIST_SEP
+        sep = shader_split.LIST_SEP
         src = self.split('both', r0 + sep + r1, m0 + sep + m1, str(dlc))   # one DLC root that is there: whole
         self.assertEqual(len(src), 6)
         self.assertTrue(any(s.startswith('/v65536, update/Shader/s2.bnsh') for s in src), src)

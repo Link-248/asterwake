@@ -1,4 +1,4 @@
-"""shader_split.unity_compute leaves out a compute kernel variant that has no code, with one counted line, and keeps the file's other kernels.
+"""shader_unity.unity_compute leaves out a compute kernel variant that has no code, with one counted line, and keeps the file's other kernels.
 My Time at Sandrock (Unity 2021.3.26f1) keeps its shaders in one asset bundle, `shader`, whose SkyboxCompute has a kernel of 0 bytes
 (CubemapFilteringSecondPassCS); unity_program raised on it (struct.error: a 96-byte header read from nothing), the scan took the whole file as
 unreadable, and its 152 Shader objects were left out with it. A synthetic ComputeShader object is written from unityfs.py's 2021.3 layout into a serialized
@@ -14,7 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_split as ss
+import shader_key, shader_program, shader_unity, split_config
 import unityfs
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
@@ -28,9 +28,9 @@ def program(n):
     a control section of 0x850 bytes (its own length at +0x20, the code area's at +0x704) and a code area of n bytes that starts with the compute magic"""
     nctl = 0x850
     h = [0] * 6 + [-1] * 5 + [0] + [0] * 5 + [nctl] + [0] * 5 + [n]
-    ctl = bytearray(nctl); ctl[:4] = ss.CTL_MAGIC
+    ctl = bytearray(nctl); ctl[:4] = shader_key.CTL_MAGIC
     struct.pack_into('<I', ctl, 0x20, nctl); struct.pack_into('<I', ctl, 0x704, n)
-    return struct.pack('<24i', *h) + bytes(ctl) + ss.CS_MAGIC + bytes(n - 4)
+    return struct.pack('<24i', *h) + bytes(ctl) + shader_program.CS_MAGIC + bytes(n - 4)
 
 
 def compute_file(kernels):
@@ -43,11 +43,11 @@ def compute_file(kernels):
 
 def run(d):
     trees = {k: unityfs.known_tree(*k) for k in unityfs.KNOWN_TREES}
-    had = ss.COMMON; ss.COMMON = {}
+    had = split_config.COMMON; split_config.COMMON = {}
     buf = io.StringIO()
     try:
-        with contextlib.redirect_stdout(buf): got = ss.unity_compute(d, '/Data/shader', trees)
-    finally: ss.COMMON = had
+        with contextlib.redirect_stdout(buf): got = shader_unity.unity_compute(d, '/Data/shader', trees)
+    finally: split_config.COMMON = had
     return got, buf.getvalue().splitlines()
 
 

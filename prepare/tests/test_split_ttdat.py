@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from prepare.tests.test_split_targeted import bnsh, ps, ss, vs
+from prepare.tests.test_split_targeted import bnsh, ps, vs
+import scan_files, scan_jobs, shader_program
 
 
 class DatSplit(unittest.TestCase):
@@ -27,11 +28,11 @@ class DatSplit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'archive.bin'
             path.write_bytes(struct.pack('<II', 8 + len(member), len(index) - 4) + member + index)
-            jobs, loose = ss.scan_jobs([(str(path), path.name)])
+            jobs, loose = scan_jobs.scan_jobs([(str(path), path.name)])
             self.assertEqual(loose, [])
             job, = jobs
-            _, keys, pairs, extra = ss.scan_file(job)
-        self.assertEqual(set(keys), {ss.skey(*vs(1)), ss.skey(*ps(2))})
+            _, keys, pairs, extra = scan_files.scan_file(job)
+        self.assertEqual(set(keys), {shader_program.skey(*vs(1)), shader_program.skey(*ps(2))})
         self.assertEqual(len(pairs), 1)
         self.assertEqual(extra, {})
 

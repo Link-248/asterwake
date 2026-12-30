@@ -19,7 +19,7 @@ No `pad_layout`: the virtual gamepad starts in the 2D layout (the default). No `
 
 ## Shaders
 
-- **Current:** 72 (18 pixel and 30 vertex in `Resources`, 24 pixel in `Content/Effects`), in MonoGame effects of MGFX version 5, read by `shader_split.py` (`mgfx_effect`): [MGFX version 5 effects (MonoGame 3.0)](../../docs/reference/shaders.md#mgfx-version-5-effects-monogame-30). Every binding decodes, with Mario's binding layout.
+- **Current:** 72 (18 pixel and 30 vertex in `Resources`, 24 pixel in `Content/Effects`), in MonoGame effects of MGFX version 5, read by `shader_objects.py` (`mgfx_effect`): [MGFX version 5 effects (MonoGame 3.0)](../../docs/reference/shaders.md#mgfx-version-5-effects-monogame-30). Every binding decodes, with Mario's binding layout.
 - The 24 XNB effects in `Content/Effects` hold one pixel shader each; the vertex shaders come from MonoGame's stock effects in `Resources/*.dx11.mgfxo` (SpriteBatch's among them), so they are paired as single-stage programs.
 - `Resources/EnvironmentMapEffect.dx11.mgfxo` and `SkinnedEffect.dx11.mgfxo` hold only DirectX bytecode, and no draw asked for a shader the map lacks on the route above.
 
@@ -42,7 +42,7 @@ No `pad_layout`: the virtual gamepad starts in the 2D layout (the default). No `
 
 General host changes first needed here; each applies to every game:
 
-- **MGFX version 5** (MonoGame 3.0) effects, whose shaders are whole GLSLC outputs (`mgfx_effect` in `shader_split.py`): [MGFX version 5 effects (MonoGame 3.0)](../../docs/reference/shaders.md#mgfx-version-5-effects-monogame-30).
+- **MGFX version 5** (MonoGame 3.0) effects, whose shaders are whole GLSLC outputs (`mgfx_effect` in `shader_objects.py`): [MGFX version 5 effects (MonoGame 3.0)](../../docs/reference/shaders.md#mgfx-version-5-effects-monogame-30).
 - **A storage texture is resolved where the present is queued** (`present_enqueue` in `nvn_mtl.m`): A CPU-written window texture resolved where the present is queued.
 - **SDK 5's audio command list**: a header layout only from a list that walks in exactly one, and the 0x138-byte DeviceSink (`hle_audren.c`): [SDK 5: a startup list that walks in two layouts, and a 0x138-byte DeviceSink](../../docs/reference/audio.md#sdk-5-a-startup-list-that-walks-in-two-layouts-and-a-0x138-byte-devicesink).
 

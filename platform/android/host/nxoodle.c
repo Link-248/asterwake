@@ -1,7 +1,7 @@
 // nxoodle: the game's own Oodle (or LZ5) decoder on the phone, for packing on a PC that cannot run it (Windows, Linux x86-64): the DM_OODLE_SERVE tool mode of the host
 // (runtime/extras/hle_oodle.c) as an executable for adb shell, pushed beside libnxhost.so as nxreplay is. Run with the rewritten modules' folder:
 //   DM_OODLE_SERVE=1 LD_LIBRARY_PATH=. ./nxoodle <modules dir>
-// Requests come on stdin and answers go to stdout in shader_split.py oodle_ask's protocol ({u64 compressed length, u64 raw length} + bytes → {u64 decoded length} + bytes);
+// Requests come on stdin and answers go to stdout in split_decoder.py oodle_ask's protocol ({u64 compressed length, u64 raw length} + bytes → {u64 decoded length} + bytes);
 // the log stays on stderr. The game's own settings do not matter to its decoder: the modules in the folder and a usual memory layout are enough (settings below).
 // The host serves from the guest's main thread before the SDK starts (dm_oodle_serve_maybe exits when stdin ends), so nothing of the game runs
 // and no window is needed. tools/oodle_adb.py is the PC side (DM_OODLE_HOST points at it): stdin / stdout are then a TCP socket handed over by toybox nc.

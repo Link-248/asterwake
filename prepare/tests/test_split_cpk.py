@@ -198,7 +198,7 @@ def make_cpk(entries):
 
 
 def make_pgdat(members):
-    """Build a PlatinumGames DAT container holding [(name, data), ...] (shader_split.pgdat_members)."""
+    """Build a PlatinumGames DAT container holding [(name, data), ...] (bundle_members.pgdat_members)."""
     n = len(members)
     name_len = max((len(nm) for nm, _ in members), default=4) + 1
     offs_at = 0x20
@@ -423,7 +423,6 @@ class ParallelCpkWorkers(unittest.TestCase):
             import prepare_split
             from test_split_targeted import bnsh, ps, vs
         self.prepare_split = prepare_split
-        self.split = prepare_split.split
         self.bnsh, self.ps, self.vs = bnsh, ps, vs
         self.lib = libnxcpk()
 
@@ -447,14 +446,15 @@ class ParallelCpkWorkers(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(concurrent.futures, 'InterpreterPoolExecutor'), 'needs interpreters (Python 3.14)')
     def test_parallel_cpk_matches_serial_in_order(self):
-        ps, split = self.prepare_split, self.split
+        ps = self.prepare_split
+        import scan_cache, scan_pool, shader_archives, shader_zip, split_config
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'romfs'
             root.mkdir()
             files = self.build_cpks(root)
-            jobs, _ = split.cpk_jobs(files, parts=8)
+            jobs, _ = shader_archives.cpk_jobs(files, parts=8)
             self.assertGreaterEqual(len(jobs), 4)
-            self.assertTrue(all(split.is_cpk_job(j) for j in jobs))
+            self.assertTrue(all(shader_archives.is_cpk_job(j) for j in jobs))
 
             env = {'DM_GAME': '0400486024DEC000'}
             if self.lib:
@@ -463,12 +463,12 @@ class ParallelCpkWorkers(unittest.TestCase):
                 def run(width):
                     scan = ps.PrepareScan(None, width, None)
                     said = io.StringIO()
-                    with mock.patch.object(split, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(said):
-                        serial = split.InProcess(split._pool_init, (None, {}, {}))
+                    with mock.patch.object(split_config, 'PREPARE_SCAN', scan), contextlib.redirect_stdout(said):
+                        serial = scan_pool.InProcess(split_config._pool_init, (None, {}, {}))
                         workers = scan.archive_workers(jobs, None, {})
                         self.assertEqual(workers is not None, width > 1)
                         with workers or serial as ex:
-                            res = split.pooled(ex, jobs, len(jobs))
+                            res = scan_pool.pooled(ex, jobs, len(jobs))
                     return res, said.getvalue()
 
                 one, _ = run(1)
@@ -480,7 +480,8 @@ class ParallelCpkWorkers(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(concurrent.futures, 'InterpreterPoolExecutor'), 'needs interpreters (Python 3.14)')
     def test_cpk_large_entry_handoff_avoids_duplicate_red(self):
-        ps, split = self.prepare_split, self.split
+        ps = self.prepare_split
+        import scan_cache, scan_pool, shader_archives, shader_zip, split_config
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'romfs'
             root.mkdir()
@@ -501,17 +502,17 @@ class ParallelCpkWorkers(unittest.TestCase):
             if self.lib:
                 env[cpk.CPK_LIB_ENV] = self.lib
             with mock.patch.dict(os.environ, env), mock.patch.object(sys, 'argv', ['shader_split.py', str(root), 'main']), \
-                 mock.patch.object(split, 'WORKER_FILE', 1024):
+                 mock.patch.object(split_config, 'WORKER_FILE', 1024):
                 scan1 = ps.PrepareScan(None, 1, None)
                 s1 = io.StringIO()
-                with mock.patch.object(split, 'PREPARE_SCAN', scan1), contextlib.redirect_stdout(s1):
-                    one = split.pooled(split.InProcess(split._pool_init, (None, {}, {})), jobs, len(jobs))
+                with mock.patch.object(split_config, 'PREPARE_SCAN', scan1), contextlib.redirect_stdout(s1):
+                    one = scan_pool.pooled(scan_pool.InProcess(split_config._pool_init, (None, {}, {})), jobs, len(jobs))
 
                 scan2 = ps.PrepareScan(None, 2, None)
                 s2 = io.StringIO()
-                with mock.patch.object(split, 'PREPARE_SCAN', scan2), contextlib.redirect_stdout(s2):
+                with mock.patch.object(split_config, 'PREPARE_SCAN', scan2), contextlib.redirect_stdout(s2):
                     with scan2.archive_workers(jobs, None, {}) as ex:
-                        many = split.pooled(ex, jobs, len(jobs))
+                        many = scan_pool.pooled(ex, jobs, len(jobs))
 
                 self.assertEqual(many, one)
                 self.assertEqual([l for l in s2.getvalue().splitlines() if '[RED]' in l],
@@ -520,7 +521,8 @@ class ParallelCpkWorkers(unittest.TestCase):
     @unittest.skipUnless(hasattr(concurrent.futures, 'InterpreterPoolExecutor'), 'needs interpreters (Python 3.14)')
     def test_mixed_cpk_and_non_cpk_archive_jobs(self):
         import zipfile
-        ps, split = self.prepare_split, self.split
+        ps = self.prepare_split
+        import scan_cache, scan_pool, shader_archives, shader_zip, split_config
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'romfs'
             root.mkdir()
@@ -528,29 +530,30 @@ class ParallelCpkWorkers(unittest.TestCase):
             zpath = root / 'extra.zip'
             with zipfile.ZipFile(zpath, 'w') as zf:
                 zf.writestr('z.bnsh', self.bnsh(self.vs(901), self.ps(901)))
-            cpk_j, _ = split.cpk_jobs(cpk_files, parts=4)
-            zip_j, _ = split.zip_jobs([(str(zpath), zpath.name)])
+            cpk_j, _ = shader_archives.cpk_jobs(cpk_files, parts=4)
+            zip_j, _ = shader_zip.zip_jobs([(str(zpath), zpath.name)])
             jobs = cpk_j + zip_j
-            self.assertTrue(any(not split.is_cpk_job(j) for j in jobs))
+            self.assertTrue(any(not shader_archives.is_cpk_job(j) for j in jobs))
 
             env = {'DM_GAME': '0400486024DEC000'}
             if self.lib:
                 env[cpk.CPK_LIB_ENV] = self.lib
             with mock.patch.dict(os.environ, env), mock.patch.object(sys, 'argv', ['shader_split.py', str(root), 'main']):
                 scan1 = ps.PrepareScan(None, 1, None)
-                with mock.patch.object(split, 'PREPARE_SCAN', scan1), contextlib.redirect_stdout(io.StringIO()):
-                    one = split.pooled(split.InProcess(split._pool_init, (None, {}, {})), jobs, len(jobs))
+                with mock.patch.object(split_config, 'PREPARE_SCAN', scan1), contextlib.redirect_stdout(io.StringIO()):
+                    one = scan_pool.pooled(scan_pool.InProcess(split_config._pool_init, (None, {}, {})), jobs, len(jobs))
                 scan2 = ps.PrepareScan(None, 3, None)
                 said = io.StringIO()
-                with mock.patch.object(split, 'PREPARE_SCAN', scan2), contextlib.redirect_stdout(said):
+                with mock.patch.object(split_config, 'PREPARE_SCAN', scan2), contextlib.redirect_stdout(said):
                     with scan2.archive_workers(jobs, None, {}) as ex:
-                        many = split.pooled(ex, jobs, len(jobs))
+                        many = scan_pool.pooled(ex, jobs, len(jobs))
             self.assertEqual(many, one)
             self.assertEqual(sum(len(r[1]) for r in many), 10)   # 8 from CPKs + 2 from ZIP
             self.assertNotIn('the file workers stopped', said.getvalue())
 
     def test_archive_workers_skips_when_not_needed(self):
-        ps, split = self.prepare_split, self.split
+        ps = self.prepare_split
+        import scan_cache, scan_pool, shader_archives, shader_zip, split_config
         cpk_job = ('/game/data00.cpk', 'data00.cpk', (('a.dat', 0, 10, 10),))
         other_job = ('/game/data.pak', 'data.pak', ('UE_LEGACY', ()))
         scan = ps.PrepareScan(None, 3, None)
@@ -559,7 +562,7 @@ class ParallelCpkWorkers(unittest.TestCase):
             self.assertIsNone(scan.archive_workers([cpk_job], None, {}))
             self.assertIsNone(scan.archive_workers([other_job, other_job], None, {}))
             # Resume cache leaves only 1 CPK job uncached: skip starting workers
-            cache = split.ScanCache(None)
+            cache = scan_cache.ScanCache(None)
             cache.have = {0: ('data00.cpk', {}, set(), {})}
             self.assertIsNone(scan.archive_workers([cpk_job, cpk_job], None, {}, cache=cache))
 

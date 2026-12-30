@@ -31,7 +31,7 @@ Format and crypto follow the ISC-licensed code whose notice is above; ported, no
     header's again. A clear archive (content-handling word Crc32("fhdr")) carries everything in the clear, chunks included, and only its Oodle streams still need the decoder (the UI
     scenes' .drp are clear; the rest of the dump is encrypted).
 
-The Oodle streams are decoded by the decoder the caller passes (oodle(compressed, raw length) → the bytes): the split hands over its own (shader_split.oodle: the game's own decoder, in the
+The Oodle streams are decoded by the decoder the caller passes (oodle(compressed, raw length) → the bytes): the split hands over its own (split_decoder.oodle: the game's own decoder, in the
 Mac host or the phone's archive decoder service), so this file carries no Oodle code of its own. New Pokémon Snap's streams are Kraken and Mermaid.
 Usage: the shader split takes entries() (its shaders); no other tool reads the format yet."""
 import struct, sys, zlib

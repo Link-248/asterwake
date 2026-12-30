@@ -12,8 +12,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/fuzz'))
 import fuzz_shader_split as fz   # shader_split with a profile
-ss = fz.ss
-uepak = ss.uepak
+import shader_unreal, uepak
+uepak = uepak
 PIXEL = struct.pack('<I', 0x1462) + bytes(0xfc)   # a code area that starts with a pixel shader's SPH
 
 
@@ -66,7 +66,7 @@ class Lslg(unittest.TestCase):
 class Split(unittest.TestCase):
     def inline(self, *records, pack=bytes):
         out, log = [], io.StringIO()
-        with contextlib.redirect_stdout(log): ss.ue_inline_shaders(bytes(16) + b''.join(struct.pack('<I', len(s)) + s for s in map(pack, records)), 'Global', out)
+        with contextlib.redirect_stdout(log): shader_unreal.ue_inline_shaders(bytes(16) + b''.join(struct.pack('<I', len(s)) + s for s in map(pack, records)), 'Global', out)
         return out, log.getvalue()
 
     def test_a_ray_tracing_record_is_left_out_alone(self):
@@ -115,9 +115,9 @@ class Split(unittest.TestCase):
 
     def test_an_archive_goes_by_frequency_and_control_section(self):   # ue_record: UE 5 numbers mesh 1, and frequencies 6 to 9 are ray modules, which are left out
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            self.assertIsNone(ss.ue_record('Archive', 3, 8, nvn2(bytes(0x100), b'S1', 8)[0]))
+            self.assertIsNone(shader_unreal.ue_record('Archive', 3, 8, nvn2(bytes(0x100), b'S1', 8)[0]))
         self.assertIn('ray hit group', log.getvalue())
-        self.assertEqual(ss.ue_record('Archive', 4, 1, nvn2(bytes(0x100), b'SH', 7)[0])[1], 'ms')
+        self.assertEqual(shader_unreal.ue_record('Archive', 4, 1, nvn2(bytes(0x100), b'SH', 7)[0])[1], 'ms')
 
 
 if __name__ == '__main__': unittest.main()
