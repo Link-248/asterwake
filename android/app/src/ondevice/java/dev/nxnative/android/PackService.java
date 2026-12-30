@@ -1555,11 +1555,9 @@ public final class PackService extends Service {
             PackEngine.setenv("J", String.valueOf(shaderWorkers));
             PackEngine.setenv("DMSH_VK_PROCS", String.valueOf(shaderWorkers));
             PackEngine.setenv("DMSH_VK_XLATE_J", String.valueOf(xlateJ));
-            PackEngine.setenv("DMSH_VK_BATCH", "128");
             PackEngine.setenv("DMSH_VK_ROWS", "0");   // compute modules only DM_VK_SHUFFLE_LDS=2 would take (without them it takes the usual ones): up to a quarter of a library
             PackEngine.setenv("DMSH_VK_ZSTD", "3");
             PackEngine.setenv("DM_VK_ZSTD_LEVEL", "3");   // level 3 is 4-6x faster than level 9 with a tiny size delta
-            PackEngine.setenv("DM_VK_VAL_ONDEVICE", "0");   // skip prod spirv-val on-device (overridable via env.txt)
         }
         // Tests: ondevice/env.txt, KEY=VALUE lines, overrides any of the above for the tools (e.g. DMSH_VK_XLATE_J=6 to compare the translator's threads)
         File envFile = new File(od, "env.txt");

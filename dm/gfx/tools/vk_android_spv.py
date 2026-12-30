@@ -1,7 +1,7 @@
 """SPIR-V reading and the few rewrites the Android Vulkan library needs (vk_android_build.py): the descriptor set / binding renumbering into the Vulkan ABI
 (dm/gfx/nvn/dmsh_abi_vk.h), vertex outputs that start as (0, 0, 0, 1), the GL depth and alpha test constants, the integer-output and dual-source variants, the
 viewport mask of an emulated passthrough geometry shader, and the facts the reflection reads (resources, vertex inputs, colour outputs, capabilities). The translator's modules are taken as they come; every rewrite keeps the module valid for spirv-val --target-env vulkan1.3."""
-import collections, ctypes, itertools, json, os, re, struct, sys
+import collections, ctypes, hashlib, itertools, json, os, re, struct, sys
 
 MAGIC = 0x07230203
 # ---- Optional native C++ accelerator (libvkspvfast.so / libvkspvfast.dylib) ----
@@ -13,7 +13,7 @@ _C_SIZE = ctypes.c_size_t
 
 
 class _FastSpv:
-    def __init__(self, lib):
+    def __init__(self, lib, path=''):
         self.lib = lib
         self._buf_cache = None
 
@@ -61,6 +61,30 @@ class _FastSpv:
         self._gate_stop = fn('spv_gate_stop', [_C_VOIDP], None)
         self._gate_is_stopped = fn('spv_gate_is_stopped', [_C_VOIDP], ctypes.c_int)
         self._gate_destroy = fn('spv_gate_destroy', [_C_VOIDP], None)
+        ver_fn = getattr(lib, 'spv_fast_version', None)
+        if ver_fn is not None:
+            ver_fn.argtypes, ver_fn.restype = [], _C_CHARP
+            ver = (ver_fn() or b'vkspvfast').decode('ascii', 'replace')
+        else:
+            ver = 'vkspvfast-1'
+        lib_path = path
+        path_fn = getattr(lib, 'spv_fast_lib_path', None)
+        if path_fn is not None:
+            path_fn.argtypes, path_fn.restype = [], _C_CHARP
+            resolved = (path_fn() or b'').decode('utf-8', 'replace')
+            if resolved and os.path.isfile(resolved):
+                lib_path = resolved
+        digest = ''
+        if lib_path and os.path.isfile(lib_path):
+            h = hashlib.sha256()
+            try:
+                with open(lib_path, 'rb') as f:
+                    while chunk := f.read(65536):
+                        h.update(chunk)
+                digest = h.hexdigest()[:16]
+            except OSError:
+                digest = ''
+        self.impl_id = f'{ver}:{digest}' if digest else ver
 
     def create(self, data):
         if isinstance(data, memoryview): data = bytes(data)
@@ -108,13 +132,18 @@ def _load_fast():
         if path != 'libvkspvfast.so' and not os.path.isfile(path):
             continue
         try:
-            return _FastSpv(ctypes.CDLL(path))
+            return _FastSpv(ctypes.CDLL(path), path)
         except OSError:
             continue
     return None
 
 
 _FAST = _load_fast()
+
+
+def impl_id():
+    """Identity of the active SPIR-V pass implementation ('py' or '<native-version>:<lib-sha16>')."""
+    return _FAST.impl_id if _FAST is not None else 'py'
 
 
 def reload_fast():
@@ -1870,25 +1899,151 @@ NO_RESULT_OPS = {OP_STORE, OP_CONTROL_BARRIER, OP_MEMORY_BARRIER, OP_RETURN, OP_
                  63, 64, OP_IMAGE_WRITE, 218, 219, 220, 221, 228, 5294, 5295}
 
 
-def _remap_operands(x, remap):
+_ZERO_BODY_OPS = frozenset((0, OP_FUNCTION_END, OP_LABEL, 252, OP_RETURN, 255, 317, 4416, 5364, 5365, 5380))
+_IMG_MASK5_OPS = frozenset((87, 88, 91, 92, 95, 98, 305, 306, 309, 310, 313, 320))
+_IMG_MASK6_OPS = frozenset((89, 90, 93, 94, 96, 97, 307, 308, 311, 312, 314, 315))
+_GROUP_OP_LIT_6 = frozenset((*range(264, 272), 342))
+_GROUP_OP_LIT_67 = frozenset(range(349, 365))
+_ALL_ID_NORES_OPS = frozenset((OP_CONTROL_BARRIER, OP_MEMORY_BARRIER, 228, 260, 319, 5294, 5295))
+_ALL_ID_RES_OPS = frozenset((
+    OP_IMAGE_TEXEL_POINTER, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN, 67, 70,
+    77, 78, 80, OP_COPY_OBJECT, 84,
+    OP_SAMPLED_IMAGE, *range(100, 108), 316,
+    *range(109, 123), OP_BITCAST,
+    *range(126, 153),
+    *range(154, 192),
+    *range(194, 206),
+    *range(207, 216),
+    227, *range(229, 243), 318,
+    259, 261, 262, 263, 321,
+    *range(333, 342), *range(343, 349), 365, 366,
+    *range(400, 404),
+    4421, 4422, 4428, 4429, 4430, 4432,
+    5110, 5111, 5614, 5615, 6035,
+))
+_DCE_PURE_OPS = frozenset((
+    OP_COPY_OBJECT, OP_BITCAST, *range(77, 85), *range(109, 120),
+    *range(121, 192), *range(194, 207), OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN,
+))
+_DECORATE_OPS = frozenset((OP_DECORATE, OP_MEMBER_DECORATE, 332, 5632, 5633))
+_GLOBAL_VAL_OPS = frozenset((1, *range(41, 47), *range(48, 53), OP_VARIABLE))
+
+
+def _parse_mem_access_slots(x, pos, include_scope_ids, out):
+    if pos >= len(x): return pos
+    mask = x[pos]; pos += 1
+    if mask & ~0x3f: return -1
+    if mask & 0x02:
+        if pos >= len(x): return -1
+        pos += 1
+    if mask & 0x08:
+        if pos >= len(x): return -1
+        if include_scope_ids: out.append(pos)
+        pos += 1
+    if mask & 0x10:
+        if pos >= len(x): return -1
+        if include_scope_ids: out.append(pos)
+        pos += 1
+    return pos
+
+
+def _parse_image_operand_slots(x, pos, out):
+    if pos >= len(x): return True
+    mask = x[pos]; pos += 1
+    if mask & ~0x17fff: return False
+    for bit, cnt in ((0x0001, 1), (0x0002, 1), (0x0004, 2), (0x0008, 1), (0x0010, 1),
+                     (0x0020, 1), (0x0040, 1), (0x0080, 1), (0x0100, 1), (0x0200, 1), (0x10000, 1)):
+        if mask & bit:
+            if pos + cnt > len(x): return False
+            out.extend(range(pos, pos + cnt)); pos += cnt
+    return pos == len(x)
+
+
+def _classify_body_inst(x, glsl_ids=None, value_only=True):
+    """Grammar-driven SPIR-V function-body operand classifier matching vk_spv_fast.cpp.
+    → (handled, id_word_indices, has_typed_result). Returns (False, (), False) for unhandled ops."""
+    n = len(x)
+    if n == 0: return False, (), False
     op = x[0] & 0xffff
+    if op in _ZERO_BODY_OPS: return True, (), False
+    if op in (1, 55, 5381): return (True, (), True) if n == 3 else (False, (), False)
+    if op == 8: return (True, () if value_only else (1,), False) if n == 4 else (False, (), False)
+    if op == OP_FUNCTION: return (True, () if value_only else (4,), False) if n == 5 else (False, (), False)
+    if op == OP_FUNCTION_CALL:
+        if n < 4: return False, (), False
+        return True, tuple(range(4 if value_only else 3, n)), True
+    if op == OP_VARIABLE:
+        if n not in (4, 5): return False, (), False
+        return True, ((4,) if n == 5 else ()), True
     if op == OP_EXT_INST:
-        for i in range(5, len(x)):
-            if x[i] in remap: x[i] = remap[x[i]]
-    elif op == OP_COMPOSITE_EXTRACT:
-        if x[3] in remap: x[3] = remap[x[3]]
-    elif op in (OP_COMPOSITE_INSERT, OP_VECTOR_SHUFFLE):
-        if x[3] in remap: x[3] = remap[x[3]]
-        if x[4] in remap: x[4] = remap[x[4]]
-    elif op in (OP_LOOP_MERGE, OP_SELECTION_MERGE): pass
-    elif op == OP_SWITCH:
-        if x[1] in remap: x[1] = remap[x[1]]
-    elif op in NO_RESULT_OPS:
-        for i in range(1, len(x)):
-            if x[i] in remap: x[i] = remap[x[i]]
-    else:
-        for i in range(3, len(x)):
-            if x[i] in remap: x[i] = remap[x[i]]
+        if n < 5 or (glsl_ids is not None and x[3] not in glsl_ids): return False, (), False
+        return True, (() if value_only else (3,)) + tuple(range(5, n)), True
+    if op == OP_LOAD:
+        if n < 4: return False, (), False
+        out = [3]
+        pos = _parse_mem_access_slots(x, 4, not value_only, out)
+        return (True, tuple(out), True) if pos == n else (False, (), False)
+    if op == OP_STORE:
+        if n < 3: return False, (), False
+        out = [1, 2]
+        pos = _parse_mem_access_slots(x, 3, not value_only, out)
+        return (True, tuple(out), False) if pos == n else (False, (), False)
+    if op == 63:
+        if n < 3: return False, (), False
+        out = [1, 2]; pos = 3
+        if pos < n: pos = _parse_mem_access_slots(x, pos, not value_only, out)
+        if pos >= 0 and pos < n: pos = _parse_mem_access_slots(x, pos, not value_only, out)
+        return (True, tuple(out), False) if pos == n else (False, (), False)
+    if op == 64:
+        if n < 4: return False, (), False
+        out = [1, 2, 3]; pos = 4
+        if pos < n: pos = _parse_mem_access_slots(x, pos, not value_only, out)
+        if pos >= 0 and pos < n: pos = _parse_mem_access_slots(x, pos, not value_only, out)
+        return (True, tuple(out), False) if pos == n else (False, (), False)
+    if op in (68, 123): return (True, (3,), True) if n == 5 else (False, (), False)
+    if op == OP_COMPOSITE_EXTRACT: return (True, (3,), True) if n >= 4 else (False, (), False)
+    if op in (OP_VECTOR_SHUFFLE, OP_COMPOSITE_INSERT): return (True, (3, 4), True) if n >= 5 else (False, (), False)
+    if op in (4450, 4451, 4452): return (True, (3, 4), True) if n in (5, 6) else (False, (), False)
+    if op in (4453, 4454, 4455): return (True, (3, 4, 5), True) if n in (6, 7) else (False, (), False)
+    if op in _IMG_MASK5_OPS:
+        if n < 5: return False, (), False
+        out = [3, 4]
+        return (True, tuple(out), True) if _parse_image_operand_slots(x, 5, out) else (False, (), False)
+    if op in _IMG_MASK6_OPS:
+        if n < 6: return False, (), False
+        out = [3, 4, 5]
+        return (True, tuple(out), True) if _parse_image_operand_slots(x, 6, out) else (False, (), False)
+    if op == OP_IMAGE_WRITE:
+        if n < 4: return False, (), False
+        out = [1, 2, 3]
+        return (True, tuple(out), False) if _parse_image_operand_slots(x, 4, out) else (False, (), False)
+    if op == 245:   # OpPhi
+        if n < 3 or (n - 3) & 1: return False, (), False
+        return True, tuple(range(3, n, 2) if value_only else range(3, n)), True
+    if op == OP_LOOP_MERGE: return (True, () if value_only else (1, 2), False) if n >= 4 else (False, (), False)
+    if op == OP_SELECTION_MERGE: return (True, () if value_only else (1,), False) if n >= 3 else (False, (), False)
+    if op == 249: return (True, () if value_only else (1,), False) if n == 2 else (False, (), False)
+    if op == 250: return (True, (1,) if value_only else (1, 2, 3), False) if n >= 4 else (False, (), False)
+    if op == 251: return (True, (1,) if value_only else (1, 2), False) if n >= 3 else (False, (), False)
+    if op == OP_RETURN_VALUE: return (True, (1,), False) if n == 2 else (False, (), False)
+    if op in (256, 257): return (True, (1,), False) if n == 3 else (False, (), False)
+    if op in _GROUP_OP_LIT_6: return (True, (3, 5), True) if n == 6 else (False, (), False)
+    if op in _GROUP_OP_LIT_67:
+        if n not in (6, 7): return False, (), False
+        return True, ((3, 5, 6) if n == 7 else (3, 5)), True
+    if op in (218, 219): return (True, (), False) if n == 1 else (False, (), False)
+    if op in (220, 221): return (True, (1,), False) if n == 2 else (False, (), False)
+    if op in _ALL_ID_NORES_OPS: return True, tuple(range(1, n)), False
+    if op in _ALL_ID_RES_OPS and n >= 3: return True, tuple(range(3, n)), True
+    return False, (), False
+
+
+def _remap_operands(x, remap, glsl_ids=None, value_only=False):
+    handled, slots, _ = _classify_body_inst(x, glsl_ids, value_only=value_only)
+    if not handled: return False
+    for i in slots:
+        if x[i] in remap: x[i] = remap[x[i]]
+    return True
 
 
 OP_CONVERT_U_TO_PTR, OP_ATOMIC_OR = 120, 241
@@ -3336,11 +3491,14 @@ def _promote_function(m, body, gone):
     if not fvars: return body
     blks = [x[1] for x in body if x[0] == 2 << 16 | OP_LABEL]
     if not blks: return body
+    glsl_ids = {x[1] for x in m.ins[:m.first_function()] if (x[0] & 0xffff) == OP_EXT_INST_IMPORT and string_at(x, 2)[0] == 'GLSL.std.450'}
     preds = {b: set() for b in blks}
-    bad, stores, loads = set(), {}, {}
+    bad, stores, loads, unhandled_refs = set(), {}, {}, set()
     blk = None
     for idx, x in enumerate(body):
         op = x[0] & 0xffff
+        if not _classify_body_inst(x, glsl_ids, value_only=True)[0]:
+            unhandled_refs.update(x[1:])
         if op not in PROMOTE_OPS:
             if not fvars.isdisjoint(x): bad.update(fvars.intersection(x[1:]))
             continue
@@ -3367,7 +3525,7 @@ def _promote_function(m, body, gone):
             if not ls: good.add(v)
             continue
         sblk, sidx, val = stores[v]
-        if all(dominates(sblk, lblk) and (lblk != sblk or lidx > sidx) for lblk, lidx, _ in ls):
+        if all(dominates(sblk, lblk) and (lblk != sblk or lidx > sidx) and lres not in unhandled_refs for lblk, lidx, lres in ls):
             good.add(v)
             for _, _, lres in ls: remap[lres] = val
     if not good: return body
@@ -3380,13 +3538,13 @@ def _promote_function(m, body, gone):
     for x in body:
         op = x[0] & 0xffff
         if op not in PROMOTE_OPS:
-            if not moved.isdisjoint(x): _remap_operands(x, remap)
+            if not moved.isdisjoint(x): _remap_operands(x, remap, glsl_ids, value_only=True)
             out.append(x)
             continue
         if op == OP_VARIABLE and x[2] in good: continue
         if op == OP_STORE and len(x) == 3 and x[1] in good: continue
         if op == OP_LOAD and len(x) == 4 and x[3] in good: continue
-        if remap: _remap_operands(x, remap)
+        if remap: _remap_operands(x, remap, glsl_ids, value_only=True)
         out.append(x)
     return out
 
@@ -3413,10 +3571,20 @@ def promote_locals(m):
     if simplify_helpers(m): _promote()
 
 
+def _is_dce_pure_py(op, x, glsl_ids, var_sc):
+    if len(x) < 3: return False
+    if op in _DCE_PURE_OPS: return True
+    if op == OP_EXT_INST:
+        return len(x) >= 5 and x[3] in glsl_ids and x[4] not in (35, 51, 73, 74, 75)
+    if op == OP_LOAD:
+        return len(x) == 4 and var_sc.get(x[3]) in (SC_FUNCTION, SC_PRIVATE)
+    return False
+
+
 def fast_opt(m, strip_debug=True, strip_names=True, promote=True, dce=True):
     """Fast SPIR-V cleanup right before serialization: optional single-store local promotion, undecorated OpCopyObject copy propagation, backward DCE on pure SSA ops,
     and stripping of debug/name instructions (OpSource*, OpString, OpLine, OpNoLine, OpModuleProcessed, OpName, OpMemberName). Runs in C++ when libvkspvfast is loaded,
-    with a pure-Python fallback. → number of instructions/items cleaned up"""
+    with an equivalent pure-Python implementation. → number of instructions/items cleaned up"""
     flags = (1 if strip_debug else 0) | (2 if strip_names else 0) | (4 if promote else 0) | (8 if dce else 0)
     if not flags: return 0
     cm = m._sync_cmod()
@@ -3434,14 +3602,73 @@ def fast_opt(m, strip_debug=True, strip_names=True, promote=True, dce=True):
             m.ins = [y for y in m.ins[:head] if not (y[0] & 0xffff in (OP_NAME, OP_DECORATE) and y[1] in gone)] + out + m.ins[at:]
             changes += len(gone)
             m.index()
+    head = m.first_function()
+    fns = list(m.functions())
+    drop_idx, dead_ids = set(), set()
+    if dce and fns:
+        glsl_ids = {x[1] for x in m.ins[:head] if (x[0] & 0xffff) == OP_EXT_INST_IMPORT and string_at(x, 2)[0] == 'GLSL.std.450'}
+        decorated = set()
+        def_type = {}
+        for x in m.ins[:head]:
+            op = x[0] & 0xffff
+            if op in _DECORATE_OPS and len(x) >= 2: decorated.add(x[1])
+            elif op == 75: decorated.update(x[2:])
+            elif op in _GLOBAL_VAL_OPS and len(x) >= 3: def_type[x[2]] = x[1]
+        unhandled_refs = set()
+        for x in m.ins[head:]:
+            handled, _, has_res = _classify_body_inst(x, glsl_ids, value_only=True)
+            if not handled: unhandled_refs.update(x[1:])
+            elif has_res and len(x) >= 3: def_type[x[2]] = x[1]
+        copy_src = {}
+        for x in m.ins[head:]:
+            if (x[0] & 0xffff) == OP_COPY_OBJECT and len(x) == 4 and x[1] != 0 and x[2] != x[3]:
+                if x[2] not in decorated and x[2] not in unhandled_refs and def_type.get(x[3]) == x[1]:
+                    copy_src[x[2]] = x[3]
+        if copy_src:
+            for k in list(copy_src):
+                v, guard = copy_src[k], 64
+                while v in copy_src and guard > 0: v = copy_src[v]; guard -= 1
+                if guard > 0 and v != k: copy_src[k] = v
+                else: del copy_src[k]
+            if copy_src:
+                for x in m.ins[head:]:
+                    if (x[0] & 0xffff) == OP_COPY_OBJECT and len(x) == 4 and x[2] in copy_src: continue
+                    _remap_operands(x, copy_src, glsl_ids, value_only=True)
+        # Backward DCE on function bodies
+        var_sc = {v: sc for v, (_, sc) in m.vars.items()}
+        use_count = collections.Counter()
+        def _ref_ids(x):
+            handled, slots, _ = _classify_body_inst(x, glsl_ids, value_only=False)
+            return [x[s] for s in slots] if handled else x[1:]
+        for x in m.ins[head:]:
+            op = x[0] & 0xffff
+            if op in (8, 317): continue
+            for v in _ref_ids(x): use_count[v] += 1
+        for fa, fe in reversed(fns):
+            for i in range(fe, fa, -1):
+                x = m.ins[i]; op = x[0] & 0xffff
+                if _is_dce_pure_py(op, x, glsl_ids, var_sc) and use_count[x[2]] == 0 and x[2] not in decorated:
+                    drop_idx.add(i); dead_ids.add(x[2]); changes += 1
+                    for v in _ref_ids(x):
+                        if use_count[v] > 0: use_count[v] -= 1
+            for i in range(fa + 1, fe):
+                x = m.ins[i]
+                if (x[0] & 0xffff) == OP_VARIABLE and len(x) == 4 and x[3] == SC_FUNCTION and use_count[x[2]] == 0 and x[2] not in decorated:
+                    drop_idx.add(i); dead_ids.add(x[2]); changes += 1
     drop_ops = set()
     if strip_debug: drop_ops |= {2, 3, 4, 7, 8, 317, 330}
     if strip_names: drop_ops |= {OP_NAME, 6}
-    if drop_ops:
-        before = len(m.ins)
-        m.ins = [x for x in m.ins if (x[0] & 0xffff) not in drop_ops]
-        changes += before - len(m.ins)
-        if len(m.ins) != before: m.index()
+    if drop_idx or drop_ops or dead_ids:
+        out = []
+        for i, x in enumerate(m.ins):
+            if i in drop_idx: continue
+            op = x[0] & 0xffff
+            if op in drop_ops: changes += 1; continue
+            if op in (OP_NAME, 6, OP_DECORATE, OP_MEMBER_DECORATE) and len(x) >= 2 and x[1] in dead_ids: continue
+            out.append(x)
+        if len(out) != len(m.ins) or changes > 0:
+            m.ins = out
+            m.index()
     return changes
 
 

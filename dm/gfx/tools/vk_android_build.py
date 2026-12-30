@@ -135,42 +135,45 @@ class XlateLib:
             jb = json.dumps(job, separators=(',', ':')).encode('utf-8')
             req += struct.pack('<I', len(jb)) + jb + struct.pack('<I', len(code)) + code
         req_bytes = bytes(req)
+        del req
         out_p = ctypes.c_void_p()
         out_n = ctypes.c_int(0)
         rc = self._batch_mem(req_bytes, len(req_bytes), ctypes.byref(out_p), ctypes.byref(out_n))
+        del req_bytes
         if rc < 0 or not out_p.value or out_n.value < 4:
             if out_p.value: self._free(out_p)
             raise RuntimeError(f'dmsh_xlate_batch_mem failed (rc={rc}) on {len(items)} shaders')
+        out = {}
         try:
-            buf = ctypes.string_at(out_p.value, out_n.value)
+            mv = memoryview((ctypes.c_char * out_n.value).from_address(out_p.value))
+            pos = 4
+            cnt = struct.unpack_from('<I', mv, 0)[0]
+            if cnt != len(items):
+                raise RuntimeError(f'dmsh_xlate_batch_mem returned {cnt} items for {len(items)} requests')
+            for key, _, _ in items:
+                status = struct.unpack_from('<I', mv, pos)[0]; pos += 4
+                spv_n = struct.unpack_from('<I', mv, pos)[0]; pos += 4
+                spv_b = bytes(mv[pos:pos + spv_n]) if spv_n else b''; pos += spv_n
+                rdr_n = struct.unpack_from('<I', mv, pos)[0]; pos += 4
+                pos += rdr_n
+                res_n = struct.unpack_from('<I', mv, pos)[0]; pos += 4
+                res_b = bytes(mv[pos:pos + res_n]) if res_n else b''; pos += res_n
+                err_n = struct.unpack_from('<I', mv, pos)[0]; pos += 4
+                err_b = bytes(mv[pos:pos + err_n]) if err_n else b''; pos += err_n
+                if status == 0 and spv_n and res_n:
+                    out[key] = (spv_b, json.loads(res_b), '')
+                else:
+                    err_s = err_b.decode('utf-8', 'replace')
+                    mm = re.match(r'\[RED\] \w+: (.*)', err_s)
+                    out[key] = (None, None, (mm.group(1) if mm else err_s)[:160])
+            mv.release()
         finally:
             self._free(out_p)
-        pos = 4
-        cnt = struct.unpack_from('<I', buf, 0)[0]
-        if cnt != len(items):
-            raise RuntimeError(f'dmsh_xlate_batch_mem returned {cnt} items for {len(items)} requests')
-        out = {}
-        for key, _, _ in items:
-            status = struct.unpack_from('<I', buf, pos)[0]; pos += 4
-            spv_n = struct.unpack_from('<I', buf, pos)[0]; pos += 4
-            spv_b = buf[pos:pos + spv_n]; pos += spv_n
-            rdr_n = struct.unpack_from('<I', buf, pos)[0]; pos += 4
-            pos += rdr_n
-            res_n = struct.unpack_from('<I', buf, pos)[0]; pos += 4
-            res_b = buf[pos:pos + res_n]; pos += res_n
-            err_n = struct.unpack_from('<I', buf, pos)[0]; pos += 4
-            err_b = buf[pos:pos + err_n]; pos += err_n
-            if status == 0 and spv_n and res_n:
-                out[key] = (spv_b, json.loads(res_b), '')
-            else:
-                err_s = err_b.decode('utf-8', 'replace')
-                mm = re.match(r'\[RED\] \w+: (.*)', err_s)
-                out[key] = (None, None, (mm.group(1) if mm else err_s)[:160])
         return out, rc
 
 
 class NoOpValidator:
-    """Production on-device Prepare validator bypass (DM_VK_VAL_ONDEVICE=0): skips spirv-val to save 10-20% CPU on Android."""
+    """Opt-in validator bypass (DM_VK_VAL_ONDEVICE=0): skips spirv-val when explicitly requested."""
     noop = True
     version = 'skip'
     def __call__(self, data): return None
@@ -426,8 +429,7 @@ if f'"{CHAIN}"' not in open(dmsh_chain.HEADER).read(): sys.exit(f'[RED] {dmsh_ch
 if committed_version() != VKV or committed_version('DMSH_VK_ABI') != delta.abi_digest():
     sys.exit(f'[RED] {HEADER_VK} does not hold the current Vulkan library version {VKV} and ABI {delta.abi_digest()}: run vk_android_build.py --header and commit it')
 ABI = delta.abi_digest()
-_VAL_ENV = os.environ.get('DM_VK_VAL_ONDEVICE')
-_SKIP_VAL = (_VAL_ENV == '0') if _VAL_ENV in ('0', '1') else (sys.platform == 'android')
+_SKIP_VAL = os.environ.get('DM_VK_VAL_ONDEVICE') == '0'
 if _SKIP_VAL:
     VALIDATE = NoOpValidator()
 else:
@@ -435,6 +437,8 @@ else:
     if not SPIRV_VAL: sys.exit('[RED] no spirv-val (SPIRV-Tools: brew install spirv-tools, or micromamba install -c conda-forge spirv-tools)')
     VALIDATE = spirv_validator(SPIRV_VAL)
 VAL_ID = VALIDATE.version   # in each result's stamp: another validator builds the results again
+SPV_OPT = '1' if os.environ.get('DM_VK_SPV_OPT') == '1' else '0'   # opt-in until output parity is proven across all shaders
+SPV_IMPL = spv.impl_id()   # active SPIR-V pass implementation ('py' or '<native-ver>:<lib-sha16>')
 XLATE = os.environ.get('XLATE', os.path.join(dmsh_chain.XLATE_DIR, 'dmsh_xlate'))
 XLATE_LIB = XlateLib(XLATE) if is_lib(XLATE) else None
 WORKER = globals().get("VK_BUILD_WORKER")   # set when this run is one of the build's worker interpreters (DMSH_VK_PROCS, Pool below)
@@ -876,7 +880,7 @@ def finish(key, w, job, c1, mem_in=None, raw_out=None):
         gl = m.has_spec_id(VK['SPEC_GL_DEPTH'])
     alpha = stage == 'ps' and spv.alpha_test(m, VK['SPEC_ALPHA_FUNC'])
     spv.nonuniform_arrays(m, readonly_storage(binds, res))
-    do_opt = os.environ.get('DM_VK_SPV_OPT') == '1'
+    do_opt = SPV_OPT == '1'
     if do_opt:   # strip debug/copy/DCE before cloning variants; keep OpName until after facts_of/shared_mesh_inputs
         spv.fast_opt(m, strip_debug=True, strip_names=False, promote=False, dce=True)
     fa = facts_of(key, stage, m, job, res)
@@ -1146,7 +1150,9 @@ def result_file(path, scope=None):
     except (OSError, ValueError, KeyError, TypeError, IndexError): return None, False
     # 'vk' is the library version (VKV), not the tools digest: tools that vk_android_same.tsv maps to a version make that version's bytes, so its results stay valid (until
     # 2026-11-27 the digest: a same-output change such as the live layer threw away a phone's whole run-time layer, every shader translated again during play)
-    return (h if (h.get('vk'), h.get('inputs'), h.get('raw'), h.get('val'), h.get('key')) == (VKV, INPUTS, RAW, VAL_ID, os.path.basename(path)[:-2]) else None), False
+    opt = globals().get('SPV_OPT', '0')
+    impl = globals().get('SPV_IMPL', 'py')
+    return (h if (h.get('vk'), h.get('inputs'), h.get('raw'), h.get('val'), h.get('opt'), h.get('impl'), h.get('key')) == (VKV, INPUTS, RAW, VAL_ID, opt, impl, os.path.basename(path)[:-2]) else None), False
 
 
 def report_failures(failed):
@@ -1199,7 +1205,7 @@ def write_result(key, st, err, r, ps_in, sync=True, arch=None, eh=None):
     # fin returns details instead of a library payload for a validation failure.
     failure = r if st == 'spirv-val failed' else None
     refl, modules = r if st == 'ok' and r else (None, [])
-    h = {'vk': VKV, 'inputs': INPUTS, 'raw': RAW, 'val': VAL_ID, 'key': key, 'stage': STAGE_OF[key], 'st': st, 'err': err, 'ps_inputs': sorted(ps_in) if ps_in is not None else None,
+    h = {'vk': VKV, 'inputs': INPUTS, 'raw': RAW, 'val': VAL_ID, 'opt': globals().get('SPV_OPT', '0'), 'impl': globals().get('SPV_IMPL', 'py'), 'key': key, 'stage': STAGE_OF[key], 'st': st, 'err': err, 'ps_inputs': sorted(ps_in) if ps_in is not None else None,
          'refl': refl, 'modules': [[variant, size, len(stored), codec] for variant, size, stored, codec, _ in modules]}
     if eh: h['eh'] = eh
     if failure: h['validation_failure'] = failure
@@ -1496,7 +1502,11 @@ def run_batch(batch, count=True):
             for key in batch:
                 if stopped(): break   # a worker told to stop (Pool.close): the shaders left have no result, a rerun translates them
                 raw_out = {}
-                mem_in = (mem_res[key][0], mem_res[key][1], codes[key]) if use_mem else None
+                if use_mem:
+                    spv_b, res_d, _ = mem_res.pop(key)
+                    mem_in = (spv_b, res_d, codes.pop(key))
+                else:
+                    mem_in = None
                 res = fin(key, bd, jobs[key], c1s[key], xerr, mem_in=mem_in, raw_out=raw_out)
                 if res[1] == 'translation failed' and key not in xerr: continue   # neither a module nor the translator's reason: not a result (a rerun translates it again)
                 tmp = write_result(key, *res[1:], PS_INPUTS.get(key) if STAGE_OF[key] != 'vs' else None, sync=False,
@@ -1688,11 +1698,9 @@ heads, _cut = {}, []
 _scope = globals().get('_split_scope')
 MANIFEST, _why = (None, 'DMSH_VK_RAW') if RAW else load_manifest()
 if MANIFEST: os.environ['DMSH_VK_ROWS'] = '1'   # its hashes are of entries with those modules (the workers start later and see this)
-if os.environ.get('DM_VK_SPV_OPT') not in ('0', '1'):
-    os.environ['DM_VK_SPV_OPT'] = '1' if (sys.platform == 'android' and not MANIFEST) else '0'
 _local = globals().get('PREPARE_HASHES') if not RAW else None
 checkpoint = globals().get('_split_library') if not (MANIFEST or RAW or want) else None
-if checkpoint: checkpoint.start((VKV, INPUTS, VAL_ID))
+if checkpoint: checkpoint.start((VKV, INPUTS, VAL_ID, SPV_OPT, SPV_IMPL))
 if _scope: _saved = split_files(RES, out, checkpoint)
 for k in keys:
     if _scope and k not in _saved: continue
@@ -2244,7 +2252,8 @@ else:
     for lvl in [k for k in st if k != 'ok']:
         for e, n in collections.Counter(re.sub(r'\b[0-9a-f]{16}\b|%\d+|\d+', '#', r[2]) for r in results if r[1] == lvl).most_common(10): print(f'  [{lvl}] {n:5d}  {e}')
     mods = sum(len(r[3][1]) for r in results if r[1] == 'ok'); raw = sum(m[1] for r in results if r[1] == 'ok' for m in r[3][1])
-    print(f'modules {mods}, every one valid for spirv-val --target-env vulkan1.3 ({S["gl_depth"]} with the GL depth constant); library {lib}: {size / 1e6:.1f} MB ({raw / 1e6:.1f} MB of SPIR-V before compression)')
+    _val_note = 'validation skipped (DM_VK_VAL_ONDEVICE=0)' if getattr(globals().get('VALIDATE'), 'noop', False) else 'every one valid for spirv-val --target-env vulkan1.3'
+    print(f'modules {mods}, {_val_note} ({S["gl_depth"]} with the GL depth constant); library {lib}: {size / 1e6:.1f} MB ({raw / 1e6:.1f} MB of SPIR-V before compression)')
     print('flags: ' + ', '.join(f'{n[2:].lower()} {fl[n]}' for n in sorted(fl)))
     _vn = {v: n[4:].lower() for n, v in VK.items() if n.startswith('MOD_')}
     print('modules by variant: ' + ', '.join(f'{_vn.get(v, v)} {n}' for v, n in sorted(var.items())) +

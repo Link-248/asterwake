@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 #include <pthread.h>
 #include <string>
 #include <utility>
@@ -67,6 +70,10 @@ constexpr uint32_t OP_PTR_ACCESS_CHAIN = 67;
 constexpr uint32_t OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 70;
 constexpr uint32_t OP_DECORATE = 71;
 constexpr uint32_t OP_MEMBER_DECORATE = 72;
+constexpr uint32_t OP_GROUP_DECORATE = 75;
+constexpr uint32_t OP_DECORATE_ID = 332;
+constexpr uint32_t OP_DECORATE_STRING = 5632;
+constexpr uint32_t OP_MEMBER_DECORATE_STRING = 5633;
 constexpr uint32_t OP_VECTOR_EXTRACT_DYNAMIC = 77;
 constexpr uint32_t OP_VECTOR_SHUFFLE = 79;
 constexpr uint32_t OP_COMPOSITE_CONSTRUCT = 80;
@@ -161,33 +168,6 @@ constexpr uint32_t NONE = UINT32_MAX;
 inline uint32_t inst_op(uint32_t w) { return w & 0xffffu; }
 inline uint32_t inst_len(uint32_t w) { return w >> 16; }
 inline uint32_t make_head(uint32_t len, uint32_t op) { return (len << 16) | op; }
-
-bool is_no_result_op(uint32_t op) {
-    switch (op) {
-        case OP_STORE:
-        case OP_COPY_MEMORY:
-        case OP_COPY_MEMORY_SIZED:
-        case OP_IMAGE_WRITE:
-        case 218: case 219: case 220: case 221:
-        case OP_CONTROL_BARRIER:
-        case OP_MEMORY_BARRIER:
-        case 228: // OpAtomicStore
-        case OP_LOOP_MERGE:
-        case OP_SELECTION_MERGE:
-        case OP_BRANCH:
-        case OP_BRANCH_CONDITIONAL:
-        case OP_SWITCH:
-        case OP_KILL:
-        case OP_RETURN:
-        case OP_RETURN_VALUE:
-        case OP_FUNCTION_END:
-        case OP_EMIT_MESH_TASKS_EXT:
-        case OP_SET_MESH_OUTPUTS_EXT:
-            return true;
-        default:
-            return false;
-    }
-}
 
 bool is_subgroup_op(uint32_t op) {
     if (op >= 333 && op <= 366) return true;
@@ -699,126 +679,381 @@ struct SpvMod {
     }
 };
 
-// Collect ID-like operands of a function-body instruction (matching Python's maybe_ids)
-void collect_maybe_ids(const uint32_t* x, uint32_t len, std::vector<uint32_t>& out) {
-    out.clear();
+// Parse a SPIR-V MemoryAccess bitmask at x[pos..len-1].
+// Known bits: 0x01 Volatile, 0x02 Aligned(1 literal), 0x04 Nontemporal,
+//             0x08 MakePointerAvailable(1 scope ID), 0x10 MakePointerVisible(1 scope ID),
+//             0x20 NonPrivatePointer. Returns false on unknown bits or truncated operands.
+bool parse_mem_access_slots(const uint32_t* x, uint32_t len, uint32_t& pos,
+                            bool include_scope_ids, std::vector<uint32_t>& out) {
+    if (pos >= len) return true;
+    uint32_t mask = x[pos++];
+    if (mask & ~0x3fu) return false;
+    if (mask & 0x02u) { // Aligned (LiteralInteger)
+        if (pos >= len) return false;
+        ++pos;
+    }
+    if (mask & 0x08u) { // MakePointerAvailable (IdScope)
+        if (pos >= len) return false;
+        if (include_scope_ids) out.push_back(pos);
+        ++pos;
+    }
+    if (mask & 0x10u) { // MakePointerVisible (IdScope)
+        if (pos >= len) return false;
+        if (include_scope_ids) out.push_back(pos);
+        ++pos;
+    }
+    return true;
+}
+
+// Parse a SPIR-V ImageOperands bitmask at x[pos..len-1].
+// All operands carried by defined bits (0x0001..0x17fff) are IDs.
+// Returns false on unknown bits or word count mismatch.
+bool parse_image_operand_slots(const uint32_t* x, uint32_t len, uint32_t pos,
+                               std::vector<uint32_t>& out) {
+    if (pos >= len) return true;
+    uint32_t mask = x[pos++];
+    if (mask & ~0x17fffu) return false;
+    auto take = [&](uint32_t n) -> bool {
+        if (pos + n > len) return false;
+        for (uint32_t k = 0; k < n; ++k) out.push_back(pos++);
+        return true;
+    };
+    if (mask & 0x0001u) { if (!take(1)) return false; } // Bias
+    if (mask & 0x0002u) { if (!take(1)) return false; } // Lod
+    if (mask & 0x0004u) { if (!take(2)) return false; } // Grad (dx, dy)
+    if (mask & 0x0008u) { if (!take(1)) return false; } // ConstOffset
+    if (mask & 0x0010u) { if (!take(1)) return false; } // Offset
+    if (mask & 0x0020u) { if (!take(1)) return false; } // ConstOffsets
+    if (mask & 0x0040u) { if (!take(1)) return false; } // Sample
+    if (mask & 0x0080u) { if (!take(1)) return false; } // MinLod
+    if (mask & 0x0100u) { if (!take(1)) return false; } // MakeTexelAvailable (IdScope)
+    if (mask & 0x0200u) { if (!take(1)) return false; } // MakeTexelVisible (IdScope)
+    // 0x0400 NonPrivateTexel, 0x0800 VolatileTexel, 0x1000 SignExtend, 0x2000 ZeroExtend, 0x4000 Nontemporal: 0 operands
+    if (mask & 0x10000u) { if (!take(1)) return false; } // Offsets
+    return pos == len;
+}
+
+// Grammar-driven classifier for function-body SPIR-V instructions (SPIR-V 1.6 / Vulkan 1.3).
+// Appends ONLY word indices of ID operands (never ResultType, ResultId, or literal words) to `slots`.
+// When `value_only` is true, excludes non-value IDs (callee function IDs, ExtInst set IDs, CFG labels, OpLine string IDs).
+// Returns false for any unhandled opcode or unrecognized operand mask so callers skip propagation safely.
+bool classify_body_inst(const SpvMod& m, const uint32_t* x, uint32_t len, bool value_only,
+                        std::vector<uint32_t>& slots, bool* has_typed_result = nullptr) {
+    slots.clear();
+    if (has_typed_result) *has_typed_result = false;
+    if (len == 0) return false;
     uint32_t op = inst_op(x[0]);
-    if (op == OP_EXT_INST) {
-        if (len > 1) out.push_back(x[1]);
-        if (len > 3) out.push_back(x[3]);
-        for (uint32_t i = 5; i < len; ++i) out.push_back(x[i]);
-        return;
-    }
-    if (op == OP_COMPOSITE_EXTRACT) {
-        for (uint32_t i = 1; i < len && i < 4; ++i) out.push_back(x[i]);
-        return;
-    }
-    if (op == OP_COMPOSITE_INSERT || op == OP_VECTOR_SHUFFLE) {
-        for (uint32_t i = 1; i < len && i < 5; ++i) out.push_back(x[i]);
-        return;
-    }
-    if (op == OP_SWITCH) {
-        if (len > 1) out.push_back(x[1]);
-        if (len > 2) out.push_back(x[2]);
-        for (uint32_t i = 4; i < len; i += 2) out.push_back(x[i]);
-        return;
-    }
-    uint32_t mask_at = 0;
+
+    auto push_range = [&](uint32_t a, uint32_t b) {
+        for (uint32_t i = a; i < b; ++i) slots.push_back(i);
+    };
+
     switch (op) {
-        case 87: case 88: case 91: case 92: case 95: case 98: mask_at = 5; break;
-        case 89: case 90: case 93: case 94: case 96: case 97: mask_at = 6; break;
-        case 99: mask_at = 4; break;
-        default: break;
+        // Zero-operand / structural / debug
+        case 0: // OpNop
+        case OP_FUNCTION_END:
+        case OP_LABEL:
+        case OP_KILL:
+        case OP_RETURN:
+        case 255: // OpUnreachable
+        case OP_NO_LINE:
+        case 4416: // OpTerminateInvocation
+        case 5364: // OpBeginInvocationInterlockEXT
+        case 5365: // OpEndInvocationInterlockEXT
+        case 5380: // OpDemoteToHelperInvocation
+            return true;
+
+        case 1: // OpUndef
+        case OP_FUNCTION_PARAMETER:
+        case 5381: // OpIsHelperInvocationEXT
+            if (len != 3) return false;
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case OP_LINE: // [head, FileStringId, LineLit, ColLit]
+            if (len != 4) return false;
+            if (!value_only) slots.push_back(1);
+            return true;
+
+        case OP_FUNCTION: // [head, RetTy, FnId, FunctionControlLit, FnTy]
+            if (len != 5) return false;
+            if (!value_only) slots.push_back(4);
+            return true;
+
+        case OP_FUNCTION_CALL: // [head, ResTy, ResId, FnId, Arg0..]
+            if (len < 4) return false;
+            if (!value_only) slots.push_back(3);
+            push_range(4, len);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case OP_VARIABLE: // [head, ResTy, ResId, StorageClassLit, (InitializerId?)]
+            if (len != 4 && len != 5) return false;
+            if (len == 5) slots.push_back(4);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case OP_EXT_INST: // [head, ResTy, ResId, SetId, InstLit, Op0..]
+            // Only GLSL.std.450 is guaranteed to take exclusively IdRef operands after word 4.
+            if (len < 5 || !m.is_glsl(x[3])) return false;
+            if (!value_only) slots.push_back(3);
+            push_range(5, len);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        // Memory instructions with optional literal MemoryAccess operand(s)
+        case OP_LOAD: { // [head, ResTy, ResId, PtrId, (MemAccess?)]
+            if (len < 4) return false;
+            slots.push_back(3);
+            uint32_t pos = 4;
+            if (!parse_mem_access_slots(x, len, pos, !value_only, slots) || pos != len) return false;
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+        }
+        case OP_STORE: { // [head, PtrId, ObjId, (MemAccess?)]
+            if (len < 3) return false;
+            slots.push_back(1);
+            slots.push_back(2);
+            uint32_t pos = 3;
+            return parse_mem_access_slots(x, len, pos, !value_only, slots) && pos == len;
+        }
+        case OP_COPY_MEMORY: { // [head, TargetPtr, SourcePtr, (MemAccess0?), (MemAccess1?)]
+            if (len < 3) return false;
+            slots.push_back(1);
+            slots.push_back(2);
+            uint32_t pos = 3;
+            if (pos < len && !parse_mem_access_slots(x, len, pos, !value_only, slots)) return false;
+            if (pos < len && !parse_mem_access_slots(x, len, pos, !value_only, slots)) return false;
+            return pos == len;
+        }
+        case OP_COPY_MEMORY_SIZED: { // [head, TargetPtr, SourcePtr, SizeId, (MemAccess0?), (MemAccess1?)]
+            if (len < 4) return false;
+            slots.push_back(1);
+            slots.push_back(2);
+            slots.push_back(3);
+            uint32_t pos = 4;
+            if (pos < len && !parse_mem_access_slots(x, len, pos, !value_only, slots)) return false;
+            if (pos < len && !parse_mem_access_slots(x, len, pos, !value_only, slots)) return false;
+            return pos == len;
+        }
+
+        // Fixed-literal memory / conversion / composite / dot instructions
+        case 68:  // OpArrayLength [head, ResTy, ResId, StructPtrId, MemberLit]
+        case 123: // OpGenericCastToPtrExplicit [head, ResTy, ResId, PtrId, StorageClassLit]
+            if (len != 5) return false;
+            slots.push_back(3);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case OP_COMPOSITE_EXTRACT: // [head, ResTy, ResId, CompositeId, LitIdx..]
+            if (len < 4) return false;
+            slots.push_back(3);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case OP_VECTOR_SHUFFLE:    // [head, ResTy, ResId, Vec1, Vec2, LitComp..]
+        case OP_COMPOSITE_INSERT:  // [head, ResTy, ResId, Obj, Composite, LitIdx..]
+            if (len < 5) return false;
+            slots.push_back(3);
+            slots.push_back(4);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case 4450: case 4451: case 4452: // OpSDot, OpUDot, OpSUDot [.., Vec1, Vec2, (PackedFormatLit?)]
+            if (len != 5 && len != 6) return false;
+            slots.push_back(3);
+            slots.push_back(4);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case 4453: case 4454: case 4455: // OpSDotAccSat, OpUDotAccSat, OpSUDotAccSat [.., Vec1, Vec2, Acc, (PackedFormatLit?)]
+            if (len != 6 && len != 7) return false;
+            slots.push_back(3);
+            slots.push_back(4);
+            slots.push_back(5);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        // Image instructions with optional literal ImageOperands mask
+        case 87: case 88: case 91: case 92: case 95: case 98:
+        case 305: case 306: case 309: case 310: case 313: case 320:
+            if (len < 5) return false;
+            slots.push_back(3);
+            slots.push_back(4);
+            if (!parse_image_operand_slots(x, len, 5, slots)) return false;
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case 89: case 90: case 93: case 94: case 96: case 97:
+        case 307: case 308: case 311: case 312: case 314: case 315:
+            if (len < 6) return false;
+            slots.push_back(3);
+            slots.push_back(4);
+            slots.push_back(5);
+            if (!parse_image_operand_slots(x, len, 6, slots)) return false;
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case OP_IMAGE_WRITE: // [head, ImgId, CoordId, TexelId, (ImageOperands?)]
+            if (len < 4) return false;
+            slots.push_back(1);
+            slots.push_back(2);
+            slots.push_back(3);
+            return parse_image_operand_slots(x, len, 4, slots);
+
+        // Control flow & Phi
+        case OP_PHI: // [head, ResTy, ResId, (ValId, ParentLabelId)*]
+            if (len < 3 || ((len - 3) & 1u) != 0) return false;
+            for (uint32_t i = 3; i + 1 < len; i += 2) {
+                slots.push_back(i);
+                if (!value_only) slots.push_back(i + 1);
+            }
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case OP_LOOP_MERGE: // [head, MergeLbl, ContinueLbl, LoopControlLit, ...]
+            if (len < 4) return false;
+            if (!value_only) { slots.push_back(1); slots.push_back(2); }
+            return true;
+
+        case OP_SELECTION_MERGE: // [head, MergeLbl, SelectionControlLit]
+            if (len < 3) return false;
+            if (!value_only) slots.push_back(1);
+            return true;
+
+        case OP_BRANCH: // [head, TargetLbl]
+            if (len != 2) return false;
+            if (!value_only) slots.push_back(1);
+            return true;
+
+        case OP_BRANCH_CONDITIONAL: // [head, CondId, TrueLbl, FalseLbl, (WeightsLit0, WeightsLit1?)]
+            if (len < 4) return false;
+            slots.push_back(1);
+            if (!value_only) { slots.push_back(2); slots.push_back(3); }
+            return true;
+
+        case OP_SWITCH: // [head, SelectorId, DefaultLbl, (Lit..., TargetLbl)*]
+            if (len < 3) return false;
+            slots.push_back(1);
+            if (!value_only) slots.push_back(2);
+            return true;
+
+        case OP_RETURN_VALUE: // [head, ValId]
+            if (len != 2) return false;
+            slots.push_back(1);
+            return true;
+
+        case 256: case 257: // OpLifetimeStart, OpLifetimeStop [head, PtrId, SizeLit]
+            if (len != 3) return false;
+            slots.push_back(1);
+            return true;
+
+        // Group / GroupNonUniform instructions carrying a literal GroupOperation at word 4!
+        case 264: case 265: case 266: case 267: case 268: case 269: case 270: case 271: // OpGroup*
+        case 342: // OpGroupNonUniformBallotBitCount [head, ResTy, ResId, ScopeId, GroupOpLit, ValueId]
+            if (len != 6) return false;
+            slots.push_back(3);
+            slots.push_back(5);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        case 349: case 350: case 351: case 352: case 353: case 354: case 355: case 356:
+        case 357: case 358: case 359: case 360: case 361: case 362: case 363: case 364:
+            // OpGroupNonUniform{IAdd..LogicalXor}: [head, ResTy, ResId, ScopeId, GroupOpLit, ValueId, (ClusterSizeId?)]
+            if (len != 6 && len != 7) return false;
+            slots.push_back(3);
+            slots.push_back(5);
+            if (len == 7) slots.push_back(6);
+            if (has_typed_result) *has_typed_result = true;
+            return true;
+
+        // All-ID no-result instructions
+        case 218: case 219: // OpEmitVertex, OpEndPrimitive
+            return len == 1;
+        case 220: case 221: // OpEmitStreamVertex, OpEndStreamPrimitive
+            if (len != 2) return false;
+            slots.push_back(1);
+            return true;
+        case OP_CONTROL_BARRIER:
+        case OP_MEMORY_BARRIER:
+        case 228: // OpAtomicStore
+        case 260: // OpGroupWaitEvents
+        case 319: // OpAtomicFlagClear
+        case OP_EMIT_MESH_TASKS_EXT:
+        case OP_SET_MESH_OUTPUTS_EXT:
+            push_range(1, len);
+            return true;
+
+        default:
+            break;
     }
-    if (mask_at && len > mask_at) {
-        for (uint32_t i = 1; i < len; ++i) {
-            if (i != mask_at) out.push_back(x[i]);
+
+    // All-ID result-bearing instructions (verified against SPIR-V 1.6 core grammar: zero literal operands)
+    bool all_id_res =
+        op == OP_IMAGE_TEXEL_POINTER ||
+        op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN ||
+        op == OP_PTR_ACCESS_CHAIN || op == OP_IN_BOUNDS_PTR_ACCESS_CHAIN ||
+        op == 77 || op == 78 || op == 80 || op == 83 || op == 84 ||
+        op == 86 || (op >= 100 && op <= 107) || op == 316 ||
+        (op >= 109 && op <= 122) || op == 124 ||
+        (op >= 126 && op <= 152) ||
+        (op >= 154 && op <= 191) ||
+        (op >= 194 && op <= 205) ||
+        (op >= 207 && op <= 215) ||
+        op == 227 || (op >= 229 && op <= 242) || op == 318 ||
+        op == 259 || (op >= 261 && op <= 263) ||
+        op == 321 ||
+        (op >= 333 && op <= 341) || (op >= 343 && op <= 348) || op == 365 || op == 366 ||
+        (op >= 400 && op <= 403) ||
+        op == 4421 || op == 4422 || (op >= 4428 && op <= 4430) || op == 4432 ||
+        op == 5110 || op == 5111 ||
+        op == 5614 || op == 5615 || op == 6035;
+    if (all_id_res && len >= 3) {
+        push_range(3, len);
+        if (has_typed_result) *has_typed_result = true;
+        return true;
+    }
+    return false;
+}
+
+// Collect ID-like operands of a function-body instruction (conservative on unhandled opcodes)
+void collect_maybe_ids(const SpvMod& m, const uint32_t* x, uint32_t len, std::vector<uint32_t>& out) {
+    out.clear();
+    std::vector<uint32_t> slots;
+    if (classify_body_inst(m, x, len, false, slots)) {
+        uint32_t op = inst_op(x[0]);
+        if (op == OP_LABEL && len >= 2) out.push_back(x[1]);
+        for (uint32_t s : slots) out.push_back(x[s]);
+        if (op == OP_SWITCH) {
+            for (uint32_t i = 4; i < len; i += 2) out.push_back(x[i]);
         }
         return;
     }
     for (uint32_t i = 1; i < len; ++i) out.push_back(x[i]);
 }
 
-// Collect operand IDs of a function-body instruction (excluding defined result IDs and literal immediates)
-void collect_operand_ids(const uint32_t* x, uint32_t len, std::vector<uint32_t>& out) {
+// Collect operand IDs referenced by a function-body instruction (conservative on unhandled opcodes).
+void collect_operand_ids(const SpvMod& m, const uint32_t* x, uint32_t len, std::vector<uint32_t>& out) {
     out.clear();
-    uint32_t op = inst_op(x[0]);
-    if (op == OP_LABEL || op == OP_LOOP_MERGE || op == OP_SELECTION_MERGE ||
-        op == OP_LINE || op == OP_NO_LINE || op == OP_FUNCTION_END) {
+    std::vector<uint32_t> slots;
+    if (classify_body_inst(m, x, len, false, slots)) {
+        for (uint32_t s : slots) out.push_back(x[s]);
         return;
     }
-    if (op == OP_VARIABLE) {
-        if (len > 4) out.push_back(x[4]);
-        return;
-    }
-    if (op == OP_EXT_INST) {
-        if (len > 3) out.push_back(x[3]);
-        for (uint32_t i = 5; i < len; ++i) out.push_back(x[i]);
-        return;
-    }
-    if (op == OP_COMPOSITE_EXTRACT) {
-        if (len > 3) out.push_back(x[3]);
-        return;
-    }
-    if (op == OP_COMPOSITE_INSERT || op == OP_VECTOR_SHUFFLE) {
-        if (len > 3) out.push_back(x[3]);
-        if (len > 4) out.push_back(x[4]);
-        return;
-    }
-    if (op == OP_SWITCH) {
-        if (len > 1) out.push_back(x[1]);
-        if (len > 2) out.push_back(x[2]);
-        for (uint32_t i = 4; i < len; i += 2) out.push_back(x[i]);
-        return;
-    }
-    uint32_t mask_at = 0;
-    switch (op) {
-        case 87: case 88: case 91: case 92: case 95: case 98: mask_at = 5; break;
-        case 89: case 90: case 93: case 94: case 96: case 97: mask_at = 6; break;
-        case 99: mask_at = 4; break;
-        default: break;
-    }
-    uint32_t start = is_no_result_op(op) ? 1u : 3u;
-    if (mask_at && len > mask_at) {
-        for (uint32_t i = start; i < len; ++i) {
-            if (i != mask_at) out.push_back(x[i]);
-        }
-        return;
-    }
-    for (uint32_t i = start; i < len; ++i) out.push_back(x[i]);
+    // Unhandled opcode: treat every operand word as live so DCE never drops a value it may read.
+    for (uint32_t i = 1; i < len; ++i) out.push_back(x[i]);
 }
 
-// Operand remapping matching Python's _remap_operands
-void remap_operands(uint32_t* x, uint32_t len, const std::vector<uint32_t>& remap) {
-    uint32_t op = inst_op(x[0]);
+// Remap ONLY value ID operands using instruction operand kinds; skip unhandled instructions untouched.
+bool remap_operands(const SpvMod& m, uint32_t* x, uint32_t len, const std::vector<uint32_t>& remap,
+                    std::vector<uint32_t>& slots) {
+    if (!classify_body_inst(m, x, len, true, slots)) return false;
     uint32_t b = static_cast<uint32_t>(remap.size());
-    auto sub = [&](uint32_t& v) {
-        if (v < b && remap[v] != 0) v = remap[v];
-    };
-    if (op == OP_EXT_INST) {
-        for (uint32_t i = 5; i < len; ++i) sub(x[i]);
-    } else if (op == OP_COMPOSITE_EXTRACT) {
-        if (len > 3) sub(x[3]);
-    } else if (op == OP_COMPOSITE_INSERT || op == OP_VECTOR_SHUFFLE) {
-        if (len > 3) sub(x[3]);
-        if (len > 4) sub(x[4]);
-    } else if (op == OP_LOOP_MERGE || op == OP_SELECTION_MERGE) {
-        return;
-    } else if (op == OP_SWITCH) {
-        if (len > 1) sub(x[1]);
-    } else if (op == OP_IMAGE_WRITE) {
-        for (uint32_t i = 1; i < len; ++i) if (i != 4) sub(x[i]);
-    } else if (is_no_result_op(op)) {
-        for (uint32_t i = 1; i < len; ++i) sub(x[i]);
-    } else {
-        uint32_t mask_at = 0;
-        switch (op) {
-            case 87: case 88: case 91: case 92: case 95: case 98: mask_at = 5; break;
-            case 89: case 90: case 93: case 94: case 96: case 97: mask_at = 6; break;
-            default: break;
-        }
-        for (uint32_t i = 3; i < len; ++i) if (i != mask_at) sub(x[i]);
+    for (uint32_t idx : slots) {
+        uint32_t v = x[idx];
+        if (v < b && remap[v] != 0) x[idx] = remap[v];
     }
+    return true;
 }
 
 // Cooper-Harvey-Kennedy dominator tree (exact equivalent of Python's _dominance)
@@ -956,6 +1191,10 @@ int run_promote_locals_only(SpvMod& m) {
     std::vector<uint32_t> remap(b, 0);
     std::vector<uint32_t> fvar_list;
     std::vector<uint32_t> remap_list;
+    std::vector<uint8_t> unhandled_ref(b, 0);
+    std::vector<uint32_t> unhandled_list;
+    std::vector<uint32_t> slots;
+    slots.reserve(16);
 
     // Build output body in one flat buffer
     std::vector<uint32_t> body_out;
@@ -1015,6 +1254,7 @@ int run_promote_locals_only(SpvMod& m) {
         int32_t nblks = static_cast<int32_t>(blks.size());
         std::vector<std::vector<int32_t>> preds(nblks);
         load_pool.clear();
+        unhandled_list.clear();
         int32_t cur_blk = -1;
 
         for (uint32_t k = fa; k <= fe; ++k) {
@@ -1022,6 +1262,14 @@ int run_promote_locals_only(SpvMod& m) {
             uint32_t len = inst_len(x[0]);
             uint32_t op = inst_op(x[0]);
             uint32_t rel_idx = k - fa;
+            if (!classify_body_inst(m, x, len, true, slots)) {
+                for (uint32_t i = 1; i < len; ++i) {
+                    if (x[i] < b && !unhandled_ref[x[i]]) {
+                        unhandled_ref[x[i]] = 1;
+                        unhandled_list.push_back(x[i]);
+                    }
+                }
+            }
             if (op == OP_LABEL) {
                 cur_blk = (len >= 2 && x[1] < b) ? lbl_to_blk[x[1]] : -1;
                 if (len >= 2 && x[1] < b && is_fvar[x[1]]) is_bad[x[1]] = 1;
@@ -1104,7 +1352,8 @@ int run_promote_locals_only(SpvMod& m) {
             bool ok = (sb >= 0);
             for (uint32_t li = load_head[v]; ok && li != NONE; li = load_pool[li].next) {
                 const auto& lr = load_pool[li];
-                if (lr.blk < 0 || !dom.dominates(sb, lr.blk) || (lr.blk == sb && lr.idx <= si)) {
+                if (lr.blk < 0 || !dom.dominates(sb, lr.blk) || (lr.blk == sb && lr.idx <= si) ||
+                    (lr.res < b && unhandled_ref[lr.res])) {
                     ok = false;
                 }
             }
@@ -1143,7 +1392,7 @@ int run_promote_locals_only(SpvMod& m) {
                 if (op == OP_LOAD && len == 4 && x[3] < b && gone[x[3]]) continue;
                 size_t pos = body_out.size();
                 body_out.insert(body_out.end(), x, x + len);
-                if (has_remap) remap_operands(body_out.data() + pos, len, remap);
+                if (has_remap) remap_operands(m, body_out.data() + pos, len, remap, slots);
             }
         }
 
@@ -1156,6 +1405,7 @@ int run_promote_locals_only(SpvMod& m) {
         }
         for (uint32_t bl : blks) lbl_to_blk[bl] = -1;
         for (uint32_t rk : remap_list) remap[rk] = 0;
+        for (uint32_t ur : unhandled_list) unhandled_ref[ur] = 0;
     }
 
     if (total_promoted == 0) return 0;
@@ -1334,24 +1584,59 @@ int run_fast_opt(SpvMod& m, uint32_t flags) {
     }
 
     uint32_t b = m.bound();
-    // 2. Copy propagation of undecorated OpCopyObject
+    std::vector<uint8_t> decorated(b, 0);
     if ((flags & 8u) && !m.fn_starts.empty()) {
-        std::vector<uint32_t> copy_src(b, 0);
-        std::vector<uint32_t> def_type(b, 0);
-        for (uint32_t i = 0; i < m.off.size(); ++i) {
+        for (uint32_t i = 0; i < m.first_fn; ++i) {
             const uint32_t* x = m.inst_ptr(i);
             uint32_t op = inst_op(x[0]);
             uint32_t len = inst_len(x[0]);
-            if (op == OP_LABEL || (op >= OP_TYPE_VOID && op <= OP_TYPE_LAST) || op == OP_EXT_INST_IMPORT) continue;
-            if (!is_no_result_op(op) && len >= 3 && x[2] < b) {
+            if ((op == OP_DECORATE || op == OP_MEMBER_DECORATE || op == OP_DECORATE_ID ||
+                 op == OP_DECORATE_STRING || op == OP_MEMBER_DECORATE_STRING) && len >= 2 && x[1] < b) {
+                decorated[x[1]] = 1;
+            } else if (op == OP_GROUP_DECORATE) {
+                for (uint32_t k = 2; k < len; ++k) if (x[k] < b) decorated[x[k]] = 1;
+            }
+        }
+    }
+
+    // 2. Copy propagation of undecorated OpCopyObject (ID operands only; skip unhandled instructions)
+    if ((flags & 8u) && !m.fn_starts.empty()) {
+        std::vector<uint32_t> copy_src(b, 0);
+        std::vector<uint32_t> def_type(b, 0);
+        std::vector<uint8_t> unhandled_ref(b, 0);
+        std::vector<uint32_t> slots;
+        slots.reserve(16);
+
+        // Global typed values (constants, spec constants, global variables, global undefs)
+        for (uint32_t i = 0; i < m.first_fn; ++i) {
+            const uint32_t* x = m.inst_ptr(i);
+            uint32_t op = inst_op(x[0]);
+            uint32_t len = inst_len(x[0]);
+            if (len >= 3 && x[2] < b &&
+                (op == 1 || (op >= 41 && op <= 46) || (op >= 48 && op <= 52) || op == OP_VARIABLE)) {
                 def_type[x[2]] = x[1];
             }
         }
+        // Function-body typed values and unhandled instruction scan
+        for (uint32_t i = m.first_fn; i < m.off.size(); ++i) {
+            const uint32_t* x = m.inst_ptr(i);
+            uint32_t len = inst_len(x[0]);
+            bool has_res = false;
+            if (!classify_body_inst(m, x, len, true, slots, &has_res)) {
+                for (uint32_t k = 1; k < len; ++k) {
+                    if (x[k] < b) unhandled_ref[x[k]] = 1;
+                }
+            } else if (has_res && len >= 3 && x[2] < b) {
+                def_type[x[2]] = x[1];
+            }
+        }
+
         bool any_copy = false;
         for (uint32_t i = m.first_fn; i < m.off.size(); ++i) {
             const uint32_t* x = m.inst_ptr(i);
-            if (inst_op(x[0]) == OP_COPY_OBJECT && inst_len(x[0]) == 4 && x[2] < b && x[3] < b) {
-                if (!m.has_any_deco(x[2]) && def_type[x[3]] == x[1]) {
+            if (inst_op(x[0]) == OP_COPY_OBJECT && inst_len(x[0]) == 4 &&
+                x[1] != 0 && x[2] < b && x[3] < b && x[2] != x[3]) {
+                if (!decorated[x[2]] && !unhandled_ref[x[2]] && def_type[x[3]] == x[1]) {
                     copy_src[x[2]] = x[3];
                     any_copy = true;
                 }
@@ -1363,7 +1648,7 @@ int run_fast_opt(SpvMod& m, uint32_t flags) {
                     uint32_t v = copy_src[id];
                     int guard = 64;
                     while (v < b && copy_src[v] && --guard > 0) v = copy_src[v];
-                    copy_src[id] = v;
+                    copy_src[id] = (guard > 0 && v != id) ? v : 0;
                 }
             }
             for (uint32_t i = m.first_fn; i < m.off.size(); ++i) {
@@ -1371,7 +1656,7 @@ int run_fast_opt(SpvMod& m, uint32_t flags) {
                 uint32_t len = inst_len(x[0]);
                 uint32_t op = inst_op(x[0]);
                 if (op == OP_COPY_OBJECT && len == 4 && x[2] < b && copy_src[x[2]]) continue;
-                remap_operands(x, len, copy_src);
+                remap_operands(m, x, len, copy_src, slots);
             }
         }
     }
@@ -1388,7 +1673,7 @@ int run_fast_opt(SpvMod& m, uint32_t flags) {
             uint32_t len = inst_len(x[0]);
             uint32_t op = inst_op(x[0]);
             if (op == OP_LINE || op == OP_NO_LINE) continue;
-            collect_operand_ids(x, len, ids);
+            collect_operand_ids(m, x, len, ids);
             for (uint32_t v : ids) {
                 if (v < b) use_count[v]++;
             }
@@ -1401,11 +1686,11 @@ int run_fast_opt(SpvMod& m, uint32_t flags) {
                 const uint32_t* x = m.inst_ptr(i);
                 uint32_t len = inst_len(x[0]);
                 uint32_t op = inst_op(x[0]);
-                if (is_dce_pure_op(op, x, len, m) && x[2] < b && use_count[x[2]] == 0) {
+                if (is_dce_pure_op(op, x, len, m) && x[2] < b && use_count[x[2]] == 0 && !decorated[x[2]]) {
                     drop_inst[i] = 1;
                     dead_id[x[2]] = 1;
                     changes++;
-                    collect_operand_ids(x, len, ids);
+                    collect_operand_ids(m, x, len, ids);
                     for (uint32_t v : ids) {
                         if (v < b && use_count[v] > 0) use_count[v]--;
                     }
@@ -1415,7 +1700,8 @@ int run_fast_opt(SpvMod& m, uint32_t flags) {
             for (uint32_t i = fa + 1; i < fe; ++i) {
                 const uint32_t* x = m.inst_ptr(i);
                 uint32_t op = inst_op(x[0]);
-                if (op == OP_VARIABLE && inst_len(x[0]) == 4 && x[3] == SC_FUNCTION && x[2] < b && use_count[x[2]] == 0 && !m.has_any_deco(x[2])) {
+                if (op == OP_VARIABLE && inst_len(x[0]) == 4 && x[3] == SC_FUNCTION && x[2] < b &&
+                    use_count[x[2]] == 0 && !decorated[x[2]]) {
                     drop_inst[i] = 1;
                     dead_id[x[2]] = 1;
                     changes++;
@@ -2476,9 +2762,7 @@ int spv_mod_init_outputs(SpvMod* m, const uint32_t* extra_locs, size_t n_extra, 
             new_vars.push_back(v);
             new_vars.push_back(SC_OUTPUT);
         }
-        // Build OpName + OpDecorate matching Python insertion order
-        // Python inserts deco then name at first OpDecorate for each loc in sorted order;
-        // Wait: placing OpNames before OpDecorate is required by SPIR-V logical layout (Names section precedes Annotations section)!
+        // Build OpName (ascending) + OpDecorate (descending) matching Python's repeated insert at first OpDecorate.
         std::vector<uint32_t> names_blk, decos_blk;
         for (size_t i = 0; i < to_add.size(); ++i) {
             char nm[32];
@@ -2489,7 +2773,8 @@ int spv_mod_init_outputs(SpvMod* m, const uint32_t* extra_locs, size_t n_extra, 
             encode_spv_string(nm, nins);
             nins[0] = make_head(static_cast<uint32_t>(nins.size()), OP_NAME);
             names_blk.insert(names_blk.end(), nins.begin(), nins.end());
-
+        }
+        for (size_t i = to_add.size(); i-- > 0;) {
             decos_blk.push_back(make_head(4, OP_DECORATE));
             decos_blk.push_back(new_var_ids[i]);
             decos_blk.push_back(DEC_LOCATION);
@@ -2878,7 +3163,7 @@ int spv_mod_retype_outputs(SpvMod* m, const uint32_t* locs, size_t n_locs, uint3
             continue;
         }
         if (in_fn && op != OP_STORE && op != OP_LOAD && op != OP_ACCESS_CHAIN && op != OP_IN_BOUNDS_ACCESS_CHAIN) {
-            collect_maybe_ids(x, len, ids);
+            collect_maybe_ids(*m, x, len, ids);
             for (uint32_t id : ids) {
                 if (id < b && ptr_uty[id] != 0) return -2;
             }
@@ -3040,7 +3325,7 @@ int spv_mod_private_viewport_mask(SpvMod* m) {
             if (!m->pointee(x[1], csc, cty) || csc != SC_OUTPUT) return -2;
             chain_ptrs.push_back(x[1]);
         } else if (in_fn && op != OP_LOAD && op != OP_STORE) {
-            collect_maybe_ids(x, len, ids);
+            collect_maybe_ids(*m, x, len, ids);
             if (std::find(ids.begin(), ids.end(), var) != ids.end()) return -3;
         }
     }
@@ -3404,6 +3689,20 @@ int spv_mod_nonuniform_arrays(SpvMod* m, const uint32_t* readonly_bufs, size_t n
     m->parse_offsets(false);
     m->reindex();
     return static_cast<int>(marked.size());
+}
+
+const char* spv_fast_version() {
+    return "vkspvfast-2";
+}
+
+const char* spv_fast_lib_path() {
+#ifndef _WIN32
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<const void*>(&spv_fast_version), &info) && info.dli_fname) {
+        return info.dli_fname;
+    }
+#endif
+    return "";
 }
 
 int spv_mod_fast_opt(SpvMod* m, uint32_t flags) {
