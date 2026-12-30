@@ -53,7 +53,7 @@ static void ub_flush(void) {
     int trace_buffers = VKA_ENV("DM_VK_CRUMBS", 0) >= 5;
     if (V.ub_shadows) ub_shadows.live = 0;
     uint64_t last_d = 0, last_n = 0;
-    vka_rw_pre(g_cb);
+    vka_rw_pre(g_draw_cb);
     vka_span batch = {0};
     uint64_t offset = 0;
     if (V.ub_join && n > 1) {
@@ -63,13 +63,13 @@ static void ub_flush(void) {
     }
     for (int i = 0; i < n; i++) {
         uint64_t dst = UB.e[i].dst, sz = UB.e[i].n; const uint8_t *data = UB.e[i].data;
-        for (int j = 0; j < i; j++) if (UB.e[j].dst < dst + sz && dst < UB.e[j].dst + UB.e[j].n) { vka_barrier(g_cb); break; }
+        for (int j = 0; j < i; j++) if (UB.e[j].dst < dst + sz && dst < UB.e[j].dst + UB.e[j].n) { vka_barrier(g_draw_cb); break; }
         vka_span s;
         if (batch.buf) {
             s = (vka_span){batch.buf, batch.ptr + offset, batch.off + offset};
             offset += (sz + 15) & ~UINT64_C(15);
         } else if (!vka_scratch(sz, 16, &s)) {
-            if (vka_update_inline(g_cb, dst, sz, data, 1)) { last_d = dst; last_n = sz; }
+            if (vka_update_inline(g_draw_cb, dst, sz, data, 1)) { last_d = dst; last_n = sz; }
             continue;
         }
         memcpy(s.ptr, data, (size_t)sz);
@@ -81,7 +81,7 @@ static void ub_flush(void) {
                 VRED_ONCE("inline buffer update at %#llx is not in placed guest RAM", (unsigned long long)(dst + done));
                 break;
             }
-            VkBufferCopy c = {s.off + done, o, k}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &c); done += k;
+            VkBufferCopy c = {s.off + done, o, k}; vk.vkCmdCopyBuffer(g_draw_cb, s.buf, b, 1, &c); done += k;
             if (trace_buffers) {
                 extern void prefix_transfer_note(VkBuffer, VkDeviceSize, VkDeviceSize, const char *);
                 prefix_transfer_note(b, o, k, "deferred");
@@ -89,8 +89,8 @@ static void ub_flush(void) {
         }
         last_d = dst; last_n = sz;
     }
-    vka_barrier(g_cb);
-    if (last_n) vka_rw_point(g_cb, 'u', 0, last_n, last_d);
+    vka_barrier(g_draw_cb);
+    if (last_n) vka_rw_point(g_draw_cb, 'u', 0, last_n, last_d);
 }
 int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     if (!R.on || !n || n > 65536 || !VKA_ENV("DM_VK_UB_DEFER", 1)) return 0;
@@ -363,27 +363,27 @@ void vka_rp_end(void) {
     if (g_zlog_pass && zlog_room()) VLOG("zlog pass %llu end", (unsigned long long)vka_n_rp);
     g_zlog_pass = 0;
     vka_oq_pass_end();   // an occlusion query active in the pass ends inside it
-    if (R.classic) vk.vkCmdEndRenderPass(g_cb); else vk.vkCmdEndRendering(g_cb);
+    if (R.classic) vk.vkCmdEndRenderPass(g_draw_cb); else vk.vkCmdEndRendering(g_draw_cb);
     vka_rcg_results();   // its occlusion queries' results, for conditions later in this submission: the barrier below orders the copy too
-    vka_barrier(g_cb);   // the pass's writes before whatever reads them next (copies, the present, the next pass's samples)
+    vka_barrier(g_draw_cb);   // the pass's writes before whatever reads them next (copies, the present, the next pass's samples)
     if (atomic_load_explicit(&vka_crash_active, memory_order_relaxed) && crash_draws) {
         vka_crash_mark(crash_kind, vka_n_rp, crash_draws, crash_shader, crash_pixel);
         crash_draws = 0;
     }
     if (g_iw) ind_watch_copy();
-    vka_xp_ts(g_cb, 1);
+    vka_xp_ts(g_draw_cb, 1);
     for (unsigned slots = R.block_mask; slots; slots &= slots - 1) {
         int i = __builtin_ctz(slots);
         struct block_target *t = &block_rt[i];
-        if (t->n < 0) vka_block_store(g_cb, t->im, t->lv, t->l0, R.layers, R.area);
-        for (int j = 0; j < t->n; j++) vka_block_store(g_cb, t->im, t->lv, t->l0, R.layers, t->rects[j]);
+        if (t->n < 0) vka_block_store(g_draw_cb, t->im, t->lv, t->l0, R.layers, R.area);
+        for (int j = 0; j < t->n; j++) vka_block_store(g_draw_cb, t->im, t->lv, t->l0, R.layers, t->rects[j]);
         vka_block_unref(t->im);
     }
     bcrt_flush();        // block-compressed targets drawn through shadows: their blocks back (bcrt_attach)
     ub_flush();          // inline uniform updates deferred during the pass: copied into placed guest RAM
     R.on = 0; vka_tex_feedback(NULL, NULL, 0);
-    vka_crumb(g_cb, CR_PASS_END, (uint64_t)R.area.extent.width << 32 | R.area.extent.height);   // DM_VK_CRUMBS=2
-    if (vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
+    vka_crumb(g_draw_cb, CR_PASS_END, (uint64_t)R.area.extent.width << 32 | R.area.extent.height);   // DM_VK_CRUMBS=2
+    if (vka_nan_on()) vka_nan_pass(g_draw_cb, R.cim, R.clv, R.cl0, R.nci);
 }
 // Block-compressed textures as render targets. A GPU block encoder (agl's BC4 encoder; Ocarina of Time fills a 64x64x64 BC4 volume one depth plane a pass) draws into
 // a BC texture through a view in an uncompressed format of the block's size (RGBA16UI for BC4's 8-byte blocks), one texel per 4x4 block: on the Switch the view's texels are
@@ -404,7 +404,7 @@ static vka_img *bcrt_shadow(int fmt, uint32_t w, uint32_t h, uint32_t nl) {
         g_bcsh[k].fmt = fmt; g_bcsh[k].w = w; g_bcsh[k].h = h; g_bcsh[k].nl = nl; g_nbcsh++;
         VLOGQ(draw, "block-compressed render target: a shadow of %ux%u x%u in NVN format %#x (serial %llu)", w, h, nl, (unsigned)fmt, (unsigned long long)t->serial);
     }
-    return vka_tex_get(&g_bcsh[k].t, g_cb);   // (looked up each time: the image may have been let go and made again)
+    return vka_tex_get(&g_bcsh[k].t, g_draw_cb);   // (looked up each time: the image may have been let go and made again)
 }
 static VkImageCopy bcrt_region(const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl, uint32_t bw, uint32_t bh, int back) {
     int is3d = im->d.target == NVN_TEXTURE_TARGET_3D;
@@ -424,12 +424,12 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
     uint32_t bw = mw / im->f.bw, bh = mh / im->f.bh;
     vka_img *sh = bcrt_shadow(rt->cview[i].format, bw, bh, nl);
     if (!sh || !(sh->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) { VRED_ONCE("block-compressed render target: no shadow image of NVN format %#x: not drawn into", rt->cview[i].format); return VK_NULL_HANDLE; }
-    vka_tex_own(im, g_cb); vka_tex_own(sh, g_cb);
+    vka_tex_own(im, g_draw_cb); vka_tex_own(sh, g_draw_cb);
     VkImageView v = vka_view(sh, f->view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, nl, NULL);
     if (!v) return VK_NULL_HANDLE;
     VkImageCopy rc = bcrt_region(im, lv, l0, nl, bw, bh, 0);   // what the texture holds, for a pass that loads it or covers only part of it
     vka_img_read(im);
-    vka_barrier(g_cb); vk.vkCmdCopyImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc); vka_barrier(g_cb);
+    vka_barrier(g_draw_cb); vk.vkCmdCopyImage(g_draw_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc); vka_barrier(g_draw_cb);
     R.bc[R.nbc].im = im; R.bc[R.nbc].sh = sh; R.bc[R.nbc].lv = lv; R.bc[R.nbc].l0 = l0; R.bc[R.nbc].nl = nl; R.bc[R.nbc].bw = bw; R.bc[R.nbc++].bh = bh;
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOGQ(draw, "block-compressed render target: texture serial %llu (NVN format %#x, %ux%u level %u, layers or planes %u+%u) drawn through a %ux%u shadow in NVN format %#x",
         (unsigned long long)im->serial, im->d.format, mw, mh, lv, l0, nl, bw, bh, rt->cview[i].format);
@@ -440,10 +440,10 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
     if (!R.nbc) return;
     for (int k = 0; k < R.nbc; k++) {
         VkImageCopy rc = bcrt_region(R.bc[k].im, R.bc[k].lv, R.bc[k].l0, R.bc[k].nl, R.bc[k].bw, R.bc[k].bh, 1);
-        vk.vkCmdCopyImage(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc);
+        vk.vkCmdCopyImage(g_draw_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc);
         vka_img_written(R.bc[k].im, VKA_SUP_COPY);
     }
-    R.nbc = 0; vka_barrier(g_cb);
+    R.nbc = 0; vka_barrier(g_draw_cb);
 }
 void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl) {
     *lv = has_v && v->set_levels ? v->base_level : 0;
@@ -523,7 +523,7 @@ static void rate_log(const vka_dstate *d, const p_set_rt *rt, int has_rt) {
         lines++; G.busy = 0; return;
     }
     if (!d->shading.tex || !d->shading.image || !d->shading.pal.on || d->shading.mode != 1 || !has_rt || !rt->color[0] || f < G.frame + EVERY) return;
-    vka_img *im = vka_tex_get(d->shading.tex, g_cb);
+    vka_img *im = vka_tex_get(d->shading.tex, g_draw_cb);
     if (!im || !im->inited || im->samples != 1 || im->f.vk != VK_FORMAT_R8_UINT || (uint64_t)im->w * im->h > MAX) { VRED_ONCE("shading rate image: not one that can be read here (format %d, %ux%u)", im ? im->f.vk : 0, im ? im->w : 0, im ? im->h : 0); return; }
     if (!G.b) {
         VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = MAX, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT}; VkMemoryRequirements mr; void *p; G.bad = 1;
@@ -533,11 +533,11 @@ static void rate_log(const vka_dstate *d, const p_set_rt *rt, int has_rt) {
         if (ai.memoryTypeIndex == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &G.m) || vk.vkBindBufferMemory(V.dev, G.b, G.m, 0) || vk.vkMapMemory(V.dev, G.m, 0, VK_WHOLE_SIZE, 0, &p)) return;
         G.p = p; G.bad = 0;
     }
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     VkBufferImageCopy r = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {im->w, im->h, 1}};
-    vk.vkCmdCopyImageToBuffer(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, G.b, 1, &r);
+    vk.vkCmdCopyImageToBuffer(g_draw_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, G.b, 1, &r);
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
-    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    vk.vkCmdPipelineBarrier(g_draw_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
     G.w = im->w; G.h = im->h; G.tw = (uint32_t)rt->color[0]->d.width; G.th = (uint32_t)rt->color[0]->d.height; G.pal = d->shading.pal; G.frame = f; G.busy = 1;
 }
 int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const vka_dstate *d, int capture, vka_shader *const sh[VKA_NSTAGE]) {
@@ -557,13 +557,13 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
     int n = has_rt ? (rt->n < 8 ? rt->n : 8) : 0;
     for (int i = 0; i < n; i++) {   // targets drawn through another format: all remade before any slot's view is made (two slots can share an image)
         vka_fmt f; vka_img *im;
-        if (rt->color[i] && rt->has_cview[i] && rt->cview[i].set_format && vka_fmt_of(rt->cview[i].format, &f) && f.kind < 3 && (im = vka_tex_get(rt->color[i], g_cb)) && (im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) vka_img_view_format(im, f.view, g_cb);
+        if (rt->color[i] && rt->has_cview[i] && rt->cview[i].set_format && vka_fmt_of(rt->cview[i].format, &f) && f.kind < 3 && (im = vka_tex_get(rt->color[i], g_draw_cb)) && (im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) vka_img_view_format(im, f.view, g_draw_cb);
     }
     for (int i = 0; i < n; i++) {
         ca[i] = (VkRenderingAttachmentInfo){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
         R.cf[i] = VK_FORMAT_UNDEFINED;
         const tex_t *t = rt->color[i]; if (!t) continue;
-        vka_img *im = vka_tex_get(t, g_cb); vka_fmt f;
+        vka_img *im = vka_tex_get(t, g_draw_cb); vka_fmt f;
         if (!im || !vka_fmt_of(rt->has_cview[i] && rt->cview[i].set_format ? rt->cview[i].format : t->d.format, &f)) continue;
         if (!(im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || f.kind >= 3) {
             uint32_t bw, bh, bnl; vka_img *sh = NULL; VkImageView bv = f.kind < 3 ? bcrt_attach(rt, i, im, &f, &bw, &bh, &bnl, &sh) : VK_NULL_HANDLE;
@@ -579,7 +579,7 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
         uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
         if (lv >= im->levels || !nl) continue;
         if (samples && im->samples != samples) { VRED_ONCE("colour targets of different sample counts"); continue; }
-        vka_tex_own(im, g_cb);   // (a zero-shared image gets memory of its own before it is drawn into: no pass is open here)
+        vka_tex_own(im, g_draw_cb);   // (a zero-shared image gets memory of its own before it is drawn into: no pass is open here)
         VkImageView v = vka_view(im, f.view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, l0, nl, NULL);
         if (!v) continue;
         ca[i].imageView = v; R.cf[i] = f.view; R.ckind[i] = f.kind; samples = im->samples; fb_im[nfb] = im; fb_lv[nfb++] = lv; s_im[i] = im; s_lv[i] = lv; s_nl[i] = nl;
@@ -593,7 +593,7 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
         uint32_t lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1;
         R.cnl[i] = nl; R.cext[i] = (VkExtent2D){lw, lh};
         if (lw < w) w = lw; if (lh < h) h = lh; if (nl < layers) layers = nl;
-        if (im->mip_pgen && t->serial > im->serial && t->serial > im->mip_serial) vka_mip_target(im, t, g_cb);
+        if (im->mip_pgen && t->serial > im->serial && t->serial > im->mip_serial) vka_mip_target(im, t, g_draw_cb);
         vka_img_written(im, VKA_SUP_BIND);
         if (!im->gpu_first || (im->mip_pgen && im->gpu_last != vka_rp_fence())) R.undrawn |= 1u << i;
     }
@@ -618,10 +618,10 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
     }
     VkRenderingAttachmentInfo *dp = NULL, *sp = NULL; uint32_t z_l0 = 0;
     if (has_rt && rt->depth) {
-        vka_img *im = vka_tex_get(rt->depth, g_cb);
+        vka_img *im = vka_tex_get(rt->depth, g_draw_cb);
         if (im && im->f.kind >= 3 && (im->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) && (!samples || im->samples == samples)) {
             uint32_t lv, l0, nl; rt_range(im, &rt->dview, rt->has_dview, &lv, &l0, &nl);
-            if (lv < im->levels && nl) vka_tex_own(im, g_cb);
+            if (lv < im->levels && nl) vka_tex_own(im, g_draw_cb);
             VkImageView v = lv < im->levels && nl ? vka_view(im, im->f.vk, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l0, nl, NULL) : VK_NULL_HANDLE;
             if (v) {
                 da = (VkRenderingAttachmentInfo){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = v, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
@@ -699,7 +699,7 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
         static int told; if (!told++) VLOG("a depth pass of few draws cleared by a draw (DM_VK_ZCLEAR_DRAW), %ux%u", w, h);
     }
     if (sp) sp = &sa;
-    if ((dp || sp) && VKA_ENV("DM_VK_LRZ_TOUCH", 0)) vka_lrz_touch(g_cb, s_im[8], dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);   // Adreno LRZ (vka_tex.c), outside the pass
+    if ((dp || sp) && VKA_ENV("DM_VK_LRZ_TOUCH", 0)) vka_lrz_touch(g_draw_cb, s_im[8], dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);   // Adreno LRZ (vka_tex.c), outside the pass
     #undef INAREA
     #undef WHOLE
     vka_tex_feedback(fb_im, fb_lv, nfb);
@@ -733,16 +733,16 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
         if (fb) {
             VkRenderPassAttachmentBeginInfo ab = {VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO, NULL, na, views};
             VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .pNext = na ? &ab : NULL, .renderPass = rp, .framebuffer = fb, .renderArea = R.area, .clearValueCount = na, .pClearValues = cv};
-            vk.vkCmdBeginRenderPass(g_cb, &rb, VK_SUBPASS_CONTENTS_INLINE); R.classic = 1;
+            vk.vkCmdBeginRenderPass(g_draw_cb, &rb, VK_SUBPASS_CONTENTS_INLINE); R.classic = 1;
         }
     }
     if (dp) {   // DM_VK_XP_TS bit 4, narrowed by DM_VK_XP_TS_SEL (experiment): 1 only when the depth image differs from the last depth pass's, 2 only with a depth clear
                 // at the begin, 4 only after a depth pass of at least 8192 pixels a side (each set bit must hold)
         static const vka_img *last; static uint32_t lastw; int sel = VKA_ENV("DM_VK_XP_TS_SEL", 0); const vka_img *cur = s_im[8];
-        if ((!(sel & 1) || cur != last) && (!(sel & 2) || dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) && (!(sel & 4) || lastw >= 8192)) vka_xp_ts(g_cb, 4);
+        if ((!(sel & 1) || cur != last) && (!(sel & 2) || dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) && (!(sel & 4) || lastw >= 8192)) vka_xp_ts(g_draw_cb, 4);
         last = cur; lastw = w;
     }
-    if (!R.classic) vk.vkCmdBeginRendering(g_cb, &ri);
+    if (!R.classic) vk.vkCmdBeginRendering(g_draw_cb, &ri);
     R.on = 1; vka_n_rp++; rpd_begin(w, h, layers, (uint32_t)n); if (g_dyn_filter == 2) vka_dyn_invalidate();   // DM_VK_DYN_FILTER=2: the dynamic state set again at each pass (bisect)
     if (dp && n && w > h && layers == 1) { long px = (long)w * h; if (px > atomic_load_explicit(&vka_scene_px, memory_order_relaxed)) atomic_store_explicit(&vka_scene_px, px, memory_order_relaxed); }   // (wider than high: no shadow map)
     g_zdir = 0;
@@ -782,8 +782,8 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
       g_zlog_pass = zl && dp && w >= (uint32_t)zmin && h >= (uint32_t)zmin;
       if (g_zlog_pass && zlog_room()) VLOG("zlog pass %llu begin %ux%ux%u depth serial %llu VkFormat %d %s, %d late clears, %d colour targets, stencil %d, %s", (unsigned long long)vka_n_rp, w, h, layers,
                                            (unsigned long long)rt->depth->serial, R.df, dp->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR ? "CLEAR" : "LOAD", nlate, n, sp != NULL, R.classic ? "render pass" : "dynamic rendering"); }
-    if (zclear.aspectMask) { VkClearRect cr = {R.area, 0, 1}; vk.vkCmdClearAttachments(g_cb, 1, &zclear, 1, &cr); }   // before the smaller ones, as the loadOp was
-    for (int k = 0; k < nlate; k++) { VkClearAttachment c = {late[k]->asp, late[k]->ci >= 0 ? (uint32_t)late[k]->ci : 0, late[k]->in}; VkClearRect cr = {late[k]->rc, 0, layers}; vk.vkCmdClearAttachments(g_cb, 1, &c, 1, &cr); }
+    if (zclear.aspectMask) { VkClearRect cr = {R.area, 0, 1}; vk.vkCmdClearAttachments(g_draw_cb, 1, &zclear, 1, &cr); }   // before the smaller ones, as the loadOp was
+    for (int k = 0; k < nlate; k++) { VkClearAttachment c = {late[k]->asp, late[k]->ci >= 0 ? (uint32_t)late[k]->ci : 0, late[k]->in}; VkClearRect cr = {late[k]->rc, 0, layers}; vk.vkCmdClearAttachments(g_draw_cb, 1, &c, 1, &cr); }
     PC.n = 0;
     return 1;
 }
@@ -822,7 +822,7 @@ int vka_rp_open_for(const p_set_rt *rt, int has_rt) { return R.on && rt_same(rt,
 int vka_rp_depth(uint32_t *w, uint32_t *h) { if (w) *w = R.area.extent.width; if (h) *h = R.area.extent.height; return R.on && (R.df || R.sf); }
 // The draw about to come may start a new part of the submission: no pass is open over its targets and no clear waits for them (an open pass over other targets ends at it anyway)
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt) { return R.on ? !rt_same(rt, has_rt, &R.rt, R.has_rt) : PC.n ? has_rt && !rt_same(rt, has_rt, &PC.rt, 1) : 1; }
-void vka_draw_cb_switch(VkCommandBuffer cb) { g_cb = cb; vka_dyn_invalidate(); }   // the submission goes on in another command buffer (vka_exec.c chunk): its bound state is gone
+void vka_draw_cb_switch(VkCommandBuffer cb) { g_draw_cb = cb; vka_dyn_invalidate(); }   // the submission goes on in another command buffer (vka_exec.c chunk): its bound state is gone
 // Before a clear of these targets records anything (vka_tex_get may record a first upload): a pass over other targets ends, pending clears of other targets are done
 void vka_rp_prep_clear(const p_set_rt *rt, int has_rt) {
     if (R.on) { if (!rt_same(rt, has_rt, &R.rt, R.has_rt)) vka_rp_end(); }
@@ -833,7 +833,7 @@ void vka_rp_prep_clear(const p_set_rt *rt, int has_rt) {
 // rc is in the attachment's level (the scissored part), nl the layers the clear names: they must be the attachment's own, within the render area
 int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_pclear *c) {
     (void)d;
-    if (!g_cb || !has_rt || !draws_on()) return 0;
+    if (!g_draw_cb || !has_rt || !draws_on()) return 0;
     if (R.on && !rt_same(rt, has_rt, &R.rt, R.has_rt)) return 0;
     if (!R.on) {
         if (PC.n && (!rt_same(rt, has_rt, &PC.rt, 1) || PC.n == NPC)) pc_flush();
@@ -846,7 +846,7 @@ int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_
     if ((uint32_t)rc.offset.x + rc.extent.width > R.area.extent.width || (uint32_t)rc.offset.y + rc.extent.height > R.area.extent.height) return 0;
     VkClearAttachment ca = {c->asp, ci >= 0 ? (uint32_t)ci : 0, c->in}; VkClearRect cr = {rc, 0, nl};
     vka_oq_pass_end();   // a clear adds no samples on NVN: outside any occlusion query (the next draw begins another)
-    vk.vkCmdClearAttachments(g_cb, 1, &ca, 1, &cr);
+    vk.vkCmdClearAttachments(g_draw_cb, 1, &ca, 1, &cr);
     if (ci >= 0 && (R.block_mask & (1u << ci))) block_dirty(ci, rc);
     if (ci >= 0) block_mark(ci);
     if (c->asp & VK_IMAGE_ASPECT_DEPTH_BIT) { g_zs.ncl++; if (g_zlog_pass && zlog_room()) VLOG("zlog depth clear inside pass %llu: %.6f at %d,%d %ux%u", (unsigned long long)vka_n_rp, c->in.depthStencil.depth, rc.offset.x, rc.offset.y, rc.extent.width, rc.extent.height); }

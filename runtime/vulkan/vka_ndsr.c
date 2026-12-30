@@ -93,7 +93,7 @@ static int nf_mid(uint32_t w, uint32_t h) {   // the intermediate image for RCAS
                                 .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
     if (!r) r = vk.vkCreateImageView(V.dev, &vi, NULL, &g_nf.mv);
     if (r) { VRED_ONCE("NDSR FSR: intermediate image %ux%u: %d; sharpening off", w, h, r); return 0; }
-    vka_img_barrier(g_cb, g_nf.mid, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    vka_img_barrier(g_draw_cb, g_nf.mid, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     g_nf.mw = w; g_nf.mh = h; return 1;
 }
 static uint32_t nf_bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
@@ -101,11 +101,11 @@ static void nf_pass(VkPipeline pipe, VkImageView src, VkImageLayout ls, VkImageV
     VkDescriptorImageInfo ii[2] = {{g_nf.samp, src, ls}, {VK_NULL_HANDLE, dst, ld}};
     VkWriteDescriptorSet wr[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[0]},
                                   {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &ii[1]}};
-    vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
-    vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_nf.lay, 0, 2, wr);
+    vk.vkCmdBindPipeline(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+    vk.vkCmdPushDescriptorSetKHR(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_nf.lay, 0, 2, wr);
     vka_compute_push_invalidate();
-    vk.vkCmdPushConstants(g_cb, g_nf.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 72, pc);
-    vk.vkCmdDispatch(g_cb, (w + 7) / 8, (h + 7) / 8, 1);
+    vk.vkCmdPushConstants(g_draw_cb, g_nf.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 72, pc);
+    vk.vkCmdDispatch(g_draw_cb, (w + 7) / 8, (h + 7) / 8, 1);
 }
 int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, int kernel) {   // fb: the output texture's format (vka_tex_id_vkfmt)
     if (!nf_ready() || fb != VK_FORMAT_B10G11R11_UFLOAT_PACK32 || !(a->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) return 0;
@@ -113,9 +113,9 @@ int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, int
     if (st_ok < 0) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fb, &fp); st_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
                      VLOGQ(present, "NDSR FSR: B10G11R11 %s", st_ok ? "has storage use here: stored as floats" : "has no storage use here: stored as packed words through an R32_UINT view"); }
     VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;
-    VkImageView va = vka_tex_id_view_rec(tin, g_cb, 1, 0, &la);   // dim 1: 2D; sampled
+    VkImageView va = vka_tex_id_view_rec(tin, g_draw_cb, 1, 0, &la);   // dim 1: 2D; sampled
     int packed = !st_ok;
-    VkImageView vb = packed ? vka_tex_id_view_bits(tout, g_cb, &lb) : vka_tex_id_view_rec(tout, g_cb, 1, 1, &lb);   // (a storage view: the image gains storage use if it had none)
+    VkImageView vb = packed ? vka_tex_id_view_bits(tout, g_draw_cb, &lb) : vka_tex_id_view_rec(tout, g_draw_cb, 1, 1, &lb);   // (a storage view: the image gains storage use if it had none)
     if (!va || !vb) { VRED_ONCE("NDSR FSR: no %s view (texture IDs %d -> %d)", va ? "output" : "input", tin, tout); return 0; }
     float sharp = VKA_ENVF("DM_VK_NDSR_SHARP", 0.25);   // RCAS's sharpness in stops (0 = the most, AMD's default 0.25); below 0: no RCAS
     int rcas = kernel == 0 && sharp >= 0 && nf_mid(b->w, b->h);
@@ -124,14 +124,14 @@ int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, int
     float sx = (float)a->w / b->w, sy = (float)a->h / b->h, rw = 1.0f / a->w, rh = 1.0f / a->h;
     float easu[16] = {sx, sy, 0.5f * sx - 0.5f, 0.5f * sy - 0.5f, rw, rh, rw, -rh, -rw, 2 * rh, rw, 2 * rh, 0, 4 * rh, 0, 0};   // AMD's FsrEasuCon for the whole image
     uint32_t pc[18] = {0}; for (int i = 0; i < 16; i++) pc[i] = nf_bits(easu[i]); pc[16] = b->w; pc[17] = b->h;
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     nf_pass(p1, va, la, rcas ? g_nf.mv : vb, rcas ? VK_IMAGE_LAYOUT_GENERAL : lb, pc, b->w, b->h);
     if (rcas) {
-        vka_barrier(g_cb);
+        vka_barrier(g_draw_cb);
         memset(pc, 0, 64); pc[0] = nf_bits(exp2f(-sharp));   // FsrRcasCon's con0.x (the packed half at word 1 is for the 16-bit path)
         nf_pass(p2, g_nf.mv, VK_IMAGE_LAYOUT_GENERAL, vb, lb, pc, b->w, b->h);
     }
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     static uint32_t lw, lh, lo, lk; if (a->w != lw || a->h != lh || b->w != lo || (uint32_t)(kernel << 2 | sq << 1 | rcas) != lk) {   // logged again at every size or mode change
         lw = a->w; lh = a->h; lo = b->w; lk = (uint32_t)(kernel << 2 | sq << 1 | rcas);
         VLOGQ(present, "NDSR upscaler replaced by %s: %ux%u -> %ux%u, input %s, output %s (DM_VK_NDSR: 0 the game's network, 1 the stretch, 2 FSR 1, 3 nearest)",
@@ -366,8 +366,8 @@ int ndsr_fsr4(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int transf
     if (!unorm && st_ok < 0) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fb, &fp); st_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0; }
     int packed = !unorm && !st_ok;
     VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;
-    VkImageView va = vka_tex_id_view_rec(tin, g_cb, 1, 0, &la);
-    VkImageView vb = packed ? vka_tex_id_view_bits(tout, g_cb, &lb) : vka_tex_id_view_rec(tout, g_cb, 1, 1, &lb);
+    VkImageView va = vka_tex_id_view_rec(tin, g_draw_cb, 1, 0, &la);
+    VkImageView vb = packed ? vka_tex_id_view_bits(tout, g_draw_cb, &lb) : vka_tex_id_view_rec(tout, g_draw_cb, 1, 1, &lb);
     if (!va || !vb) { VRED_ONCE("NDSR FSR 4.1 Lite: no %s view (texture IDs %d -> %d)", va ? "output" : "input", tin, tout); return 0; }
     if (!g_f4.pin && !g_f4.pin_bad) {
         VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof vka_ndsr_fsr4in, .pCode = vka_ndsr_fsr4in}; VkShaderModule m = VK_NULL_HANDLE;
@@ -383,20 +383,20 @@ int ndsr_fsr4(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int transf
     // The constant inputs, once per set of images: depth 0.5 and zero motion, then read-only for good
     if (!g_f4.cleared) {
         VkClearColorValue dz = {.float32 = {0.5f, 0, 0, 0}}, mz = {.float32 = {0, 0, 0, 0}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vka_img_barrier(g_cb, g_f4.img[F4_IN], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-        vka_img_barrier(g_cb, g_f4.img[F4_OUT], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-        vka_img_barrier(g_cb, g_f4.img[F4_DEPTH], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        vka_img_barrier(g_cb, g_f4.img[F4_MV], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        vk.vkCmdClearColorImage(g_cb, g_f4.img[F4_DEPTH], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &dz, 1, &rg);
-        vk.vkCmdClearColorImage(g_cb, g_f4.img[F4_MV], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &mz, 1, &rg);
-        vka_img_barrier(g_cb, g_f4.img[F4_DEPTH], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        vka_img_barrier(g_cb, g_f4.img[F4_MV], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        vka_img_barrier(g_draw_cb, g_f4.img[F4_IN], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        vka_img_barrier(g_draw_cb, g_f4.img[F4_OUT], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        vka_img_barrier(g_draw_cb, g_f4.img[F4_DEPTH], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vka_img_barrier(g_draw_cb, g_f4.img[F4_MV], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        vk.vkCmdClearColorImage(g_draw_cb, g_f4.img[F4_DEPTH], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &dz, 1, &rg);
+        vk.vkCmdClearColorImage(g_draw_cb, g_f4.img[F4_MV], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &mz, 1, &rg);
+        vka_img_barrier(g_draw_cb, g_f4.img[F4_DEPTH], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        vka_img_barrier(g_draw_cb, g_f4.img[F4_MV], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         g_f4.cleared = 1; g_f4.frames = 0;
     }
     uint32_t pc[18] = {0}; pc[0] = a->w; pc[1] = a->h; pc[2] = (uint32_t)transfer;
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     nf_pass(g_f4.pin, va, la, g_f4.view[F4_IN], VK_IMAGE_LAYOUT_GENERAL, pc, a->w, a->h);
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     WlFsr4FrameDesc fd; memset(&fd, 0, sizeof fd);
     fd.seq = ++g_f4.frames; fd.render_w = a->w; fd.render_h = a->h; fd.output_w = b->w; fd.output_h = b->h; fd.pre_exposure = 1.0f; fd.mv_scale_x = fd.mv_scale_y = 1.0f;
     // Never display an old job after a menu, scene gap or live upscaler change.
@@ -415,7 +415,7 @@ int ndsr_fsr4(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int transf
     fd.output = (WlFsr4ImageRef){.vk_image = (uint64_t)(uintptr_t)g_f4.img[F4_OUT], .vk_view = (uint64_t)(uintptr_t)g_f4.view[F4_OUT], .vk_format = VK_FORMAT_R16G16B16A16_SFLOAT, .vk_layout = VK_IMAGE_LAYOUT_GENERAL, .width = b->w, .height = b->h, .aspect = VK_IMAGE_ASPECT_COLOR_BIT};
     int used_npu = 0; uint32_t gpu_us = 0, htp_us = 0; uint64_t nd = 0; const char *why = NULL;
     float sh = VKA_ENVF("DM_VK_FSR4_SHARP", 0.0);
-    int rc = wl_fsr412_lite_dispatch(g_f4.lite, g_cb, &fd, g_f4.img[F4_IN], VK_FORMAT_R16G16B16A16_SFLOAT, a->w, a->h, g_f4.img[F4_DEPTH], VK_FORMAT_R32_SFLOAT, g_f4.img[F4_MV], VK_FORMAT_R16G16_SFLOAT,
+    int rc = wl_fsr412_lite_dispatch(g_f4.lite, g_draw_cb, &fd, g_f4.img[F4_IN], VK_FORMAT_R16G16B16A16_SFLOAT, a->w, a->h, g_f4.img[F4_DEPTH], VK_FORMAT_R32_SFLOAT, g_f4.img[F4_MV], VK_FORMAT_R16G16_SFLOAT,
                                      VK_NULL_HANDLE, VK_FORMAT_UNDEFINED, g_f4.img[F4_OUT], VK_FORMAT_R16G16B16A16_SFLOAT,
                                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, b->w, b->h, (int)VKA_ENV("DM_VK_FSR4_NPU", 0), sh, &used_npu, &gpu_us, &htp_us, &nd, &why);
     vka_compute_push_invalidate();   // the pipeline bound its own sets and pipelines: the next game dispatch pushes and binds again
@@ -424,7 +424,7 @@ int ndsr_fsr4(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int transf
              why ? ", " : "", why ? why : "", f4_npu_state(), unorm ? ", RGB10A2" : ""); }
     if (rc < 2) { f4_msg("no FSR output, SGSR 1 (NPU: %s)", f4_npu_state()); return 0; }
     // Sharpen linear colour and write the game's output format.
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     memset(pc, 0, 64); pc[0] = nf_bits(exp2f(-VKA_ENVF("DM_VK_FSR4_RCAS", 2.0))); pc[16] = b->w; pc[17] = b->h;
     nf_pass(pr, g_f4.view[F4_OUT], VK_IMAGE_LAYOUT_GENERAL, vb, lb, pc, b->w, b->h);
     if (g_f4.frames % 120 == 0 || g_f4.frames == 1) {
@@ -433,7 +433,7 @@ int ndsr_fsr4(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int transf
         VLOG("FSR4 | %s", stats);
     }
     f4_done(a->w, a->h, b->w, b->h, used_npu ? F4_NPU : F4_GPU, htp_us, f4_npu_state());
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     return 1;
 }
 
@@ -462,14 +462,14 @@ int vka_dlss_fsr4(const p_dlss *o, vka_img *s, uint32_t sl, VkFormat sfmt, int s
     }
     if (!g_f4.pin || !f4_images((uint32_t)iw, (uint32_t)ih, 1920, 1080)) return 0;
     if (!g_f4.cleared) {   // first use of this set of images: layouts only (the depth and motion images are the constants of the NDSR path, unused here)
-        vka_img_barrier(g_cb, g_f4.img[F4_IN], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-        vka_img_barrier(g_cb, g_f4.img[F4_OUT], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        vka_img_barrier(g_draw_cb, g_f4.img[F4_IN], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        vka_img_barrier(g_draw_cb, g_f4.img[F4_OUT], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         g_f4.cleared = 1; g_f4.frames = 0;
     }
     uint32_t pc[18] = {0}; pc[0] = (uint32_t)iw; pc[1] = (uint32_t)ih; pc[2] = 0;   // the scene colour is linear HDR (no sqrt)
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     nf_pass(g_f4.pin, va, la, g_f4.view[F4_IN], VK_IMAGE_LAYOUT_GENERAL, pc, (uint32_t)iw, (uint32_t)ih);
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     const float jsx = VKA_ENVF("DM_VK_FSR4_JX", 1), jsy = VKA_ENVF("DM_VK_FSR4_JY", 1);
     WlFsr4FrameDesc fd; memset(&fd, 0, sizeof fd);
     fd.seq = ++g_f4.frames; fd.render_w = (uint32_t)iw; fd.render_h = (uint32_t)ih; fd.output_w = 1920; fd.output_h = 1080;
@@ -485,7 +485,7 @@ int vka_dlss_fsr4(const p_dlss *o, vka_img *s, uint32_t sl, VkFormat sfmt, int s
     fd.output = (WlFsr4ImageRef){.vk_image = (uint64_t)(uintptr_t)g_f4.img[F4_OUT], .vk_view = (uint64_t)(uintptr_t)g_f4.view[F4_OUT], .vk_format = VK_FORMAT_R16G16B16A16_SFLOAT, .vk_layout = VK_IMAGE_LAYOUT_GENERAL, .width = 1920, .height = 1080, .aspect = VK_IMAGE_ASPECT_COLOR_BIT};
     int used_npu = 0; uint32_t gpu_us = 0, htp_us = 0; uint64_t nd = 0; const char *why = NULL;
     static int logged; if (logged < 2) { logged++; VLOG("DLSS FSR 4.1 Lite: %dx%d -> %dx%d, jitter %.3f %.3f, motion scale %.2f %.2f, flags %#x, depth VkFormat %d, motion VkFormat %d, colour VkFormat %d", iw, ih, ow, oh, o->jitter[0], o->jitter[1], o->mv[0], o->mv[1], o->flags, z->f.vk, m->f.vk, s->f.vk); }
-    int rc = wl_fsr412_lite_dispatch(g_f4.lite, g_cb, &fd, g_f4.img[F4_IN], VK_FORMAT_R16G16B16A16_SFLOAT, (uint32_t)iw, (uint32_t)ih, z->img, z->f.vk, m->img, m->f.vk,
+    int rc = wl_fsr412_lite_dispatch(g_f4.lite, g_draw_cb, &fd, g_f4.img[F4_IN], VK_FORMAT_R16G16B16A16_SFLOAT, (uint32_t)iw, (uint32_t)ih, z->img, z->f.vk, m->img, m->f.vk,
                                      VK_NULL_HANDLE, VK_FORMAT_UNDEFINED, g_f4.img[F4_OUT], VK_FORMAT_R16G16B16A16_SFLOAT,
                                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 1920, 1080,
                                      (int)VKA_ENV("DM_VK_FSR4_NPU", 0), VKA_ENVF("DM_VK_FSR4_SHARP", 0.0), &used_npu, &gpu_us, &htp_us, &nd, &why);
@@ -493,9 +493,9 @@ int vka_dlss_fsr4(const p_dlss *o, vka_img *s, uint32_t sl, VkFormat sfmt, int s
     if (rc != g_f4.last_rc || (g_f4.frames % 600) == 1) { g_f4.last_rc = rc;
         VLOG("DLSS FSR 4.1 Lite: frame %llu %dx%d -> %dx%d rc %d %s%s%s; NPU %s", (unsigned long long)g_f4.frames, iw, ih, ow, oh, rc, rc < 2 ? "no FSR output" : used_npu ? "on the NPU" : "on the GPU", why ? ", " : "", why ? why : "", f4_npu_state()); }
     if (rc < 2) { f4_msg("no FSR output, GSR 2 (NPU: %s)", f4_npu_state()); return 0; }
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     uint32_t tw = s->w, th = s->h;
-    if (!vka_dlss_scale_alpha(g_cb, g_f4.view[F4_OUT], 0, 0, 1920, 1080, 1920, 1080, va, (float)sx + fd.jitter_x, (float)sy + fd.jitter_y, iw, ih, tw, th, d, dl, dx, dy, ow, oh, enc)) {
+    if (!vka_dlss_scale_alpha(g_draw_cb, g_f4.view[F4_OUT], 0, 0, 1920, 1080, 1920, 1080, va, (float)sx + fd.jitter_x, (float)sy + fd.jitter_y, iw, ih, tw, th, d, dl, dx, dy, ow, oh, enc)) {
         f4_msg("output copy unavailable, GSR 2");
         return 0;
     }
@@ -580,14 +580,14 @@ int ndsr_sgsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, in
     }
     if (!*pp) return 0;
     VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;
-    VkImageView va = vka_tex_id_view_rec(tin, g_cb, 1, 0, &la);   // dim 1: 2D; sampled
-    VkImageView vb = store == SG_PACKED_FLOAT ? vka_tex_id_view_bits(tout, g_cb, &lb) : vka_tex_id_view_rec(tout, g_cb, 1, 1, &lb);   // typed storage views keep the output format
+    VkImageView va = vka_tex_id_view_rec(tin, g_draw_cb, 1, 0, &la);   // dim 1: 2D; sampled
+    VkImageView vb = store == SG_PACKED_FLOAT ? vka_tex_id_view_bits(tout, g_draw_cb, &lb) : vka_tex_id_view_rec(tout, g_draw_cb, 1, 1, &lb);   // typed storage views keep the output format
     if (!va || !vb) { VRED_ONCE("NDSR SGSR: no %s view (texture IDs %d -> %d)", va ? "output" : "input", tin, tout); return 0; }
     float vp[4] = {1.0f / a->w, 1.0f / a->h, (float)a->w, (float)a->h};   // SGSR's ViewportInfo
     uint32_t pc[18] = {0}; for (int i = 0; i < 4; i++) pc[i] = nf_bits(vp[i]); pc[4] = b->w; pc[5] = b->h; pc[6] = (uint32_t)unorm_mode;
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     nf_pass(*pp, va, la, vb, lb, pc, b->w, b->h);
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     uint32_t log_key = (uint32_t)((store * 2 + sq) * 5 + unorm_mode);
     static uint32_t lw, lh, lo, lk; if (a->w != lw || a->h != lh || b->w != lo || log_key != lk) {   // logged again at every size or mode change
         lw = a->w; lh = a->h; lo = b->w; lk = log_key;

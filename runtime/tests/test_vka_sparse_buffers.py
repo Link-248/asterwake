@@ -42,6 +42,7 @@ typedef int VkCommandBuffer;
 enum { VK_DRIVER_ID_QUALCOMM_PROPRIETARY = 8, VK_DRIVER_ID_MESA_TURNIP = 18 };
 static struct { uint64_t sb_range; int driver_id, ub_join, ub_shadows; } V = {65536, VK_DRIVER_ID_MESA_TURNIP};
 static int errors, copies, g_cb = 1;
+#define g_draw_cb g_cb   // the drawing files' own name for the submission being recorded
 static uint64_t ssbo_piece;
 // Diagnostics the extracted functions call. Only an unplaced buffer counts as an error here.
 static int g_crumb_lv;

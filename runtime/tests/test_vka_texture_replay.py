@@ -1051,6 +1051,7 @@ void inst_reset_on_ub(void) {}
 void prefix_update_drop(uint64_t a, uint64_t n, uint64_t off, const char *why) { assert(0); }
 void prefix_transfer_note(VkBuffer b, VkDeviceSize o, VkDeviceSize n, const char *why) { assert(0); }
 static int g_cb, copies;
+#define g_draw_cb g_cb
 static uint8_t scratch[8];
 static int vka_scratch(uint64_t n, int align, vka_span *s) {
     assert(n <= sizeof scratch);

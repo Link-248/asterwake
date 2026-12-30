@@ -45,7 +45,7 @@ static int memu_copy_xyz(uint64_t addr, const c0_at *dst, int n) {
     VkBuffer b[3]; VkDeviceSize o[3];
     if ((addr & 3) || addr > UINT64_MAX - 11) return 0;
     for (int i = 0; i < 3; i++) if (vka_buffer_run(addr + 4u * (unsigned)i, 4, &b[i], &o[i], NULL) != 4 || (o[i] & 3)) return 0;
-    for (int k = 0; k < n; k++) for (int i = 0; i < 3; i++) { VkBufferCopy c = {o[i], dst[k].off + 4u * (unsigned)i, 4}; vk.vkCmdCopyBuffer(g_cb, b[i], dst[k].buf, 1, &c); }
+    for (int k = 0; k < n; k++) for (int i = 0; i < 3; i++) { VkBufferCopy c = {o[i], dst[k].off + 4u * (unsigned)i, 4}; vk.vkCmdCopyBuffer(g_draw_cb, b[i], dst[k].buf, 1, &c); }
     return 1;
 }
 // Read {count, first} on the GPU. A sparse page boundary can separate the two words.
@@ -56,14 +56,14 @@ static inline int memu_copy_args(uint64_t addr, VkBuffer dst, VkDeviceSize off) 
     uint64_t n = vka_buffer_run(addr, 8, &b, &o, NULL);
     if (n == 8 && !(o & 3)) {
         VkBufferCopy c = {o, off, 8};
-        vk.vkCmdCopyBuffer(g_cb, b, dst, 1, &c);
+        vk.vkCmdCopyBuffer(g_draw_cb, b, dst, 1, &c);
         return 1;
     }
     VkBuffer b2; VkDeviceSize o2;
     if (n != 4 || (o & 3) || !vka_indirect_range(addr + 4, 4, &b2, &o2) || (o2 & 3)) return 0;
     VkBufferCopy count = {o, off, 4}, first = {o2, off + 4, 4};
-    vk.vkCmdCopyBuffer(g_cb, b, dst, 1, &count);
-    vk.vkCmdCopyBuffer(g_cb, b2, dst, 1, &first);
+    vk.vkCmdCopyBuffer(g_draw_cb, b, dst, 1, &count);
+    vk.vkCmdCopyBuffer(g_draw_cb, b2, dst, 1, &first);
     return 1;
 }
 
@@ -173,7 +173,7 @@ static int occ_depth(uint64_t tkey) {
     if (MB.occ_dep) return MB.occ_dep > 0;
     MB.occ_dep = -1;
     const p_set_rt *rt = MB.occ_rt; const char *why = NULL; uint32_t lv = 0, l0 = 0, nl = 0;
-    vka_img *im = rt && rt->depth ? vka_tex_get(rt->depth, g_cb) : NULL;
+    vka_img *im = rt && rt->depth ? vka_tex_get(rt->depth, g_draw_cb) : NULL;
     if (!im) why = "no depth target";
     else if (im->f.kind < 3 || !(im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || !(im->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) why = "a target that is no depth attachment";
     else if (!(im->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || im->samples != 1 || im->depth > 1) why = "a depth image it cannot sample: no sampled use, multisampled or 3D";
@@ -210,7 +210,7 @@ static void occ_prepare(void) {
     uint32_t words = 0; int L = vka_occ_levels(MB.occ_w, MB.occ_h, MB.occ_tab, &words);
     VkDeviceSize sa = V.sb_align > 64 ? V.sb_align : 64, hs = (VKA_MEMU_OCC_DATA * 4 + sa - 1) / sa * sa, bytes = hs * (VkDeviceSize)MB.occ_n + (VkDeviceSize)words * 4;
     if (!L || !vka_memu_occ_pipe(&MB.occ_pipe, &MB.occ_pl)) return;
-    vka_tex_own(MB.occ_im, g_cb);   // (a zero-shared image gets memory of its own first, as the pass does when it begins: rp_begin)
+    vka_tex_own(MB.occ_im, g_draw_cb);   // (a zero-shared image gets memory of its own first, as the pass does when it begins: rp_begin)
     MB.occ_view = vka_view(MB.occ_im, MB.occ_im->f.view ? MB.occ_im->f.view : MB.occ_im->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, MB.occ_lv, 1, MB.occ_l0, 1, NULL);
     if (!MB.occ_view || !vka_scratch(bytes, sa, &MB.occ)) return;
     MB.occ_hs = hs; MB.occ_bytes = bytes; MB.occ_levels = L;
@@ -220,7 +220,7 @@ static void occ_prepare(void) {
         VkDeviceSize o = (VkDeviceSize)k * hs;
         vka_occ_header((uint32_t *)(MB.occ.ptr + o), E->oflags, E->ovp, MB.occ_w, MB.occ_h, L, MB.occ_tab, (uint32_t)((hs * (VkDeviceSize)MB.occ_n - o) / 4));
         VkBufferCopy c0 = {E->ooff[0], MB.occ.off + o + VKA_MEMU_OCC_ROWS * 4, 64}, c1 = {E->ooff[1], MB.occ.off + o + (VKA_MEMU_OCC_ROWS + 16) * 4, 16};
-        vk.vkCmdCopyBuffer(g_cb, E->obuf[0], MB.occ.buf, 1, &c0); vk.vkCmdCopyBuffer(g_cb, E->obuf[1], MB.occ.buf, 1, &c1);
+        vk.vkCmdCopyBuffer(g_draw_cb, E->obuf[0], MB.occ.buf, 1, &c0); vk.vkCmdCopyBuffer(g_draw_cb, E->obuf[1], MB.occ.buf, 1, &c1);
         E->ohdr = ++k;
     }
 }
@@ -231,23 +231,23 @@ static void occ_build(void) {
     VkDescriptorBufferInfo bi = {MB.occ.buf, MB.occ.off, MB.occ_bytes};
     VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii},
                                  {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi}};
-    vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, MB.occ_pipe);
-    vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, MB.occ_pl, 0, 2, w);
+    vk.vkCmdBindPipeline(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, MB.occ_pipe);
+    vk.vkCmdPushDescriptorSetKHR(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, MB.occ_pl, 0, 2, w);
     g_pd[1].n = 0;   // (another layout's push: the replay's last compute push is forgotten)
     uint32_t data = (uint32_t)(MB.occ_hs * (VkDeviceSize)MB.occ_n / 4), sw = MB.occ_w, sh = MB.occ_h, so = 0;   // data: level 0's word from the first header
     for (int l = 0; l < MB.occ_levels; l++) {
         const uint32_t *t = MB.occ_tab[l];
         if (l) {   // the level before written, before this one reads it
             VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
-            vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+            vk.vkCmdPipelineBarrier(g_draw_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
             vka_memu_n_nbar++;
         }
         uint32_t pc[8] = {sw, sh, so, t[0], t[1], data + t[2], l == 0, 0};
-        vk.vkCmdPushConstants(g_cb, MB.occ_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
-        vk.vkCmdDispatch(g_cb, (t[0] + 7) / 8, (t[1] + 7) / 8, 1);
+        vk.vkCmdPushConstants(g_draw_cb, MB.occ_pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+        vk.vkCmdDispatch(g_draw_cb, (t[0] + 7) / 8, (t[1] + 7) / 8, 1);
         sw = t[0]; sh = t[1]; so = data + t[2];
     }
-    if (vka_gp_active) vka_gp_mark(g_cb, "memu-occ", MB.occ_levels);   // (DM_VK_GPUPROF: the pyramid is a step of its own)
+    if (vka_gp_active) vka_gp_mark(g_draw_cb, "memu-occ", MB.occ_levels);   // (DM_VK_GPUPROF: the pyramid is a step of its own)
     crash_dispatch("mesh occlusion pyramid", 0);
     static _Atomic int once;
     if (!atomic_exchange(&once, 1)) VLOG("mesh occlusion: first depth pyramid built, from a %ux%u depth image (VkFormat %d): %d levels down to %ux%u, %.0f KiB with %d header%s",
@@ -275,7 +275,7 @@ static int memu_own_writes(int st, int idx) {
 static void memu_note(int st, int idx) {
     if (!vka_gp_active) return;
     VkDeviceSize po = 0; const volatile uint32_t *pw = vka_memu_prof_word(&po);
-    if (pw) { VkBufferCopy c = {MB.rec.off + ((VkDeviceSize)idx * VKA_MEMU_REC_WORDS + (st == 6 ? VKA_MEMU_R_NTASK : VKA_MEMU_R_TOTAL)) * 4, po, 4}; vk.vkCmdCopyBuffer(g_cb, MB.rec.buf, MB.ctl, 1, &c); }
+    if (pw) { VkBufferCopy c = {MB.rec.off + ((VkDeviceSize)idx * VKA_MEMU_REC_WORDS + (st == 6 ? VKA_MEMU_R_NTASK : VKA_MEMU_R_TOTAL)) * 4, po, 4}; vk.vkCmdCopyBuffer(g_draw_cb, MB.rec.buf, MB.ctl, 1, &c); }
     vka_gp_note_wg(st == 6 ? MB.e[idx].ts->key : MB.e[idx].ms->key, pw);
 }
 // A compute form's dispatch: its stage's bindings walked with the replay state of its draw, the arena and the records, its record's index, its indirect arguments
@@ -288,19 +288,19 @@ static int memu_dispatch(const vka_dstate *d, int st, vka_shader *cs, const vka_
     int n = vka_walk(&d->b, st, cs->e, cs->b, cs->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, r, 512, &pool, why, sizeof why);
     if (n < 0) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8) VRED("%s shader through compute %016llx: %s; skipped", st == 6 ? "task" : "mesh", (unsigned long long)cs->key, why); return MEMU_WALK_FAILED; }
     for (int i = 0; i < n; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid && (vka_tex_id_pending_rec(r[i].tid, r[i].dim, r[i].what == VKA_R_TEX) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))))
-        vka_tex_id_view(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);   // (images first used: made now, outside the pass)
+        vka_tex_id_view(r[i].tid, g_draw_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);   // (images first used: made now, outside the pass)
     g_w.n = g_noutputs = g_atlas_n = 0;
     g_mesh_c0 = MB.e[idx].c0; int bound = stage_writes(d, st, cs, r, n, pool, NULL); g_mesh_c0 = NULL;
     if (!bound) return MEMU_BIND_FAILED;
     if (!memu_own_writes(st, idx)) return MEMU_OCC_FAILED;
     if (!sets_push(lay, VK_PIPELINE_BIND_POINT_COMPUTE, pool)) return MEMU_SETS_FAILED;
     uint32_t pc[4] = {(uint32_t)idx, 0, 0, 0};
-    vk.vkCmdPushConstants(g_cb, lay->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, VKA_MEMU_PUSH_BYTES, pc);
-    vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
-    vk.vkCmdDispatchIndirect(g_cb, MB.rec.buf, MB.rec.off + ((VkDeviceSize)idx * VKA_MEMU_REC_WORDS + argw) * 4);
+    vk.vkCmdPushConstants(g_draw_cb, lay->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, VKA_MEMU_PUSH_BYTES, pc);
+    vk.vkCmdBindPipeline(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
+    vk.vkCmdDispatchIndirect(g_draw_cb, MB.rec.buf, MB.rec.off + ((VkDeviceSize)idx * VKA_MEMU_REC_WORDS + argw) * 4);
     outputs_written();
     memu_note(st, idx);
-    if (vka_gp_active && VKA_ENV("DM_VK_GPUPROF_MESH", 0)) vka_gp_mark(g_cb, st == 6 ? "memu-task" : "memu-mesh", idx);   // DM_VK_GPUPROF_MESH=1: each dispatch is a step of its own
+    if (vka_gp_active && VKA_ENV("DM_VK_GPUPROF_MESH", 0)) vka_gp_mark(g_draw_cb, st == 6 ? "memu-task" : "memu-mesh", idx);   // DM_VK_GPUPROF_MESH=1: each dispatch is a step of its own
     crash_dispatch(st == 6 ? "task through compute" : "mesh through compute", st == 6 ? MB.e[idx].ts->key : MB.e[idx].ms->key);
     return MEMU_RECORDED;
 }
@@ -363,9 +363,9 @@ static void memu_many(int st) {
         int ok = memu_own_writes(st, MG.ent[g->at]) && sets_push(&g->lay, VK_PIPELINE_BIND_POINT_COMPUTE, g->pool);
         if (ok) {
             uint32_t pc[4] = {(uint32_t)g->at, 0, 0, 0};
-            vk.vkCmdPushConstants(g_cb, g->lay.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, VKA_MEMU_PUSH_BYTES, pc);
-            vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->p);
-            vk.vkCmdDispatchIndirect(g_cb, MB.rec.buf, MB.rec.off + (VKA_MEMU_GROUPS + 4 * (VkDeviceSize)q) * 4);
+            vk.vkCmdPushConstants(g_draw_cb, g->lay.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, VKA_MEMU_PUSH_BYTES, pc);
+            vk.vkCmdBindPipeline(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g->p);
+            vk.vkCmdDispatchIndirect(g_draw_cb, MB.rec.buf, MB.rec.off + (VKA_MEMU_GROUPS + 4 * (VkDeviceSize)q) * 4);
             vka_memu_n_many++; vka_memu_n_many_in += (uint64_t)g->n;
         }
         for (int z = 0; z < g->n; z++) {
@@ -382,16 +382,16 @@ static int memu_helper(int dist) {
     VkDescriptorBufferInfo bi[3] = {{MB.rec.buf, MB.rec.off, VKA_MEMU_REC_BUF_WORDS * 4}, {MB.ctl, 0, 64}, {MB.arena, 0, VK_WHOLE_SIZE}};
     VkWriteDescriptorSet w[3];
     for (uint32_t i = 0; i < 3; i++) w[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[i]};
-    vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, dist ? pd : ps);
-    vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 3, w);
+    vk.vkCmdBindPipeline(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, dist ? pd : ps);
+    vk.vkCmdPushDescriptorSetKHR(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 3, w);
     g_pd[1].n = 0;   // (another layout's push: the replay's last compute push is forgotten)
     // memu_dist.comp indexes pc.first + gl_WorkGroupID.x. Only a failed task splits the usual single dispatch.
     for (int first = 0; first < MB.o.n;) {
         int n = dist && MB.guard && MB.pending ? memu_dist_range(MB.missing, MB.o.n, &first) : MB.o.n;
         if (!n) break;
         uint32_t pc[4] = {(uint32_t)first, (uint32_t)n, MB.cap, 0};
-        vk.vkCmdPushConstants(g_cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
-        vk.vkCmdDispatch(g_cb, dist ? (uint32_t)n : ((uint32_t)n + 63) / 64, 1, 1);
+        vk.vkCmdPushConstants(g_draw_cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
+        vk.vkCmdDispatch(g_draw_cb, dist ? (uint32_t)n : ((uint32_t)n + 63) / 64, 1, 1);
         crash_dispatch(dist ? "mesh distribution" : "mesh setup", 0);
         first += n;
     }
@@ -407,10 +407,10 @@ static int memu_helper(int dist) {
 static void memu_bar(int last) {
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | (last ? VK_ACCESS_TRANSFER_WRITE_BIT : 0),
                           .dstAccessMask = last ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT};
-    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | (last ? VK_PIPELINE_STAGE_TRANSFER_BIT : 0),
+    vk.vkCmdPipelineBarrier(g_draw_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | (last ? VK_PIPELINE_STAGE_TRANSFER_BIT : 0),
                             last ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
     vka_memu_n_nbar++;
-    if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, __LINE__ + last);   // (DM_VK_GPUPROF: a step ends here)
+    if (vka_gp_active) vka_gp_mark(g_draw_cb, __FILE_NAME__, __LINE__ + last);   // (DM_VK_GPUPROF: a step ends here)
 }
 // Each batch hands out the arena from its start (DM_VK_MESH_EMU_RESET=1, live; default 1; upstream Banana Native #620): the counter (control word 0) is cleared before
 // the batch's first full barrier. The arena then holds one batch's mesh output, not every batch of the submission, which could not pass the device's
@@ -421,7 +421,7 @@ static void memu_bar(int last) {
 // arena is sized for the largest batch. 0 hands out across the submission, as before
 static void memu_restart(void) {
     if (MB.fresh || !VKA_ENV("DM_VK_MESH_EMU_RESET", 1)) return;   // (a fresh arena's control words were cleared when it was taken)
-    vk.vkCmdFillBuffer(g_cb, MB.ctl, (VkDeviceSize)VKA_MEMU_CTL_COUNTER * 4, 4, 0);
+    vk.vkCmdFillBuffer(g_draw_cb, MB.ctl, (VkDeviceSize)VKA_MEMU_CTL_COUNTER * 4, 4, 0);
 }
 enum { MEMU_BEGIN, MEMU_ADD, MEMU_SETUP, MEMU_TASK, MEMU_DIST, MEMU_MESH, MEMU_END };
 // Phase MEMU_ADD returns 0 when the look-ahead stops before this draw (bars: the game barriers the look-ahead crossed before it; its shaders are not hoistable), -1 when
@@ -435,7 +435,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         return 1;
     }
     if (phase == MEMU_ADD) {
-        if (MB.o.n == MEMU_MAX || !g_cb) return 1;
+        if (MB.o.n == MEMU_MAX || !g_draw_cb) return 1;
         vka_shader *ts = NULL, *ms = NULL; unsigned bad = 0;
         const prog_t *mp = d->bst[7];   // (as draw_body: the fragment stage's program when it has a mesh shader)
         { vka_shader *m = NULL; unsigned b2 = 0; if (d->bst[1] && d->bst[1] != mp && resolve(d->bst[1], 7, &m, &b2) && (m || (b2 & 1u << 7))) mp = d->bst[1]; }
@@ -453,12 +453,12 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
             int got = vka_memu_arena(&MB.plan); if (!got) return 1;
             MB.direct = 0;
             // Component-major shader choice depends on capacity. Keep its existing early acquisition.
-            if ((MB.soa || got == 1) && !vka_memu_take(&MB.plan, 0, g_cb, &MB.arena, &MB.ctl, &MB.cap)) return 1;
+            if ((MB.soa || got == 1) && !vka_memu_take(&MB.plan, 0, g_draw_cb, &MB.arena, &MB.ctl, &MB.cap)) return 1;
             MB.guard = VKA_ENV("DM_VK_MEMU_PRODUCERS", 1) != 0;
             MB.hollow = VKA_ENV("DM_VK_MESH_EMU_HOLLOW", 0) != 0;
             MB.setup = MB.dist = MB.pending = 0;
             MB.fresh = got == 2;   // the submission's first batch
-            vka_disp_settle(g_cb);   // (the dispatches before write what the batch reads: indirect records, buffers)
+            vka_disp_settle(g_draw_cb);   // (the dispatches before write what the batch reads: indirect records, buffers)
             MB.live = 1;
         }
         if (MB.live < 0) return 1;
@@ -505,7 +505,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
                 VkBuffer cb; VkDeviceSize co;
                 if (!vka_indirect_range(dw->mdi_cnt, 4, &cb, &co) || (co & 3)) { VRED_ONCE("mesh multi-draw count at %#llx not in placed guest RAM: skipped", (unsigned long long)dw->mdi_cnt); return 1; }
                 r[VKA_MEMU_R_NTASK] = (uint32_t)dw->mdi_i + 1;
-                VkBufferCopy cc = {co, dst + (VKA_MEMU_R_TOTAL - VKA_MEMU_R_COUNT) * 4, 4}; vk.vkCmdCopyBuffer(g_cb, cb, MB.rec.buf, 1, &cc);
+                VkBufferCopy cc = {co, dst + (VKA_MEMU_R_TOTAL - VKA_MEMU_R_COUNT) * 4, 4}; vk.vkCmdCopyBuffer(g_draw_cb, cb, MB.rec.buf, 1, &cc);
             }
         } else { r[VKA_MEMU_R_COUNT] = dw->count > 0 ? (uint32_t)dw->count : 0; r[VKA_MEMU_R_FIRST] = dw->first > 0 ? (uint32_t)dw->first : 0; }
         if (MB.fresh && !MB.soa && !ts && !dw->ind && dw->count > 0) {
@@ -525,14 +525,14 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
     switch (phase) {
     case MEMU_SETUP:
         // No arena binding has been recorded yet for the first batch. Later batches must keep its buffer until retirement.
-        if (MB.fresh && !MB.soa && !vka_memu_take(&MB.plan, MB.direct, g_cb, &MB.arena, &MB.ctl, &MB.cap)) {
-            vka_barrier(g_cb);   // MEMU_ADD may have recorded indirect argument copies
+        if (MB.fresh && !MB.soa && !vka_memu_take(&MB.plan, MB.direct, g_draw_cb, &MB.arena, &MB.ctl, &MB.cap)) {
+            vka_barrier(g_draw_cb);   // MEMU_ADD may have recorded indirect argument copies
             vka_memu_order_reset(&MB.o); MB.live = -1; return 1;
         }
         memu_restart(); occ_prepare();
         MG.n = MG.members = 0;
         if (vka_memu_many_now()) { memu_group(6); memu_group(7); }   // (a batch is grouped here once: a live change counts from the next one)
-        vka_barrier(g_cb);
+        vka_barrier(g_draw_cb);
         occ_build();
         MB.setup = memu_helper(0); memu_bar(0);
         break;

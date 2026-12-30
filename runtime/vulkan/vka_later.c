@@ -170,7 +170,7 @@ static int later_keep(const vka_dstate *d, const p_set_rt *rt, const p_scissor *
     }
     vka_rp_end(); inst_reset();   // (the pass's inline updates are in memory now, before the copies)
     for (int i = 0; i < g_lt_ncp; i++) vka_buf_copy(g_lt_cp[i].src, g_lt_cp[i].at, g_lt_cp[i].n);
-    vka_barrier(g_cb); later_add(e); return 1;
+    vka_barrier(g_draw_cb); later_add(e); return 1;
 }
 int later_take(const vka_dstate *d, const p_set_rt *rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
     pthread_mutex_lock(&g_lt_mu); int ok = later_keep(d, rt, sc, has_sc, dw, di); vka_later_unlock(); return ok;
@@ -186,7 +186,7 @@ void vka_later_run(void) {
         else if (vka_done() >= g_lt_fence) { for (int i = 0; i < g_lt_nb; i++) g_lt_b[i].used = 0; g_lt_dirty = 0; g_lt_fence = g_lt_idle = 0; }
         return;
     }
-    if (g_lt_run || !g_cb || vka_hung()) return;
+    if (g_lt_run || !g_draw_cb || vka_hung()) return;
     pthread_mutex_lock(&g_lt_mu);
     uint64_t held[64], at_rt[9] = {0}, drawn = 0, lost = 0, t0 = g_lt->t0, now = now_ns(); int nh = 0, full = vka_later_n >= LATER_MAX;
     g_lt_run = 1; g_lt_fence = g_lt_idle = 0; vka_rp_end(); vka_dyn_invalidate(); int oq = vka_oq_pause(); static uint64_t run; run++;
@@ -230,7 +230,7 @@ void vka_later_run(void) {
         *at = next; if (!next) g_lt_end = at; pthread_mutex_unlock(&g_lt_list);
         vka_later_n--; e->next = done; done = e;   // (the open pass may still name its targets)
     }
-    vka_rp_end(); vka_dyn_invalidate(); rp_miss_reset(); vka_oq_resume(oq); if (drawn) vka_barrier(g_cb);
+    vka_rp_end(); vka_dyn_invalidate(); rp_miss_reset(); vka_oq_resume(oq); if (drawn) vka_barrier(g_draw_cb);
     while (done) { later *n = done->next; free(done); done = n; }
     if (!vka_later_n) while (g_lt_tex) { later_tex *n = g_lt_tex->next; free(g_lt_tex); g_lt_tex = n; }
     if (!vka_later_n) vka_later_part();   // (GPU writes are counted only while draws are kept)

@@ -33,7 +33,7 @@ class Placeholder(unittest.TestCase):
         typedef struct { struct { int target, format, width, height, depth, levels, flags; } d;
             int L; uint64_t serial; } tex_t;
         typedef struct { struct { VkFormat vk; } f; uint32_t layers, holds; } vka_img;
-        static int g_cb, made, wrong_format, views;
+        static int g_draw_cb, made, wrong_format, views;
         static vka_img images[9];
         static void nvn_tex_layout(const void *d, void *l) { (void)d; (void)l; }
         static uint64_t nvn_new_serial(void) { static uint64_t serial; return ++serial; }

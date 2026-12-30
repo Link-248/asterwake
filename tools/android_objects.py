@@ -48,6 +48,9 @@ def compile_host(root, out, optimise='-O2'):
     with cf.ThreadPoolExecutor(4) as pool: made = list(pool.map(one, sources(root)))
     failed = [f'{n}: {e[:400]}' for n, _, e in made if e]
     if failed: sys.exit('\n'.join(failed))
+    whole = subprocess.run([clang, common[1], '-nostdlib', '-r', '-Wl,--error-limit=0', *(o for n, o, _ in made if 'fsr4_qnn' not in n), '-o', os.devnull], capture_output=True, text=True)   # (npu/client.c stands in for fsr4_qnn.c)
+    twice = sorted(set(re.findall(r'duplicate symbol: (\w+)', whole.stderr)))
+    if whole.returncode: sys.exit(f'defined in more than one file: {" ".join(twice)}' if twice else whole.stderr[:2000])
     return {n: o for n, o, _ in made}
 
 

@@ -137,10 +137,10 @@ void ind_watch_copy(void) {
     for (int i = 0; i < b->n; i++) {
         const iw_draw *d = &b->d[i]; VkDeviceSize to = ring.off + at + d->at;
         VkBufferCopy c = {b->src[i].co, to, 4}, a = {b->src[i].off, to + 4, (VkDeviceSize)(d->n - 1) * d->step + 16};
-        if (b->src[i].count) vk.vkCmdCopyBuffer(g_cb, b->src[i].count, ring.buf, 1, &c);
-        vk.vkCmdCopyBuffer(g_cb, b->src[i].args, ring.buf, 1, &a);
+        if (b->src[i].count) vk.vkCmdCopyBuffer(g_draw_cb, b->src[i].count, ring.buf, 1, &c);
+        vk.vkCmdCopyBuffer(g_draw_cb, b->src[i].args, ring.buf, 1, &a);
     }
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     b->ptr = ring.ptr + at; at += (n + 15) & ~(VkDeviceSize)15;
     vka_after(vka_rp_fence(), ind_watch_done, b);
 }
@@ -198,11 +198,11 @@ int single_indirect(uint64_t a, uint32_t bytes, VkBuffer *buf, VkDeviceSize *off
     vka_span s;
     if (!vka_scratch_indirect(bytes, &s)) return 0;
     if (R.on) vka_rp_end();
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     VkBufferCopy first = {*off, s.off, n}, second = {to, s.off + n, bytes - n};
-    vk.vkCmdCopyBuffer(g_cb, *buf, s.buf, 1, &first);
-    vk.vkCmdCopyBuffer(g_cb, tail, s.buf, 1, &second);
-    vka_barrier(g_cb);
+    vk.vkCmdCopyBuffer(g_draw_cb, *buf, s.buf, 1, &first);
+    vk.vkCmdCopyBuffer(g_draw_cb, tail, s.buf, 1, &second);
+    vka_barrier(g_draw_cb);
     *buf = s.buf;
     *off = s.off;
     return 2;   // gathered record, no single source buffer
@@ -236,7 +236,7 @@ static uint32_t mdi_gather(uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st, 
     if (step) return step;
     if (!vka_scratch_indirect((VkDeviceSize)n * rec, &s)) return 0;
     if (R.on) vka_rp_end();
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     for (uint32_t i = 0; i < n;) {
         uint64_t a = ind + (uint64_t)i * st;
         VkDeviceSize dst = s.off + (VkDeviceSize)i * rec, off;
@@ -246,7 +246,7 @@ static uint32_t mdi_gather(uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st, 
         if (run >= rec && !(off & 3)) {
             uint32_t whole = run / rec;
             VkBufferCopy copy = {off, dst, (VkDeviceSize)whole * rec};
-            vk.vkCmdCopyBuffer(g_cb, b, s.buf, 1, &copy);
+            vk.vkCmdCopyBuffer(g_draw_cb, b, s.buf, 1, &copy);
             i += whole;
             continue;
         }
@@ -255,15 +255,15 @@ static uint32_t mdi_gather(uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st, 
         VkDeviceSize off2;
         if (run && run < rec && !((off | run) & 3) && vka_indirect_range(a + run, rec - run, &b2, &off2) && !(off2 & 3)) {
             VkBufferCopy head = {off, dst, run}, tail = {off2, dst + run, rec - run};
-            vk.vkCmdCopyBuffer(g_cb, b, s.buf, 1, &head);
-            vk.vkCmdCopyBuffer(g_cb, b2, s.buf, 1, &tail);
+            vk.vkCmdCopyBuffer(g_draw_cb, b, s.buf, 1, &head);
+            vk.vkCmdCopyBuffer(g_draw_cb, b2, s.buf, 1, &tail);
         } else {
             memset((uint8_t *)s.ptr + (VkDeviceSize)i * rec, 0, rec);
             VRED_ONCE("indirect multi-draw: incomplete argument record skipped");
         }
         i++;
     }
-    vka_barrier(g_cb);
+    vka_barrier(g_draw_cb);
     out->args = s.buf; out->off = s.off;
     return rec;
 }
@@ -306,7 +306,7 @@ uint32_t mdi_cpu(int indexed, uint64_t ind, uint64_t cnt, uint32_t n, uint32_t s
     VRED_ONCE("indirect-count multi-draw whose records or count are not one buffer range each: its count read on the CPU at replay");
     for (uint32_t i = 0; i < c && i < n; i++) {
         VkBuffer b; VkDeviceSize o; if (!vka_indirect_range(ind + (uint64_t)i * st, indexed ? 20 : 16, &b, &o) || (o & 3)) continue;
-        if (indexed) vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); else vk.vkCmdDrawIndirect(g_cb, b, o, 1, 16);
+        if (indexed) vk.vkCmdDrawIndexedIndirect(g_draw_cb, b, o, 1, 20); else vk.vkCmdDrawIndirect(g_draw_cb, b, o, 1, 16);
         emitted++;
     }
     return emitted;

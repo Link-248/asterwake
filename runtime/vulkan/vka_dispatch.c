@@ -182,7 +182,7 @@ static void infl_dump(uint64_t addr, uint64_t n, int binding, uint64_t key) {
 }
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     enum { skip_dispatch = 1 };
-    if (!g_cb || vka_hung() || !draws_on() || !statics()) { COUNT_SKIP(VKS_STATE); return; }
+    if (!g_draw_cb || vka_hung() || !draws_on() || !statics()) { COUNT_SKIP(VKS_STATE); return; }
     if (!d->inited) vka_dstate_reset(d);
     vka_rp_end();
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0;
@@ -191,7 +191,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!sh[5]) SKIP_WHY(VKS_UNBOUND, "dispatch with no compute shader bound: skipped");
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(sh[5]->key)) {
         if (vka_nan_on()) vka_tex_watch_dispatch(sh[5]->key);
-        vka_barrier(g_cb);
+        vka_barrier(g_draw_cb);
         g_dispatches++;
         return;
     }
@@ -275,7 +275,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         int tin = 0, tout = 0;
         for (int i = 0; i < g_wk.n[5]; i++) { const vka_res *r = &g_wk.r[5][i];
           if (r->desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && r->tid) tin = r->tid; else if (r->desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && r->tid) tout = r->tid; }
-        vka_img *a = tin ? vka_tex_id_img(tin, g_cb) : NULL, *b = tout ? vka_tex_id_img(tout, g_cb) : NULL;
+        vka_img *a = tin ? vka_tex_id_img(tin, g_draw_cb) : NULL, *b = tout ? vka_tex_id_img(tout, g_draw_cb) : NULL;
         // The textures' own formats, not their images': an image is shared by the textures of one memory and shape and made in the first one's format (Ocarina of Time's
         // RGB9E5 input lives in a B10G11R11 image, so judged by the image it read as the colour: washed out, over-bright)
         VkFormat fa = tin ? vka_tex_id_vkfmt(tin) : VK_FORMAT_UNDEFINED, fb = tout ? vka_tex_id_vkfmt(tout) : VK_FORMAT_UNDEFINED;
@@ -327,13 +327,13 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         if (fits && !sq && fmt_ok > 0 && a->f.vk == fa && b->f.vk == fb &&   // (a blit copies the images' own formats: only where they are the textures')
              (a->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && (b->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
           VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;
-          vka_tex_id_view_rec(tin, g_cb, 1, 0, &la); vka_tex_id_view_rec(tout, g_cb, 1, 1, &lb);   // dim 1: 2D   // the layouts the images are kept in
-          vka_barrier(g_cb);
+          vka_tex_id_view_rec(tin, g_draw_cb, 1, 0, &la); vka_tex_id_view_rec(tout, g_draw_cb, 1, 1, &lb);   // dim 1: 2D   // the layouts the images are kept in
+          vka_barrier(g_draw_cb);
           VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)a->w, (int32_t)a->h, 1}},
                             {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)b->w, (int32_t)b->h, 1}}};
-          vk.vkCmdBlitImage(g_cb, a->img, la, b->img, lb, 1, &bl, mode == 3 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+          vk.vkCmdBlitImage(g_draw_cb, a->img, la, b->img, lb, 1, &bl, mode == 3 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
           vka_img_drawn(b);
-          vka_barrier(g_cb);
+          vka_barrier(g_draw_cb);
           static uint32_t lw, lh, lo; if (a->w != lw || a->h != lh || b->w != lo) { lw = a->w; lh = a->h; lo = b->w; noted = 0; }   // logged again at every size change
           { static uint64_t seen[16]; int k = 0; for (; k < 16 && seen[k] && seen[k] != sh[5]->key; k++) {} if (k < 16 && !seen[k]) { seen[k] = sh[5]->key; VLOGQ(present, "NDSR network %016llx replaced by a linear blit (%ux%u -> %ux%u)", (unsigned long long)sh[5]->key, a->w, a->h, b->w, b->h); } }
           if (noted++ < 1) VLOGQ(present, "NDSR upscaler replaced by a linear blit: texture %d (%ux%u) -> image %d (%ux%u), layouts %d -> %d (DM_VK_NDSR=0: the network)", tin, a->w, a->h, tout, b->w, b->h, la, lb);
@@ -345,8 +345,8 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
   ndsr_net:
     { int rc = vka_tbuf_recopy();   // DM_VK_TBUF_RECOPY (vka_tbuf.c)
       for (int i = 0; i < g_wk.n[5]; i++) if (g_wk.r[5][i].what == VKA_R_TEX && g_wk.r[5][i].tid && (rc ? (g_wk.r[5][i].dim & DMSH_VK_DIM_MASK) != 5 && vka_tex_id_is_buffer(g_wk.r[5][i].tid) : vka_tbuf_pending(g_wk.r[5][i].tid, g_wk.r[5][i].dim))) {
-          if (rc) vka_tbuf_refresh_force(g_wk.r[5][i].tid, g_wk.r[5][i].dim, g_cb);
-          else vka_tbuf_refresh(g_wk.r[5][i].tid, g_wk.r[5][i].dim, g_cb);   // buffer textures read as images: their copies (vka_tbuf.c; no pass is open)
+          if (rc) vka_tbuf_refresh_force(g_wk.r[5][i].tid, g_wk.r[5][i].dim, g_draw_cb);
+          else vka_tbuf_refresh(g_wk.r[5][i].tid, g_wk.r[5][i].dim, g_draw_cb);   // buffer textures read as images: their copies (vka_tbuf.c; no pass is open)
       } }
 #if DM_SSBO_DISPATCH_DIAG
     if (g_cs_miss.first > 0) g_cs_miss.first = 0;   // a previous bind failed before its writes completed
@@ -370,10 +370,10 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (g_cs_miss.first > 0) cs_storage_report(sh[5]->key, g_wk.r[5], g_wk.n[5]);
 #endif
     if (dp->ind && c0.buf) {   // the group counts the GPU wrote, into c0's dispatch words before the dispatch reads them; NVN2 reads them at c0 + 4 too
-        vka_disp_settle(g_cb);   // (a copy: after the dispatches before it, as before; "Dispatch order")
+        vka_disp_settle(g_draw_cb);   // (a copy: after the dispatches before it, as before; "Dispatch order")
         VkBufferCopy c[2] = {{io, c0.off + DMSH_C0_DISPATCH, 12}, {io, c0.off + DMSH_C0_DISPATCH_NVN2, 12}};
-        vk.vkCmdCopyBuffer(g_cb, ib, c0.buf, d->b.nvn2 ? 2 : 1, c);
-        vka_barrier(g_cb);
+        vk.vkCmdCopyBuffer(g_draw_cb, ib, c0.buf, d->b.nvn2 ? 2 : 1, c);
+        vka_barrier(g_draw_cb);
     }
     // DM_VK_DISPATCH_LOG=1: one line per dispatch (its index in the submission's run of dispatches since the last log reset, key, groups, workgroup, shared memory, flags);
     // DM_VK_DISPATCH_SKIP=<from>[,<to>]: dispatches from..to (default: to the end) are recorded without their vkCmdDispatch, to find the one that writes a wrong picture
@@ -399,43 +399,43 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         }
         VLOG("dispatch %llu binds: %s%s args %llx%s%s", di, vka_gbar_before() ? "barrier" : "no barrier", g_wk.pool[5] ? " *" : "", (unsigned long long)dp->ind, o, u >= sizeof o - 80 ? " +more" : "");
     }
-    if (skip) { vka_barrier(g_cb); g_dispatches++; return; }
+    if (skip) { vka_barrier(g_draw_cb); g_dispatches++; return; }
     if (vka_gp_active) vka_gp_note('c', sh[5]->key, 0, dp->ind ? 0 : (uint64_t)(dp->x > 0 ? dp->x : 0) * (uint64_t)(dp->y > 0 ? dp->y : 0) * (uint64_t)(dp->z > 0 ? dp->z : 0));
-    vka_rw_pre(g_cb);   // DM_VK_RANGE_WATCH
+    vka_rw_pre(g_draw_cb);   // DM_VK_RANGE_WATCH
     int detailed_crumb = crumb_level >= 3;
     if (detailed_crumb) {
         vka_dispatch_note note = {{(uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z}, (uint32_t)args, sb, 0, 0, 0, 0};
         if (capture_pair) g_cs_meta.live = 1;
-        vka_dispatch_crumb(g_cb, sh[5]->key, ib, io, note, g_w.w, g_w.n, g_sink.buf, g_sink.off);
+        vka_dispatch_crumb(g_draw_cb, sh[5]->key, ib, io, note, g_w.w, g_w.n, g_sink.buf, g_sink.off);
         if (capture_pair) g_cs_meta.live = 0;
-    } else vka_crumb(g_cb, CR_DISPATCH, sh[5]->key);
-    vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
+    } else vka_crumb(g_draw_cb, CR_DISPATCH, sh[5]->key);
+    vk.vkCmdBindPipeline(g_draw_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     int first = VKA_ENV("DM_VK_FIRST_GROUP", 0) && vka_shader_first_group(sh[5]) && !sb;
     if (first) {   // (an indirect dispatch's group count is only known on the GPU: it runs whole)
         static uint64_t split, whole; uint64_t n = dp->ind ? ++whole : ++split;
         if (!(n & (n - 1))) VLOGQ(draw, "first workgroup: %llu dispatches ran it before the others, %llu indirect ones could not (now %016llx; DM_VK_FIRST_GROUP)", (unsigned long long)split, (unsigned long long)whole, (unsigned long long)sh[5]->key);
     }
-    if (dp->ind) vk.vkCmdDispatchIndirect(g_cb, ib, io);
+    if (dp->ind) vk.vkCmdDispatchIndirect(g_draw_cb, ib, io);
     else if (dp->x > 0 && dp->y > 0 && dp->z > 0) {
         if (sb && (uint64_t)dp->x * dp->y * dp->z > ns) spill_dispatch((uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z, ns);
         else if (first && (dp->x > 1 || dp->y > 1 || dp->z > 1)) first_group_dispatch((uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z);
-        else vk.vkCmdDispatch(g_cb, (uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z);
+        else vk.vkCmdDispatch(g_draw_cb, (uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z);
     }
-    if (detailed_crumb) vka_crumb(g_cb, CR_DISPATCH_END, sh[5]->key);
-    if (vka_gp_split()) vka_gp_mark(g_cb, "dispatch", 0);   // DM_VK_GPUPROF_SPLIT: a step of its own, so "by compute shader" has each program's time
+    if (detailed_crumb) vka_crumb(g_draw_cb, CR_DISPATCH_END, sh[5]->key);
+    if (vka_gp_split()) vka_gp_mark(g_draw_cb, "dispatch", 0);   // DM_VK_GPUPROF_SPLIT: a step of its own, so "by compute shader" has each program's time
     if (dp->ind || (dp->x > 0 && dp->y > 0 && dp->z > 0)) { vka_n_jobs++; outputs_written(); }
     if (dp->ind || (dp->x > 0 && dp->y > 0 && dp->z > 0)) crash_dispatch("compute", sh[5]->key);
     disp_count(sh[5]->key, dp->caller, dp->ind ? 0 : (uint64_t)(dp->x > 0 ? dp->x : 0) * (uint64_t)(dp->y > 0 ? dp->y : 0) * (uint64_t)(dp->z > 0 ? dp->z : 0));
-    if (sb || vka_nan_on() || VKA_ENV("DM_VK_DISPATCH_ORDER", 0)) vka_barrier(g_cb);   // (a spill: frees the shared memory spill buffer for the next dispatch)
+    if (sb || vka_nan_on() || VKA_ENV("DM_VK_DISPATCH_ORDER", 0)) vka_barrier(g_draw_cb);   // (a spill: frees the shared memory spill buffer for the next dispatch)
     else {   // "Dispatch order": recorded before the next GPU work that is not a dispatch, unless a barrier comes first
-        VkCommandBuffer was = atomic_exchange(&vka_disp_pend, g_cb);
-        if (was == g_cb) g_disp_saved++;   // the one the dispatch before this one left: never recorded
+        VkCommandBuffer was = atomic_exchange(&vka_disp_pend, g_draw_cb);
+        if (was == g_draw_cb) g_disp_saved++;   // the one the dispatch before this one left: never recorded
     }
-    vka_rw_point(g_cb, 'd', sh[5]->key, 0, 0);
+    vka_rw_point(g_draw_cb, 'd', sh[5]->key, 0, 0);
     if (vka_nan_on()) {   // DM_VK_NANSCAN: the storage images this dispatch wrote
         vka_img *ims[32]; int m = 0;
-        for (int i = 0; i < g_wk.n[5] && m < 32; i++) if (g_wk.r[5][i].what == VKA_R_IMG && g_wk.r[5][i].tid) ims[m++] = vka_tex_id_img(g_wk.r[5][i].tid, g_cb);
-        vka_nan_dispatch(g_cb, sh[5]->key, ims, m);
+        for (int i = 0; i < g_wk.n[5] && m < 32; i++) if (g_wk.r[5][i].what == VKA_R_IMG && g_wk.r[5][i].tid) ims[m++] = vka_tex_id_img(g_wk.r[5][i].tid, g_draw_cb);
+        vka_nan_dispatch(g_draw_cb, sh[5]->key, ims, m);
     }
     if (VKA_ENV("DM_VK_SHADER_STATS", 0) > 1) shaders_used(sh);
     g_dispatches++;

@@ -148,7 +148,7 @@ typedef struct __attribute__((packed)) {
 #define ST(T, x) ((T *)(x))
 extern _Atomic uint64_t g_sub_wall_ns, g_sub_cpu_ns, g_sub_instr;
 extern _Atomic uint64_t g_cum_sub_instr, g_cum_sub_cpu_ns;
-void thr_counts(uint64_t *instr, uint64_t *cyc);
+void thr_cycles(uint64_t *instr, uint64_t *cyc);
 static inline uint64_t thr_sys_ns(void) { return (uint64_t)plat_thread_self_system_ns(); }
 extern _Atomic uint64_t g_cum_sub_cyc, g_cum_sub_sys_ns, g_cum_sub_wall_ns;
 extern _Atomic uint64_t g_nvn_ns;

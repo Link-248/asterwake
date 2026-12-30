@@ -66,7 +66,7 @@ void write_samplers(void) {
     dmsh_vk_entry entry = {0}; vka_shlib lib = {0}; vka_shader sh = {.e=&entry,.lib=&lib};
     vka_shader pool_shader = sh;
     static vka_dstate state;
-    g_cb = vka_rp_cb();
+    g_draw_cb = vka_rp_cb();
     int pool = 0;
 #define WRITE(count, filter) do { \
     g_w.n = 0; \
@@ -88,16 +88,16 @@ void write_samplers(void) {
 }
 
 static void begin_paint(VkCommandBuffer cb, const VkRenderingInfo *info) {
-    assert(cb == g_cb && info->colorAttachmentCount == 1);
+    assert(cb == g_draw_cb && info->colorAttachmentCount == 1);
     assert(info->pColorAttachments->imageView && info->pColorAttachments->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
     assert(info->renderArea.extent.width == 260 && info->renderArea.extent.height == 260);
 }
-static void end_paint(VkCommandBuffer cb) { assert(cb == g_cb); }
+static void end_paint(VkCommandBuffer cb) { assert(cb == g_draw_cb); }
 void bind_published(vka_img *im, tex_t *t) {
     static vka_dstate state;
     vka_shader *shaders[VKA_NSTAGE] = {0};
     p_set_rt rt = {.n = 1, .color = {t}};
-    g_cb = vka_rp_cb();
+    g_draw_cb = vka_rp_cb();
     vk.vkCmdBeginRendering = begin_paint;
     vk.vkCmdEndRendering = end_paint;
     assert(rp_begin(&rt, 1, NULL, 0, &state, 0, shaders) == 1);
@@ -107,7 +107,7 @@ void bind_published(vka_img *im, tex_t *t) {
 
 static unsigned begins, cleared, attached;
 static void repeated_begin(VkCommandBuffer cb, const VkRenderingInfo *info) {
-    assert(cb == g_cb && info->colorAttachmentCount == 8);
+    assert(cb == g_draw_cb && info->colorAttachmentCount == 8);
     const VkRenderingAttachmentInfo *a = info->pColorAttachments;
     attached = 0;
     for (int i = 0; i < 8; i++) if (a[i].imageView) {
@@ -128,7 +128,7 @@ void draw_repeated_colour(tex_t *t) {
     tex_t copy = *t;
     p_set_rt rt = {.n = 8, .color = {t, &copy, t, [7] = &copy}, .has_cview = {[2] = 1, [7] = 1}};
     rt.cview[2] = rt.cview[7] = (view_t){.set_levels = 1, .base_level = 1, .nlevels = 1, .set_format = 1, .format = NVN_FORMAT_RG8UI};
-    g_cb = vka_rp_cb();
+    g_draw_cb = vka_rp_cb();
     vka_draw_force(1);
     vk.vkCmdBeginRendering = repeated_begin;
     vk.vkCmdEndRendering = end_paint;

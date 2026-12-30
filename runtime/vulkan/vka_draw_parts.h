@@ -19,7 +19,6 @@
 #include "gpu/nvn_sync.h"
 #include "nvn_dbnd.h"
 #include "base/plat.h"
-#include "base/plat_load.h"
 #include "vka_gml.h"
 #include "game_profile.h"
 #include "vka_memu_abi.h"
@@ -38,7 +37,7 @@
 #include <unistd.h>
 #include <stdarg.h>
 #pragma GCC visibility push(hidden)
-extern VkCommandBuffer g_cb;
+extern VkCommandBuffer g_draw_cb;
 extern int g_prof, g_dyn_filter, g_pass_keep, g_vb_filter;
 extern int vka_samp_filter;   // set at device initialization
 extern uint64_t vka_n_rp;
@@ -213,7 +212,7 @@ int spill_buf(uint32_t slice);
 void spill_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t ns);
 void first_group_dispatch(uint32_t x, uint32_t y, uint32_t z);
 VkImageView placeholder(uint8_t dim, int storage);
-extern uint64_t g_pt_last, g_pt[9], g_ps[6], g_pt_n, g_pt_tot;
+extern uint64_t g_prof_last, g_prof_t[9], g_prof_s[6], g_prof_n, g_prof_tot;
 static inline uint64_t cntvct(void) { uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
 // ---------- Set 0 from the walk ----------
 typedef struct { VkWriteDescriptorSet w[512]; VkDescriptorBufferInfo bi[512]; VkDescriptorImageInfo ii[512]; VkBufferView bv[512]; uint64_t ad[512]; uint8_t dim[512]; uint32_t n; } writes_t;   // ad: a guest buffer's address (0 = other); dim: the shape the shader declares (set_no_nulls)
