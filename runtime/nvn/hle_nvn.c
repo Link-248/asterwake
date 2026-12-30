@@ -80,17 +80,17 @@ uint64_t nvn_unimpl_c(nvn_slot_t *slot, const uint64_t x[8]) {
 
 typedef struct { const char *name; void *fn; } nvn_impl;
 #define NVN(name, ret, ...)                                                                       \
-    static ret h_##name(__VA_ARGS__);                                                             \
+    ret h_##name(__VA_ARGS__);                                                                    \
     static const NVNT_##name chk_##name __attribute__((unused)) = h_##name;                       \
     PLAT_TABLE(swnvn) static const nvn_impl e_##name = {#name, (void *)h_##name}; \
-    static ret h_##name(__VA_ARGS__)
+    ret h_##name(__VA_ARGS__)
 // Newer interfaces without prototypes: no signature check
 #define ONCE_LOG(...) do { static int once_; if (!once_++) LOG("[nvn] " __VA_ARGS__); } while (0)
 #define ONCE_LOGQ(g, ...) do { static int once_; if (!once_++) LOGQ(g, "[nvn] " __VA_ARGS__); } while (0)   // a note default play would print: only while log group g is on (dm.h "Log groups")
 #define NVN_NOPROTO(name, ret, ...)                                                               \
-    static ret h_##name(__VA_ARGS__);                                                             \
+    ret h_##name(__VA_ARGS__);                                                                    \
     PLAT_TABLE(swnvn) static const nvn_impl e_##name = {#name, (void *)h_##name}; \
-    static ret h_##name(__VA_ARGS__)
+    ret h_##name(__VA_ARGS__)
 
 static int g_log;
 static pthread_mutex_t g_sub_mu = PTHREAD_MUTEX_INITIALIZER;
