@@ -141,7 +141,10 @@ class NativeScan(unittest.TestCase):
         lib = ctypes.CDLL(str(self.lib))
         cs_open, cs_close = capstone._cs.cs_open, capstone._cs.cs_close
         for sig in (True, False):
-            opened, closed = [], []
+            earlier, opened, closed = [], [], []
+            def early_open(arch, mode, ptr):
+                err = cs_open(arch, mode, ptr); earlier.append(ptr._obj.value)   # noqa: B023  # called within this iteration
+                return err
             def interrupt_open(arch, mode, ptr):
                 err = cs_open(arch, mode, ptr)
                 opened.append(ptr._obj.value)   # noqa: B023  # called within this iteration
@@ -158,6 +161,7 @@ class NativeScan(unittest.TestCase):
                     stack.enter_context(patch.object(capstone._cs, 'cs_open', interrupt_open))
                     stack.enter_context(patch.object(capstone._cs, 'cs_close', close))
                     return lib
+                stack.enter_context(patch.object(capstone._cs, 'cs_open', early_open))
                 stack.enter_context(patch.object(ctypes, 'CDLL', load_scanner))
                 rc, log, stage = self.run_embedded(4)
             self.assertEqual(rc, 143 if sig else 1, log)
@@ -165,7 +169,8 @@ class NativeScan(unittest.TestCase):
             self.assertNotIn('using Python scan:', log)
             self.assertFalse((stage/'nro0.patched.bin').exists())
             self.assertEqual(len(opened), 2)
-            self.assertCountEqual(closed, opened)
+            self.assertEqual(len(closed), len(set(closed)))   # none closed twice
+            self.assertLessEqual(set(opened), set(closed)); self.assertLessEqual(set(closed), set(earlier + opened))
 
     def test_interrupt_during_native_scan(self):
         # Both delivery paths: SIGTERM on the main thread and the packer's
