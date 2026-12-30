@@ -1,4 +1,4 @@
-// The head of the shader parts store (vka_parts.inc): parts made before play are found only while it stays the same byte for byte, so a change here makes every game build
+// The head of the shader parts store (vka_psoparts.c): parts made before play are found only while it stays the same byte for byte, so a change here makes every game build
 // its parts again. Free of Vulkan, so runtime/tests/t_android_libsahead.c checks it
 #pragma once
 #include "vka_pwlist.h"

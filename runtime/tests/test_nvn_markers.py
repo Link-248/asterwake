@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 NVN = Path(__file__).resolve().parents[2] / 'runtime/nvn'
@@ -120,7 +121,7 @@ int main(void) {
 
 class DebugMarkers(unittest.TestCase):
     def test_game_labels(self):
-        source = (NVN / "hle_nvn.c").read_text()
+        source = whole(NVN / "hle_nvn.c")
 
         def block(start, last):
             pos = source.index(start)

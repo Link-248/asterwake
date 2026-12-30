@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 REPO = Path(__file__).resolve().parents[2]
@@ -165,10 +166,10 @@ int main(int argc, char **argv) {
 
 class CacheLoss(unittest.TestCase):
     def test_open_and_schedule(self):
-        text = (VK / 'vka_pso.c').read_text()
-        opening = text[text.index('#define VKA_PC_REF_STYPE'):text.index('static void pc_open(void) {')]
-        opening += text[text.index('static const char *hc_game_reason('):text.index('static void hc_destroy(')]
-        scheduling = text[text.index('void vka_pso_save(int force) {'):text.index('// Import must distinguish')]
+        opening = take('runtime/vulkan/vka_pso.c', 'VKA_PC_REF_STYPE vka_pc_ref g_pc_map g_pc_map_len DM_VK_HC_CHUNK_SEC HC_MAP_MAX pc_compute_state g_pc_compute g_pc_compute_n pc_map_release '
+                      'pc_prefetch pc_map_prefetch pc_name pc_open_once')
+        opening += take('runtime/vulkan/vka_pso.c', 'hc_game_reason')
+        scheduling = take('runtime/vulkan/vka_pso.c', 'vka_pso_save')
         driver = r'''
 #include <assert.h>
 #include <stdatomic.h>
@@ -323,8 +324,7 @@ int main(int argc, char **argv) {
                     subprocess.run([binary, str(index)], cwd=folder, check=True)
 
     def test_publication(self):
-        text = (VK / 'vka_pso.c').read_text()
-        save = text[text.index('static int save_now(void) {'):text.index('static void *saver_main(void *a) {')]
+        save = take('runtime/vulkan/vka_pso.c', 'save_now')
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             src, binary = root / 'driver.c', root / 'driver'

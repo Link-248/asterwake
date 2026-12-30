@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 DM = Path(__file__).resolve().parents[2]
@@ -11,8 +12,8 @@ VK = DM / 'runtime/vulkan'
 
 class RawWriteLogs(unittest.TestCase):
     def test_many_writers_and_changing_pool_tables(self):
-        tex = (VK / 'vka_tex.c').read_text()
-        draw = (VK / 'vka_draw.c').read_text()
+        tex = whole(VK / 'vka_tex.c')
+        draw = whole(VK / 'vka_draw.c')
         fixture = r'''
 #include <assert.h>
 #include <pthread.h>
@@ -126,9 +127,9 @@ int main(void) {
     done = 21; gml_poll(); assert(seen(0x7000, 21) && !seen(0x40000, 21));
 }
 '''
-        parts = [tex[tex.index('enum { GW_COPY'):tex.index('static void gw_add')],
-                 tex[tex.index('typedef struct {\n    const uint8_t *table;'):tex.index('static int img_by_mem')],
-                 tex[tex.index('static void gw_grow'):tex.index('// DM_VK_NANSCAN storage watch')]]
+        parts = [take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq g_ub_write_epoch GWK_BITS gwk g_gwk gwk_note gwk_over vka_ub_write_epoch g_gw_due'),
+                 take('runtime/vulkan/vka_tex.c', 'gml_table gml_log g_gml_pending g_gml_pages vka_tex_gml_take'),
+                 take('runtime/vulkan/vka_tex.c', 'gw_grow gml_entry gml_poll')]
         commit = tex.index('void vka_tex_gw_commit')
         parts.append(tex[commit:tex.index('\n}', commit) + 2])
         stage = draw[draw.index('int stage_write_descriptors('):]

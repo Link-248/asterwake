@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -12,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class Placeholder(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_numeric_classes_without_learned_formats(self):
-        src = (ROOT / 'runtime/vulkan/vka_draw.c').read_text()
+        src = whole(ROOT / 'runtime/vulkan/vka_draw.c')
         fn = src[src.index('static VkFormat placeholder_format(uint8_t dim) {'):src.index('// Where a draw\'s CPU time goes:')]
         pre = r'''
         #include <assert.h>

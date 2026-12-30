@@ -4,13 +4,14 @@ import os
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 
 REPO = Path(__file__).resolve().parents[2]
 
 
 class SourceProgress(unittest.TestCase):
     def test_checked_usable_memory_and_completion(self):
-        source = (REPO / 'runtime/vulkan/vka_pso.c').read_text()
+        source = whole(REPO / 'runtime/vulkan/vka_pso.c')
         worker = source[source.index('static _Atomic int g_source_progress'):source.index('static void pw_source_start(void)')]
         harness = r'''#include <assert.h>
 #include <stdatomic.h>

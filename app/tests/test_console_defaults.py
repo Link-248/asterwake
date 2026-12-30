@@ -5,10 +5,11 @@ import tempfile
 import unittest
 from pathlib import Path
 import launcher_src
+from tools.parts import whole
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOC = (ROOT / 'runtime/guest/hle_os.c').read_text()
-EXEC = (ROOT / 'runtime/vulkan/vka_exec.c').read_text()
+EXEC = whole(ROOT / 'runtime/vulkan/vka_exec.c')
 
 
 def section(text, first, end):

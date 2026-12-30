@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 DM = Path(__file__).resolve().parents[2]
@@ -16,9 +17,9 @@ def section(text, first, end):
 
 class PatchPipelines(unittest.TestCase):
     def test_patch_state(self):
-        draw = (VK / 'vka_draw.c').read_text()
-        pso = (VK / 'vka_pso.c').read_text()
-        hle = (DM / 'runtime/nvn/hle_nvn.c').read_text()
+        draw = whole(VK / 'vka_draw.c')
+        pso = whole(VK / 'vka_pso.c')
+        hle = whole(DM / 'runtime/nvn/hle_nvn.c')
         # The fixture supplies shader modules and device capabilities. The actual
         # builders choose stages, fill Vulkan create infos and key the libraries.
         source = r'''
@@ -80,14 +81,14 @@ static uint8_t *cmd_alloc(NVNcommandBuffer *c, size_t size) {
 }
 '''
         source += section(hle, 'static void put_hdr(', '\n') + '\n'
-        source += section(hle, 'static void *rec(NVNcommandBuffer', '// Binding records with arrays')
-        source += section(hle, 'static uint8_t *new_bind_state(', 'NVN(nvnCommandBufferBindBlendState,')
+        source += take('runtime/nvn/hle_nvn.c', 'rec REC')
+        source += take('runtime/nvn/hle_nvn.c', 'new_bind_state bind_state')
         source += '#define __ANDROID__ 1\n'
-        source += section(hle, 'NVN(nvnCommandBufferSetSampleMask,', 'NVN(nvnCommandBufferSetConservativeRasterEnable,')
+        source += take('runtime/nvn/hle_nvn.c', 'nvnCommandBufferSetSampleMask')
         source += next(l for l in (VK / 'vka.h').read_text().splitlines() if l.endswith('} vka_raster_state;')) + '\n'
         source += section((VK / 'vka.h').read_text(), 'typedef struct {\n    vka_bstate b;', 'void vka_dstate_reset(')
         source += 'static void conservative_state(vka_raster_state *s, int kind, const uint8_t *bytes) { assert(0); }\n'
-        source += section(draw, 'void vka_dstate_reset(', '// Old plural records only')
+        source += take('runtime/vulkan/vka_draw.c', 'vka_dstate_reset LH_GATHER g_stamp vka_stamp')
         source += section(draw, 'int vka_state_op(', '    case OP_SET_TEX_POOL:')
         source += section(draw, '    case OP_BIND_STATE:', '    case OP_BIND_VATTR:')
         source += '    } return 1; }\n'
@@ -98,15 +99,15 @@ static uint8_t *cmd_alloc(NVNcommandBuffer *c, size_t size) {
         source += 'static void replay(vka_dstate *d, const void *a, unsigned op) { switch (op) {\n'
         source += section(draw, 'case OP_PATCH_SIZE:', '\n') + '\ndefault: assert(0); } }\n'
         source += section((VK / 'vka.h').read_text(), 'typedef struct { uint16_t variant, id_slot;', 'int vka_shader_tex_ok')
-        source += section(draw, 'static VkPrimitiveTopology topology(', '// ---------- Guest memory')
-        source += section(draw, 'static int patch_draw_ok(', 'static void patch_push(')
-        source += section(pso, 'static VkShaderStageFlags stage_bit(', 'enum { MAXB')
-        source += section(pso, 'typedef struct {\n    VkPipelineShaderStageCreateInfo ss', '// A pstate from calloc')
-        source += section(pso, 'static int vkf_int_class(', 'static const char *stage_name(')
-        source += section(pso, 'enum { L_VI,', 'static kmap g_lib[')
-        source += section(pso, 'static int dyn_part(', '// One try of the probe')
-        source += section(pso, 'typedef struct {\n    VkDynamicState dl[NLIB]', '// The shader parts of G made already')
-        source += section((VK / 'vka_parts.inc').read_text(), 'static int pt_paired(', 'static uint32_t *pt_find(')
+        source += take('runtime/vulkan/vka_draw.c', 'topology topo_class key_topology')
+        source += take('runtime/vulkan/vka_draw.c', 'patch_draw_ok')
+        source += take('runtime/vulkan/vka_pso.c', 'stage_bit')
+        source += take('runtime/vulkan/vka_pso.c', 'pstate')
+        source += take('runtime/vulkan/vka_pso.c', 'vkf_int_class fout_masks representative_supported conservative_supported pre_layout_on part_layout_of t_known pstate_fill_parts pstate_fill')
+        source += take('runtime/vulkan/vka_pso.c', 'L_VI vikey prekey fskey fokey prefskey')
+        source += take('runtime/vulkan/vka_pso.c', 'dyn_part dyn_of')
+        source += 'int pt_paired(vka_shader *const sh[VKA_NSTAGE]);\n' + take('runtime/vulkan/vka_pso.c', 'gpl_parts gpl_keys LATE_TIME g_late PT_STARTS')
+        source += take('runtime/vulkan/vka_pso.c', 'pt_paired pt_module_id pt_id pt_pre_id pt_name pt_pick')
         source += r'''
 typedef struct { int cs; vka_shader *sh[VKA_NSTAGE]; vka_gkey k; vka_layout lay; } as_job;
 #define gpl_on() 1
@@ -119,7 +120,7 @@ static int parts_load(pstate *p, const vka_gkey *k, gpl_parts *g, int frame) {
     return store && pt_name(p, k, g, 0) == prepared;
 }
 '''
-        source += section(pso, 'static int parts_ready(', 'static int parts_stored(')
+        source += take('runtime/vulkan/vka_pso.c', 'parts_ready')
         source += 'static fokey output_key(const pstate *P, const vka_gkey *k) {\n'
         source += section(pso, 'fokey key; memset(', '        VkGraphicsPipelineCreateInfo ci =')
         source += '    return key; }\n'

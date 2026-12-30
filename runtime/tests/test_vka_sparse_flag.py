@@ -4,13 +4,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 GFX = Path(__file__).resolve().parents[1]
 
 
 def source():
-    s = (GFX / 'vulkan/vka_tex.c').read_text()
+    s = whole(GFX / 'vulkan/vka_tex.c')
     start = s.index('static int cpu_storage(')
     stop = s.index('// Whether a new image starts with no content', start)
     return TYPES + s[start:stop] + TEST

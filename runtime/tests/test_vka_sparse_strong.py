@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 
 GFX = Path(__file__).resolve().parents[1]
 
@@ -37,7 +38,7 @@ int main(void) {
 @unittest.skipUnless(shutil.which('cc'), 'needs a C compiler')
 class SparseStrong(unittest.TestCase):
     def test_only_sampled_ones_go_dense(self):
-        s = (GFX / 'vulkan/vka_tex.c').read_text()
+        s = whole(GFX / 'vulkan/vka_tex.c')
         i = s.index('static int res_candidate(')
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / 't.c'
@@ -55,7 +56,6 @@ class SparseStrong(unittest.TestCase):
             c, exe = Path(d, 't.c'), Path(d, 't'); c.write_text(code)
             subprocess.run(['cc', '-Werror', '-o', exe, c], check=True)
             subprocess.run([exe], check=True)
-
 
 
 if __name__ == '__main__':

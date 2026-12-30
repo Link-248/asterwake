@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -176,7 +177,7 @@ int main(void) {
         self.run_fixture(code)
 
     def test_replayed_sync_and_loss_after_submit(self):
-        exe = (VK / "vka_exec.c").read_text()
+        exe = whole(VK / "vka_exec.c")
         a = exe.index("case OP_FENCE_SYNC:   // inline"); sync = exe[a:exe.index("case OP_RENDER_COND:", a)]
         a = exe.index("cpu_effects:"); lost = exe[a:exe.index("\n}", a)]
         self.run_fixture(r"""
@@ -206,7 +207,7 @@ int main(void) {
 
     def test_failed_replay_stops_before_later_parts(self):
         dev = (VK / "vka_dev.c").read_text()
-        exe = (VK / "vka_exec.c").read_text()
+        exe = whole(VK / "vka_exec.c")
         present = (VK / "vka_present.c").read_text()
 
         def part(first, end):
@@ -249,8 +250,8 @@ static VkResult submit(int cb, uint64_t *tick, uint64_t gate) {
 #define vka_gate_unsignalled(g) 0
 """
         code += dev[dev.index("void vka_device_lost("):dev.index("static _Atomic int g_fault_reported;")]
-        code += part("static int g_part_moves;", "typedef struct { int kind; uint32_t mode,")
-        code += part("typedef struct { VkCommandBuffer cb; uint32_t q;", "static void part_begin(")
+        code += take('runtime/vulkan/vka_exec.c', 'g_part_moves vka_rp_image_move part_moves_take')
+        code += take('runtime/vulkan/vka_exec.c', 'part_arg g_gate_next gate_take vka_rp_gate_pending vka_rp_gate_last part_submit')
         # Stop at the first access to the swapchain.
         start = present.index("static int present_one(")
         code += "typedef int pq_item; static int g_surf = 1;\n"

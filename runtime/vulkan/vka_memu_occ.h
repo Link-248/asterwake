@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The occlusion test of listed task shaders drawn through compute (DM_VK_MESH_OCCLUSION, the profile key mesh_occlusion; vka_memu_draw.inc): the depth pyramid's levels
+// The occlusion test of listed task shaders drawn through compute (DM_VK_MESH_OCCLUSION, the profile key mesh_occlusion; vka_drawmesh.c): the depth pyramid's levels
 // and the header of the buffer the converted task module reads at VKA_MEMU_OCC_BINDING (its words: vka_memu_abi.h VKA_MEMU_OCC_*). Pure C, no Vulkan: the unit test
 // runtime/tests/t_android_memu_occ.c checks it.
 //

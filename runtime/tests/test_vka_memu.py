@@ -1,7 +1,6 @@
 """Mesh draws through compute (runtime/vulkan/vka_memu*.c; docs/reference/rendering.md "Mesh draws through compute"): the generated headers are what their sources give
 (the helper passes' SPIR-V from memu/*.comp, the test fixtures from runtime/tests/memu/*.spvasm; skipped without glslangValidator / spirv-as), the record words the C header and
 the GLSL passes share are one set, and the switches are documented. The SPIR-V conversion itself is checked by runtime/tests t_android_memu."""
-import os
 import re
 import shutil
 import subprocess
@@ -9,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 import unittest
+from tools.parts import whole
 
 REPO = Path(__file__).resolve().parents[2]
 VKA = REPO / 'runtime/vulkan'
@@ -73,7 +73,7 @@ class Memu(unittest.TestCase):
         binds = [abi['VKA_MEMU_CTL_BINDING'], abi['VKA_MEMU_ARENA_BINDING'], abi['VKA_MEMU_REC_BINDING'], abi['VKA_MEMU_OCC_BINDING']]
         self.assertEqual(len(set(binds)), 4)
         # the batch reads these switches live, once at its start (off by default until each is verified in motion on a device)
-        draw = (VKA / 'vka_memu_draw.inc').read_text()
+        draw = whole(VKA / 'vka_draw.c')
         for name in ('DM_VK_MESH_EMU_SOA', 'DM_VK_MESH_EMU_SEARCH', 'DM_VK_MESH_OCCLUSION'):
             self.assertIn('VKA_ENV("%s", 0)' % name, draw)
 

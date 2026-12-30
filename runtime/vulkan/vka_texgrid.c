@@ -1,3 +1,7 @@
+// Textures, one part: follows one allocation from its registration to its use, for the log (a diagnostic)
+#if defined(__ANDROID__)
+#include "vka_tex_parts.h"
+uint64_t vka_frame(void);
 // Record the same allocation at registration, first upload,
 // paint and use. No guest bytes or images are written to the log.
 int vka_grid_enabled;
@@ -7,7 +11,7 @@ static _Atomic unsigned grid_lines[4], grid_producer_miss;
 static int grid_line(unsigned k) {
     return atomic_fetch_add_explicit(grid_lines+k,1,memory_order_relaxed) < (k==0 ? 1800u : 900u);
 }
-static void grid_frame(void) {
+void grid_frame(void) {
     if (!vka_grid_enabled || vka_frame()%300) return;
     static uint64_t start, previous;
     uint64_t now = now_ns();
@@ -46,7 +50,7 @@ static void grid_remember(uint64_t id,const void *p,uint64_t n) {
     if (!p || !n) return;
     grid_ranges[grid_next++%256]=(grid_range){(uintptr_t)p,n,id};
 }
-static void grid_copy(uint64_t src,uint64_t dst,uint64_t n,int backed) {
+void grid_copy(uint64_t src,uint64_t dst,uint64_t n,int backed) {
     if (!vka_grid_enabled) return;
     uint64_t in=0,out=0,len=0;
     for (unsigned i=0;i<256 && i<grid_next;i++) {
@@ -59,10 +63,6 @@ static void grid_copy(uint64_t src,uint64_t dst,uint64_t n,int backed) {
         VLOG("grid f=%llu copy src=%#llx dst=%#llx n=%#llx in=%llu len=%#llx out=%llu backed=%d fence=%llu",
             GU(vka_frame()),GU(src),GU(dst),GU(n),GU(in),GU(len),GU(out),backed,GU(vka_rp_fence()));
 }
-// Replay records only immutable values. The command using the image already
-// protects its handle through this submission. Read coherent slots after its
-// fence, never wait in the trace or retain a texture across submissions.
-enum { GRID_SLOTS=48, GRID_SIZE=416*1024 };
 typedef struct {
     _Atomic int busy;
     vka_span host;
@@ -166,7 +166,7 @@ static void grid_queue(const vka_img *im,int paint,unsigned lv,unsigned layer) {
     *s=(struct grid_seen){im->serial,frame,im->gpu_last,im->stamp,key};
     grid_pending[grid_count++]=j;
 }
-static void grid_producer(const vka_img *im,const vka_span *s,uint64_t bytes,unsigned checks) {
+void grid_producer(const vka_img *im,const vka_span *s,uint64_t bytes,unsigned checks) {
     unsigned before=grid_count;
     grid_queue(im,2,0,0);
     if (grid_count==before) {
@@ -180,7 +180,7 @@ static void grid_producer(const vka_img *im,const vka_span *s,uint64_t bytes,uns
     j->storage_bytes=bytes;
     j->guard=s->buf; j->guard_off=s->off+bytes; j->checks=checks;
 }
-static void grid_bound(vka_img *im) {
+void grid_bound(vka_img *im) {
     if (vka_grid_tag.tid && im) grid_queue(im->par?im->par:im,0,im->lvk,0);
 }
 void vka_grid_flush(VkCommandBuffer cb) {
@@ -216,7 +216,7 @@ void vka_grid_commit(uint64_t fence) {
     }
     grid_recorded=grid_count=0;
 }
-static void grid_overlap(const vka_img *im,const vka_img *other,int reader,int copy) {
+void grid_overlap(const vka_img *im,const vka_img *other,int reader,int copy) {
     if (!vka_grid_match(im) || !grid_line(1)) return;
     VLOG("grid f=%llu overlap id=%llu other=%llu verdict=%s copy=%d at=%#llx+%#llx lv=%u "
          "pool=%d gen=%llu track=%d last=%llu prod=%llu upload=%llu write=%llu gpu=%d dirty=%d pending=%d",
@@ -236,7 +236,7 @@ static void grid_storage(const vka_img *im,const char *why) {
     VLOG("grid f=%llu tracker id=%llu when=%s dirty=%d lo=%#zx hi=%#zx block=%llu wb=%llu %s",
          GU(vka_frame()),GU(im->serial),why,dirty,lo,hi,GU(nvn_dirty_block_bytes()),GU(im->wb_fence),detail);
 }
-static void grid_register(int id,const tex_t *prev,const tex_t *t) {
+void grid_register(int id,const tex_t *prev,const tex_t *t) {
     if (prev->serial==t->serial || !vka_grid_desc(t->d.width,t->d.height,t->d.format,t->d.levels)) return;
     if (t->d.format==0xd && t->d.levels==9) {
         for (unsigned i=0;i<256 && i<grid_next;i++) {
@@ -250,7 +250,7 @@ static void grid_register(int id,const tex_t *prev,const tex_t *t) {
     if (grid_line(0)) VLOG("grid f=%llu register id=%llu mem=%p n=%#llx slot=%d fmt=%#x w=%u lv=%u prev=%llu at=%p",
          GU(vka_frame()),GU(t->serial),t->mem,GU(t->L.size),id,t->d.format,t->d.width,t->d.levels,GU(prev->serial),prev->mem);
 }
-static void grid_upload(vka_img *im,const uint8_t *staged,size_t bytes) {
+void grid_upload(vka_img *im,const uint8_t *staged,size_t bytes) {
     if (!vka_grid_match(im) || im->par || !grid_line(0)) return;
     uint64_t from=vka_rp_prep_fence();
     if (!from) from=vka_rp_fence();
@@ -261,7 +261,7 @@ static void grid_upload(vka_img *im,const uint8_t *staged,size_t bytes) {
 
 // Called under the same pool lifetime as the tracked upload. Never read a
 // guest pointer from a completion callback. Decode only the copied snapshot.
-static void grid_source(const vka_img *im,const tex_t *t,const uint8_t *c,int overlay,int first) {
+void grid_source(const vka_img *im,const tex_t *t,const uint8_t *c,int overlay,int first) {
     if (!vka_grid_match(im) || im->d.format!=0xd || im->levels!=9 || im->base ||
         im->layers!=1 || im->depth!=1 || im->f.bpb!=2 || im->vpool || !t->mem ||
         t->L.size!=0x34600 || im->L.size!=t->L.size || !grid_line(1)) return;
@@ -290,7 +290,7 @@ static void grid_source(const vka_img *im,const tex_t *t,const uint8_t *c,int ov
          overlay?"overlay":c?"unmapped":"direct",GU(src),c?srcnz:any);
 }
 
-static int grid_reject(const vka_img *im, const char *why) {
+int grid_reject(const vka_img *im, const char *why) {
     if (!vka_grid_enabled) return 0;
     grid_storage(im,why);
     if (vka_grid_match(im) && grid_line(1))
@@ -298,3 +298,5 @@ static int grid_reject(const vka_img *im, const char *why) {
              GU(vka_frame()),GU(im->serial),why,GU(im->pgen),GU(im->mip_pgen),GU(im->gpu_first),im->gpu_owned,GU(im->stamp));
     return 0;
 }
+uint64_t vka_frame(void);
+#endif

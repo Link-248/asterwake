@@ -212,7 +212,7 @@ public final class Native {
     /** Headless import pass: compute pipelines only, graphics need actual draw state. */
     public static native int prepareCompute(java.util.function.IntSupplier workerLimit);
     public static native void stopImport();
-    /** The FSR 4.1 Lite mode's state for the overlay (vka_ndsr_fsr4.inc nxhost_fsr4_status): whether the NPU or the GPU runs it, or why not; empty when the mode is not in use */
+    /** The FSR 4.1 Lite mode's state for the overlay (vka_ndsr.c nxhost_fsr4_status): whether the NPU or the GPU runs it, or why not; empty when the mode is not in use */
     public static native String fsr4Status(boolean mode, boolean time, boolean size);
     public static native int npuProbe(String dspDir);
     /** The skipped-work warning (vka_exec.c nxhost_skip_status): "<percent> <causes>" once the replay skipped a large share of the game's draws for causes of the GPU driver or for shaders missing from the pack, "" before or when it is off; SkipNotice reads it */

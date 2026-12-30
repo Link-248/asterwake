@@ -100,7 +100,7 @@ static int vka_pso_prep_heavy(uint64_t k) { return k && k == heavy ? (k == 1 ? 1
 #define vkpg_slots(mb, n, max, limit) 1
 #define vka_compiler_thread(th, fn, arg) 1
 #define vka_load_sink_on() 0
-#define plat_maps_count(max) 0
+static int plat_maps_count(int *max) { (void)max; return 0; }
 #define mem_avail_mb() 0
 #define vka_shader_lib_path() "./lib"
 #define now_ns() 0ull
@@ -196,6 +196,7 @@ static int data(int dev, VkPipelineCache c, size_t *n, void *b) {
 }
 static struct { typeof(create) *vkCreatePipelineCache; typeof(destroy) *vkDestroyPipelineCache; typeof(data) *vkGetPipelineCacheData; } vk = {create, destroy, data};
 #include <sys/statvfs.h>
+#include <zlib.h>
 static int short_disk;
 static int space(int fd, struct statvfs *v) {
     CHECK(fd >= 0); v->f_frsize = 1 << 20; v->f_bavail = short_disk ? 1 : 8192; return 0;
@@ -233,7 +234,12 @@ static void *allocate(size_t n, size_t size) {
 #define rename move_file
 #define pwrite store_write
 #define fsync store_sync
-#include "vulkan/vka_parts.inc"
+#define VKA_PSO_PARTS_H
+#include "vulkan/vka_psoparts.h"
+#define __ANDROID__ 1
+#include "vulkan/vka_psopartjobs.c"
+#include "vulkan/vka_psoparts.c"
+#undef __ANDROID__
 #undef fsync
 #undef pwrite
 #undef rename

@@ -295,7 +295,7 @@ static inline int vktl_kept(uint64_t frame, uint64_t wr_frame, uint64_t wr_prev,
 }
 // Targets of one size and format as one picture: many games draw every frame, but each time into another image (three taken in turn, or one made anew each frame, as in Ocarina of
 // Time's Castle Town), so no image by itself has a run. A kind drawn in each of the last VKTL_KIND_RUN frames (at most VKTL_KEEP_FRAMES apart) is redrawn, not kept.
-// ponytail: 64 kinds, a new one takes the place of one with its slot; a lost run only means draws made up a few frames later (vka_later.inc)
+// ponytail: 64 kinds, a new one takes the place of one with its slot; a lost run only means draws made up a few frames later (vka_later.c)
 enum { VKTL_KINDS = 64, VKTL_KIND_RUN = 60 };
 typedef struct { uint64_t kind, frame; uint32_t run; } vktl_kind;
 static inline uint64_t vktl_kind_of(uint32_t w, uint32_t h, uint32_t format) { return (uint64_t)format << 32 | (w & 0xffff) << 16 | (h & 0xffff); }

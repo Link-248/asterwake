@@ -1,8 +1,12 @@
+// Drawing, one part: mesh and task shaders run as compute, their output drawn as a vertex draw
+#if defined(__ANDROID__)
+#include "vka_draw_parts.h"
+void vka_drv_fill_stage(const vka_bstate *, int, int, int, uint8_t *, int);
 // SPDX-FileCopyrightText: Copyright 2026 Hokkaido contributors (the compute mesh emulation: pavelgajdo/Hokkaido #569)
 // SPDX-FileCopyrightText: Copyright 2026 Banana Native (this port)
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Included by vka_draw.c (its bindings and descriptor writes): the compute work of NVN2 task and mesh draws drawn through compute (docs/reference/rendering.md "Mesh draws
+// The compute work of NVN2 task and mesh draws drawn through compute (docs/reference/rendering.md "Mesh draws
 // through compute"; vka_memu.c, vka_memu_spv.c). vka_exec.c's look-ahead (memu_scan) finds, when a render pass is about to open, every mesh draw from there to the next
 // record that could change what they read or the pass's targets (a dispatch, copy, fill, inline update, barrier, render target change, wait, render condition), and walks
 // those records three times with the replay state as it will be at each draw (vka_state_op on a copy):
@@ -21,26 +25,16 @@
 // mesh shaders write no memory (memu_writeless), as running its compute then changes nothing but the arena; a draw the condition skips takes its entry (vka_memu_cskip)
 // A batch's vertex order (DM_VK_MESH_EMU_SOA: component-major, vka_memu_spv.h vka_memu_vword) and search (DM_VK_MESH_EMU_SEARCH) are read once at its start, so its
 // compute forms, vertex shaders and records agree (docs/reference/rendering.md "Mesh draws through compute wrote their vertices in strided stores")
-#include "vka_memu_order.h"
 #include "vka_memu_size.h"
 #include "vka_memu_record.h"
 #include "vka_memu_occ.h"
-enum { MEMU_MAX = VKA_MEMU_ORDER_MAX };
-// occ: a draw of a task shader the occlusion test lists, with the source of its header (below: obuf / ooff its bank's rows 3-6 and row 771 in placed guest RAM, ovp its
-// viewport and depth range as drawn, oflags its depth fixup); ohdr: its header's place + 1 in the batch's pyramid buffer (0: it binds a header saying there is none)
-typedef struct { int ok, rec, indexed, points, soa, task, mesh; vka_shader *vs, *ts, *ms, *tcs, *mcs; vka_layout tl, ml; VkPipeline tp, mp;
-                 int tgrp, mgrp; int occ, ohdr; uint32_t oflags; c0_at c0[2]; float ovp[6]; VkBuffer obuf[2]; VkDeviceSize ooff[2]; } memu_ent;   // soa: its vertex order; tgrp, mgrp: the dispatch its task or mesh step shares + 1 (DM_VK_MEMU_MANY), 0 its own
 // A dispatch several draws of one shader share: its form, its members (batch entries, in the order their WorkgroupId.z counts them), the first one's writes (binding and type)
 typedef struct { vka_shader *cs; vka_layout lay; VkPipeline p; int st, n, room, at, pool; uint32_t nw; struct { uint32_t binding; VkDescriptorType type; } w[VKA_MEMU_MANY_BINDS]; } memu_grp;
 // soa, search: the batch's DM_VK_MESH_EMU_SOA and DM_VK_MESH_EMU_SEARCH, read once at its start, so a batch's compute forms, vertex shaders and records agree
 // occ_*: the occlusion test's (below): occ_on its switch, read at the batch's start; occ_rt the targets of the pass about to open; occ_clr a depth clear met in the
 // look-ahead; occ_dep that pass's depth image looked at (1 usable: occ_im level occ_lv, layer occ_l0, occ_w x occ_h); occ_n the listed draws with a header source;
 // occ the pyramid buffer (occ_n headers of occ_hs bytes, then the levels: occ_levels of them, occ_tab; occ_bytes in all), occ_none a header saying there is none
-static struct { int live, ntask, bars, writes, soa, search;
-                vka_memu_plan plan; uint64_t direct;
-                int guard, hollow, setup, dist, pending; uint8_t missing[MEMU_MAX]; vka_memu_order o; memu_ent e[MEMU_MAX]; uint16_t bar[MEMU_MAX]; vka_span rec; VkBuffer arena, ctl; uint32_t cap; int fresh;
-                int occ_on, occ_clr, occ_dep, occ_n, occ_levels; const p_set_rt *occ_rt; vka_img *occ_im; uint32_t occ_lv, occ_l0, occ_w, occ_h, occ_tab[VKA_MEMU_OCC_MAX_LEVELS][4];
-                VkImageView occ_view; VkPipeline occ_pipe; VkPipelineLayout occ_pl; vka_span occ, occ_none; VkDeviceSize occ_hs, occ_bytes; } MB;
+struct mb_state MB;
 static memu_ent *g_memu_cur;
 uint64_t vka_memu_n_cross, vka_memu_n_dropped, vka_memu_n_nbar;   // entries made past a game barrier, entries dropped at a barrier not taken in the pass, the batches' own barriers
 uint64_t vka_memu_n_cond, vka_memu_n_cskip;   // entries made under a render condition not known ahead, those whose draw the condition skipped
@@ -100,7 +94,7 @@ static int memu_writeless(const vka_shader *s) {
 }
 // A game barrier the replay must honor, or a graphics writer before it, invalidates work
 // prepared past that barrier. Keep entries up to it, including repeated calls of the same record.
-static void memu_drop_after_barrier(void) {
+void memu_drop_after_barrier(void) {
     vka_memu_n_dropped += (uint64_t)vka_memu_order_cut(&MB.o, MB.bar, MB.bars);
 }
 int vka_memu_bar_met(int kept, int open, int cut_short) {   // 1: the batch's entries past it stay
@@ -137,14 +131,14 @@ int vka_memu_writer(const vka_dstate *d, int mesh) {
     }
     return 0;
 }
-static memu_ent *memu_find(void) { return g_memu_cur; }   // the entry of the draw being replayed (vka_memu_cur), NULL none
+memu_ent *memu_find(void) { return g_memu_cur; }   // the entry of the draw being replayed (vka_memu_cur), NULL none
 static void memu_write(uint32_t binding, VkBuffer b, VkDeviceSize off, VkDeviceSize range) {
     if (g_w.n == 512) return;
     uint32_t k = g_w.n++;
     g_w.bi[k] = (VkDescriptorBufferInfo){b, off, range};
     g_w.w[k] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = binding, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &g_w.bi[k]};
 }
-static void memu_bind_arena(void) { memu_write(VKA_MEMU_ARENA_BINDING, MB.arena, 0, VK_WHOLE_SIZE); }
+void memu_bind_arena(void) { memu_write(VKA_MEMU_ARENA_BINDING, MB.arena, 0, VK_WHOLE_SIZE); }
 // ---------- The occlusion test (DM_VK_MESH_OCCLUSION) ----------
 // The profile's mesh_occlusion rows name task shaders whose converted module, given its occlusion edit, skips the cells hidden behind what the pass's depth already
 // holds. With the switch on (live: the next batch; default 0 until verified), a batch with a draw of one of them builds a pyramid of the largest depths (vka_memu_occ.h)
@@ -566,3 +560,6 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
     }
     return 1;
 }
+#ifdef NX_FSR4_LITE
+#endif
+#endif

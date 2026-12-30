@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -11,7 +12,7 @@ VKA = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 class PoolRelease(unittest.TestCase):
     def test_only_drop_untracked_whole_segments_on_committed_release(self):
-        src = (VKA / "vka_mem.c").read_text()
+        src = whole(VKA / "vka_mem.c")
 
         def section(first, end):
             start = src.index(first)
@@ -93,7 +94,7 @@ static void *vkg_publish(void *p, size_t n, uintptr_t lo) {
     return memcpy((void *)lo, p, n);
 }
 """
-        code += section("static void detach(", "static void unplace_after(")
+        code += section("static void detach(", "void unplace_after(")
         code += r"""
 static void unplace_after(const seg_t *s, uint64_t fence, int waited, int worker) {
     assert(!waited && worker);

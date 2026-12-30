@@ -30,7 +30,7 @@ check_t_%: t_%
 .PHONY: run
 run: $(RUN_TESTS)
 	@$(MAKE) --no-print-directory -j1 $(addprefix check_,$(RUN_TESTS))
-t_gfx_suspend t_nvn: %: %.c ../../nvn/hle_nvn.c $(GFX) $(GFX_H)
+t_gfx_suspend t_nvn: %: %.c $(wildcard ../../nvn/*.c ../../nvn/*.h) $(GFX) $(GFX_H)
 	$(CLANG) $(CFLAGS) -o $@ $(GFX) $< -framework CoreFoundation
 t_uprun: t_uprun.c ../vka_uprun.h
 	$(CLANG) -O1 -g -Wall -Werror -Wno-parentheses -fsanitize=undefined -o $@ t_uprun.c

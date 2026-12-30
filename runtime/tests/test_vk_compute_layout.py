@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 DM = Path(__file__).resolve().parents[2]
@@ -268,19 +269,17 @@ int main(int argc, char **argv) {
 
     def test_import_and_guest_layouts_and_cursor(self):
         device = (VK / 'vka_dev.c').read_text()
-        tex = (VK / 'vka_tex.c').read_text()
-        pso = (VK / 'vka_pso.c').read_text()
         importer = function((VK / 'vka_shader.c').read_text(), 'int nxhost_vk_prepare_compute(')
-        replay = function((VK / 'vka_exec.c').read_text(), 'void vka_rp_sub_begin(void)')
+        replay = take('runtime/vulkan/vka_exec.c', 'vka_rp_sub_begin')
         self.assertLess(importer.index('vka_init()'), importer.index('vka_layout_of('))
         self.assertLess(replay.index('vka_init()'), replay.index('vka_tex_prepare('))
         init = function(device, 'static int init_once(void)')
-        prepare = function(tex, 'void vka_tex_prepare(')
+        prepare = take('runtime/vulkan/vka_tex.c', 'vka_tex_prepare')
         # Extract the actual layout initialization calls from both paths. Moving one
         # back to guest replay yields a short layout in the headless invocation.
         def pool_calls(body):
             return '\n'.join(re.findall(r'^\s*((?:vka_)?bindless_init\(\);|vka_tex_pfb_flags\(\);)', body, re.M))
-        layout = function(pso, 'static int layout_make(')
+        layout = take('runtime/vulkan/vka_pso.c', 'layout_make')
         driver_call = layout[layout.index('VkDescriptorSetLayout sets['):layout.index('\n    }', layout.index('VkDescriptorSetLayout sets['))]
         source = r'''
 #include <assert.h>
@@ -347,7 +346,7 @@ int main(int argc, char **argv) {
     printf("%llu\n", (unsigned long long)offline);
 }
 '''
-        source = source.replace('IDENTITY', function(pso, 'uint64_t vka_compute_cache_id(int *accepted)'))
+        source = source.replace('IDENTITY', take('runtime/vulkan/vka_pso.c', 'vka_compute_cache_id'))
         source = source.replace('DRIVER_CALL', driver_call)
         source = source.replace('DEVICE_INIT', pool_calls(init)).replace('GUEST_PREPARE', pool_calls(prepare))
         with tempfile.TemporaryDirectory() as temp:

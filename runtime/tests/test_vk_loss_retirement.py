@@ -3,20 +3,15 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 ROOT = Path(__file__).resolve().parents[2]
 VK = ROOT / 'runtime/vulkan'
 
 
-def function(src, signature):
-    start = src.index(signature)
-    return src[start:src.index('\n}', start) + 2]
-
-
 class LossRetirement(unittest.TestCase):
     def test_lost_part_preserves_pending_guest_effects_without_driver_calls(self):
-        replay = (VK / 'vka_exec.c').read_text()
         device = (VK / 'vka_dev.c').read_text()
         # Use the actual fence ledger, CPU fallback, report writer and buffer begin path.
         # Only the driver, diagnostic output, and clocks are replaced.
@@ -80,13 +75,8 @@ static double g_sq_ns = 1;
 #define tfc_read(t) 0ull
 #define unseen_done(o) ((void)0)
 '''
-        source += replay[replay.index('typedef struct { uint64_t addr; unsigned mask, next; } rc_store_slot;'):
-                         replay.index('static unsigned g_rc_live;') + len('static unsigned g_rc_live;')] + '\n'
-        source += function(replay, 'static inline void rc_store(') + '\n'
-        functions = ['static VkResult replay_query(', 'static int replay_begin_buffer(',
-                     'static uint64_t sh_get(', 'static uint64_t seg_time(', 'static uint64_t report_ns(', 'static void oq_done(', 'static void post_run(']
-        for signature in functions:
-            source += function(replay, signature) + '\n'
+        source += take('runtime/vulkan/vka_exec.c', 'rc_store_slot g_rc_slots g_rc_used g_rc_mu g_rc_live')
+        source += take('runtime/vulkan/vka_exec.c', 'rc_store replay_query replay_begin_buffer sh_get seg_time report_ns oq_done post_run')
         source += device[device.index('enum { POST_RING ='):device.index('void vka_recording(')]
         source += r'''
 int main(int argc, char **argv) {

@@ -10,6 +10,12 @@
 static int observed_mutex_lock(pthread_mutex_t *mutex);
 #define pthread_mutex_lock observed_mutex_lock
 #include "nvn/hle_nvn.c"
+#include "nvn/hle_nvnpool.c"
+#include "nvn/hle_nvntex.c"
+#include "nvn/hle_nvncmd.c"
+#include "nvn/hle_nvnwindow.c"
+#include "nvn/hle_nvnstate.c"
+#include "nvn/hle_nvndlss.c"
 #undef pthread_mutex_lock
 
 static dispatch_semaphore_t preparing, second_waiting, finish_prepare, prepared, suspended, returned;

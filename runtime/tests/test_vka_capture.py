@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 GFX = Path(__file__).resolve().parents[1]
@@ -17,7 +18,7 @@ class Capture(unittest.TestCase):
     def test_region_bounds_and_incomplete_frames(self):
         enc = (GFX / 'vulkan/vka_capture.c').read_text()
         dec = (GFX / 'vulkan/vka_replay.c').read_text()
-        mem = (GFX / 'vulkan/vka_mem.c').read_text()
+        mem = whole(GFX / 'vulkan/vka_mem.c')
         code = r"""
 #include "gpu/nvn_capture.h"
 #include <assert.h>
@@ -37,8 +38,8 @@ static int cap_reg_add(uint64_t a, uint64_t n, uint32_t kind) { abort(); }
         code += section(dec, 'typedef struct { uint64_t old_lo, size;', 'static pool_t *rp_po;')
         code += section(dec, 'static uint64_t rp_bad;', 'static int dec_obj(')
         code += section(dec, 'static int pool_range(', 'static void add_pools(')
-        code += section(mem, 'static int sg_find(', 'static void sg_insert(')
-        code += section(mem, 'uint64_t vka_capture_run(', '// The live memory pools')
+        code += take('runtime/vulkan/vka_mem.c', 'sg_find')
+        code += take('runtime/vulkan/vka_mem.c', 'vka_capture_run')
         code += "static int finish(void) {\n"
         code += section(enc, 'uint64_t raw = g_cap_w.raw;', 'char hex[65];')
         code += r"""

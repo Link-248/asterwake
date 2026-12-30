@@ -34,7 +34,10 @@ static int vka_hung(void) { return lost; }
 static void vka_device_lost(const char *why) { (void)why; lost = 1; }
 static int crash_requested(void) { return 0; }
 static int vka_enc_call(void (*fn)(const void *), const void *data, size_t n) { (void)fn; (void)data; (void)n; return 0; }
-#include "vulkan/vka_crash_trace.inc"
+#define VKA_EXEC_PARTS_H
+#define __ANDROID__ 1
+#include "vulkan/vka_crashtrace.c"
+#undef __ANDROID__
 
 static uint64_t available[CR_N * NSLOT];
 static VkResult query_result = VK_NOT_READY;

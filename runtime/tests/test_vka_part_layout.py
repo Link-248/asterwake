@@ -1,6 +1,7 @@
 """Which shader part may be made with its own bindings alone (vka_pso.c part_layout_of): only one whose descriptors come first in the joined set."""
 import subprocess, tempfile, unittest
 from pathlib import Path
+from tools.parts import take
 
 PSO = Path(__file__).resolve().parents[2] / 'runtime/vulkan/vka_pso.c'
 MODEL = r'''
@@ -86,9 +87,7 @@ class PartLayout(unittest.TestCase):
         self.assertNotIn('has_ext(de', text[text.index('\n    free(de);\n'):])
 
     def test_which_parts_have_their_own_layout(self):
-        text = PSO.read_text()
-        body = ''.join(text[(i := text.index(name)):text.index('\n}\n', i) + 3]
-                       for name in ('static uint32_t binding_units(', 'static uint32_t vs_units(', 'static vka_layout part_layout_of('))
+        body = take('runtime/vulkan/vka_pso.c', 'binding_units vs_units part_layout_of')
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 't.c'
             src.write_text(MODEL + body + MAIN)

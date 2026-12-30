@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import launcher_src
+from tools.parts import whole
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = launcher_src.APP / 'main/java/dev/nxnative/android/PrepareScreen.java'
@@ -18,7 +19,7 @@ class Wiring(unittest.TestCase):
 
     def test_no_time_limit_by_default(self):
         # the owner's decision (upstream's default is 90 s): play never starts with the prewarm list unfinished unless a limit is set
-        pso = (REPO / 'runtime/vulkan/vka_pso.c').read_text(encoding='utf-8')
+        pso = whole(REPO / 'runtime/vulkan/vka_pso.c')
         self.assertIn('VKA_ENV("DM_VK_PREPARE_MAX_S", 0)', pso)
         self.assertNotIn('VKA_ENV("DM_VK_PREPARE_MAX_S", 9', pso)
         row = [l for l in (REPO / 'docs/env_switches.tsv').read_text(encoding='utf-8').split('\n') if l.startswith('DM_VK_PREPARE_MAX_S\t')][0]
@@ -26,7 +27,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_status_format_matches(self):
         # the host writes five numbers; PrepareScreen.parse takes three (an older host) or five
-        self.assertIn('"%u %u %d %d %d"', (REPO / 'runtime/vulkan/vka_pso.c').read_text(encoding='utf-8'))
+        self.assertIn('"%u %u %d %d %d"', whole(REPO / 'runtime/vulkan/vka_pso.c'))
 
     def test_every_title_language_has_the_new_words(self):
         res = REPO / 'app/src/main/res'

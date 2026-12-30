@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tools.parts import take, whole
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 from dmsh_values import Fragment, bits, fixture, output, run
@@ -83,12 +84,12 @@ def compile_tool(work, text):
 def vertex_tool():
     # Compile the production format selection, mask update and SPIR-V rewrite
     # together. Only symbolic format equality is needed on the host.
-    draw = (VKA / 'vka_draw.c').read_text()
-    table = draw[draw.index('#define VF(n, s)'):draw.index('static VkFormat vin_device(')]
+    draw = whole(VKA / 'vka_draw.c')
+    table = take('runtime/vulkan/vka_draw.c', 'VF VROW VSCALED VIN_CONVERT vin_format')
     names = set(re.findall(r'\bVK_FORMAT_\w+', table))
     names.update('VK_FORMAT_' + n + '_' + s for n, s in re.findall(r'VF\((R\w+), (\w+)\)', table))
     masks, = [s for s in draw.splitlines() if 'if (retype == DMSH_VK_TYPE_UINT)' in s]
-    pipeline = (VKA / 'vka_pso.c').read_text()
+    pipeline = whole(VKA / 'vka_pso.c')
     args, = re.findall(r'vka_shader_vin_module\(s, (.*?), swz\)', pipeline)
     formats = ', '.join(['VK_FORMAT_UNDEFINED', *sorted(names - {'VK_FORMAT_UNDEFINED'})])
     return PATCH + f'''

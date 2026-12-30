@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -11,7 +12,6 @@ VKA = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 class JoinQueue(unittest.TestCase):
     def test_adjacent_buffers(self):
-        src = (VKA / "vka_mem.c").read_text()
         code = r"""
 #include <assert.h>
 #include <pthread.h>
@@ -26,7 +26,7 @@ static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER, g_pl = PTHREAD_MUTEX_I
 static pthread_cond_t g_lzcv = PTHREAD_COND_INITIALIZER;
 typedef struct { uintptr_t lo, hi; int refs, fd_alias; uint32_t head; } seg_t;
 """
-        code += src[src.index("typedef struct { uintptr_t *lo;"):src.index("static int place_ref(")]
+        code += take('runtime/vulkan/vka_mem.c', 'seglist sl_add sl_has sl_work g_sl_work sl_begin sl_end')
         code += r"""
 typedef struct { uint64_t id; int lazy; seglist segs; } pool_ent;
 static pool_ent g_pool[2];
@@ -49,8 +49,8 @@ static void sg_insert(seg_t *s) {
     g_sg[i] = *s; g_nsg++;
 }
 """
-        code += src[src.index("static int sg_find("):src.index("static void sg_insert(")]
-        finish = src[src.index("static void join_finish(", src.index("// The table and the pools' lists after a join")):src.index("// Joining parts on a driver without")]
+        code += take('runtime/vulkan/vka_mem.c', 'sg_find')
+        finish = take('runtime/vulkan/vka_mem.c', 'join_finish')
         code += "\n".join(line for line in finish.splitlines() if "if (V.bda)" not in line)
         code += r"""
 static int combine(int a, int b, int alias) {
@@ -72,10 +72,10 @@ static int combine(int a, int b, int alias) {
 #define join(a,b) combine(a,b,0)
 #define join_alias(a,b) combine(a,b,1)
 """
-        code += src[src.index("static int contig("):src.index("// The time vka_mem_join_due waited for")]
-        code += src[src.index("enum { NJOIN"):src.index("static uint64_t join_cap(")]
-        code += src[src.index("static int join_queue("):src.index("typedef struct { uint64_t gen; uintptr_t a, e;")]
-        code += src[src.index("static uint64_t g_join_idle_ns;"):src.index("// The live memory pools (")]
+        code += take('runtime/vulkan/vka_mem.c', 'contig g_contig_failed contiguous_segs_due')
+        code += take('runtime/vulkan/vka_mem.c', 'NJOIN g_join g_njoin g_join_n')
+        code += take('runtime/vulkan/vka_mem.c', 'join_queue')
+        code += take('runtime/vulkan/vka_mem.c', 'g_join_idle_ns vka_mem_join_stats vka_mem_join_due vka_capture_run')
         code += r"""
 static void setup(uint64_t mid, uint64_t end) {
     assert(!g_njoin && !atomic_load(&g_join_n));
@@ -187,7 +187,7 @@ int main(void) {
             subprocess.run([str(exe)], check=True)
 
     def test_exported_join_tail(self):
-        src = (VKA / "vka_mem.c").read_text()
+        src = whole(VKA / "vka_mem.c")
 
         def section(start, end):
             a = src.index(start)
@@ -224,18 +224,18 @@ static int busy, reject_prot, retired, allocs;
 static int pend_overlaps(uintptr_t a, uintptr_t b) { return busy; }
 static uint64_t join_cap(void) { return cap; }
 """
-        code += section("typedef struct { uintptr_t lo, hi; VkDeviceMemory", "static seg_t *g_sg;")
+        code += take('runtime/vulkan/vka_mem.c', 'seg_t')
         code += "static seg_t *g_sg; static int g_nsg, g_sgcap;\n"
-        code += section("static int sg_find(", "static void sg_insert(")
+        code += take('runtime/vulkan/vka_mem.c', 'sg_find')
         code += section("static void sg_insert(", "\n}") + "\n}\n"
-        code += section("typedef struct { uintptr_t *lo;", "static int place_ref(")
-        code += section("typedef struct { uintptr_t mem; uint64_t size; seglist", "pool_ent;") + "pool_ent;\n"
+        code += take('runtime/vulkan/vka_mem.c', 'seglist sl_add sl_has sl_work g_sl_work sl_begin sl_end')
+        code += take('runtime/vulkan/vka_mem.c', 'pool_ent')
         code += "static pool_ent g_pool[1]; static int g_npool=1;\n"
-        code += section("enum { NJOIN", "static uint64_t join_cap(")
-        code += section("static int join_queue(", "typedef struct { uint64_t gen; uintptr_t a, e;")
-        code += section("static uint32_t join_head(", "static void pool_need(")
-        code += section("static int alias_tail_ok(", "static int place(")
-        code += section("typedef struct { uintptr_t lo, hi; VkBuffer buf;", "typedef struct { uint64_t gen; seg_view")
+        code += take('runtime/vulkan/vka_mem.c', 'NJOIN g_join g_njoin g_join_n')
+        code += take('runtime/vulkan/vka_mem.c', 'join_queue')
+        code += take('runtime/vulkan/vka_mem.c', 'join_head')
+        code += take('runtime/vulkan/vka_mem.c', 'alias_tail_ok place_exported')
+        code += take('runtime/vulkan/vka_mem.c', 'seg_view')
         code += r"""
 static const seg_view *lookup(uintptr_t a, seg_view *tmp) {
     int i = sg_find(a);
@@ -244,7 +244,7 @@ static const seg_view *lookup(uintptr_t a, seg_view *tmp) {
     *tmp = (seg_view){s->lo, s->hi, s->buf, s->bda, s->head}; return tmp;
 }
 """
-        code += section("int vka_addr(uint64_t", "// Diagnostics (DM_VK_NANSCAN)")
+        code += take('runtime/vulkan/vka_mem.c', 'vka_addr')
         code += section("uint64_t vka_addr_run(", "\n}") + "\n}\n"
         code += r"""
 #define prot_warm(...) ((void)0)
@@ -271,8 +271,8 @@ static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     assert(waited && s->buf != 3); retired++;
 }
 """
-        code += section("static void prot_apply(", "// Place and unplace")
-        finish = section("// The table and the pools' lists after a join", "// Joining parts on a driver without")
+        code += take('runtime/vulkan/vka_mem.c', 'prot_apply prot_readonly')
+        finish = take('runtime/vulkan/vka_mem.c', 'join_finish')
         code += "\n".join(line for line in finish.splitlines() if "if (V.bda)" not in line) + "\n"
         code += r"""
 static size_t copied;
@@ -282,7 +282,7 @@ static void *count_copy(void *dst, const void *src, size_t n) {
 }
 #define memcpy count_copy
 """
-        code += section("static int join_alias(", "// Contiguous segments")
+        code += take('runtime/vulkan/vka_mem.c', 'join_alias')
         code += r"""
 static void run(size_t mid, size_t n, size_t first, size_t split, size_t end) {
     const size_t page = getpagesize();

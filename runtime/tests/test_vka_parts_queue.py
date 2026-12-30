@@ -1,8 +1,9 @@
 """The drawing parts step (vka_parts.inc pt_take): every pair once, and each pair being made is named by the crash record on disk while it is made"""
 import pathlib, re, subprocess, tempfile, unittest
+from tools.parts import whole
 INCLUDES = [f'-I{pathlib.Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
-SRC = pathlib.Path(__file__).resolve().parents[2] / 'runtime/vulkan/vka_parts.inc'
+SRC = pathlib.Path(__file__).resolve().parents[2] / 'runtime/vulkan/vka_pso.c'
 HARNESS = r'''
 #include <pthread.h>
 #include <stdatomic.h>
@@ -48,7 +49,7 @@ int main(int c, char **v) {
 
 class PartsQueue(unittest.TestCase):
     def test_each_pair_once_and_named_by_the_record(self):
-        src = SRC.read_text()
+        src = whole(SRC)
         size = re.search(r'PT_OPEN = .*?, PT_AHEAD = [^,}]*', src).group(0)
         group = re.search(r'^typedef struct \{ ptjob \*p;.*$', src, re.M).group(0)
         larger = re.search(r'^static int pt_larger.*$', src, re.M).group(0)
@@ -66,7 +67,7 @@ class PartsQueue(unittest.TestCase):
 
     def test_an_empty_store_opens_its_record(self):
         """A store lost while its record says that all is made would never be made again (pt_open_play)"""
-        body = re.search(r'^static void pt_open_play\(.*?^}\n', SRC.read_text(), re.M | re.S).group(0)
+        body = re.search(r'^static void pt_open_play\(.*?^}\n', whole(SRC), re.M | re.S).group(0)
         typed = re.search(r'^int vka_pass_typed\(.*?^}\n', (pathlib.Path(__file__).resolve().parents[2] / 'runtime/vulkan/vka_shader.c').read_text(), re.M | re.S).group(0)
         code = r'''
 #include <assert.h>
@@ -124,7 +125,7 @@ int main(void) {
 
     def test_only_a_full_disk_leaves_the_note_that_room_helps(self):
         """What the store's own limit leaves out stays out; what the disk had no room for is made later (ComputeProgress.partsRoom reads the note)"""
-        src = SRC.read_text(); body = ''.join(re.search(rf'^static {f}\(.*?(?:^}}|}}[^\n]*)\n', src, re.M | re.S).group(0) for f in ('int pt_full', 'int pt_room', 'void pt_short'))
+        src = whole(SRC); body = ''.join(re.search(rf'^static {f}\(.*?(?:^}}|}}[^\n]*)\n', src, re.M | re.S).group(0) for f in ('int pt_full', 'int pt_room', 'void pt_short'))
         code = r'''
 #include <assert.h>
 #include <stdint.h>

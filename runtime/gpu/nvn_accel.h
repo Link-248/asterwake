@@ -1,6 +1,6 @@
 // NVN2 acceleration structures: the descriptors a game hands to the build calls, and the records the calls leave in a command list. The layouts are nxnative 319ec4b's
 // (nvn_accel.h, MIT), which read them out of the SDK's public entry points. The packed 64-byte instance is Vulkan's VkAccelerationStructureInstanceKHR.
-// The descriptors are the game's CPU memory and are read when the list is submitted, not when it is recorded (vka_accel.inc vka_as_note).
+// The descriptors are the game's CPU memory and are read when the list is submitted, not when it is recorded (vka_accel.c vka_as_note).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -29,4 +29,4 @@ _Static_assert(offsetof(nvn_as_build, geometries) == 8 && offsetof(nvn_as_build,
 _Static_assert(offsetof(nvn_as_geometry, triangles.indices) == 0x20 && offsetof(nvn_as_geometry, triangles.flags) == 0x34 && offsetof(nvn_as_geometry, triangles.transform) == 0x38, "NVN2 triangle offsets");
 
 int vka_ray_on(void);   // the device traces rays and the setting asks for them (DM_VK_RAY): fixed for the process
-uint64_t vka_as_size(const nvn_as_build *b);   // the game memory a structure takes: what its shaders read of it (vka_accel.inc)
+uint64_t vka_as_size(const nvn_as_build *b);   // the game memory a structure takes: what its shaders read of it (vka_accel.c)

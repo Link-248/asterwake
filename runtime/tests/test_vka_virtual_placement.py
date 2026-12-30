@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -16,7 +17,7 @@ def cut(text, first, end):
 
 class VirtualPlacement(unittest.TestCase):
     def test_backing_is_bindable_and_other_pools_are_exported(self):
-        mem, dev, nvn = (VKA / "vka_mem.c").read_text(), (VKA / "vka_dev.c").read_text(), (Path(__file__).resolve().parents[2] / 'runtime/nvn/hle_nvn.c').read_text()
+        mem, dev, nvn = whole(VKA / "vka_mem.c"), (VKA / "vka_dev.c").read_text(), whole(Path(__file__).resolve().parents[2] / 'runtime/nvn/hle_nvn.c')
         code = r"""
 #include <assert.h>
 #include <pthread.h>
@@ -72,8 +73,8 @@ static int vka_addr(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o, VkDevi
     return 0;
 }
 """
-        code += cut(mem, "static int sg_find(", "static void sg_insert(")
-        code += cut(mem, "static int place_exported(", "static int place(")
+        code += take('runtime/vulkan/vka_mem.c', 'sg_find')
+        code += take('runtime/vulkan/vka_mem.c', 'place_exported')
         code += r"""
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, uint32_t head, int stitched) {
     while (hold) usleep(100);
@@ -84,7 +85,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, uint32_t head, 
     return 1;
 }
 """
-        code += cut(mem, "typedef struct { uintptr_t *lo;", "// Drop a pool's references;")
+        code += take('runtime/vulkan/vka_mem.c', 'seglist sl_add sl_has sl_work g_sl_work sl_begin sl_end place_ref cover')
         code += r"""
 typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; } pool_ent;
 static pool_ent g_pool[4]; static int g_npool; static _Atomic int g_nlazy, g_join_n; static uint64_t g_lazy_bytes; static _Atomic uint64_t g_lzgen = 1;
@@ -100,9 +101,9 @@ typedef struct { uint64_t gen; uintptr_t a, e; unsigned retry; } negent; static 
 #define part_gran() (16 * M)
 #define vkp_part(...) 0
 """
-        code += cut(mem, "static int place_pool(", "static void placed_line(")
-        code += cut(mem, "static void pool_need(", "// Already sampled mode 4")
-        code += cut(mem, "int mtl_addr(", "uint64_t vka_mem_placed_nolock(")
+        code += take('runtime/vulkan/vka_mem.c', 'place_pool')
+        code += take('runtime/vulkan/vka_mem.c', 'pool_need mtl_pool_need vka_pool_need_virtual g_ps_wait_ns g_ps_up ps_main ps_start vka_pool_need_soon vka_place_seq ps_gone ps_wait vka_place_wait')
+        code += take('runtime/vulkan/vka_mem.c', 'mtl_addr')
         code += cut(mem, "static int geo_translate(", "static void geo_notice(")
         code += r"""
 enum { GIVE_N = 1024, GIVE_BYTES = 256 << 20 };
@@ -112,7 +113,7 @@ static give_batch g_give_pre[GIVE_N]; static uint64_t g_give_in, g_give_out; sta
 static struct { uintptr_t lo, hi; } g_give_region[2] = {{0, 1ull << 40}};
 static void give_start(void) {}
 """
-        code += cut(mem, "static const char *give_enqueue(", "static void give_all(")
+        code += take('runtime/vulkan/vka_mem.c', 'give_enqueue')
         code += r"""
 static void pools(void) {
     memset(g_pool, 0, sizeof g_pool); memset(t_neg, 0, sizeof t_neg); g_nsg = 0; g_npool = 3; g_nlazy = 3;

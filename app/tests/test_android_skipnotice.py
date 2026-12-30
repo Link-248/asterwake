@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import launcher_src
+from tools.parts import whole
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = launcher_src.APP / 'main/java/dev/nxnative/android/SkipNotice.java'
@@ -16,7 +17,7 @@ TEST = launcher_src.APP / 'jvmtest/java/dev/nxnative/android/SkipNoticeJvmTest.j
 class Wiring(unittest.TestCase):
     def test_switch_and_status_are_wired(self):
         self.assertIn('DM_VK_SKIP_WARN\t', (REPO / 'docs/env_switches.tsv').read_text(encoding='utf-8'))
-        self.assertIn('nxhost_skip_status', (REPO / 'runtime/vulkan/vka_exec.c').read_text(encoding='utf-8'))
+        self.assertIn('nxhost_skip_status', whole(REPO / 'runtime/vulkan/vka_exec.c'))
         self.assertIn('Native_skipStatus', (launcher_src.APP / 'main/cpp/nxlaunch.c').read_text(encoding='utf-8'))
         self.assertIn('native String skipStatus', (launcher_src.APP / 'main/java/dev/nxnative/android/Native.java').read_text(encoding='utf-8'))
 

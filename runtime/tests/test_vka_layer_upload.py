@@ -1,9 +1,10 @@
 """vka_tex.c upload_mt and upload_: every level and layer of an array texture reaches the image with its own texels, in few copy regions (vka_uprun.h)."""
 import pathlib, subprocess, tempfile, unittest
+from tools.parts import whole
 INCLUDES = [f'-I{pathlib.Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 DM = pathlib.Path(__file__).resolve().parents[2]
-TEX = (DM / 'runtime/vulkan/vka_tex.c').read_text()
+TEX = whole(DM / 'runtime/vulkan/vka_tex.c')
 
 def function(start):
     a = TEX.index(start)

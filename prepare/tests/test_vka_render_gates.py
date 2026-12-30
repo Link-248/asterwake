@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tools.parts import take, whole
 
 GFX = Path(__file__).resolve().parents[2] / 'runtime'
 VK = GFX / 'vulkan'
@@ -28,7 +29,7 @@ def compile_fixture(directory, body, *sources):
 
 def draw_source():
     """vka_draw.c without conservative_state, which needs the device's limits: no test here binds it"""
-    draw = (VK / 'vka_draw.c').read_text()
+    draw = whole(VK / 'vka_draw.c')
     a = draw.index('static void conservative_state('); b = draw.index('\n}\n', a) + 3
     return draw[:a] + draw[b:]
 
@@ -58,9 +59,9 @@ class RenderGates(unittest.TestCase):
 #define COUNT_SKIP_AS(why, c) COUNT_SKIP_BASE(why)
 """
         code += header[header.index('enum { VKS_UNBOUND'):header.index('void vka_draw_stats(')]
-        code += draw[draw.index('static uint64_t g_draws, g_skipped'):draw.index('static uint32_t g_claim_words')]
+        code += take('runtime/vulkan/vka_draw.c', 'g_draws vka_scene_px g_skip_kind vka_draw_skip_counts COUNT_SKIP COUNT_SKIP_BASE g_skip_dev SKIP_COUNT')
         code += 'int vka_layer_on(void) { return 1; }\n'
-        for name, start in [('graphics', 'static void draw_body('), ('compute', 'void vka_dispatch(')]:
+        for name, start in [('graphics', 'void draw_body('), ('compute', 'void vka_dispatch(')]:
             body = draw[draw.rindex(start):]
             code += f'void {name}(int p, int vka_pso_wait, unsigned bad) {{\n'
             for key in ('enum { skip_dispatch =', 'if (bad) { COUNT_SKIP(', 'if (!p) { COUNT_SKIP('):
@@ -111,11 +112,10 @@ static int vka_origin_ll(void) { return lower; }
         code += next(l for l in header.splitlines() if l.endswith('} vka_raster_state;')) + '\n'
         code += header[header.index('typedef struct {\n    vka_bstate b;'):header.index('void vka_dstate_reset(')]
         code += 'static void conservative_state(vka_raster_state *s, int kind, const uint8_t *bytes) { assert(0); }\n'
-        code += draw[draw.index('void vka_dstate_reset('):draw.index('// Old plural records only')]
+        code += take('runtime/vulkan/vka_draw.c', 'vka_dstate_reset LH_GATHER g_stamp vka_stamp')
         return code, draw
 
     def test_exclusive_scissor_coverage(self):
-        draw = draw_source()
         code = r"""
 #include <assert.h>
 #include <stdint.h>
@@ -124,7 +124,7 @@ static int vka_origin_ll(void) { return lower; }
 typedef struct { struct { int x,y; } offset; struct { unsigned width,height; } extent; } VkRect2D;
 typedef struct { const dmsh_vk_entry *e; const dmsh_vk_bind *b; int own_mod, memu; } vka_shader;
 """
-        code += draw[draw.index('static VkRect2D exclusive_rect('):draw.index('// The viewport swizzle the shader has to do')]
+        code += take('runtime/vulkan/vka_draw.c', 'exclusive_rect exclusive_parts exclusive_read_only')
         code += r"""
 int main(void) {
     p_exclusive box = {0, (9u<<16)|3, (13u<<16)|7};
@@ -160,7 +160,7 @@ int main(void) {
 
     def test_line_width_recording_and_queue_state(self):
         code, draw = self.state_fixture()
-        hle = (GFX / 'nvn/hle_nvn.c').read_text()
+        hle = whole(GFX / 'nvn/hle_nvn.c')
         # Exercise the Android branches with only the command allocator stubbed out.
         code += r"""
 static struct {
@@ -243,7 +243,7 @@ int main(void) {
 
     def test_coarse_shading_rate(self):
         code, draw = self.state_fixture()
-        hle = (GFX / 'nvn/hle_nvn.c').read_text()
+        hle = whole(GFX / 'nvn/hle_nvn.c')
         code += """
 static struct { int wide_lines, provoking_last, representative; struct { struct { float lineWidthRange[2]; } limits; } props; } V;
 """
@@ -290,7 +290,7 @@ int main(void) {
         code += draw[draw.index('    case OP_VIEWPORTS:'):draw.index('    case OP_DEPTH_RANGE:')]
         code += '    }\n    return 1;\n}\n'
         start = draw.index('static uint32_t vp_swizzle(')
-        code += draw[start:draw.index('\n', draw.index('static VkViewport draw_viewport(', start)) + 1]
+        code += draw[start:draw.index('\n', draw.index('VkViewport draw_viewport(', start)) + 1]
         code += r"""
 // The attachmentless branch in rp_begin still needs an area for shader side effects.
 #define VLOG(...) (void)0
@@ -301,7 +301,7 @@ typedef struct { int gs_fx; } vka_shader;
 static int idle_skip, counting;
 static int vka_oq_counting(void) { return counting; }
 static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE]; vka_res r[VKA_NSTAGE][2]; } g_wk;
-""" + draw[draw.index('static int draw_writes('):draw.index('// After a game barrier taken inside the pass')] + r"""
+""" + take('runtime/vulkan/vka_draw.c', 'draw_writes draw_idle') + r"""
 static vka_shader *const *sh;
 static int no_targets(const vka_dstate *d, unsigned width, unsigned height) {
     uint32_t w = UINT32_MAX, h = UINT32_MAX, layers = UINT32_MAX;
@@ -382,7 +382,6 @@ int main(void) {
             subprocess.run([compile_fixture(tmp, code)], check=True)
 
     def test_query_draw_paths_and_failure_reports(self):
-        s = (VK / 'vka_exec.c').read_text()
         c = (GFX / 'guest/crash.c').read_text()
 
         def block(text, start, end):
@@ -411,10 +410,10 @@ static uint64_t vka_done(void){return 8176;}
 static uint64_t vka_fence_queued(void){return 8180;}
 void vka_rcg_pass_end(void);
 '''
-        code += block(s, 'enum { RC_DIRECT', 'static uint64_t g_sub_queries0')
-        code += block(s, 'vka_span vka_rcg_draw(', 'static void rcg_block_end')
+        code += take('runtime/vulkan/vka_exec.c', 'RC_DIRECT g_rc_paths')
+        code += take('runtime/vulkan/vka_exec.c', 'vka_rcg_draw vka_rcg_pass_end')
         code += block(c, 'static void (*_Atomic g_gpu_dump)', 'static uint64_t watch_now_ns')
-        code += block(s, 'static _Atomic unsigned g_wait_mode;', 'void vka_exec_hang_report(')
+        code += take('runtime/vulkan/vka_exec.c', 'g_wait_mode g_last_visibility g_visibility record_visibility gpu_field visibility_dump vka_visibility_setup')
         code += r'''
 static int mesh[] = {0, 1, 0};
 static void handler(int sig){ (void)sig; crash_gpu_dump(); }
@@ -457,8 +456,8 @@ int main(void){
         ])
 
     def test_mesh_producer_before_indirect_copy(self):
-        draw = (VK / 'vka_memu_draw.inc').read_text()
-        checks = draw[draw.index('static int memu_hoistable'):draw.index('// A game barrier the replay')]
+        draw = whole(VK / 'vka_draw.c')
+        checks = take('runtime/vulkan/vka_draw.c', 'memu_hoistable memu_writeless')
         decide = draw[draw.index('        if (bars > 0 &&'):draw.index('        if (!MB.live)')]
         prepared = draw[draw.index('        MB.writes |='):draw.index('        E->indexed =', draw.index('        MB.writes |='))]
         code = r"""
@@ -502,10 +501,9 @@ int main(void) {
             subprocess.run([compile_fixture(tmp, code)], check=True)
 
     def test_graphics_writer_before_mesh_across_pass_split(self):
-        src = (VK / 'vka_draw.c').read_text()
-        inc = (VK / 'vka_memu_draw.inc').read_text()
-        barrier = src[src.index('int vka_rp_game_barrier('):src.index('void vka_rp_bar_stats(')]
-        mesh = inc[inc.index('// A game barrier the replay'):inc.index('// The record being replayed')]
+        src = whole(VK / 'vka_draw.c')
+        barrier = take('runtime/vulkan/vka_draw.c', 'vka_rp_game_barrier')
+        mesh = take('runtime/vulkan/vka_draw.c', 'memu_drop_after_barrier vka_memu_bar_met')
         writer = src[src.index('    if (!R.swrite && draw_writes'):src.index('    d->b.samples = R.samples;')]
         code = r"""
 #include <assert.h>
@@ -559,11 +557,9 @@ int main(void) {
 
 
     def test_mesh_look_ahead_stops_at_a_barrier_after_a_writer(self):
-        exe = (VK / 'vka_exec.c').read_text()
-        inc = (VK / 'vka_memu_draw.inc').read_text()
-        stops = exe[exe.index('enum { MEMU_STOP_BARRIER'):exe.index('static uint64_t g_memu_stop[')]
-        walk = exe[exe.index('static int memu_walk('):exe.index('static void memu_scan(')]
-        writer = inc[inc.index('static int memu_stores('):inc.index('static memu_ent *memu_find(')]
+        stops = take('runtime/vulkan/vka_exec.c', 'MEMU_STOP_BARRIER')
+        walk = take('runtime/vulkan/vka_exec.c', 'memu_walk')
+        writer = take('runtime/vulkan/vka_draw.c', 'memu_stores vka_memu_writer')
         code = r"""
 #include <assert.h>
 #include <stdint.h>
@@ -644,7 +640,7 @@ static int plat_load64(uint64_t *dst, const uint64_t *src, uint64_t n) {
 }
 static int plat_mem_read(uint64_t addr, void *dst, size_t n) { return -1; }
 """
-        code += draw[draw.index('static pthread_once_t load_once'):draw.index('// A deferred word')]
+        code += take('runtime/vulkan/vka_draw.c', 'load_once vka_read_accel vka_read_ranges bind_deferred_ranges')
         code += draw[draw.index('int vka_state_op('):draw.index('    case OP_SET_TEX_POOL:')]
         code += draw[draw.index('    case OP_BIND_RANGES:'):draw.index('    case OP_PATCH_SIZE:')]
         code += r"""
@@ -690,8 +686,7 @@ int main(void) {
             subprocess.run([compile_fixture(tmp, code)], check=True)
 
     def test_deferred_handles(self):
-        draw = draw_source()
-        fn = draw[draw.index('static inline uint64_t deferred_word'):draw.index('int vka_state_op')]
+        fn = take('runtime/vulkan/vka_draw.c', 'deferred_word deferred_handles')
         code = r"""
 #include <assert.h>
 #include <string.h>
@@ -795,9 +790,6 @@ int main(void) {
 
     def test_saved_fragment_pools(self):
         draw = draw_source()
-        def section(start, end):
-            a = draw.index(start)
-            return draw[a:draw.index(end, a)]
         code = r"""
 #include <assert.h>
 #include <stdatomic.h>
@@ -817,9 +809,9 @@ uint64_t vka_frame(void) { return 4; }
 static vka_shader *vka_shader_remap(vka_shader *s, uint64_t map) { return s; }
 static void draw_body(vka_dstate *, const p_set_rt *, int, const p_scissor *, int, const p_draw *, const p_draw_idx *);
 """
-        code += section('static const vka_dstate *prepass_colour;', 'static void drv_key(')
-        code += section('typedef struct {\n    int pair; uint64_t ind, frame, seq;', '// The depth target')
-        code += section('static int prepass_draw(', '// A task or mesh shader')
+        code += take('runtime/vulkan/vka_draw.c', 'prepass_colour stage_bindings')
+        code += take('runtime/vulkan/vka_draw.c', 'prepass_snap g_pps g_pps_seq g_fs_sub g_sub_drawn g_pp_side prepass_note prepass_find')
+        code += take('runtime/vulkan/vka_draw.c', 'prepass_draw')
         code += r"""
 static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc,
                       const p_draw *dw, const p_draw_idx *di) {

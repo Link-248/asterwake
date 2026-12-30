@@ -1,32 +1,22 @@
-// Draws made up later (included by vka_draw.c; the submit thread, but for vka_later_gone). A draw into a picture the game keeps (vka_tex_kept) whose shader (DM_VK_DRAW_LATER=2: or pipeline) is not
-// ready would be missing for good. It is kept here with what it reads and drawn as soon as it can be, in order; the game never waits for a shader. Until then the picture is incomplete.
-// - What the game may overwrite (index, vertex, uniform and storage buffers of at most LATER_COPY bytes) is copied: by the CPU, so handles in it can be read, and by the GPU at the
-//   draw's place in the command buffer, so the updates recorded before it are in it. A larger buffer is read where it is.
-// - Later draws into the same target, or into a kept one that reads it, are kept too, and so is a clear (vka_exec.c does it, vka_later_op); one that covers a kept draw drops it.
-// - Work that cannot be kept (a copy, a mesh or indirect draw, a dispatch) and that writes such a target, writes what a kept draw is known to read, or reads such a target for
-//   good first has the kept draws it depends on done (later_do): their pipelines are waited for, as every draw did before, and those that lack a shader are given up where it writes the target.
-// - A depth buffer the game draws every frame is not held back for a kept picture: a draw that tests against one is not kept.
-// - A sampled texture that is given away, released or drawn over since, a released target or program, or a shader that writes memory: the draw is left out.
-// - A target drawn into in LATER_FRAMES frames while draws wait is no kept picture: its draws that lack a shader are given up, the others drawn.
-// ponytail: mesh, indirect and transform feedback draws are not kept; the copies' blocks stay for the run (64 MB at most, none in a game that misses nothing)
-enum { LATER_MAX = 512, LATER_BLOCK = 4 << 20, LATER_BLOCKS = 16, LATER_COPY = 1 << 20, LATER_FRAMES = 8, LATER_S = 120, LATER_IDS = 512, LATER_CLEAR = 64 };
+// Drawing, one part: draws made up later, once their shader is ready
+#if defined(__ANDROID__)
+#include "vka_draw_parts.h"
 // A target as the kept draws name it: one copy a serial, so passes over it are known as the same (rt_same). Freed when no draw is left
 void vka_later_run(void);
-typedef struct later_tex { struct later_tex *next; tex_t t; uint64_t frame; int frames; uint64_t made, hold; } later_tex;   // made: writes by draws made up; hold: the run in which a draw that reads it still waits
-typedef struct later {
-    struct later *next; vka_dstate d; p_set_rt rt; p_scissor sc; int has_sc, idx, origin, origin_dev, zero; p_draw dw; p_draw_idx di;
-    uint32_t op, op_size; uint8_t arg[LATER_CLEAR];   // op: a clear, not a draw
-    later_tex *tt[9]; uint64_t target[9], all[9], ps[5], t0; int dead, need; unsigned cleared;   // target: what it draws into, in order; all: what is bound; need: its pipeline is waited for   // cleared: colour targets a clear of another draw's took since, a bit each
-    int exact, nid; struct { uint32_t id, ver; uint64_t serial, seq, made; } id[LATER_IDS];   // what it may sample; exact: what it does sample (its shaders were known)
-} later;
-static later *g_lt, **g_lt_end = &g_lt; static pthread_mutex_t g_lt_mu = PTHREAD_MUTEX_INITIALIZER;   // held by the submit thread while it keeps or makes up draws, and by the release of a texture or program they name: never inside g_tmu
+static later *g_lt, **g_lt_end = &g_lt;
+static pthread_mutex_t g_lt_mu = PTHREAD_MUTEX_INITIALIZER;   // held by the submit thread while it keeps or makes up draws, and by the release of a texture or program they name: never inside g_tmu
 static pthread_mutex_t g_lt_list = PTHREAD_MUTEX_INITIALIZER;   // the list's links, for a moment each: nothing else is taken inside it
-int vka_later_n; uint64_t vka_later_gen;   // draws kept; raised by GPU writes to buffers (vka_exec.c, draw_body)
-static int g_lt_run, g_lt_wait; static uint64_t g_lt_kill;   // g_lt_kill: the target about to be written, where what still waits is given up
+int vka_later_n;
+uint64_t vka_later_gen;   // draws kept; raised by GPU writes to buffers (vka_exec.c, draw_body)
+int g_lt_run, g_lt_wait;
+static uint64_t g_lt_kill;   // g_lt_kill: the target about to be written, where what still waits is given up
 static uint64_t g_lt_taken, g_lt_drawn, g_lt_lost;
-static struct { uint8_t *p; size_t used; } g_lt_b[LATER_BLOCKS]; static int g_lt_nb, g_lt_dirty; static uint64_t g_lt_fence, g_lt_idle;
+static struct { uint8_t *p; size_t used; } g_lt_b[LATER_BLOCKS];
+static int g_lt_nb, g_lt_dirty;
+static uint64_t g_lt_fence, g_lt_idle;
 static struct { uint64_t src, n, gen, at; } g_lt_memo[256];   // copies made in this part of the submission: they serve its next draws while no GPU write came between
-static struct { uint64_t src, at, n; } g_lt_cp[256]; static int g_lt_ncp;   // the copies of the draw being kept, recorded once its pass is ended
+static struct { uint64_t src, at, n; } g_lt_cp[256];
+static int g_lt_ncp;   // the copies of the draw being kept, recorded once its pass is ended
 static int later_id(const later *e, uint64_t serial) { for (int i = 0; i < e->nid; i++) if (e->id[i].serial == serial) return 1; return 0; }
 int vka_later_lock(uint64_t serial) {   // any thread, before a texture or program is released: 1 = kept draws name it, and none is being drawn until vka_later_unlock
     int hit = 0; pthread_mutex_lock(&g_lt_list);
@@ -73,16 +63,10 @@ static int later_move(uint64_t *addr, uint64_t n) {
     uint64_t at = later_copy(*addr, n); if (!at) return 0;
     *addr = at; return 1;
 }
-static int later_can(const vka_dstate *d, int has_rt, const p_draw *dw, const p_draw_idx *di) {
+int later_can(const vka_dstate *d, int has_rt, const p_draw *dw, const p_draw_idx *di) {
     return has_rt && !g_lt_run && !vka_rc_gpu() && !g_pp_side && !g_fs_sub && !d->tf_on && !d->rast_discard && !(dw ? dw->ind || dw->mdi_cnt || dw->prim == NVN_PRIM_MESH : di->ind || di->mdi_cnt) && VKA_ENV("DM_VK_DRAW_LATER", 1);
 }
-static int later_kept(const p_set_rt *rt) {
-    for (int i = 0; i < 9; i++) { const tex_t *t = i == 8 ? rt->depth : i < rt->n ? rt->color[i] : NULL; if (t && vka_tex_kept(t)) return 1; }
-    return 0;
-}
-static int later_kept_pass(const p_set_rt *rt) { static uint64_t at; static int kept; if (at != vka_n_rp) { at = vka_n_rp; kept = later_kept(rt); } return kept; }   // the open pass's, looked up once
-static int later_depth_ok(const vka_dstate *d, const p_set_rt *rt) { return !rt->depth || rt->n <= 0 || !(d->ds.dt || d->ds.st) || vka_tex_kept(rt->depth); }
-static int later_writes(vka_shader *const sh[VKA_NSTAGE]) { for (int st = 0; st < 5; st++) if (sh[st] && vkpp_binds_write(sh[st]->b, sh[st]->e->bind_count)) return 1; return 0; }
+int later_kept_pass(const p_set_rt *rt) { static uint64_t at; static int kept; if (at != vka_n_rp) { at = vka_n_rp; kept = later_kept(rt); } return kept; }   // the open pass's, looked up once
 // Whether a draw names one of these targets, or samples one through a bound handle (reads 1: a draw, 2: a dispatch)
 static int later_names(const uint64_t *set, int n, const vka_dstate *d, const p_set_rt *rt, int reads) {
     for (int i = 0; i < 9; i++) { const tex_t *t = !rt ? NULL : i == 8 ? rt->depth : i < rt->n ? rt->color[i] : NULL; for (int k = 0; t && k < n; k++) if (set[k] == t->serial) return 1; }
@@ -114,14 +98,14 @@ static void later_do(const uint64_t *serial, int n, int write) {
     g_lt_kill = write ? serial[0] : 0; vka_later_run(); g_lt_kill = 0;
 }
 static void later_settle(const tex_t *t) { if (t && vka_later_n) later_do(&t->serial, 1, 1); }
-static void later_settle_rt(const p_set_rt *rt) { for (int i = 0; i < 9; i++) later_settle(i == 8 ? rt->depth : i < rt->n ? rt->color[i] : NULL); }
-static void later_settle_reads(const vka_dstate *d, int reads) {
+void later_settle_rt(const p_set_rt *rt) { for (int i = 0; i < 9; i++) later_settle(i == 8 ? rt->depth : i < rt->n ? rt->color[i] : NULL); }
+void later_settle_reads(const vka_dstate *d, int reads) {
     uint64_t set[64], hit[64]; int n = later_targets(set, 64), h = 0;
     for (int i = 0; i < n; i++) if (later_names(&set[i], 1, d, NULL, reads)) hit[h++] = set[i];
     if (h) later_do(hit, h, 0);
 }
 // A draw while others are kept: 1 = it must be kept too
-static int later_due(const vka_dstate *d, const p_set_rt *rt, const p_draw *dw, const p_draw_idx *di) {
+int later_due(const vka_dstate *d, const p_set_rt *rt, const p_draw *dw, const p_draw_idx *di) {
     uint64_t set[64]; int n = later_targets(set, 64), due = later_names(set, n, d, rt, 0), reads = !due && later_kept(rt);
     if (!due && !reads) return 0;
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0; for (int st = 0; st < 5; st++) resolve(d->bst[st], st, &sh[st], &bad);
@@ -188,7 +172,7 @@ static int later_keep(const vka_dstate *d, const p_set_rt *rt, const p_scissor *
     for (int i = 0; i < g_lt_ncp; i++) vka_buf_copy(g_lt_cp[i].src, g_lt_cp[i].at, g_lt_cp[i].n);
     vka_barrier(g_cb); later_add(e); return 1;
 }
-static int later_take(const vka_dstate *d, const p_set_rt *rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
+int later_take(const vka_dstate *d, const p_set_rt *rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
     pthread_mutex_lock(&g_lt_mu); int ok = later_keep(d, rt, sc, has_sc, dw, di); vka_later_unlock(); return ok;
 }
 uint64_t vka_later_taken(void) { return g_lt_taken; }   // (tests)
@@ -290,3 +274,7 @@ void vka_later_dispatch(const vka_dstate *d) {
 // Work that reads a picture for good: a copy from it
 void vka_later_read(uint64_t serial) { later_do(&serial, 1, 0); }
 int vka_later_running(void) { return g_lt_run; }
+#ifdef NX_FSR4_LITE
+#endif
+uint64_t vka_frame(void);
+#endif

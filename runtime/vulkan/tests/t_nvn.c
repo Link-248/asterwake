@@ -1,6 +1,12 @@
 // NVN null device unit tests: look up addresses from nvnBootstrapLoader the way the game does and go all the way to present; all expected values are hand-calculated, without calling the implementation under test.
 // For build and run see runtime/vulkan/tests/Makefile (make -C runtime/vulkan/tests).
 #include "nvn/hle_nvn.c"
+#include "nvn/hle_nvnpool.c"
+#include "nvn/hle_nvntex.c"
+#include "nvn/hle_nvncmd.c"
+#include "nvn/hle_nvnwindow.c"
+#include "nvn/hle_nvnstate.c"
+#include "nvn/hle_nvndlss.c"
 #include "gpu/nvn_deswizzle.h"
 #include <time.h>
 void crash_install(void);

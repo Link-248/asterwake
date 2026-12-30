@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -15,19 +16,18 @@ NVN = DM / 'runtime/nvn'
 @unittest.skipUnless(shutil.which("cc"), "C compiler required")
 class MipViews(unittest.TestCase):
     def test_view_types_and_subresource_ranges(self):
-        tex = (VK / "vka_tex.c").read_text()
         header = (VK / "vka.h").read_text()
         replay = [
             header.split("} vka_img;", 1)[1].split("// The layers", 1)[0],
-            tex[tex.index("static VkImageViewType view_type("):tex.index("static int pool_sparse(")],
-            tex[tex.index("static void sub_range("):tex.index("// A sparse residency image (vka_sparse.c)")],
-            tex[tex.index("static int sparse_layers("):tex.index("// Record the clocks from before the read")],
-            tex[tex.index("static VkComponentSwizzle swz1("):tex.index("// DM_VK_IMG_UPGRADE")],
-            tex[tex.index("static int in_fb_image("):tex.index("// Texture ID id stands for an image")],
-            tex[tex.index("typedef struct { int id; uint8_t dim, bucket; uint32_t ver, gen;"):tex.index("int vka_tex_id_in_pass_rec(")],
-            tex[tex.index("typedef struct { vmemo image; int sid, filter;"):tex.index("// The Vulkan format texture ID")],
-            tex[tex.index("void vka_tex_drop_pool("):tex.index("static _Thread_local int t_view_strict")],
-            tex[tex.index("static void redirty_id("):tex.index("static int img_rebase(")],
+            take('runtime/vulkan/vka_tex.c', 'view_type'),
+            take('runtime/vulkan/vka_tex.c', 'sub_range sparse_base'),
+            take('runtime/vulkan/vka_tex.c', 'sparse_layers'),
+            take('runtime/vulkan/vka_tex.c', 'swz1 g_fb_im g_fb_lv g_nfb g_fb_bits fb_bit vka_tex_feedback view_aspect view_of'),
+            take('runtime/vulkan/vka_tex.c', 'in_fb_image in_fb'),
+            take('runtime/vulkan/vka_tex.c', 'vmemo g_vm g_sm vm_slot vm_current vm_hit'),
+            take('runtime/vulkan/vka_tex.c', 'isamp img_samp g_slots g_slot_hit slot_of vka_slot_ready vka_slot_class vka_slot_img_samp vka_slot_stats'),
+            take('runtime/vulkan/vka_tex.c', 'vka_tex_drop_pool'),
+            take('runtime/vulkan/vka_tex.c', 'redirty_id redirty_ids sparse_redirty'),
         ]
         harness = r'''
 #include <assert.h>

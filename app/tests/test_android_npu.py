@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import zipfile
 import launcher_src
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,13 +22,13 @@ class Accelerator(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'needs C compiler')
     def test_fsr4_render_sizes_and_completed_outputs(self):
         vk = ROOT / 'runtime/vulkan'
-        hook = (vk / 'vka_ndsr_fsr4.inc').read_text()
+        hook = whole(vk / 'vka_draw.c')
         pipeline = (vk / 'fsr4npu/fsr412_lite.c').read_text()
         self.assertIn('!f4_render_size(a->w, a->h)', hook)
         self.assertIn('!f4_render_size(iw, ih)', hook)
         self.assertIn('!f4_render_size(rw, rh)', pipeline)
         # Exercise the renderer's actual status code without a Vulkan or HTP device.
-        report = hook[hook.index('static pthread_mutex_t f4_mu'):hook.index('static void f4_free')]
+        report = take('runtime/vulkan/vka_draw.c', 'f4_mu F4_GPU f4_status f4_failure f4_msg f4_done nxhost_fsr4_status')
         with tempfile.TemporaryDirectory() as d:
             main = Path(d) / 'render.c'
             main.write_text(r'''
@@ -104,8 +105,7 @@ int main(void) {
 
     @unittest.skipUnless(shutil.which('cc'), 'needs C compiler')
     def test_lite_switches_graph_without_reusing_history(self):
-        hook = (ROOT / 'runtime/vulkan/vka_ndsr_fsr4.inc').read_text()
-        selector = hook[hook.index('static int f4_ready('):hook.index('static int f4_images(')]
+        selector = take('runtime/vulkan/vka_draw.c', 'f4_ready')
         with tempfile.TemporaryDirectory() as d:
             main = Path(d) / 'tier.c'
             main.write_text(r'''
@@ -145,7 +145,7 @@ int main(void) {
 
     def test_npu_history_contract(self):
         vk = ROOT / 'runtime/vulkan'
-        hook = (vk / 'vka_ndsr_fsr4.inc').read_text()
+        hook = whole(vk / 'vka_draw.c')
         pipeline = (vk / 'fsr4npu/fsr412_lite.c').read_text()
         first = hook.split('use[F4_N] = {', 1)[1].split(',', 1)[0]
         self.assertIn('VK_IMAGE_USAGE_TRANSFER_SRC_BIT', first)

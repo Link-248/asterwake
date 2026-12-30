@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -11,7 +12,6 @@ VKA = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 class FileBack(unittest.TestCase):
     def test_copy_over_split_pools(self):
-        src = (VKA / "vka_mem.c").read_text()
         hdr = (VKA / "vka_fileback.h").read_text()
         code = r"""
 #include "vulkan/vka_fbcopy.h"
@@ -40,9 +40,7 @@ static int vkfb_unwrite(int fd, uint64_t off, uint64_t n) {
         code += "static void release_pieces(void) { g_fb.n = 0; }\n"
         a = hdr.index("static inline uint64_t vkfb_fresh(")
         code += hdr[a:hdr.index("\n}", a) + 2]
-        a = src.index("enum { FR_MIN =")
-        code += src[a:src.index("static void fr_report(", a)]
-        code += src[src.index("static void fb_fresh("):src.index("static _Atomic uint64_t g_overlaps;")]
+        code += take('runtime/vulkan/vka_mem.c', 'FR_MIN fr_count g_fr fr_add fb_fresh')
         code += r"""
 int main(void) {
     const size_t p = VKFB_PG;
@@ -81,8 +79,6 @@ int main(void) {
 
     def test_overlapping_guest_copy(self):
         """The game's memcpy inside one buffer never reaches the phone's memcpy, which may be wrong there."""
-        src = (VKA / "vka_mem.c").read_text()
-        a = src.index("static _Atomic uint64_t g_overlaps;")
         code = """
 #include <assert.h>
 #include <stdatomic.h>
@@ -96,7 +92,7 @@ static void *phone_memcpy(void *d, const void *s, size_t n) {
 }
 #define memcpy phone_memcpy
 #define VLOG(...) printf(__VA_ARGS__)
-""" + src[a:src.index("static void *fresh_memcpy(", a)] + """
+""" + take('runtime/vulkan/vka_mem.c', 'g_overlaps overlap_copy guest_copy') + """
 int main(void) {
     char b[80] = "XTake-Two Interactive group of companies";
     guest_copy(b, b + 1, strlen(b));
@@ -167,10 +163,9 @@ int main(int argc, char **argv) {
             subprocess.run([exe, Path(tmp) / "pagemap"], check=True, timeout=10)
 
     def test_new_alias_mapping(self):
-        src = (VKA / "vka_mem.c").read_text()
         host = (VKA.parents[1] / "runtime/guest/hle_svc.c").read_text()
         s = host[host.index("static int fresh_alias_enabled("):host.index("extern int dm_gfx_fresh_alias(")]
-        s += src[src.index("static int fresh_alias_fd("):src.index("static vkfb_pages g_fb_pages;")]
+        s += take('runtime/vulkan/vka_mem.c', 'fresh_alias_fd dm_gfx_fresh_alias')
         code = r"""
 #include <stdint.h>
 #include <stdio.h>
@@ -256,7 +251,7 @@ int main(int argc,char **argv) {
                 subprocess.run([str(out), str(fault), tmp], check=True)
 
     def test_failed_move_preserves_original_bytes(self):
-        src = (VKA / "vka_mem.c").read_text()
+        src = whole(VKA / "vka_mem.c")
         hdr = (VKA / "vka_fileback.h").read_text()
         # Simulate two pages and one reserved extent. Use the production recovery
         # path and extent walker, including the final replacement of guest bytes.
@@ -374,14 +369,12 @@ static int g_fb_fd = 1, deny_malloc;
 #undef vkfb_mark
 #define vkfb_mark(...) assert(g_fbmu)
 """
-        a = src.index("static int fb_take(")
-        code += src[a:src.index("\n}", src.index("static void fb_gone(", a)) + 2]
+        code += take('runtime/vulkan/vka_mem.c', 'fb_take fb_forget fb_placed fb_gone')
         code += r"""
 typedef struct { uintptr_t mem; uint64_t size, pbytes; int lazy; uint64_t *gmap; } pool_ent;
 #define part_gran() VKFB_PG
 """
-        a = src.index("static int parts_placed(")
-        code += src[a:src.index("\n}", a) + 2]
+        code += take('runtime/vulkan/vka_mem.c', 'parts_placed')
         code += r"""
 static void finish(uintptr_t lo, uintptr_t hi, int segments, int lazy, uint64_t bytes, uint64_t mask) {
     pool_ent e = {lo, hi-lo, bytes, lazy, mask ? &mask : NULL};

@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -13,7 +14,7 @@ VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 class LayerBind(unittest.TestCase):
     def test_invalid_stage_is_not_a_short_bind(self):
         nvn = Path(__file__).resolve().parents[2] / 'runtime/nvn'
-        source = (nvn / "hle_nvn.c").read_text()
+        source = whole(nvn / "hle_nvn.c")
 
         def function(name):
             start = source.index(name)

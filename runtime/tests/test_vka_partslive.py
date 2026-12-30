@@ -1,18 +1,12 @@
 """Exercise the store loader and the sweep with a counted memory reader and a stand-in driver."""
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
-PSO = (VK / 'vka_pso.c').read_text()
-PARTS = (VK / 'vka_parts.inc').read_text()
-
-
-def function(src, name):
-    return re.search(r'^static [^\n]*\b' + name + r'\([^\n]*\) \{.*?^}\n', src, re.M | re.S)[0]
 
 
 MODEL = r'''
@@ -104,11 +98,11 @@ static int gpl_shader_parts(pstate *p, gpl_parts *g, VkPipeline *part, uint32_t 
 
 class PartsLive(unittest.TestCase):
     def test_memory(self):
-        code = MODEL + PARTS[PARTS.index('static uint64_t parts_bytes('):PARTS.index('static int parts_line(')]
-        code += PSO[PSO.index('static vkpl_state g_pl;'):PSO.index('static void la_hold(')]
-        code += function(PSO, 'la_sweep') + function(PSO, 'la_start') + function(PARTS, 'parts_load')
+        code = MODEL + take('runtime/vulkan/vka_pso.c', 'parts_bytes parts_kept parts_freed')
+        code += take('runtime/vulkan/vka_pso.c', 'g_pl g_pl_freed g_pl_parts g_pl_ready la_prewarmed la_memory la_keep_setting la_store_limit la_over_budget lib_publish')
+        code += take('runtime/vulkan/vka_pso.c', 'la_sweep la_start parts_load')
         # Run the worker through shader lookup, stopping before it needs the real layouts and driver.
-        code += PSO[PSO.index('typedef struct la_job '):PSO.index('static la_job *g_la_head')]
+        code += take('runtime/vulkan/vka_pso.c', 'la_job')
         code += r'''
 #define VKA_NSTAGE 6
 static _Atomic uint64_t g_la_gpl, g_la_unres, g_la_other, g_la_budget;
@@ -139,8 +133,8 @@ static void la_store(vka_shader **q, vka_layout *lay, vka_gkey k) {
     assert(lib_publish(&live[i], (void *)((uintptr_t)i << 8), PART_CACHED, L_PRE, "key", 4, i));
 }
 '''
-        code += function(PSO, 'la_alone')
-        worker = function(PSO, 'la_one')
+        code += take('runtime/vulkan/vka_pso.c', 'la_alone')
+        worker = take('runtime/vulkan/vka_pso.c', 'la_one')
         code += worker[:worker.index('    uint64_t k5[')] + '}\n'
         code += r'''
 int main(int argc, char **argv) {

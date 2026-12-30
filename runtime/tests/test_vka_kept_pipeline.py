@@ -4,20 +4,21 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 
 def source(queued=False):
-    draw = (VK / 'vka_draw.c').read_text()
-    pso = (VK / 'vka_pso.c').read_text()
-    state = pso[pso.index('typedef struct gval {'):pso.index('static kmap g_gfx')]
+    draw = whole(VK / 'vka_draw.c')
+    pso = whole(VK / 'vka_pso.c')
+    state = take('runtime/vulkan/vka_pso.c', 'gval gkey_full g_as_needed')
     redraw = draw.index('static void pass_redrawn(')
     classify = draw[redraw:draw.index('\n}\n', redraw) + 3]
-    start = pso.rindex('static gval *gfx_obtain(')
+    start = pso.rindex('gval *gfx_obtain(')
     hit = pso[start:pso.index('    g = calloc(', start)] + '    abort();\n}\n'
-    use = pso[pso.index('_Thread_local int vka_pso_wait;'):pso.index('// Successful calls to the Vulkan driver')]
+    use = take('runtime/vulkan/vka_pso.c', 'vka_pso_wait gval_use vka_gfx_pipeline')
     if queued:
         return TYPES + state + queue_worker(pso) + classify + hit + use + QUEUE
     return TYPES + state + MOCK + classify + hit + use + RUN
@@ -150,8 +151,8 @@ int main(int argc, char **argv) {
 
 def queue_worker(pso):
     start = pso.index('static void *as_main(')
-    job = pso[pso.index('typedef struct as_job {'):pso.index('static _Atomic uint64_t g_as_queued')]
-    take = pso[pso.index('        pthread_mutex_lock(&g_as_mu);', start):pso.index('        const vka_shader *pre = j->cs', start)]
+    job = take('runtime/vulkan/vka_pso.c', 'as_job g_as_head g_as_mu g_as_cv')
+    taking = pso[pso.index('        pthread_mutex_lock(&g_as_mu);', start):pso.index('        const vka_shader *pre = j->cs', start)]
     account = pso[pso.index('        if (!needed) {', pso.index('        gate_leave(tok);', start)):]
     return MOCK.split('static void busy_wait(')[0].replace('lookups, publish,', 'lookups,') + job + r"""
 #include "vulkan/vka_psogate.h"
@@ -162,7 +163,7 @@ static as_job jobs[17];
 static gval others[17];
 static int taken, pos = -1, first = -1;
 static void take_one(void) {
-""" + take + r"""
+""" + taking + r"""
         uint64_t t0 = 400, t1 = 460, lat = t1 - j->t0;
 """ + account[:account.index('        pthread_mutex_unlock(&g_as_mu);')] + r"""
         if (!taken) first = j - jobs;

@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 DM = Path(__file__).resolve().parents[2]
@@ -11,11 +12,8 @@ DM = Path(__file__).resolve().parents[2]
 class TextureStorage(unittest.TestCase):
     def test_device_mode_format_flags_and_reset(self):
         nvn = DM / 'runtime/nvn'
-        source = (nvn / 'hle_nvn.c').read_text()
+        source = whole(nvn / 'hle_nvn.c')
 
-        def section(start, stop):
-            pos = source.index(start)
-            return source[pos:source.index(stop, pos)]
 
         code = r"""
 #include <assert.h>
@@ -25,9 +23,9 @@ class TextureStorage(unittest.TestCase):
 static int ounce;
 static int dm_sdk_ounce(void) { return ounce; }
 """
-        code += section('#define TB(b)', 'NVN(nvnTextureBuilderGetDevice,')
-        code += section('static NVNstorageClass texture_storage_class(', 'NVN(nvnTextureGetSwizzle,')
-        code += section('NVN(nvnTextureGetStorageClass,', 'NVN(nvnTextureBuilderGetSwizzle,')
+        code += take('runtime/nvn/hle_nvn.c', 'TB nvnTextureBuilderSetDefaults nvnTextureBuilderSetDevice')
+        code += take('runtime/nvn/hle_nvn.c', 'texture_storage_class nvnTextureBuilderGetStorageClass')
+        code += take('runtime/nvn/hle_nvn.c', 'nvnTextureGetStorageClass')
         code += r"""
 int main(void) {
     NVNdevice d = {0};

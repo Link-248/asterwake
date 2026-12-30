@@ -7,6 +7,15 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wincompatible-pointer-types-discards-qualifiers"
 #include "vulkan/vka_tex.c"
+#include "vulkan/vka_texfmt.c"
+#include "vulkan/vka_texgw.c"
+#include "vulkan/vka_texup.c"
+#include "vulkan/vka_texsparse.c"
+#include "vulkan/vka_texmem.c"
+#include "vulkan/vka_texpool.c"
+#include "vulkan/vka_texdraw.c"
+#include "vulkan/vka_texread.c"
+#include "vulkan/vka_texgrid.c"
 #pragma clang diagnostic pop
 
 #include "recording.inc"

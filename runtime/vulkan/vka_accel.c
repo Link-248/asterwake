@@ -1,4 +1,7 @@
-// Ray tracing: the acceleration structures of an NVN2 game, built with VK_KHR_acceleration_structure (DM_VK_RAY). Included by vka_exec.c.
+// Replay, one part: ray tracing, acceleration structures built from the game's
+#if defined(__ANDROID__)
+#include "vka_exec_parts.h"
+// The acceleration structures of an NVN2 game, built with VK_KHR_acceleration_structure (DM_VK_RAY).
 //
 // - The Vulkan structure lives in the host's own memory. The game's memory for it holds what the game's shaders read of a structure (nxnative 319ec4b, MIT, found the layouts): for
 //   instances their transforms, for triangles their corners. One compute program (vka_accel.comp) writes both. It decodes every vertex and index format, so the Vulkan build
@@ -8,7 +11,6 @@
 // - The descriptors of a build are read when the list is submitted (vka_as_note, on the game's thread), as the console's queue does.
 // - Structures are known by their address in the game until another is built over them. Commands may put any structure into an instance on the GPU, so a structure of instances
 //   keeps every structure of triangles alive that existed when it was built.
-#include "gpu/nvn_accel.h"
 #include "vka_accel_spv.h"
 enum { VKA_AS_LINK = 0x60, VKA_AS_MAGIC = 0x31534152 };
 enum { AS_HEAD = 0x100, AS_INSTANCES = 0x180, AS_BLOCK = 128, AS_BLOCK_TRIS = 3 };   // the game's structure: its header, the instance records, a block of triangles
@@ -71,7 +73,8 @@ typedef struct vka_as {
     struct vka_as **kids; int nkids;     // the structures its instances may name
 } vka_as;
 typedef struct { uint64_t addr, size; vka_as *as; } as_place;
-static as_place *g_as; static int g_nas, g_as_cap;   // by address (replay thread)
+static as_place *g_as;
+static int g_nas, g_as_cap;   // by address (replay thread)
 
 static void as_free(void *p) {
     vka_as *a = p;
@@ -141,7 +144,8 @@ static void as_sweep(void) {   // the structures whose pool is gone
 
 // ---------- The build's descriptors, as they stood when the list was submitted ----------
 typedef struct as_note { struct as_note *next; const void *rec; uint64_t fence; p_as_build b; } as_note;
-static as_note *g_as_notes; static pthread_mutex_t g_as_nmu = PTHREAD_MUTEX_INITIALIZER;
+static as_note *g_as_notes;
+static pthread_mutex_t g_as_nmu = PTHREAD_MUTEX_INITIALIZER;
 void vka_as_note(const void *rec, uint64_t fence) {   // game's thread, before the submission is queued
     p_as_build p; memcpy(&p, rec, sizeof p);
     if (!vka_ray_on() || !p.count || !p.builds) return;
@@ -172,7 +176,8 @@ static const p_as_build *as_noted(const void *rec) {   // stays until the submis
 
 // ---------- The compute program ----------
 typedef struct { uint64_t src, indices, other, dst; uint32_t instances, first, count, base, vertices, stride, format, index_type, has_transform, index_table, blocks; } as_push;
-static VkPipelineLayout g_as_pl; static VkPipeline g_as_pipe;
+static VkPipelineLayout g_as_pl;
+static VkPipeline g_as_pipe;
 static int as_pipeline(void) {
     static int tried; if (tried) return g_as_pipe != VK_NULL_HANDLE;
     tried = 1;
@@ -231,7 +236,9 @@ static VkDeviceAddress as_corners(uint32_t tris) {
 // ---------- Builds ----------
 // Structures of triangles wait here for one Vulkan call: the driver then builds them side by side
 typedef struct { VkAccelerationStructureBuildGeometryInfoKHR info; VkAccelerationStructureGeometryKHR *geom; VkAccelerationStructureBuildRangeInfoKHR *range; VkDeviceSize scratch; uint64_t addr, size; } as_job;   // addr, size: where in the game's memory, which the build reads
-static as_job g_as_job[AS_BATCH]; static int g_as_njob; static VkDeviceSize g_as_scratch;
+static as_job g_as_job[AS_BATCH];
+static int g_as_njob;
+static VkDeviceSize g_as_scratch;
 static as_mem *g_as_scr;
 static void as_flush(VkCommandBuffer cb) {
     if (!g_as_njob) return;
@@ -351,7 +358,7 @@ static vka_as *as_instances(VkCommandBuffer cb, const nvn_as_build *b, const as_
     if (n) { vka_addr(b->geometries[0].instances.address, 64ull * n, NULL, NULL, &p.src); as_run(cb, p); }
     return a;
 }
-static void as_build(VkCommandBuffer cb, const void *rec) {
+void as_build(VkCommandBuffer cb, const void *rec) {
     if (!V.ray || !as_pipeline()) return;
     const p_as_build *p = as_noted(rec);
     if (!p || !p->builds) return;
@@ -384,7 +391,7 @@ static void as_build(VkCommandBuffer cb, const void *rec) {
     static int told; if (!told) { told = 1; VLOG("ray tracing: the game builds acceleration structures"); }
 }
 // A copy, or a compacted one, shares the Vulkan structure. ponytail: nothing gets smaller; vkCmdCopyAccelerationStructureKHR with its size query if memory runs short
-static void as_copy(VkCommandBuffer cb, const p_as_copy *c) {
+void as_copy(VkCommandBuffer cb, const p_as_copy *c) {
     int i = as_at(c->source); VkBuffer sb, db; VkDeviceSize so, dof;
     if (!V.ray || i == g_nas || g_as[i].addr != c->source) { VRED_ONCE("ray tracing: a structure that was not built is copied"); return; }
     if (c->source == c->destination) return;
@@ -394,3 +401,4 @@ static void as_copy(VkCommandBuffer cb, const p_as_copy *c) {
     if (!as_put(c->destination, s.size, s.as)) return;
     vka_barrier(cb); vk.vkCmdCopyBuffer(cb, sb, db, 1, &(VkBufferCopy){so, dof, s.size}); vka_barrier(cb);
 }
+#endif

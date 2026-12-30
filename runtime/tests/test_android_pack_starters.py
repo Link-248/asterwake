@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -10,9 +11,7 @@ VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 class PackStarter(unittest.TestCase):
     def test_real_load_observe_save(self):
-        native = (VK / 'vka_pso.c').read_text()
-        def section(start, end):
-            return native[native.index(start):native.index(end)]
+        native = whole(VK / 'vka_pso.c')
         fixture = r'''
 #include "vulkan/vka_pwlist.h"
 #include "vulkan/vka_pwpriority.h"
@@ -41,10 +40,10 @@ static void la_learn(const uint64_t key[5], const void *kb, uint32_t klen, int k
 static int g_pc_persisted;
 static int pw_pick_on(void) { return VKA_ENV("DM_VK_PREWARM_PICK", 1) != 0; }
 '''
-        fixture += section('static pthread_mutex_t g_pw_mu', 'static _Atomic uint32_t g_pw_next')
-        fixture += section('static size_t pw_size(', '// Called under g_mu, once per prewarmed')
-        fixture += section('static void pw_cost_read(', '// A graphics pipeline\'s stages as a record')
-        fixture += section('static int pw_take(', 'static void pw_mark_bad(')
+        fixture += take('runtime/vulkan/vka_pso.c', 'g_pw_mu g_pw_buf g_pw_len g_pw_n g_pw_dirty g_pw_build_hash g_pw_cost_path g_pw_cost_dirty g_pw_set g_pw_setcap g_pw_load g_pw_load_len g_pw_load_n')
+        fixture += take('runtime/vulkan/vka_pso.c', 'pw_size pw_slot pw_set_add pw_observe')
+        fixture += take('runtime/vulkan/vka_pso.c', 'pw_cost_read pw_cost_load pw_append')
+        fixture += take('runtime/vulkan/vka_pso.c', 'pw_take pw_pack_seed game_list_next guesses_drop pw_load pw_save')
         fixture += r'''
 static const uint64_t local[] = {7, 4}, pack[] = {3, 4, 5}, other[] = {9, 7}, decoy[] = {11};
 static void list(const char *path, const uint64_t *keys, size_t n, int wrong) {

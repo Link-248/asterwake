@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Banana Native
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Mesh draws through compute (vka_memu_draw.inc): which entry of a look-ahead's batch a draw being replayed takes. The batch holds the mesh draw records the look-ahead
+// Mesh draws through compute (vka_drawmesh.c): which entry of a look-ahead's batch a draw being replayed takes. The batch holds the mesh draw records the look-ahead
 // met, in walk order, one entry per meeting; the replay then meets them in the same order. One look-ahead can meet the same record more than once: the game calls one
 // command list twice in a render pass with another program bound in between (Ocarina of Time draws a model's list for its depth prepass, then again for its colour
 // pass). Each meeting has its own shaders and its own mesh output, so a draw takes the next entry of its record from the replay's cursor, which then moves past it; the

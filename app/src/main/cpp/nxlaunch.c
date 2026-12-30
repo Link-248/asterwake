@@ -834,7 +834,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_npuProbe(JNIEnv *env, jc
 }
 
 #pragma weak nxhost_fsr4_status
-int nxhost_fsr4_status(char *buf, int n, int mode, int time, int size);   // vka_ndsr_fsr4.inc: the FSR 4.1 Lite mode's state for the overlay ("" = not in use)
+int nxhost_fsr4_status(char *buf, int n, int mode, int time, int size);   // vka_ndsr.c: the FSR 4.1 Lite mode's state for the overlay ("" = not in use)
 JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_fsr4Status(JNIEnv *env, jclass cls, jboolean mode, jboolean time, jboolean size) {
     (void)cls; char b[160] = ""; if (nxhost_fsr4_status) nxhost_fsr4_status(b, sizeof b, mode, time, size); return (*env)->NewStringUTF(env, b);
 }

@@ -3,10 +3,11 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = (ROOT / 'runtime/vulkan/vka_pso.c').read_text(encoding='utf-8')
+SRC = whole(ROOT / 'runtime/vulkan/vka_pso.c')
 
 STUB = r'''
 #include <assert.h>
@@ -116,16 +117,13 @@ class OptCalm(unittest.TestCase):
             subprocess.run([exe], check=True)
 
     def test_waits_for_a_burst_and_no_longer(self):
-        a = SRC.index('static _Atomic uint64_t g_opt_burst;')
-        self.check_code(STUB, SRC[a:SRC.index('\n}\n', a) + 3])
+        self.check_code(STUB, take('runtime/vulkan/vka_pso.c', 'g_opt_burst opt_calm'))
 
     def test_memory_before_and_after_the_gate(self):
-        a = SRC.index('static int opt_low_memory(')
-        main = SRC.index('static void *opt_main(', a)
+        main = SRC.index('static void *opt_main(')
         start = SRC.index('const vka_shader *pre =', main)
         end = SRC.index('free(j);', start) + len('free(j);')
-        reader = SRC.index('static uint64_t mem_avail_mb(void) {')
-        self.check_code(MEM.replace('@WORK@', SRC[start:end]), SRC[reader:SRC.index('\n}\n', reader) + 3] + SRC[a:main])
+        self.check_code(MEM.replace('@WORK@', SRC[start:end]), take('runtime/vulkan/vka_pso.c', 'mem_avail_mb opt_low_memory opt_enter'))
 
 
 if __name__ == '__main__':

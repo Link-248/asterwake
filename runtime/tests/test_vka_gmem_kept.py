@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -49,7 +50,7 @@ int main(void) {
 
 class GmemKept(unittest.TestCase):
     def test_table_kept_and_never_written_while_read(self):
-        src = (VK / "vka_draw.c").read_text()
+        src = whole(VK / "vka_draw.c")
         at = src.index("static int gmem_map(VkDescriptorBufferInfo *bi) {")
         body = src[at:src.index("\n}", at) + 2]
         with tempfile.TemporaryDirectory() as tmp:

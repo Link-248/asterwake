@@ -746,7 +746,7 @@ run: $(B)/t_android_wbfollow
 $(B)/t_android_psogate: t_android_psogate.c $(VKA)/vka_psogate.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_psogate.c
 run: $(B)/t_android_crash_trace
-$(B)/t_android_crash_trace: t_android_crash_trace.c $(VKA)/vka_crash_trace.inc | $(B)
+$(B)/t_android_crash_trace: t_android_crash_trace.c $(VKA)/vka_crashtrace.c | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../third_party/vulkan-headers/include -o $@ $<
 # The driver host memory and Vulkan object counts of the memory maps diagnostics (vka_hostmem.h; vka_hostmem.c)
 $(B)/t_android_hostmem: t_android_hostmem.c $(VKA)/vka_hostmem.h | $(B)
@@ -815,7 +815,7 @@ $(B)/t_android_parts: t_android_parts.c $(VKA)/vka_partid.h $(VKA)/vka_pwlist.h 
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I../.. -o $@ t_android_parts.c
 # The Android shader parts pass's actual queue, with a small shader library and no driver
 run: $(B)/t_android_partforms
-$(B)/t_android_partforms: t_android_partforms.c $(VKA)/vka_libsahead.h $(VKA)/vka_parts.inc $(VKA)/vka_partshdr.h $(VKA)/vka_cachefile.h $(VKA)/vka_partjobs.inc $(VKA)/vka_partid.h $(VKA)/vka_pwlist.h $(VKA)/vka_gkey.h $(VKA)/vka_spvpatch.c $(VKA)/vka_spv_intuse.inc $(VKA)/vka_spvpatch.h | $(B)
+$(B)/t_android_partforms: t_android_partforms.c $(VKA)/vka_libsahead.h $(VKA)/vka_psoparts.c $(VKA)/vka_psoparts.h $(VKA)/vka_partshdr.h $(VKA)/vka_cachefile.h $(VKA)/vka_psopartjobs.c $(VKA)/vka_partid.h $(VKA)/vka_pwlist.h $(VKA)/vka_gkey.h $(VKA)/vka_spvpatch.c $(VKA)/vka_spv_intuse.inc $(VKA)/vka_spvpatch.h | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -I../.. -o $@ t_android_partforms.c $(VKA)/vka_spvpatch.c -lz -pthread
 # Of the parts loaded ahead the newest stay (vka_partslive.h; vka_pso.c la_sweep, DM_VK_PARTS_KEEP)
 run: $(B)/t_android_partslive

@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 DM = Path(__file__).resolve().parents[2]
@@ -21,20 +22,19 @@ def run_fixture(source):
         subprocess.run([exe], check=True)
 
 
-def slice_helpers(replay):
+def slice_helpers():
     header = (VK / "vka.h").read_text()
     slices = next(line for line in header.splitlines() if line.startswith("static inline uint32_t vka_img_slices("))
-    fit = replay[replay.index("static int copy_slices_fit("):replay.index("static void copy_bt(")]
+    fit = take('runtime/vulkan/vka_exec.c', 'copy_slices_fit')
     return slices + "\n" + fit
 
 
 class ReplaySwitches(unittest.TestCase):
     def indirect_fixture(self, types):
-        replay = (VK / "vka_exec.c").read_text()
-        mesh = replay[replay.index("enum { MDX_MAX"):replay.index("static int qdx_pipe_fail(")]
-        watch = mesh.index("// Same recorded-command traversal as ind_scan_collect")   # (the breadcrumbs' own look-ahead: not this test's)
-        mesh = mesh[:watch] + mesh[mesh.index("// Collect unique indirect records", watch):]
-        quad = replay[replay.index("static void qdx_convert("):replay.index("\n}", replay.index("int vka_qdx_args(")) + 2]
+        mesh = take('runtime/vulkan/vka_exec.c', 'MDX_MAX g_mdx g_mdx_n g_mdx_ep g_xret g_nxret mdx_write mdx_sub mdx_find mdx_on QDX_MAX g_qdx g_qdx_n g_qdx_ep g_qdx_dsl g_qdx_pl g_qdx_pipe g_qdx_ib '
+                   'g_qdx_ib_mem qdx_write qdx_sub qdx_find qdx_on g_mdx_writer vka_ind_writer ind_scan_collect ind_slot mdx_copy mdx_scan mdx_before_draw '
+                   'vka_mdx_args')
+        quad = take('runtime/vulkan/vka_exec.c', 'qdx_convert qdx_scan qdx_before_draw vka_qdx_args')
         return r"""
 #include <assert.h>
 #include <stdint.h>
@@ -89,13 +89,13 @@ static void vka_dyn_invalidate(void) {}
 """ + mesh + quad
 
     def writer_fixture(self):
-        replay = (VK / "vka_exec.c").read_text()
-        draw = (VK / "vka_draw.c").read_text()
-        memu = (VK / "vka_memu_draw.inc").read_text()
+        replay = whole(VK / "vka_exec.c")
+        draw = whole(VK / "vka_draw.c")
+        memu = whole(VK / "vka_draw.c")
         start = replay.index("case OP_BARRIER:", replay.index("static int exec("))
         game_barrier = replay[start:replay.index("case OP_CLEAR_COLOR:", start)]
-        barrier = draw[draw.index("int vka_rp_game_barrier("):draw.index("void vka_rp_bar_stats(")]
-        writes = draw[draw.index("static int draw_writes("):draw.index("// Without a target the draw")]
+        barrier = take('runtime/vulkan/vka_draw.c', 'vka_rp_game_barrier')
+        writes = take('runtime/vulkan/vka_draw.c', 'draw_writes')
         writer = draw[draw.index("    if (!R.swrite && draw_writes"):draw.index("    d->b.samples = R.samples;")]
         start = memu.index("    case MEMU_END:")
         end = memu[start:memu.index("\n    }", start)]
@@ -286,9 +286,6 @@ int main(void) {
 """)
 
     def test_copy_slice_ranges_and_depth_offsets(self):
-        replay = (VK / "vka_exec.c").read_text()
-        start = replay.index("static void copy_bt(")
-        end = replay.index("\n}", start) + 2
         run_fixture(r"""
 #include <assert.h>
 #include <stdatomic.h>
@@ -449,12 +446,10 @@ int main(void) {
         assert(!n);
     }
 }
-""".replace("PRODUCTION", replay[replay.index("// Sparse copy runs"):replay.index("static int copy_slices_fit(")] + slice_helpers(replay) + replay[start:end]))
+""".replace("PRODUCTION", take('runtime/vulkan/vka_exec.c', 'bt_run bt_runs bt_move') + slice_helpers() + take('runtime/vulkan/vka_exec.c', 'copy_bt')))
 
     def test_layered_conversion_and_scratch_extents(self):
-        replay = (VK / "vka_exec.c").read_text()
-        start = replay.index("static vka_fmt t2t_format(")
-        end = replay.index("\n}", replay.index("static void copy_t2t(", start)) + 2
+        code = take('runtime/vulkan/vka_exec.c', 't2t_format t2t_slot t2t_free t2t_scratch resolve_axis copy_t2t')
         run_fixture(r"""
 #include <assert.h>
 #include <stdlib.h>
@@ -662,7 +657,7 @@ int main(void) {
     copy_t2t(&c);
     assert(depth_draws == 2 && g_stat_ops == before + 3);
 }
-""".replace("PRODUCTION", slice_helpers(replay) + replay[start:end]))
+""".replace("PRODUCTION", slice_helpers() + code))
 
 
 if __name__ == "__main__":

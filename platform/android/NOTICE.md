@@ -44,7 +44,7 @@ therefore a GPL-3.0-or-later work whatever `nxLsfg` says, and the Mac and iPhone
 build shader libraries is the same GPL combined work.
 
 **Mesh draws through compute are GPL-3.0-or-later.** On a device without `VK_EXT_mesh_shader` the host draws NVN2 task and mesh programs through compute with
-[`runtime/vulkan/vka_memu.c`](../../runtime/vulkan/vka_memu.c), `vka_memu_spv.c`, `vka_memu_draw.inc`, `vka_memu_abi.h` and the passes in `memu/`, after
+[`runtime/vulkan/vka_memu.c`](../../runtime/vulkan/vka_memu.c), `vka_memu_spv.c`, `vka_drawmesh.c`, `vka_memu_abi.h` and the passes in `memu/`, after
 [Hokkaido](https://github.com/pavelgajdo/Hokkaido)'s compute mesh emulation (GPL-3.0-or-later; its #569 and #642), so every `libnxhost.so` is a GPL-3.0-or-later work as a whole.
 
 The APK includes the ooz archive decoder, Copyright (C) 2016 Powzix, under GPL-3.0-or-later.

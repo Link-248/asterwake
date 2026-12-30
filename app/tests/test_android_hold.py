@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 import launcher_src
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -18,7 +19,7 @@ def section(text, start, end):
 
 def hold_fixture():
     """The boot hold and the gate of vka_pso.c with small stubs"""
-    pso = (VK / 'vka_pso.c').read_text()
+    pso = whole(VK / 'vka_pso.c')
     fixture = r'''
 #include "vulkan/vka_psogate.h"
 #include "vulkan/vka_pwbusy.h"
@@ -76,22 +77,19 @@ enum { HC_MAP_MAX = 32 };
 static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;
 static vkpg_state g_gate; static _Atomic int g_gate_maps = -1, g_gate_mx; static _Atomic uint64_t g_gate_spec_held, g_gate_spec_since, g_gate_spec_cached, g_gate_frame_wait_ns, g_gate_spec_wait_ns;
 '''
-    fixture += section(pso, 'enum { NBUILD = 16 };', '\n') + '\n'
-    fixture += section(pso, 'static struct { _Atomic pid_t tid; _Atomic uint64_t t0, vs, fs, id[2]; const char *_Atomic what; } g_build[NBUILD];', '\n') + '\n'
-    fixture += section(pso, 'enum { HW_MAX = 16 };', "// The background compiles' gate")
-    fixture += section(pso, 'static void spec_since(int over)', "// A job's shaders against the .heavy list")
-    fixture += section(pso, 'static _Atomic int g_hold_busy, g_hold_stop', '// Why vkpg_hold let the game go')
-    fixture += section(pso, 'static const char *const PREP_WHY[]', ';') + ';\n'
-    fixture += section(pso, 'int dm_guest_suspended(void)', "// The library's compute pass in the hold")
-    fixture += section(pso, '// The library\'s compute pass in the hold (hold_compute, before pw_main)', '// After the first submission decided')
+    fixture += 'int hold_live(void);\nint dm_guest_suspended(void);\n' + take('runtime/vulkan/vka_pso.c', 'NBUILD build_state g_build')
+    fixture += take('runtime/vulkan/vka_pso.c', 'HW_MAX g_hw hw_released pw_heavy_hold')
+    fixture += take('runtime/vulkan/vka_pso.c', 'spec_since gate_wait gate_enter gate_leave g_hw_n g_hw_i hw_enter hw_leave hw_release hw_hold')
+    fixture += take('runtime/vulkan/vka_pso.c', 'g_hold_busy g_hold_why g_prep_decided g_hold_stop_ns prep_end')
+    fixture += take('runtime/vulkan/vka_pso.c', 'PREP_WHY') + ';\n'
+    fixture += take('runtime/vulkan/vka_pso.c', 'vka_pso_prepare_hold')
+    fixture += take('runtime/vulkan/vka_pso.c', 'g_hc_total g_hold_planned g_hc_t0 hc_seconds_left g_eta_mu g_prep_eta g_prep_work nxhost_pso_prepare_status nxhost_pso_prepare_skip')
     fixture += section(pso, 'void vka_pso_clean_exit(void) {', '\n}\n') + '\n}\n'
     return fixture
 
 
 class Hold(unittest.TestCase):
     def test_prepare_limit_records_the_stopping_sample_only(self):
-        pso = (VK / 'vka_pso.c').read_text()
-        parts = (VK / 'vka_parts.inc').read_text()
         fixture = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -106,8 +104,7 @@ static int mappings = 30000;
 static int plat_maps_count(int *max) { *max = 65530; return mappings; }
 static uint64_t available = 4096;
 static uint64_t mem_avail_mb(void) { return available; }
-''' + section(pso, 'static void prep_limit(', 'static _Atomic uint64_t g_pw_memwait_ns') + section(
-            parts, 'static int pt_slots(', 'static uint32_t pt_pairs(') + r'''
+''' + take('runtime/vulkan/vka_pso.c', 'prep_limit vka_pso_prep_slots') + take('runtime/vulkan/vka_pso.c', 'pt_slots') + r'''
 int main(void) {
     assert(vka_pso_prep_slots(4) && pt_slots(4, 1) && !*log_line);
     mappings = 32765;
@@ -130,7 +127,7 @@ int main(void) {
             subprocess.run([exe], cwd=td, check=True, timeout=5)
 
     def test_parts_allocation_stop_keeps_the_last_partial_count(self):
-        parts = (VK / 'vka_parts.inc').read_text()
+        parts = whole(VK / 'vka_pso.c')
         fixture = r'''
 #include <assert.h>
 #include <stdio.h>
@@ -163,7 +160,6 @@ int main(void) {
             subprocess.run([exe], cwd=td, check=True, timeout=5)
 
     def test_import_logged_yields_without_closing_the_record(self):
-        pso = (VK / 'vka_pso.c').read_text()
         fixture = r'''
 #include <assert.h>
 #include <pthread.h>
@@ -192,7 +188,7 @@ static void pass_progress(const char *s, unsigned done, unsigned total, unsigned
 }
 static int vka_pso_checkpoint(void) { saved++; if (fail_save == ENOSPC) { errno = ENOSPC; vka_cache_io(-1); } return !fail_save; }
 static uint64_t now_ns(void) { return 1; }
-''' + section(pso, 'static _Atomic int g_prep;\n', '// Compute pipelines during the boot hold') + r'''
+''' + take('runtime/vulkan/vka_pso.c', 'g_prep gate_cap') + r'''
 static void pw_start(int n, int hold) { g_pw_threads = n; }
 static int pw_running(void) { return !g_prep_low && g_pw_checked < g_pw_target; }
 static int limit(void *p) {
@@ -203,7 +199,7 @@ static int limit(void *p) {
     }
     return ((int *)p)[checks++];
 }
-''' + section(pso, 'int nxhost_vk_prepare_logged(', '// ---------- Graphics pipelines: the lookup') + r'''
+''' + take('runtime/vulkan/vka_pso.c', 'nxhost_vk_prepare_logged') + r'''
 static int run(int first, int last) {
     int limits[] = {first, 1, last};
     g_pw_threads = g_prep_low = saved = full = closed = checks = 0;
@@ -270,8 +266,7 @@ int main(void) {
     def test_hold_end_with_a_build_in_flight(self):
         # a first Skip (or the hold's end) waits for the builds compiling: the hold ends when they return, or DM_VK_HOLD_STOP_MS later (300 ms here);
         # "forced": a second Skip (Start now) ends it at once and hands the late build's gate slot back, so a frame's compile is admitted and not held by it
-        pso = (VK / 'vka_pso.c').read_text()
-        fixture = hold_fixture() + section(pso, 'static int hold_live(void) {', '// RAM saver can defer') + r'''
+        fixture = hold_fixture() + take('runtime/vulkan/vka_pso.c', 'hold_live hold_enter hold_leave') + r'''
 int dm_guest_suspended(void) { return 0; }
 static int compile_ms;   // how long the build takes
 static void *build(void *a) {
@@ -373,7 +368,7 @@ int main(int argc, char **argv) {
     def test_hold_compute_record(self):
         # the library's compute pass in the boot hold (vka_pso.c hold_compute, vka_shader.c vka_compute_pass_list / vka_compute_pass_done): it runs while the import's
         # record is not complete for this driver and cache, and writes it complete only when every entry was made or skipped, none failed, nothing stopped, the cache saved
-        pso, shc = ((VK / n).read_text() for n in ('vka_pso.c', 'vka_shader.c'))
+        pso, shc = (whole(VK / n) for n in ('vka_pso.c', 'vka_shader.c'))
         game = (launcher_src.APP / 'main/java/dev/nxnative/android/GameEnv.java').read_text()
         self.assertIn('env.add("DM_VK_IMPORT_PROGRESS=" + ComputeProgress.file(act, temp, id));', game)   # the record the import service writes (GpuPrepareService)
         self.assertIn('hold_compute();   // (the library', pso)
@@ -443,7 +438,9 @@ static int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay, u
         fixture += section((VK / 'vka.h').read_text(), 'typedef struct { unsigned end, skipped, kept, count; } vka_compute_update;', 'unsigned vka_compute_pass_list(')
         fixture += section(shc, 'static int compute_cursor_save(', '\n__attribute__')
         fixture += section(shc, "// For the boot hold's compute pass", '\n// ---------- Programs')
-        fixture += section(pso, '// After the first submission decided', '\nstatic void *pw_main(')
+        fixture += 'static int hc_present(uint64_t key); static void hc_start(void); static int hc_build(unsigned i); int hc_finish(unsigned made);\n'
+        fixture += take('runtime/vulkan/vka_pso.c', 'hold_decided g_hc_once g_hc_keys g_hc_n g_hc_resume g_hc_old HC_SKIPPED g_hc_result g_hc_in g_hc_start g_hc_private hold_live hold_enter hold_leave '
+                       'hc_list hc_one g_hc_mu g_hc_cv g_hc_next g_hc_epoch g_hc_lost g_hc_first hc_order hc_index hc_publish hc_claim hc_return hold_compute hold_plan')
         fixture += r"""
 static void hc_start(void) { g_hc_private = use_private; }
 static int hc_present(uint64_t key) { return reuse && key == 3; }
@@ -459,7 +456,7 @@ static int transferred;
 static int hc_merge(vka_cache_snapshot *s, unsigned made) { assert(finished && made); transferred = made; return !mergefail; }
 static void vka_cache_snapshot_close(vka_cache_snapshot *s) {}
 """
-        fixture += section(pso, 'static int hc_finish(unsigned made) {', '// A deliberate exit can kill')
+        fixture += take('runtime/vulkan/vka_pso.c', 'hc_finish')
         fixture += r"""
 static const char *rec;
 static void record(const char *s) { FILE *f = fopen(rec, "w"); fputs(s, f); fclose(f); }
@@ -566,7 +563,7 @@ int main(int argc, char **argv) {
 
     def test_old_guesses_are_deleted(self):
         # the files Predict unseen pipelines left (up to 1 GiB), of this driver and the others'; the caches, the recorded lists, the shader parts and another program's files stay
-        pso = (VK / 'vka_pso.c').read_text()
+        pso = whole(VK / 'vka_pso.c')
         self.assertIn('    guesses_drop();\n', section(pso, 'static void *saver_main(void *a) {', '\n}\n'))
         fixture = r"""
 #include <dirent.h>
@@ -579,7 +576,7 @@ int main(int argc, char **argv) {
 #define VLOG(...) (printf(__VA_ARGS__), printf("\n"))
 static char g_pc_path[1024], g_pw_shared[8] = "x";
 """
-        fixture += section(pso, 'static int game_list_next(', '\n}\n') + '\n}\n' + section(pso, 'static void guesses_drop(void) {', '\n}\n') + '\n}\n'
+        fixture += section(pso, 'static int game_list_next(', '\n}\n') + '\n}\n' + section(pso, 'void guesses_drop(void) {', '\n}\n') + '\n}\n'
         fixture += 'int main(int argc, char **argv) { (void)argc; snprintf(g_pc_path, sizeof g_pc_path, "%s", argv[1]); guesses_drop(); guesses_drop(); return 0; }\n'
         with tempfile.TemporaryDirectory() as td:
             d = Path(td) / 'files'; d.mkdir(); exe = Path(td) / 'drop'
@@ -596,7 +593,7 @@ static char g_pc_path[1024], g_pw_shared[8] = "x";
     def test_hold_compute_asks_the_saved_cache(self):
         # a program the game's saved cache file holds is not compiled again when the import's record began at 0 (vka_pso.c hc_saved, hc_build); a driver that would copy the
         # file's entries gets no second cache
-        pso = (VK / 'vka_pso.c').read_text()
+        pso = whole(VK / 'vka_pso.c')
         fixture = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -625,9 +622,9 @@ static vka_shader *vka_hold_shader(uint64_t key) { vka_shader *s = malloc(sizeof
 static uint64_t vka_shader_content(uint64_t key) { return key * 2; }
 static VkShaderModule vka_hold_module(VkDevice dev, vka_shader *cs) { (void)dev; (void)cs; return H(VkShaderModule, 1); }
 '''
-        fixture += section(pso, 'typedef struct {\n    VkPipeline p;', 'static cs_result cs_compile(')
-        fixture += section(pso, '#define VKA_PC_REF_STYPE', 'static const void *g_pc_map;')
-        fixture += section(pso, 'typedef struct {\n    VkDevice dev;\n    vka_fns fn;', '// DM_VK_FREE_PARTS')
+        fixture += take('runtime/vulkan/vka_pso.c', 'cs_result')
+        fixture += take('runtime/vulkan/vka_pso.c', 'VKA_PC_REF_STYPE vka_pc_ref')
+        fixture += take('runtime/vulkan/vka_pso.c', 'hc_device g_hc')
         fixture += section(pso, 'enum { HC_SKIPPED', '\n')
         fixture += r'''
 static int honours, compiled, dropped;
@@ -651,8 +648,8 @@ static cs_result cs_compile(VkDevice dev, PFN_vkCreateComputePipelines create, V
     return r;
 }
 '''
-        fixture += section(pso, 'static void hc_saved(hc_device *h) {', 'static void hc_start(void) {')
-        fixture += section(pso, 'static int hc_build(unsigned i) {', '// No writers left')
+        fixture += take('runtime/vulkan/vka_pso.c', 'hc_saved')
+        fixture += take('runtime/vulkan/vka_pso.c', 'hc_build')
         fixture += r'''
 int main(void) {
     vka_pck_ent st[2] = {{0}};

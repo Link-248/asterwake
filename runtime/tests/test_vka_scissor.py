@@ -4,12 +4,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 
 def source():
-    s = (VK / 'vka_draw.c').read_text()
+    s = whole(VK / 'vka_draw.c')
     start = s.index('    VkRect2D scr = R.area;', s.index('// Viewport and scissor (draw_viewport)'))
     stop = s.index('    { int xs = VKA_ENV', start)
     rd = next(line for line in s.splitlines() if 'DY_SET1(rd,' in line)

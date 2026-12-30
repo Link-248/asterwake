@@ -1,5 +1,6 @@
 """The background optimizer takes the waiting pipeline that draws the most first (vka_pso.c opt_take), the oldest among equals, and keeps the list's tail right."""
 import pathlib, re, subprocess, tempfile, unittest
+from tools.parts import whole
 
 SRC = pathlib.Path(__file__).resolve().parents[2] / 'runtime/vulkan/vka_pso.c'
 MAIN = r'''
@@ -28,7 +29,7 @@ int main(void) {
 
 class OptTake(unittest.TestCase):
     def test_most_drawn_first(self):
-        fn = re.search(r'static opt_job \*opt_take\(.*?\n}\n', SRC.read_text(), re.S).group(0)
+        fn = re.search(r'static opt_job \*opt_take\(.*?\n}\n', whole(SRC), re.S).group(0)
         with tempfile.TemporaryDirectory() as d:
             c, exe = pathlib.Path(d, 'a.c'), pathlib.Path(d, 'a')
             c.write_text(MAIN % fn)

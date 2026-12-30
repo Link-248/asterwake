@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -134,7 +135,7 @@ int main(void) {
             code = code[code.index(step) + len(step):]
 
     def test_capture_only_after_temporal_success(self):
-        replay = (VK / 'vka_exec.c').read_text()
+        replay = whole(VK / 'vka_exec.c')
         hook = 'vka_mlfg_capture(g_cb, o, s, d, z, m, mode,'
         self.assertEqual(replay.count(hook), 2)
         for branch in ('vka_dlss_fsr3(', 'vka_dlss_fsr4('):

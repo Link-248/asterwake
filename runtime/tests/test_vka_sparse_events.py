@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -19,10 +20,10 @@ def function(source, first):
 
 
 def fixture():
-    nvn = (NVN / "hle_nvn.c").read_text()
+    nvn = whole(NVN / "hle_nvn.c")
     sparse = (NVN.parent / "gpu/nvn_sparse.c").read_text()
     worker = (VK / "vka_worker.c").read_text()
-    replay = (VK / "vka_exec.c").read_text()
+    replay = whole(VK / "vka_exec.c")
     code = r"""
 #include <assert.h>
 #include <pthread.h>
@@ -60,7 +61,7 @@ static uint64_t walk(uint64_t a, uint64_t n, uint64_t *p) {
 #define nvn_sparse_alias alias
 #define nvn_sparse_buffer_run walk
 """
-    code += section(replay, "// OP_RENDER_COND on two counter records", "static int rc_cond(")
+    code += take('runtime/vulkan/vka_exec.c', 'rc_address vka_event_word')
     code += r"""
 static qs g_qs;
 static int t_worker = 1, ran;
@@ -87,9 +88,9 @@ enum { QT_PARK, QT_PASS, QT_RELEASE };
 static struct { int row, img; } g_stg_q[1];
 """
     code += function(worker, "static void fence_syncs(")
-    code += section(replay, "typedef struct { int kind; uint32_t mode, v, type;", "\nstatic pop *g_post")
+    code += take('runtime/vulkan/vka_exec.c', 'pop')
     code += "\nstatic pop *g_post; static int g_npost, g_postcap;\n"
-    code += function(replay, "static void post(pop o)")
+    code += take('runtime/vulkan/vka_exec.c', 'post')
     code += r"""
 static void complete(void) {
     pop *ops = g_post;
@@ -108,8 +109,8 @@ typedef struct { op_hdr h; p_wait_event w; } cmd;
 #define cs_op(...) ((void)0)
 """
     code += section(nvn, "static void put_hdr(", "\n") + "\n"
-    code += function(nvn, "NVN(nvnCommandBufferSignalEvent,")
-    code += function(nvn, "NVN(nvnCommandBufferReportValue,")
+    code += take('runtime/nvn/hle_nvn.c', 'nvnCommandBufferSignalEvent')
+    code += take('runtime/nvn/hle_nvn.c', 'nvnCommandBufferReportValue')
     code += r"""
 static cmd signal_cmd(volatile uint32_t *w, int mode, uint32_t value) {
     cmd r;

@@ -5,6 +5,7 @@ import functools
 import hashlib
 import math
 import operator
+from tools.parts import take
 import os
 from pathlib import Path
 import random
@@ -32,7 +33,7 @@ def build(d):
     (d / 'plan.inc').write_text(section(shader, 'static uint32_t g_sg_pin', 'static uint32_t cs_bytes') +
                                 section(shader, 'static uint64_t g_one_env', '// ---------- Modules only') +
                                 section(shader, 'static void prep_words(', '// Profile fs_nan_zero'))
-    (d / 'compile.inc').write_text(section(pso, 'typedef struct {\n    VkPipeline p;', 'static cs_result cs_create('))
+    (d / 'compile.inc').write_text(take('runtime/vulkan/vka_pso.c', 'cs_result cs_compile'))
     (d / 'module.inc').write_text(section(shader, 'static VkShaderModule spv_module_(', '// An instanced variant'))
     exe = d / 'compute'
     subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function', '-pthread', *INCLUDES, '-I', VK, '-I', d,

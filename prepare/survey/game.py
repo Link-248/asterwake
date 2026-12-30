@@ -435,7 +435,7 @@ def header(g, runtime=False):
         vegetation.extend(row)
     if len(vegetation) > 128 or len(vegetation) != len(set(vegetation)):
         sys.exit(f'{g.id}: mesh_vegetation_cut: at most 64 pairs, with unique keys')
-    # Task shaders drawn through compute whose converted module tests its cells against a depth pyramid (vka_memu_draw.inc, DM_VK_MESH_OCCLUSION): one key a row
+    # Task shaders drawn through compute whose converted module tests its cells against a depth pyramid (vka_drawmesh.c, DM_VK_MESH_OCCLUSION): one key a row
     occlusion = []
     for row in g.values('mesh_occlusion'):
         if len(row) != 1 or not re.fullmatch(r'[0-9a-f]{16}', row[0]) or row[0] in occlusion:

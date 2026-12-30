@@ -5,7 +5,7 @@
 // NVN2 task and mesh draws through compute (docs/reference/rendering.md "Mesh draws through compute"), the Vulkan side that is not a draw: each task / mesh shader's
 // compute form and vertex shader (made from the library's own modules by vka_memu_spv.c, as derived shaders with keys of their own, so the pipeline cache and the
 // prewarm list keep them), the arena the converted modules write into (device-local, one per submission in flight, grown when a submission asked for more), and the
-// helper passes (memu/memu_setup.comp, memu/memu_dist.comp). The batches of a pass's draws are vka_draw.c's (vka_memu_draw.inc); the look-ahead that finds them is
+// helper passes (memu/memu_setup.comp, memu/memu_dist.comp). The batches of a pass's draws are vka_draw.c's (vka_drawmesh.c); the look-ahead that finds them is
 // vka_exec.c's memu_scan. GPL-3.0-or-later: see vka_memu_abi.h.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -22,7 +22,7 @@
 #include <unistd.h>
 
 uint64_t vka_memu_n_batches, vka_memu_n_draws, vka_memu_n_splits, vka_memu_n_skip;
-extern uint64_t vka_memu_n_cross, vka_memu_n_dropped, vka_memu_n_nbar, vka_memu_n_cond, vka_memu_n_cskip, vka_memu_n_soa, vka_memu_n_soa_no, vka_memu_n_vcut;   // vka_memu_draw.inc
+extern uint64_t vka_memu_n_cross, vka_memu_n_dropped, vka_memu_n_nbar, vka_memu_n_cond, vka_memu_n_cskip, vka_memu_n_soa, vka_memu_n_soa_no, vka_memu_n_vcut;   // vka_drawmesh.c
 static uint64_t g_wg_mesh, g_wg_task, g_words;   // what the finished submissions ran and handed out (harvest): mesh and task workgroups, arena words (the statistics)
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 uint64_t vka_frame(void);   // vka_exec.c
@@ -263,7 +263,7 @@ int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) {
 
 // ---------- The arena ----------
 // One buffer all submissions share (g_big, below), with a control buffer per submission in flight: taken at the submission's first emulated batch (its counter
-// cleared in the command buffer), given the submission's fence at its commit (vka_memu_retire), free again once that fence is done. Each batch hands it out from its start (vka_memu_draw.inc memu_restart, DM_VK_MESH_EMU_RESET), so it holds
+// cleared in the command buffer), given the submission's fence at its commit (vka_memu_retire), free again once that fence is done. Each batch hands it out from its start (vka_drawmesh.c memu_restart, DM_VK_MESH_EMU_RESET), so it holds
 // the largest batch, not the whole submission. Its control words are host-visible: once the fence is done, the most a batch of the submission asked for is read
 // (harvest). Workgroups that did not fit were not drawn (geometry lost: counted, logged). Sizing ahead (vka_memu_size.h): what the submission's slot (its place among
 // the frame's mesh-using submissions) asked for lately, and for the first frames the slot's peak of earlier runs ($DM_TEMP/vk_mesh_batch.txt; vk_mesh_arena.txt when
@@ -490,7 +490,7 @@ int vka_memu_helpers(VkPipeline *setup, VkPipeline *dist, VkPipelineLayout *layo
     if (state < 0) return 0;
     *setup = ps; *dist = pd; *layout = pl; return 1;
 }
-// The occlusion test's depth pyramid (memu/memu_occ.comp; vka_memu_draw.inc, DM_VK_MESH_OCCLUSION): its pipeline and layout (push descriptors: the depth image, sampled,
+// The occlusion test's depth pyramid (memu/memu_occ.comp; vka_drawmesh.c, DM_VK_MESH_OCCLUSION): its pipeline and layout (push descriptors: the depth image, sampled,
 // and the buffer of the levels; push constants: the level's source and destination), made at its first use
 int vka_memu_occ_pipe(VkPipeline *pipe, VkPipelineLayout *layout) {
     static int state; static VkPipeline p; static VkPipelineLayout pl;

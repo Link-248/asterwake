@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -17,7 +18,7 @@ else:
 
 @lru_cache(None)
 def _legacy_texture_source():
-    return (DM / "runtime/vulkan/vka_tex.c").read_text()
+    return whole(DM / "runtime/vulkan/vka_tex.c")
 
 
 def section(first, end):
@@ -73,9 +74,9 @@ static uint64_t vka_frame(void) { return 4; }
         code += "static void complete(uint64_t v) { pthread_mutex_lock(&g_fmu); fence_mark(g_ended, &g_done, v);\n"
         a = dev.index("after_rec *run = NULL, **pp = &g_after;", dev.index("fence_mark(g_ended, &g_done, p->fence)"))
         code += dev[a:dev.index("\n    }", a)] + "\n}\n"
-        code += section("static inline void img_used(", "// An upload recorded into")
-        code += section("vka_img *vka_tex_acquire(", "// References to the live")
-        code += section("vka_img *vka_tex_ref(", "void vka_tex_drop_pool(")
+        code += take('runtime/vulkan/vka_tex.c', 'img_used')
+        code += take('runtime/vulkan/vka_tex.c', 'vka_tex_acquire')
+        code += take('runtime/vulkan/vka_tex.c', 'vka_tex_ref')
         code += r"""
 static int worker_up, g_in_sub, destroyed, queued;
 static void retire_pre(void *arg) { assert(arg == &img); queued++; }
@@ -192,12 +193,12 @@ static void *allocate(size_t n) { allocated+=n; return malloc(n); }
 #define malloc allocate
 """
         code += "static struct { void (*vkCmdCopyBufferToImage)(VkCommandBuffer,VkBuffer,VkImage,VkImageLayout,int,const VkBufferImageCopy *); } vk;\n"
-        code += section("enum { GW_COPY,", "static _Atomic uint64_t g_ub_write_epoch;")
-        code += section("static uint8_t *gw_content(", "// A raw store's address")
-        code += section("static int unmapped_content(", "static uint64_t ft_hash(")
-        code += section("static uint64_t g_st_up[", "// New images (vka_tex_get:")
-        code += section("void mtl_pkg_stats(", "// The CPU wrote the texture's storage:")
-        code += section("static int upload_rows_tracked(", "// A dense block-linear 2D texture")
+        code += take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq')
+        code += take('runtime/vulkan/vka_tex.c', 'gw_content')
+        code += take('runtime/vulkan/vka_tex.c', 'unmapped_content')
+        code += take('runtime/vulkan/vka_tex.c', 'g_st_up g_up_ns mtl_upload_ns_take mtl_upload_bytes')
+        code += take('runtime/vulkan/vka_tex.c', 'mtl_pkg_stats')
+        code += take('runtime/vulkan/vka_tex.c', 'upload_rows_tracked')
         code += section("static int upload_bands_tracked(", "    // Only a full upload can acknowledge")
         code += r"""
     return 1; // band selection accepted
@@ -344,7 +345,6 @@ int main(void){
         run_texture("region_writes")
 
     def test_linear_texture_writes(self):
-        hle = (DM / "runtime/nvn/hle_nvn.c").read_text()
         code = r"""
 #include "gpu/nvn_obj.h"
 #include "gpu/nvn_deswizzle.h"
@@ -365,7 +365,7 @@ static int uploads, prepares;
 #define mtl_tex_cpu_written(...) abort()
 #define mtl_tex_write_region(t,l,b,r,s,row,img) (src_row=(row),uploads++)
 """
-        code += hle[hle.index("// CPU texture write (NVN WriteTexels)"):hle.index("// GPU copies into a texture the host uploads")]
+        code += take('runtime/nvn/hle_nvn.c', 'write_region_bl write_texels nvnTextureWriteTexels nvnTextureWriteTexelsStrided')
         code += r"""
 // Linear writes use the pool pitch independently of the caller's row pitch. Compare the entire
 // backing store so writes into row padding, neighboring texels or either guard are visible.
@@ -427,7 +427,7 @@ int main(void) {
         run_texture("sparse_read")
 
     def test_timestamp_clear_order(self):
-        src = (DM / "runtime/vulkan/vka_exec.c").read_text()
+        src = whole(DM / "runtime/vulkan/vka_exec.c")
         def block(first, end):
             start = src.index(first)
             return src[start:src.index(end, start)]
@@ -458,11 +458,13 @@ static int raw;
 static int locks;
 static int counted_lock(pthread_mutex_t *mu) { locks++; return pthread_mutex_lock(mu); }
 #define pthread_mutex_lock counted_lock
-""" + section("enum { GW_COPY", "// Each draw writes its own log")
+""" + take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq g_ub_write_epoch GWK_BITS gwk g_gwk gwk_note gwk_over vka_ub_write_epoch g_gw_due gw_add mip_moves vka_tex_gw_fill '
+          'vka_tex_gw_update vka_tex_gw_opaque')
     + section("uint64_t vka_tex_counter_mark(", '#endif')
-    + block("typedef struct { int kind; uint32_t mode, v, type;", "static uint64_t g_frame,")
-    + block("enum { RCK_TS", "static int g_rcl")
-    + block("typedef struct { uint64_t addr; unsigned mask, next;", "static void post_run(") + r"""
+    + take('runtime/vulkan/vka_exec.c', 'pop g_post g_npost')
+    + take('runtime/vulkan/vka_exec.c', 'RCK_TS rc_ent RCM_MAX g_rcm g_rcm_cap g_n_sub g_rc_rec g_rc_subf rcm_find rc_note rc_sub_done')
+    + take('runtime/vulkan/vka_exec.c', 'rc_store_slot g_rc_slots g_rc_used g_rc_mu g_rc_live g_rc_store_lo g_rc_pages g_rc_unlogged vka_rc_unlogged vka_counter_source rc_touched rc_reserve '
+          'vka_rc_transfer rc_store') + r"""
 int main(void) {
     uint32_t mem[12], expected[12];
     uint64_t a = (uintptr_t)(mem + 2), rec[2] = {0, UINT64_C(0x1020304050607080)};
@@ -574,8 +576,7 @@ int main(void) {
 
     def run_counter_fixture(self, main):
         obj = (DM / "runtime/gpu/nvn_obj.h").read_text()
-        src = (DM / "runtime/vulkan/vka_exec.c").read_text()
-        draw = (DM / "runtime/vulkan/vka_draw.c").read_text()
+        src = whole(DM / "runtime/vulkan/vka_exec.c")
 
         def block(first, end):
             start = src.index(first)
@@ -617,20 +618,22 @@ static uint64_t done, g_oq_head;
 enum { OQ_N = 64 };
 void vka_rc_transfer(uint64_t, uint64_t);
 int vka_counter_source(uint64_t);
-""" + section("enum { GW_COPY", "// Each draw writes its own log")
-    + section("typedef struct {\n    const uint8_t *table;", "static int img_by_mem(")
-    + section("static int gml_may_write(", '#include "vka_mip_back.inc"')
-    + block("typedef struct { int kind; uint32_t mode, v, type;", "static uint64_t g_frame,")
-    + block("enum { RCK_TS", "static int g_rcl")
-    + block("static uint64_t g_rcg_lo,", "static int rcg_init(")
-    + block("typedef struct { uint64_t addr; unsigned mask, next;", "static void post_run(")
-    + block("static int rc_known(", "// DM_VK_RC_LOG=<lines>")
+""" + take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq g_ub_write_epoch GWK_BITS gwk g_gwk gwk_note gwk_over vka_ub_write_epoch g_gw_due gw_add mip_moves vka_tex_gw_fill '
+          'vka_tex_gw_update vka_tex_gw_opaque')
+    + take('runtime/vulkan/vka_tex.c', 'gml_table gml_log g_gml_pending g_gml_pages vka_tex_gml_take')
+    + take('runtime/vulkan/vka_tex.c', 'gml_may_write vka_tex_raw_pending vka_tex_counter_mark vka_tex_counter_read')
+    + take('runtime/vulkan/vka_exec.c', 'pop g_post g_npost')
+    + take('runtime/vulkan/vka_exec.c', 'RCK_TS rc_ent RCM_MAX g_rcm g_rcm_cap g_n_sub g_rc_rec g_rc_subf rcm_find rc_note rc_sub_done')
+    + take('runtime/vulkan/vka_exec.c', 'g_rcg_lo g_rcs_n RCG_RING rcg_ent g_rcgr g_rcgr_h g_rcg_cur')
+    + take('runtime/vulkan/vka_exec.c', 'rc_store_slot g_rc_slots g_rc_used g_rc_mu g_rc_live g_rc_store_lo g_rc_pages g_rc_unlogged vka_rc_unlogged vka_counter_source rc_touched rc_reserve '
+          'vka_rc_transfer rc_store')
+    + take('runtime/vulkan/vka_exec.c', 'rc_known')
     + obj[obj.index("typedef struct { uint32_t op, size; } op_hdr;"):obj.index("// Payload (immediately follows op_hdr)")]
     + next(line.split("//")[0] for line in obj.splitlines() if "} p_render_cond;" in line)
-    + block("static int memu_allowed(", "// One walk from record p;")
-    + block("static void rc_side(", "// OP_RENDER_COND on two counter records")
-    + block("static int rc_cond(", "static void rc_draw_count(")
-    + draw[draw.index("static int gmem_log("):draw.index("// Placeholders for unbound images")] + main)
+    + take('runtime/vulkan/vka_exec.c', 'memu_allowed')
+    + take('runtime/vulkan/vka_exec.c', 'rc_side rc_block_ok')
+    + take('runtime/vulkan/vka_exec.c', 'rc_cond')
+    + take('runtime/vulkan/vka_draw.c', 'gmem_log') + main)
 
     def test_depth_resolve_preserves_gpu_render_conditions(self):
         self.run_counter_fixture(r"""
@@ -708,8 +711,7 @@ int main(void) {
 """)
 
     def test_integer_clear_uses_the_actual_attachment_type(self):
-        src = (DM / "runtime/vulkan/vka_exec.c").read_text()
-        convert = src[src.index("static void clear_integer_view("):src.index("static const float *clear_floats(")]
+        convert = take('runtime/vulkan/vka_exec.c', 'clear_integer_view')
         run_fixture(r"""
 #include <assert.h>
 #include <string.h>
@@ -756,7 +758,7 @@ int main(void) {
 """)
 
     def test_android_command_dispatch_preserves_slot_wrappers(self):
-        hle = (DM / 'runtime/nvn/hle_nvn.c').read_text()
+        hle = whole(DM / 'runtime/nvn/hle_nvn.c')
         first = hle.index('static void *nvn_lookup(')
         lookup = hle[first:hle.index('\n}', first) + 2]
         run_fixture(r'''
@@ -799,7 +801,7 @@ int main(void) {
 ''')
 
     def test_android_control_memory_refills_and_guards(self):
-        src = (DM / "runtime/nvn/hle_nvn.c").read_text()
+        src = whole(DM / "runtime/nvn/hle_nvn.c")
 
         def part(start, end):
             i = src.index(start)
@@ -833,9 +835,14 @@ static void dm_guest_write_prepare(void *p, size_t n) {
 static size_t hostseg_size(cmd_t *o, int p, size_t n) { assert(n == 32); return sizeof host; }
 static uint8_t *hostseg_take(cmd_t *o, size_t n) { assert(n == sizeof host); lent++; return host; }
 uint64_t dm_nvn_frame_count(void) { return 0; }
-""" + part("#define OP_RESERVE 16", "// Host-supplied segment")
-        + part("NVN(nvnCommandBufferAddControlMemory,", "NVN(nvnCommandBufferCopyCommands,")
-        + part("NVN(nvnCommandBufferGetCommandMemoryUsed,", "// nvnProgramSetShadersExt") + r"""
+""" + take('runtime/nvn/hle_nvn.c', 'OP_RESERVE nvnCommandBufferInitialize nvnCommandBufferFinalize nvnCommandBufferSetMemoryCallback nvnCommandBufferGetMemoryCallback '
+          'nvnCommandBufferSetMemoryCallbackData nvnCommandBufferGetMemoryCallbackData align8 g_cs g_cs_mu cs_on cs_op cs_dump put_hdr cmd_new_segment')
+        + take('runtime/nvn/hle_nvn.c', 'nvnCommandBufferAddControlMemory control_record record_shader_scratch nvnCommandBufferSetShaderScratchMemory record_compute_priority '
+              'nvnCommandBufferSetComputeWorkloadPriority record_resource_occupancy nvnCommandBufferSetResourceOccupancy cmd_alloc_keep cmd_alloc '
+              'nvnCommandBufferBeginRecording nvnCommandBufferEndRecording nvnCommandBufferIsRecording')
+        + take('runtime/nvn/hle_nvn.c', 'nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize '
+              'nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferSetCommandMemoryCallbackEnabled '
+              'nvnCommandBufferSetControlMemoryCallbackEnabled') + r"""
 static void refill(NVNcommandBuffer *c, NVNcommandBufferMemoryEvent event, size_t n, void *data) {
     assert(data == &prepared);
     if (event == NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_COMMAND_MEMORY) {
@@ -957,8 +964,7 @@ int main(void) {
 
 
     def test_android_integer_clear_record_size_and_values(self):
-        src = (DM / "runtime/nvn/hle_nvn.c").read_text()
-        record = src[src.index("static void clear_integer("):src.index("NVN(nvnCommandBufferClearColori,")]
+        record = take('runtime/nvn/hle_nvn.c', 'clear_integer')
         run_fixture(r"""
 #include <assert.h>
 #include <stdatomic.h>
@@ -1009,7 +1015,6 @@ int main(void) {
 
     def storage_pointer(self, main):
         vk = DM / "runtime/vulkan"
-        draw = (vk / "vka_draw.c").read_text()
         code = r"""
 #include <assert.h>
 #include <pthread.h>
@@ -1068,11 +1073,12 @@ static uint64_t vka_buffer_run(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize
 }
 static int gml_may_write(uint64_t a, uint64_t n, uint64_t done) { return a <= raw && raw < a + n; }
 """
-        code += section("enum { GW_COPY", "// Each draw writes its own log")
-        code += section("static uint64_t gw_base(", "// The storage [mem,")
-        code += section("static const gw_t *gw_source(", "// Overlay pending writes")
-        code += draw[draw.index("static void ub_apply("):draw.index("// Clears waiting for the pass")]
-        code += draw[draw.index("static int cpu_read("):draw.index("int vka_cpu_read(")]
+        code += take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq g_ub_write_epoch GWK_BITS gwk g_gwk gwk_note gwk_over vka_ub_write_epoch g_gw_due gw_add mip_moves vka_tex_gw_fill '
+                    'vka_tex_gw_update vka_tex_gw_opaque')
+        code += take('runtime/vulkan/vka_tex.c', 'gw_base')
+        code += take('runtime/vulkan/vka_tex.c', 'gw_source vka_tex_storage_pointer')
+        code += take('runtime/vulkan/vka_draw.c', 'ub_apply ub_flush vka_rp_ub_defer')
+        code += take('runtime/vulkan/vka_draw.c', 'cpu_read rd_cb')
         code += r"""
 static uint64_t resolve(int stage, uint64_t addr) {
     vka_bstate s = {0};
@@ -1194,9 +1200,9 @@ static uint64_t dm_guest_read_mapped(void *dst, uintptr_t addr, size_t n) {
     return 0;
 }
 """
-        code += section("enum { GW_COPY", "static int mip_moves")
-        code += section("static uint64_t gw_base(", "// The storage [mem,")
-        code += section("static const gw_t *gw_source(", "const char *vka_tex_index_read(")
+        code += take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq g_ub_write_epoch GWK_BITS gwk g_gwk gwk_note gwk_over vka_ub_write_epoch g_gw_due gw_add')
+        code += take('runtime/vulkan/vka_tex.c', 'gw_base')
+        code += take('runtime/vulkan/vka_tex.c', 'gw_source vka_tex_storage_pointer g_gwo_calls vka_tex_overlay_counts gw_overlay vka_tex_gw_read vka_tex_handle_words')
         code += r"""
 int main(void) {
     uint32_t cpu[] = {11, 12, 13, 14}, words[4], src = 51, id = 21;
@@ -1256,8 +1262,7 @@ int main(void) {
         run_fixture(code)
 
     def test_compute_handles_precede_aliased_output_writes(self):
-        draw = (DM / "runtime/vulkan/vka_draw.c").read_text()
-        bind = draw[draw.index("static int bind_sets("):draw.index("static int ahead_images(")]
+        bind = take('runtime/vulkan/vka_draw.c', 'bind_sets')
         # Writable storage can alias the dispatch's input table. Binding that
         # output records an opaque write which would mask the initial handles.
         self.assertLess(bind.index("vka_tex_handle_words("), bind.index("stage_writes("))
@@ -1358,13 +1363,13 @@ static int upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {
     memcpy(gpu, t->mem, sizeof gpu); return 1;
 }
 """
-        code += section("enum { EDGE_PARTIAL =", "static int mip_cpu_clean(")
-        code += section("enum { GW_COPY,", "static _Atomic uint64_t g_ub_write_epoch;")
-        code += section("static uint8_t *gw_content(", "// A raw store's address")
-        code += section("static uint64_t ft_hash(", "static inline void block_changed(")
-        code += section("static int upload_tracked_sync(", "static int upload_fill(")
-        code += section("static vka_img *by_next(", "static void gw_grow(")
-        code += section("void vka_tex_gw_apply(", "// ---------- Level children")
+        code += take('runtime/vulkan/vka_tex.c', 'EDGE_PARTIAL')
+        code += take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq')
+        code += take('runtime/vulkan/vka_tex.c', 'gw_content')
+        code += take('runtime/vulkan/vka_tex.c', 'ft_hash edge_take img_edges_forget img_edges_take mip_cpu_clean g_edge_skips mtl_pkg_edge_skips img_edges_clean')
+        code += take('runtime/vulkan/vka_tex.c', 'upload_tracked_sync upload_tracked')
+        code += take('runtime/vulkan/vka_tex.c', 'by_next')
+        code += take('runtime/vulkan/vka_tex.c', 'vka_tex_gw_apply')
         code += section("void vka_tex_writeback(", "    // CPU copies bypass") + "}\n"
         run_fixture(code + r"""
 int main(int argc, char **argv) {
@@ -1412,7 +1417,6 @@ int main(int argc, char **argv) {
         run_texture("late_skip_matrix")
 
     def test_grid_copies_opt_in(self):
-        mem = (DM / "runtime/vulkan/vka_mem.c").read_text()
         code = r"""
 #include <assert.h>
 #include <errno.h>
@@ -1432,7 +1436,7 @@ static int plat_mem_read(uintptr_t p, void *dst, size_t bytes) {
 #define mono_ns() 0
 #define VLOG(...) ((void)0)
 """
-        code += mem[mem.index("enum { GRID_CPU_BYTES"):mem.index("// ---------- Resident keeper")]
+        code += take('runtime/vulkan/vka_mem.c', 'GRID_CPU_BYTES grid_cpu_digest grid_cpu_sample grid_cpu_copy grid_cpu_memcpy dm_gfx_guest_memcpy')
         run_fixture(code + r"""
 int main(void) {
     static unsigned char src[GRID_CPU_BYTES], dst[GRID_CPU_BYTES];
@@ -1555,8 +1559,7 @@ int main(void) {
         run_texture("destroyed_slots")
 
     def test_pressure_returns_free_heap(self):
-        mem = (DM / "runtime/vulkan/vka_mem.c").read_text()
-        self.assertIn("heap_pressure();", mem[mem.index("static void *maps_main("):mem.index("static void maps_start_once(")])
+        self.assertIn("heap_pressure();", take('runtime/vulkan/vka_mem.c', 'maps_main'))
         code = r"""
 #include <assert.h>
 #include <stdio.h>
@@ -1575,7 +1578,7 @@ static struct mallinfo mallinfo(void) { reads++; return heap; }
 static int mallopt(int op, int v) { assert(op == M_PURGE && !v); return ++calls; }
 static int vkrs_status(uint64_t *a, uint64_t *w) { *a = (100 - calls) * VKTL_MIB; *w = 50 * VKTL_MIB; return 1; }
 """
-        code += mem[mem.index("static void heap_pressure("):mem.index("static void *maps_main(")]
+        code += take('runtime/vulkan/vka_mem.c', 'heap_pressure')
         code += r"""
 int main(void) {
     heap.fordblks = 77 * VKTL_MIB;
@@ -1856,7 +1859,7 @@ int main(void) {
 
     def staging_fixture(self):
         worker = (DM / "runtime/vulkan/vka_worker.c").read_text()
-        replay = (DM / "runtime/vulkan/vka_exec.c").read_text()
+        replay = whole(DM / "runtime/vulkan/vka_exec.c")
         code = r"""
 #include <assert.h>
 #include <stdio.h>
@@ -2022,9 +2025,6 @@ int main(int argc, char **argv) {
         run_texture("paired")
 
     def test_texture_copy_staging_allocation(self):
-        hle = (DM / "runtime/nvn/hle_nvn.c").read_text()
-        start = hle.index("int nvn_tex_mirror_t2t(")
-        end = hle.index("\n}", start) + 2
         code = r"""
 #include <assert.h>
 #include <stdlib.h>
@@ -2034,7 +2034,7 @@ int main(int argc, char **argv) {
 #define mirror_prepare(...) 0
 #define write_region_bl(...) 0
 """
-        code += hle[start:end]
+        code += take('runtime/nvn/hle_nvn.c', 'nvn_tex_mirror_t2t')
         code += r"""
 int main(void) {
     uint8_t src[64], dst[64];
@@ -2080,11 +2080,10 @@ static int g_nsreg, g_nsres;
 #define VLOG(...) ((void)0)
 #define VRED_ONCE(...) ((void)0)
 """
-        code += section("typedef struct { tex_t t; view_t v; uint8_t has_v, img;", "static void mark_video_entries")
-        code += section("static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id) {",
-                        "void mtl_set_tex_pool_n")
-        code += section("static int capture_id(", "int vka_cap_cpuw")
-        hle = (DM / "runtime/nvn/hle_nvn.c").read_text()
+        code += take('runtime/vulkan/vka_tex.c', 'treg_ent g_treg g_ntreg REG_PAGE reg_page reg_pages g_high_tex page_entry direct_texture')
+        code += take('runtime/vulkan/vka_tex.c', 'dirty treg vka_tex_id_is_buffer mtl_reg_tex mtl_reg_image high_sampler registered_sampler direct_sampler mtl_registered_samp mtl_reg_samp')
+        code += take('runtime/vulkan/vka_tex.c', 'capture_id vka_cap_treg vka_cap_sreg')
+        hle = whole(DM / "runtime/nvn/hle_nvn.c")
         start = hle.index("static p_bind_handles *bind_handles(")
         code += r"""
 #define __ANDROID__ 1

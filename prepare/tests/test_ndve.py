@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tools.parts import take
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 import shader_split as split
@@ -128,8 +129,7 @@ class NdveTests(unittest.TestCase):
 
     def test_a_library_without_the_list_leaves_the_known_shaders_out(self):
         """vka_is_ndve_key: the built-in keys only where film-networks.tsv is missing (a library of an older version), not where it is there and empty"""
-        src = (Path(__file__).resolve().parents[2] / 'runtime/vulkan/vka_draw.c').read_text(encoding='utf-8')
-        part = src[src.index('static uint64_t g_ndve[256]'):src.index("// A compute shader's float storage images bound")]
+        part = take('runtime/vulkan/vka_draw.c', 'g_ndve g_ndve_n NDVE_BEFORE_LIST ndve_load vka_is_ndve_key')
         code = """#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>

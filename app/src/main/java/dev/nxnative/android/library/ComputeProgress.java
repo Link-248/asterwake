@@ -64,7 +64,7 @@ public final class ComputeProgress {
         File root = c.getExternalFilesDir(null);
         if (root == null) return null;
         File file = file(c, GpuCacheLease.cacheDirectory(root, title, build), title);
-        ComputeProgress compute = read(file), parts = read(new File(file + ".parts"));   // the graphics pipelines' shader parts, made after the compute pass (vka_parts.inc)
+        ComputeProgress compute = read(file), parts = read(new File(file + ".parts"));   // the graphics pipelines' shader parts, made after the compute pass (vka_psoparts.c)
         if (compute == null) return null;
         // The pipelines earlier plays recorded, the pass's last part (vka_pso.c). No record: made by a version that did not count them, or no pass since
         ComputeProgress logged = read(new File(file + ".logged"));
@@ -226,10 +226,10 @@ public final class ComputeProgress {
         return parts != null && parts.total > 0 && parts.skipped == 0;   // (0 of 0: the game's files name no pairs, nothing was made. Skipped: no room for the rest. The start keeps its other help)
     }
 
-    // What the pass keeps free (vka_parts.inc PT_FREE_MB), and over twice what a stored part takes (26 KB in Mario Kart World): a pass begun with this much makes them all
+    // What the pass keeps free (vka_psoparts.c PT_FREE_MB), and over twice what a stored part takes (26 KB in Mario Kart World): a pass begun with this much makes them all
     private static final long PARTS_KEEP_FREE = 2048L << 20, PART_ROOM = 64 << 10;
 
-    /** Free storage at which the pass is worth running again for the shader parts it left out because the storage was nearly full (vka_parts.inc pt_short); 0 = it left none out for that */
+    /** Free storage at which the pass is worth running again for the shader parts it left out because the storage was nearly full (vka_psoparts.c pt_short); 0 = it left none out for that */
     public static long partsRoom(Context c, String title, String build) {
         File root = c.getExternalFilesDir(null);
         if (root == null || !partsWanted(c, title)) return 0;

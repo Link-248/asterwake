@@ -756,7 +756,7 @@ static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_
 // all = every pixel shader. The console's GPU can blend with zero times anything as zero (NV9097_SET_BLEND_FLOAT_OPTION), so a NaN colour under a zero alpha adds nothing there;
 // Adreno's blend keeps the NaN. NVN's driver sets it for every game: the command stream it starts with holds 0x80010670
 // Unset (or blend) = every pixel shader, but only colours whose alpha is 0 (vka_spv_fout_finite's clear_only): the console's rule and nothing more. In every game.
-// Parts made before play know it by their set (vka_parts.inc pt_set_now)
+// Parts made before play know it by their set (vka_psoparts.c pt_set_now)
 static uint64_t g_fnz_env[16]; static int g_fnz_nenv, g_fnz_off, g_fnz_all;
 static void fs_nan_zero_env(void) {
     const char *q = getenv("DM_VK_FS_NAN_ZERO");
@@ -1955,7 +1955,7 @@ void mtl_prog_prefetch(const prog_t *p) {
     if (n) vka_pso_libs_ahead(p->serial, key, n);
 }
 
-// nvnCommandBufferBindProgram with a compute, task or mesh stage, on the game's thread: the program's first bind queues its shaders (vka_csahead.inc). By its serial, in a
+// nvnCommandBufferBindProgram with a compute, task or mesh stage, on the game's thread: the program's first bind queues its shaders (vka_psocs.c). By its serial, in a
 // table that may forget (two serials of one slot): asked again, a shader whose pipeline is there costs its thread a lookup
 void mtl_prog_bound(const prog_t *p) {
     enum { SEEN = 1 << 14 }; static _Atomic uint64_t seen[SEEN];

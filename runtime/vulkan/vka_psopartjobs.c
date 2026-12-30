@@ -1,18 +1,12 @@
-// The parts pass's queue (vka_parts.inc). One visit per pair or recipe, one request per distinct stored name.
+// Pipelines, one part: the work list for pipelines made ahead
+#if defined(__ANDROID__)
+#include "vka_pso_parts.h"
+// The large ordinary lists and jobs keep their sizes. Only the parts pass needs the extra stages.
+enum { PT_STAGE_LIMIT = 4096 };
+#include "vka_partid.h"
+// The parts pass's queue (vka_psoparts.c). One visit per pair or recipe, one request per distinct stored name.
 // A job keeps a pointer into the immutable recipe list or the masks of one inferred form, never a whole graphics key.
 static uint32_t pt_first_start = 1;   // smallest usable pad_start_of in the library
-enum { PT_PLAIN, PT_TEXTURE, PT_RECIPE, PT_UINT, PT_MIXED, PT_DUAL, PT_CENTROID, PT_LATE, PT_BOTH, PT_VIN, PT_ALPHA, PT_REASONS };
-typedef struct {
-    uint8_t kind, depth, buffers, cp;
-    union { const uint8_t *recipe; uint64_t tex[2]; struct { uint32_t u, s; } vin; uint8_t alpha; };
-} ptform;
-typedef struct { ptpair p; ptform form; uint32_t need[2], bytes; } ptjob;   // need: record number + 1, stable when the index grows
-typedef struct { uint64_t code; uint32_t slot; union { uint32_t job, owner; }; uint8_t stage, kind, start; } ptname;
-typedef struct {
-    ptname *names; uint32_t links; uint64_t *asked; size_t mask;
-    ptjob *job; uint32_t n, cap, had, total, left, count[PT_REASONS], starts, recipes, limit; uint64_t used, staged;
-    uint8_t *seen; int retry, renew, typed, listed; uint16_t programs;   // seen: 1 met, 2 an older store may have this name on another sample mode
-} ptplan;
 
 // One supported multisample count selects the full module. Some devices offer four samples but not two.
 static uint8_t pt_samples(void) {
@@ -20,7 +14,7 @@ static uint8_t pt_samples(void) {
     return counts & 2 ? 2 : counts & 4 ? 4 : 1;
 }
 // The key for both planning and making a job. A recipe contributes only the state of the shader parts on this device.
-static void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {
+void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {
     memset(k, 0, sizeof *k); k->samples = 1; k->gl_depth = f->depth;
     switch (f->kind) {
     case PT_RECIPE:
@@ -252,10 +246,7 @@ static int pt_program(ptplan *a, uint64_t vs, uint64_t fs, const uint64_t stages
     if (a->total != before) a->programs = row;
     return 1;
 }
-static int pt_order(const ptjob *j) {
-    return !j->p.extra ? 0 : j->p.first || j->form.kind == PT_RECIPE ? 3 : j->p.vertices ? 2 : 1;
-}
-static int pt_stage_list(ptplan *a) {
+int pt_stage_list(ptplan *a) {
     const char *lib = vka_shader_lib_path(), *slash = strrchr(lib, '/'); char path[1100], line[112];
     snprintf(path, sizeof path, "%.*s/stage-programs.tsv", slash ? (int)(slash - lib) : 1, slash ? lib : ".");
     FILE *f = fopen(path, "r");
@@ -282,7 +273,7 @@ static int pt_stage_list(ptplan *a) {
     if (f) { if (used || ferror(f)) a->listed = 0; fclose(f); }
     return 1;
 }
-static int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen) {
+int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen) {
     *a = (ptplan){.had = g_pt_n, .retry = retry, .renew = renew, .seen = seen, .typed = vka_pass_typed(TYPED_ASK)};
     for (uint32_t i = 0; i < n; i++) if (!pt_forms(a, all[i], NULL)) return 0;
     a->listed = a->total != 0;   // at least one usable pair from the list or library, before adding recipes
@@ -349,7 +340,7 @@ fail:
 }
 // Finish trying the old blobs under their new names first. Otherwise a stop after replacing a plain record could
 // leave the next process with no way to find the matching bytes. No worker group crosses this boundary.
-static uint32_t pt_copies(ptplan *a) {
+uint32_t pt_copies(ptplan *a) {
     uint32_t end = 0;
     for (uint32_t i = 0; i < a->n; i++) {
         uint32_t s = a->job[i].need[1];
@@ -363,7 +354,7 @@ static uint32_t pt_copies(ptplan *a) {
 // partners. Keep all starts for shaders with no list, as before. The 20,000 guesses are not a list.
 static int pt_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return (x > y) - (x < y); }
 enum { PT_GUESSED = 20000 };
-static uint32_t pt_any(ptpair **list, uint32_t n) {
+uint32_t pt_any(ptpair **list, uint32_t n) {
     uint64_t *vs, *fs, at[PT_STARTS] = {0}, first = 0, few = 0;
     uint32_t nvs, nfs = vka_shader_lib_graphics(&vs, &nvs, &fs), start = 0, starts = 0, small = 0, m = n == PT_GUESSED ? 0 : n;
     if (nfs == UINT32_MAX) return UINT32_MAX;
@@ -390,3 +381,4 @@ static uint32_t pt_any(ptpair **list, uint32_t n) {
     free(vs); free(fs); free(listed); *list = p;
     return o;
 }
+#endif

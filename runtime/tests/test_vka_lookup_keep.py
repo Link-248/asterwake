@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import take
 
 GFX = Path(__file__).resolve().parents[1]
 
@@ -18,10 +19,8 @@ def function(source, start):
 
 class LookupKeep(unittest.TestCase):
     def test_nothing_stale(self):
-        nvn = (GFX / "nvn/hle_nvn.c").read_text()
         header = (GFX / "gpu/nvn_sparse.h").read_text()
         sparse = (GFX / "gpu/nvn_sparse.c").read_text()
-        mem = (GFX / 'vulkan/vka_mem.c').read_text()
         code = r"""
 #include <assert.h>
 #include <pthread.h>
@@ -49,15 +48,16 @@ static void mtl_pool_del(const void *p) {}
 """
         code += cut(header, "enum { NVRUN =", "extern struct vpool **g_vp;")
         code += cut(sparse, "struct vpool **g_vp;", "int nvn_sparse_copies(")
-        code += function(nvn, "static void vpool_drop(") + cut(nvn, "static void vpool_release(pool_t *o) {", "\n") + "\n"
+        code += take('runtime/nvn/hle_nvn.c', 'vpool_drop vpool_release')
         code += cut(sparse, "static const vpte *vpt_get(", "int vpool_map(")
         code += function(sparse, "static struct vpool *vpool_at(")
         code += cut(header, "enum { BUF_REPLAY", "uint64_t sparse_run(") + function(sparse, "uint64_t sparse_run(")
         code += function(header, "static inline uint64_t sparse_buffer_run(")
         code += function(sparse, "uint64_t nvn_sparse_buffer_run(")
         code += "uint64_t nvn_sparse_gen(void) { return atomic_load(&g_vp_gen); }\n"
-        code += function(mem, "static int sg_find(") + function(mem, "static void sg_insert(")
-        code += cut(mem, "enum { NLC = 1024 };", "#if defined(DM_VK_SPARSE_GEOMETRY)")
+        code += take('runtime/vulkan/vka_mem.c', 'sg_find sg_insert')
+        code += take('runtime/vulkan/vka_mem.c', 'NLC seg_view lcache t_lc g_lc_key lc_free lc_key_init lc_new g_rlc g_rlc_tp g_lk_keep g_lk_search vka_mem_lookup_counts lookup_keep vka_mem_rec_thread '
+                    'lookup vka_addr vka_mem_describe vka_addr_run vka_buffer_run')
         code += r"""
 enum { PAGES = 96, SLOTS = 48 };
 #define PHYS 0x500000000ull   // 48 slots of 1 MiB that a segment may take, never read

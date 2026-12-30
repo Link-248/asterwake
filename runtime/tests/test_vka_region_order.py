@@ -3,9 +3,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import whole
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = (ROOT / 'runtime/vulkan/vka_tex.c').read_text(encoding='utf-8')
+SRC = whole(ROOT / 'runtime/vulkan/vka_tex.c')
 
 STUB = r'''
 #include <assert.h>
@@ -35,7 +36,7 @@ int main(void) {
 class RegionOrder(unittest.TestCase):
     def test_order_and_time(self):
         a = SRC.index('static int reg_write_overlap(')
-        b = SRC.index('static tex_region_write_t *g_reg_writes;', a)
+        b = SRC.index('tex_region_write_t *g_reg_writes;', a)
         with tempfile.TemporaryDirectory() as d:
             c, exe = Path(d, 't.c'), Path(d, 't')
             c.write_text(STUB.replace('@CODE@', SRC[a:b]), encoding='utf-8')

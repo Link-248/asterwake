@@ -1,4 +1,4 @@
-// The switches that change what the driver compiles for a game's shaders. Pipelines made before play (the import's compute pass and the shader parts, vka_parts.inc) are found in
+// The switches that change what the driver compiles for a game's shaders. Pipelines made before play (the import's compute pass and the shader parts, vka_psoparts.c) are found in
 // play only if both processes had the same ones: Ocarina of Time's DM_VK_RAWLOAD=1, set at the game's start alone, rewrote over 2,000 modules, and a quarter of its stored parts were
 // never found (the Thor, 2026-12-22: the game stood still for up to 38 s). So the set in force is written beside what was made with it and compared at the game's start.
 // One switch too many costs a pass that finds everything in the driver's cache; one missing costs the player those freezes

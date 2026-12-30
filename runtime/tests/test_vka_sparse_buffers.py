@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 GFX = Path(__file__).resolve().parents[1]
@@ -22,7 +23,6 @@ modes = header[header.index("enum { BUF_REPLAY"):header.index("uint64_t sparse_r
 
 class SparseBuffers(unittest.TestCase):
     def test_virtual_gpu_ranges(self):
-        nvn = (GFX / "nvn/hle_nvn.c").read_text()
         mem, draw, replay = [(GFX / f"vulkan/vka_{name}.c").read_text() for name in ("mem", "draw", "exec")]
         code = r"""
 #include <assert.h>
@@ -151,19 +151,19 @@ static uint64_t write_dst;
         code += modes + sparse[sparse.index("uint64_t sparse_run("):sparse.index("uint64_t nvn_sparse_buffer_run(")]
         code += function(header, "static inline uint64_t sparse_buffer_run(")
         code += function(sparse, "uint64_t nvn_sparse_buffer_run(")
-        code += function(nvn, "static void sparse_buffer_place(uint64_t a, uint64_t n, int record) {")
-        code += function(nvn, "static void sparse_buffer_need(uint64_t a,")
-        code += function(mem, "int vka_addr(")
-        code += function(mem, "uint64_t vka_addr_run(")
+        code += take('runtime/nvn/hle_nvn.c', 'sparse_buffer_place')
+        code += take('runtime/nvn/hle_nvn.c', 'sparse_buffer_need')
+        code += take('runtime/vulkan/vka_mem.c', 'vka_addr')
+        code += take('runtime/vulkan/vka_mem.c', 'vka_addr_run')
         code += "#define __builtin_thread_pointer() ((void *)pthread_self())\nstatic _Atomic(void *) g_rlc_tp; static _Atomic uint64_t g_lk_walk; static int lookup_keep(void) { return 1; }\n"   # the main thread records and keeps what it found
         code += "uint64_t nvn_sparse_gen(void) { return atomic_load(&g_vp_gen); }\n"
-        code += function(mem, "uint64_t vka_buffer_run(")
+        code += take('runtime/vulkan/vka_mem.c', 'vka_buffer_run')
         code += function((GFX / 'vulkan/vka.h').read_text(), "static inline int vka_indirect_range(")
         code += "typedef struct { uint64_t ibuf; int count, itype; } p_draw_idx;\n"
-        code += function(draw, "static inline int index_range(")
-        code += function(draw, "static int index_pending(")
-        mesh = (GFX / 'vulkan/vka_memu_draw.inc').read_text()
-        code += function(mesh, "static inline int memu_copy_args(")
+        code += take('runtime/vulkan/vka_draw.c', 'index_range')
+        code += take('runtime/vulkan/vka_draw.c', 'index_pending')
+        mesh = whole(GFX / 'vulkan/vka_draw.c')
+        code += take('runtime/vulkan/vka_draw.c', 'memu_copy_args')
         start = mesh.index("if (dw->ind) {")
         args = mesh[start:mesh.index("} else {", start)]
         one, flat = args.index("int d3 ="), "} else copied = "   # a draw in three dimensions is t_vk_nvn's to test (group mesh3d); here the flat one's copies
@@ -180,24 +180,23 @@ static int mesh_args(uint64_t address) {
     return 0;
 }
 """
-        code += function(draw, "static int single_indirect(")
-        code += function(draw, "static int mdi_ranges(")
-        end = draw.index("} mdi_source;") + len("} mdi_source;")
-        decl = draw[draw.rindex("typedef struct {", 0, end):end]
+        code += take('runtime/vulkan/vka_draw.c', 'single_indirect')
+        code += take('runtime/vulkan/vka_draw.c', 'mdi_ranges')
+        decl = take('runtime/vulkan/vka_draw.c', 'mdi_source')
         code = code.replace("static int passes,", decl + "\nstatic int passes,")
-        code += function(draw, "static uint32_t mdi_stride(")
-        code += function(draw, "static uint32_t mdi_gather(")
-        code += function(draw, "static int mdi_pending(")
-        code += function(draw, "static uint32_t mdi_prepare(")
-        code += "#define DM_VK_SPARSE_GEOMETRY 1\n" + function(draw, "static int ssbo_desc(") + "#undef DM_VK_SPARSE_GEOMETRY\n"
+        code += take('runtime/vulkan/vka_draw.c', 'mdi_stride')
+        code += take('runtime/vulkan/vka_draw.c', 'mdi_gather')
+        code += take('runtime/vulkan/vka_draw.c', 'mdi_pending')
+        code += take('runtime/vulkan/vka_draw.c', 'mdi_prepare')
+        code += "#define DM_VK_SPARSE_GEOMETRY 1\n" + take('runtime/vulkan/vka_draw.c', 'ssbo_desc') + "#undef DM_VK_SPARSE_GEOMETRY\n"
         code += function(sparse, "int nvn_sparse_alias(")
-        code += function(replay, "static uint64_t hole_run(") + "static void buf_fill(uint64_t dst, uint64_t n, uint32_t value);\n"
-        code += function(replay, "static void buf_copy(")
-        code += function(replay, "static void fill_range(")
-        code += function(replay, "static void buf_fill(uint64_t dst, uint64_t n, uint32_t value) {")
-        code += function(replay, "int vka_update_inline(")
-        code += function(draw, "static void ub_flush(")
-        code += function(replay, "static void buf_update(")
+        code += take('runtime/vulkan/vka_exec.c', 'hole_run') + "void buf_fill(uint64_t dst, uint64_t n, uint32_t value);\n"
+        code += take('runtime/vulkan/vka_exec.c', 'buf_copy')
+        code += take('runtime/vulkan/vka_exec.c', 'fill_range')
+        code += take('runtime/vulkan/vka_exec.c', 'buf_fill')
+        code += take('runtime/vulkan/vka_exec.c', 'vka_update_inline')
+        code += take('runtime/vulkan/vka_draw.c', 'ub_flush')
+        code += take('runtime/vulkan/vka_exec.c', 'buf_update')
         code += r"""
 int main(void) {
     g_rlc_tp = __builtin_thread_pointer();
@@ -500,7 +499,6 @@ int main(void) {
             subprocess.run([exe], check=True)
 
     def test_storage_view_window_and_gaps(self):
-        mem = (GFX / 'vulkan/vka_mem.c').read_text()
         code = r"""
 #include <assert.h>
 #include <pthread.h>
@@ -523,7 +521,7 @@ int vka_geometry_view(uint64_t a, uint64_t n, unsigned w, int kind, VkBuffer *b,
     assert(kind == GEO_STORAGE && n <= 1ull << 30); asked = a; bytes = n; *b = 9; *o = 0; return 1;
 }
 """
-        code += function(mem, "static int geo_translate(") + function(mem, "uint64_t vka_storage_view(")
+        code += take('runtime/vulkan/vka_mem.c', 'geo_translate') + take('runtime/vulkan/vka_mem.c', 'vka_storage_view')
         code += r"""
 int main(void) {
     // 0x10000 to 0x21000 is placed at both ends only. Storage keeps both ends at their own offsets; geometry refuses the view.
@@ -555,8 +553,6 @@ int main(void) {
             subprocess.run([exe], check=True)
 
     def test_idle_views_are_kept_until_their_memory_changes(self):
-        mem = (GFX / 'vulkan/vka_mem.c').read_text()
-        lo = mem.index("static _Atomic uint64_t geo_disjoint;")
         code = r"""
 #include <assert.h>
 #include <pthread.h>
@@ -618,7 +614,8 @@ static void destroy(uint64_t d, VkBuffer b, void *x) { (void)d; (void)x; assert(
 static void needs(uint64_t d, VkBuffer b, VkMemoryRequirements *m) { (void)d; *m = (VkMemoryRequirements){B[b].n, 4096, 1}; }
 static struct { int (*vkCreateBuffer)(uint64_t, const VkBufferCreateInfo *, void *, VkBuffer *); void (*vkDestroyBuffer)(uint64_t, VkBuffer, void *);
                 void (*vkGetBufferMemoryRequirements)(uint64_t, VkBuffer, VkMemoryRequirements *); } vk = {create, destroy, needs};
-""" + mem[lo:mem.index("#endif", mem.index("int vka_geometry_view(", lo))] + r"""
+""" + 'static int geo_same(geo_view *c, int try);\n'.join(take('runtime/vulkan/vka_mem.c', names) for names in ('GEO_KINDS geo_disjoint geo_view geo_link geo_resource geo_links geo_mu geo_active geo_reasons GEO_N geo_samples geo_total', 'geo_current geo_refresh GEO_IDLE geo_sweep '
+        'vka_geometry_stats geo_track geo_changed geo_release geo_retain geo_translate geo_notice geo_same geo_unfit geo_create geo_resolve geo_last vka_geometry_view')) + r"""
 static VkBuffer use(unsigned p, unsigned n) {   // a view of n pages at p, checked against the memory of this moment
     VkBuffer b; VkDeviceSize o; unsigned was = made;
     int r = geo_resolve(BASE + p * PG, n * PG, 1, GEO_STORAGE, &b, &o, fence, fin); if (r != 1) return 0;
@@ -743,7 +740,6 @@ int main(void) {
 
     def test_pointer_table_covers_virtual_pages(self):
         """Shaders follow raw pointers through the table of vka_mem_chunks: a mapped virtual page must lead to its physical memory, at every address of its run."""
-        mem = (GFX / 'vulkan/vka_mem.c').read_text()
         code = r"""
 #include <assert.h>
 #include <pthread.h>
@@ -765,7 +761,7 @@ static pthread_rwlock_t g_rw = PTHREAD_RWLOCK_INITIALIZER;
         code += sparse[sparse.index("static const vpte *vpt_get("):sparse.index("int vpool_map(")]
         code += function(sparse, "int nvn_sparse_runs(")
         code += "\nuint64_t nvn_sparse_gen(void) { return atomic_load(&g_vp_gen); }\n"
-        code += function(mem, "static int sg_find(") + function(mem, "int vka_mem_chunks(")
+        code += take('runtime/vulkan/vka_mem.c', 'sg_find') + take('runtime/vulkan/vka_mem.c', 'vka_mem_chunks')
         code += r"""
 static uint64_t lo[16], hi[16], bda[16];
 static uint64_t device(uint64_t a, int n) { for (int i = 0; i < n; i++) if (a >= lo[i] && a < hi[i]) return bda[i] + (a - lo[i]); return 0; }
@@ -810,7 +806,7 @@ int main(void) {
 
     def test_buffer_address_places_its_pages(self):
         """A shader can write a buffer through its address before any command names the pages."""
-        nvn = (GFX / "nvn/hle_nvn.c").read_text()
+        nvn = whole(GFX / "nvn/hle_nvn.c")
         code = r"""
 #include <assert.h>
 #include <errno.h>
@@ -871,14 +867,14 @@ static void sparse_buffer_address(uint64_t a, uint64_t n);
         code += header[header.index("typedef struct { NVNmemoryPool *phys;"):header.index("enum { NVRUN =")] + structures
         code += header[header.index("static inline struct vpool *vpool_of("):header.index("int vpool_map(")]
         code += sparse[sparse.index("static const vpte *vpt_get("):sparse.index("// Whether the host can read")]
-        code += nvn[nvn.index("static int g_cvp;"):nvn.index("// Samplers: the getters")]
+        code += 'void sparse_buffer_place(uint64_t a, uint64_t n, int record);\n' + take('runtime/nvn/hle_nvn.c', 'g_cvp vpool_reserve vpool_drop vpool_release vrun_set sparse_prepare_map nvnMemoryPoolMapVirtual')
         code += function(sparse, "static struct vpool *vpool_at(")
         code += modes + function(sparse, "uint64_t sparse_run(")
-        code += function(nvn, "static void sparse_buffer_place(uint64_t a, uint64_t n, int record) {")
-        code += function(nvn, "static void sparse_buffer_need(uint64_t a, uint64_t n) {")
-        if "static void sparse_buffer_address(uint64_t a, uint64_t n) {" in nvn:
-            code += function(nvn, "static void sparse_buffer_address(uint64_t a, uint64_t n) {")
-        code += function(nvn, "NVN(nvnBufferInitialize,") + function(nvn, "NVN(nvnBufferGetAddress,")
+        code += take('runtime/nvn/hle_nvn.c', 'sparse_buffer_place')
+        code += take('runtime/nvn/hle_nvn.c', 'sparse_buffer_need')
+        if "void sparse_buffer_address(uint64_t a, uint64_t n) {" in nvn:
+            code += take('runtime/nvn/hle_nvn.c', 'sparse_buffer_address')
+        code += take('runtime/nvn/hle_nvn.c', 'nvnBufferInitialize') + take('runtime/nvn/hle_nvn.c', 'nvnBufferGetAddress')
         code += r"""
 static void expect(const char *want) { for (int i = 0; i < 16; i++) assert(placed[i] == (want[i] == '1')); }
 int main(void) {
@@ -937,7 +933,7 @@ int main(void) {
             subprocess.run([exe], check=True)
 
     def test_texture_before_full_map(self):
-        nvn = (GFX / "nvn/hle_nvn.c").read_text()
+        nvn = whole(GFX / "nvn/hle_nvn.c")
         code = r"""
 #include <assert.h>
 #include <errno.h>
@@ -951,6 +947,7 @@ int main(void) {
 #define __ANDROID__ 1
 int vka_ind_watch(void) { return 0; }
 uint64_t vka_frame(void) { return 0; }
+static uint64_t pool_fin(void) { return 0; }
 #define DM_GAME_APP_POOL (1ull << 30)
 #define NVN_MEMORY_POOL_FLAGS_VIRTUAL 0x200
 #define NVN(name, ret, ...) ret name(__VA_ARGS__)
@@ -986,7 +983,7 @@ static void sparse_buffer_place(uint64_t a, uint64_t n, int record) { abort(); }
         code += header[header.index("typedef struct { NVNmemoryPool *phys;"):header.index("enum { NVRUN =")] + structures
         code += header[header.index("static inline struct vpool *vpool_of("):header.index("int vpool_map(")]
         code += sparse[sparse.index("static const vpte *vpt_get("):sparse.index("// Whether the host can read")]
-        code += nvn[nvn.index("static int g_cvp;"):nvn.index("// Samplers: the getters")]
+        code += 'void sparse_buffer_place(uint64_t a, uint64_t n, int record);\n' + take('runtime/nvn/hle_nvn.c', 'g_cvp vpool_reserve vpool_drop vpool_release vrun_set sparse_prepare_map nvnMemoryPoolMapVirtual')
         code += function(sparse, "static struct vpool *vpool_at(")
         code += function(sparse, "uint64_t nvn_sparse_copy(")
         i = nvn.index("nvn_tex_layout(&o->d, &o->L);", nvn.index("NVN(nvnTextureInitialize,"))

@@ -1,4 +1,6 @@
-// Included by vka_exec.c to use the replay slot, queue serial and encoder order.
+// Replay, one part: what the GPU had run and was waiting for when the device was lost
+#if defined(__ANDROID__)
+#include "vka_exec_parts.h"
 // The sampler saves observations on the CPU. A hang report touches no Vulkan object.
 enum { CR_N = 1024, CR_BATCH = 64 };
 enum cr_state { CR_RECORDED, CR_SUBMITTING, CR_SUBMITTED, CR_FAILED, CR_STATES };
@@ -85,7 +87,7 @@ static void *cr_sampler(void *unused) {
         struct timespec delay = {0, 1000000}; nanosleep(&delay, NULL);
     }
 }
-static void crash_begin(unsigned k) {
+void crash_begin(unsigned k) {
     static int tried;
     if (!tried) {
         tried = 1;
@@ -159,7 +161,7 @@ static void cr_line(const char *label, const cr_mark *m) {
          (unsigned long long)m->queue, m->part, m->kind,
          (unsigned long long)m->pass, m->draws, (unsigned long long)m->key, (unsigned long long)m->pixel);
 }
-static void crash_report(void) {
+void crash_report(void) {
     if (!atomic_load_explicit(&vka_crash_active, memory_order_acquire)) return;
     static const char *const label[] = {"recorded only", "submit in progress", "submitted, completion unobserved", "submit failed, acceptance unknown"};
     cr_mark first[CR_STATES] = {0}, last[CR_STATES] = {0};
@@ -187,3 +189,4 @@ static void crash_report(void) {
     }
     VRED("GPU crash trace: %llu markers omitted across the run; sampling may lag. Unconfirmed work does not identify a faulting command.", (unsigned long long)dropped);
 }
+#endif

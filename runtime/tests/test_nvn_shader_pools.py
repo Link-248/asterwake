@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 NVN = Path(__file__).resolve().parents[2] / 'runtime/nvn'
@@ -63,10 +64,9 @@ int main(int argc, char **argv) {
 
 class ShaderPools(unittest.TestCase):
     def test_pools_of_a_game_that_keeps_data_in_them(self):
-        source = (NVN / "hle_nvn.c").read_text()
         pools = (NVN.parent / "gpu/nvn_pools.c").read_text()
         part = pools[pools.index("_Atomic uint64_t g_shp_lo"):pools.index("// ---------- Descriptor pools")]
-        part += source[source.index("static const char *const g_shk_name"):source.index("// Keep the page walk")]
+        part += take('runtime/nvn/hle_nvn.c', 'g_shk_name g_shk_n nvn_shader_code_readable SHP_COMMANDS shp_mixed shp_use shp_skip shp_bind_slow')
         with tempfile.TemporaryDirectory() as d:
             c, exe = Path(d) / "pools.c", Path(d) / "pools"
             c.write_text(PROGRAM.replace("%s", part))

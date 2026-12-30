@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -19,7 +20,7 @@ class Reconstruction(unittest.TestCase):
             subprocess.run([exe], check=True, timeout=10)
 
     def test_output_rounding(self):
-        source = (DM / 'runtime/nvn/hle_nvn.c').read_text()
+        source = whole(DM / 'runtime/nvn/hle_nvn.c')
         start = source.index("static inline int dlss_ceil_div(")
         code = "#include <assert.h>\n#include <limits.h>\n#include <stdint.h>\n#include <stddef.h>\n"
         code += source[start:source.index("}", start) + 1]
@@ -36,7 +37,7 @@ int main(void) {
 """)
 
     def test_unmet_dlss_flags_are_told(self):
-        source = (DM / 'runtime/nvn/hle_nvn.c').read_text()
+        source = whole(DM / 'runtime/nvn/hle_nvn.c')
         start = source.index("static const char *dlss_unmet(")
         code = "#include <assert.h>\n#include <stdint.h>\n#include <stddef.h>\n" + source[start:source.index("\n}", start) + 2]
         self.run_fixture(code + r"""

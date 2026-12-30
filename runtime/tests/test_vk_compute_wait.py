@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tools.parts import take, whole
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
@@ -228,13 +229,10 @@ int main(void) {
 
 class ComputeWait(unittest.TestCase):
     def run_fixture(self, clock, main):
-        code = (VK / 'vka_pso.c').read_text()
-        wait = code[code.index('enum { CSW_RUN_MAX'):code.index('// All compute builds and cache-only probes use the same module')]
-        start = code.rindex('static VkPipeline cs_obtain('); obtain = code[start:code.index('\n}', start) + 2]
+        wait = take('runtime/vulkan/vka_pso.c', 'CSW_RUN_MAX csw_budget csw_sleep csw_job csw_main csw_start csw_wait')
         with tempfile.TemporaryDirectory() as d:
             c, exe = Path(d) / 't.c', Path(d) / 't'
-            ahead = (VK / 'vka_csahead.inc').read_text(); at = ahead.index('static int ca_wait(')
-            c.write_text(STUBS + clock + wait + ahead[at:ahead.index('\n}', at) + 2] + '\n' + obtain + main)
+            c.write_text(STUBS + clock + wait + take('runtime/vulkan/vka_pso.c', 'ca_wait cs_obtain') + main)
             subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-Werror', '-o', exe, c, '-pthread'], check=True)
             subprocess.run([exe], check=True, timeout=60)
 
@@ -245,19 +243,13 @@ class ComputeWait(unittest.TestCase):
         self.run_fixture(CLOCK, TIMING)
 
     def test_refused_integer_pipeline_keeps_its_type(self):
-        draw = (VK / 'vka_draw.c').read_text()
-        start = draw.index('static int g_cs_typed;')
-        pipe = draw[start:draw.index('\n}', start) + 2]
-        code = (VK / 'vka_pso.c').read_text()
-        start = code.index('VkPipeline vka_cs_pipeline_img(')
-        obtain_typed = code[start:code.index('\n', start)]
         self.run_fixture('static uint64_t vka_thread_cpu_ns(int tid) { return 0; }\n',
-                         RETYPE + obtain_typed + '\n' + pipe + REFUSED)
+                         RETYPE + take('runtime/vulkan/vka_pso.c', 'vka_cs_pipeline_img') + take('runtime/vulkan/vka_draw.c', 'g_cs_typed cs_pipe') + REFUSED)
 
     def test_the_limit_is_for_a_compile_that_never_ends(self):
         n = re.search(r'X\(DM_VK_CS_WAIT_MS,\s*(\d+)', (VK / 'vka_switches.h').read_text())
         self.assertGreater(int(n[1]), 4400, 'the slowest compute program known took 4.4 s')
-        self.assertIn(f'"DM_VK_CS_WAIT_MS", {n[1]})', (VK / 'vka_pso.c').read_text())
+        self.assertIn(f'"DM_VK_CS_WAIT_MS", {n[1]})', whole(VK / 'vka_pso.c'))
 
 
 if __name__ == '__main__':

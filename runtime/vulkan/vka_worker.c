@@ -624,7 +624,7 @@ static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, i
         // Keep the recorded address here. MapVirtual may change the backing before qs_run_one first tests it.
         if (h.op == OP_WAIT_EVENT && j && !j->w0done) { p_wait_event w; memcpy(&w, a, sizeof w); j->w0done = 1; if (w.val) { j->w0kind = 1; j->w0word = w.val; j->w0mode = w.mode; j->w0value = w.value; } }
         if (h.op == OP_WAIT_EVENT && j) j->waited = 1;
-        if (h.op == OP_AS_BUILD) vka_as_note(a, fence);   // (vka_accel.inc)
+        if (h.op == OP_AS_BUILD) vka_as_note(a, fence);   // (vka_accel.c)
         if (h.op == OP_COPY_STRIDE && *sq >= 0) { const p_copy_stride *cs = a; if (cs->image) g_stg_q[*sq].img = cs->stride; else g_stg_q[*sq].row = cs->stride; }
         if (h.op == OP_COPY_B2T && *sq >= 0 && j) stg_copy(j, a, g_stg_q[*sq].row, g_stg_q[*sq].img);
         if (h.op == OP_SIGNAL_EVENT && j) j->w0done = 1;   // a wait after a signal of its own: another queue may wait for that signal, so it is cut at the wait instead
