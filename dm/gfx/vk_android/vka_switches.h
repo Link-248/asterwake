@@ -193,7 +193,7 @@
     X(DM_VK_FSR3_SHARP,          0.5, live, present, "", 0, "=<0-1>: FSR 3.1's sharpening (RCAS): 1 the most, 0 off; the launcher's Sharpness slider sets it (its step /...") \
     X(DM_VK_FSR3_WAVE,           V.driver_id == VK_DRIVER_ID_MESA_TURNIP, restart, present, "", 0, "=0|1: FSR 3.1's luma and shading pyramids reduce with quad shuffles (1, where compute reports them) or with...") \
     X(DM_VK_FSR_SHARP,           0.25, live, present, "", 0, "=<stops>: DM_VK_FSR's RCAS sharpening in stops: 0 is the strongest, each stop halves it (AMD's scale,...") \
-    X(DM_VK_FS_FP16,             1, restart, shader, "", 0, "0: off; 1 (default): conservative RelaxedPrecision (FP16) on safe fragment ALU, glue and color texture samples; 2: aggressive (also smooth Input loads)") \
+    X(DM_VK_FS_FP16,             0, restart, shader, "", 0, "0 (default): off; 1: opt-in conservative RelaxedPrecision (FP16) on fragment ALU/glue (keeps texture fetches & branches FP32); 2: aggressive (also color texture fetches and smooth Input loads)") \
     X(DM_VK_FS_NAN_ZERO,         VKS_AT_USE, restart, shader, "", 0, "Unset: a NaN or infinite colour under alpha 0 is written as 0 in every pixel shader. 0 = off, with the profile's keys. A list of shader keys filters those at any alpha.") \
     X(DM_VK_GATE_EVENT,          VKS_AT_USE, restart, sync, "", 0, "0: a gate (a GPU wait for an event the CPU sets, DM_VK_EVENT_GATE) has no host event: the gated work waits...") \
     X(DM_VK_GEO_REMAKE,          0, live, sync, "", 0, "N: every view of scattered buffer pages is made again N frames after it was made (a test: are new views what flickers?)") \

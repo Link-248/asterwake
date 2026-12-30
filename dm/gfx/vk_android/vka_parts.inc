@@ -180,8 +180,7 @@ static size_t pt_set_now(char *b, size_t n) {
     if (vka_free_parts && m + sizeof pt_free <= n) { memcpy(b + m, pt_free, sizeof pt_free); m += sizeof pt_free - 1; }
     // The same: rules of the build that are on without their switch (set, a switch is a line above)
     const struct { const char *key, *line; int on; } rule[] = {{"DM_VK_FS_NAN_ZERO", "colours under alpha 0 finite\n", 1},
-        {"DM_VK_LOW_BITS", "integer results from constants\n", 1}, {"DM_VK_LOAD_SINK", "memory reads next to their uses\n", vka_load_sink_on()},
-        {"DM_VK_FS_FP16", "fragment shaders relaxed precision\n", 1}};
+        {"DM_VK_LOW_BITS", "integer results from constants\n", 1}, {"DM_VK_LOAD_SINK", "memory reads next to their uses\n", vka_load_sink_on()}};
     for (size_t i = 0; i < sizeof rule / sizeof *rule; i++) {
         size_t k = strlen(rule[i].line);
         if (!getenv(rule[i].key) && m + k < n && rule[i].on) { memcpy(b + m, rule[i].line, k + 1); m += k; }

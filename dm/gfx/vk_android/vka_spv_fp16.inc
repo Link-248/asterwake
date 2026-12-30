@@ -535,8 +535,8 @@ int vka_spv_fs_fp16(const uint32_t *in, size_t nw, uint32_t **out, size_t *out_n
         } else if (op == FP16_OpImageTexelPointer && len >= 6) {
             FP16_PUSH_HARD(x[4]); FP16_PUSH_HARD(x[5]);
         } else if (op == FP16_OpBranchConditional && len >= 4 && x[2] < bound && x[3] < bound) {
-            // Keep discard (OpKill / OpTerminateInvocation / OpDemoteToHelperInvocation) conditions exact FP32
-            if ((extra[x[2]] & FP16_E_DISCARD) || (extra[x[3]] & FP16_E_DISCARD)) FP16_PUSH_HARD(x[1]);
+            // Keep all branch conditions (depth/shadow/raymarch/discard thresholds) exact FP32
+            FP16_PUSH_HARD(x[1]);
         } else if (op == FP16_OpReturnValue && len >= 2 && x[1] < bound && cur_fn) {
             use_dst[use_off[x[1]]++] = cur_fn;
             bck_dst[bck_off[cur_fn]++] = x[1];
@@ -799,7 +799,7 @@ int vka_spv_fs_fp16(const uint32_t *in, size_t nw, uint32_t **out, size_t *out_n
                     flags[id] |= FP16_ELIG;
                 } else if (op == FP16_OpExtInst && glsl_id && len >= 5 && x[3] == glsl_id && fp16_is_glsl_alu(x[4])) {
                     flags[id] |= FP16_ELIG;
-                } else if (extra[id] & FP16_E_SAMPLE_V4) {
+                } else if (mode >= 2 && (extra[id] & FP16_E_SAMPLE_V4)) {
                     flags[id] |= FP16_ELIG;
                 } else if (op == FP16_OpLoad && len >= 4 && x[3] < bound) {
                     uint32_t p = x[3], sc = ptr_sc[p] ? ptr_sc[p] - 1u : ~0u, root = var_root[p];

@@ -762,19 +762,19 @@ class FragmentFP16Test(unittest.TestCase):
                 for nid, cnt in counts1.items():
                     self.assertEqual(cnt, 1, f'duplicate RelaxedPrecision on id {nid}')
 
-                # MUST get RelaxedPrecision in mode 1
+                # MUST get RelaxedPrecision in mode 1 (ALU & pure-FP16 glue; texture samples stay FP32 in mode 1)
                 must_fp16 = [
-                    'tex_col', 'tex_expl', 'tex_shuf', 'tex_r',
                     'norm_sq', 'norm_unit', 'ndotl', 'ndotl_c',
                     'lit_mul', 'lit_fma', 'lit_pow', 'lit_mix', 'already_rel',
-                    'fc_col', 'fc_col_lit', 'dref_lit', 'bc_after', 'big_after',
+                    'fc_col_lit', 'dref_lit', 'bc_after', 'big_after',
                     'lit_sel', 'lit_phi', 'lit_out',
                 ]
                 for sym in must_fp16:
                     self.assertIn(names[sym], relaxed1, f'{env} mode 1: expected {sym} (%{names[sym]}) to be RelaxedPrecision')
 
-                # MUST stay strictly FP32 in mode 1
+                # MUST stay strictly FP32 in mode 1 (including texture fetches so R32F/D32F reads never quantize)
                 must_fp32_m1 = [
+                    'tex_col', 'tex_expl', 'fc_col',
                     'uv_add', 'uv_final', 'bias_val',
                     'in_norm', 'in_flat', 'in_nopersp', 'ubo_val',
                     'norm_eps', 'norm_rsq',
@@ -794,15 +794,17 @@ class FragmentFP16Test(unittest.TestCase):
                 for sym in must_fp32_m1:
                     self.assertNotIn(names[sym], relaxed1, f'{env} mode 1: {sym} (%{names[sym]}) MUST stay FP32')
 
-                # Mode 2 (aggressive): smooth Input load (in_norm) now gets RelaxedPrecision; Flat, NoPerspective, Uniform, and all hard-tainted ops stay FP32
+                # Mode 2 (aggressive): smooth Input load (in_norm) and vec4 color texture fetches now get RelaxedPrecision;
+                # Flat, NoPerspective, Uniform, depth samples, and all hard-tainted ops stay FP32
                 ndec2, out2 = self.run_fp16(spv_path, mode=2, env=env)
                 self.assertGreater(ndec2, ndec1)
                 relaxed2, counts2, _, _, _ = parse_spv_stats(out2)
                 for nid, cnt in counts2.items():
                     self.assertEqual(cnt, 1, f'duplicate RelaxedPrecision on id {nid}')
-                self.assertIn(names['in_norm'], relaxed2)
+                for sym in ('in_norm', 'tex_col', 'tex_expl', 'fc_col'):
+                    self.assertIn(names[sym], relaxed2)
                 for sym in must_fp32_m1:
-                    if sym == 'in_norm':
+                    if sym in ('in_norm', 'tex_col', 'tex_expl', 'fc_col'):
                         continue
                     self.assertNotIn(names[sym], relaxed2, f'{env} mode 2: {sym} (%{names[sym]}) MUST stay FP32')
 
@@ -885,7 +887,7 @@ class FragmentFP16Test(unittest.TestCase):
                 alu_pct = 100.0 * alu_hit / len(alu_ids) if alu_ids else 0.0
                 self.assertGreaterEqual(alu_pct, lo_pct, f'{label}: low FP16 ALU coverage {alu_hit}/{len(alu_ids)} ({alu_pct:.1f}%)')
                 self.assertLessEqual(alu_pct, hi_pct, f'{label}: unexpected FP16 taint leak {alu_hit}/{len(alu_ids)} ({alu_pct:.1f}%)')
-                self.assertEqual(samp_hit, len(sample_ids), f'{label}: expected color texture sample to be RelaxedPrecision')
+                self.assertEqual(samp_hit, 0, f'{label}: mode 1 must keep texture fetches FP32')
 
                 # Latency benchmark (must be < 0.05 ms per shader)
                 b = subprocess.run([str(self.opt), 'bench', str(path), '1', '2000'], capture_output=True, text=True, check=True)

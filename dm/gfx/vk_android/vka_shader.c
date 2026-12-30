@@ -635,7 +635,7 @@ static VkResult VKAPI_CALL csm_lb(VkDevice d, const VkShaderModuleCreateInfo *ci
         static _Atomic uint64_t made; uint64_t n = atomic_fetch_add(&made, 1) + 1;
         if (!(n & (n - 1))) VLOGQ(shader, "discards: %llu pixel modules whose discarded pixels go on as helpers (%d in this one; DM_VK_KILL_DEMOTE=0 leaves them)", (unsigned long long)n, folds);
     } else if (why[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("a module's discards could not be read: %s", why); }
-    int fp16_mode = VKA_ENV("DM_VK_FS_FP16", 1);
+    int fp16_mode = VKA_ENV("DM_VK_FS_FP16", 0);
     uint32_t *fp16 = NULL;
     if (fp16_mode > 0) {
         int ndec = vka_spv_fs_fp16(c2.pCode, c2.codeSize / 4, &fp16, &on, fp16_mode);
