@@ -22,9 +22,10 @@ def version(pack, libs):
                 add(archive + '/' + name, z.read(name))
     for name in ('libpython3.14.so', 'libnxpack.so', 'libzbicdec.so', 'libcra.so', 'libnxaes.so'):
         add(name, (libs / name).read_bytes())
-    # The other decoder is built by CMake with the app. Include its sources and how the app supplies files to the search.
+    # The other decoders are built by CMake with the app. Include their sources and how the app supplies files to the search.
     for source in sorted((REPO / 'dm/third_party/ooz').iterdir()):
         if source.suffix in ('.cpp', '.h') or source.name == 'CMakeLists.txt': add(source.name, source.read_bytes())
+    add('cpk_crilayla.c', (REPO / 'dm/gfx/tools/cpk_crilayla.c').read_bytes())
     for group, names in [('main', ('Nup', 'DumpLayout')), ('ondevice', ('DumpCheck', 'OodleService'))]:
         for name in names:
             source = REPO / f'android/app/src/{group}/java/dev/nxnative/android/{name}.java'

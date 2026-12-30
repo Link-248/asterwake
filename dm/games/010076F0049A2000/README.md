@@ -31,7 +31,7 @@ The work folder's `run/see.sh <run> [secs]` boots on a fresh save (or `SV=<save>
 
 ## Found on this game
 
-Nothing new: the CPK reader and the two rendering fixes made for [Bayonetta 2](../01007960049A0000/README.md#found-on-this-game) cover it.
+- **Native C CRILAYLA decoder (`libnxcpk.so`) and parallel CPK workers (`prepare_split.py`)**: [packing.md](../../../docs/reference/packing.md#the-phones-split-of-cri-cpk-archives-takes-over-half-an-hour-on-one-core-android) (also covers Bayonetta 2 and other CRI CPK titles). The CPK reader and the two rendering fixes made for [Bayonetta 2](../01007960049A0000/README.md#found-on-this-game) cover the rest.
 
 ## Open
 

@@ -1430,35 +1430,43 @@ def cpk_jobs(files, parts=64, names=None):
         if cur: jobs.append((p, r, tuple(cur)))
     return jobs, {p for p, _, _ in with_head}
 
+def is_cpk_job(job):
+    """Whether a job from scan_jobs() is a CRI CPK entry range (cpk_jobs): self-contained, no shared archive handle or game decoder session."""
+    return (len(job) == 3 and isinstance(job[0], str) and job[0].lower().endswith('.cpk')
+            and isinstance(job[2], tuple) and bool(job[2])
+            and isinstance(job[2][0], tuple) and len(job[2][0]) == 4)
+
 def cpk_shaders(path, rel, ents, out):
     """A range of CPK entries (cpk_jobs), each decoded (CRILAYLA or stored) and scanned like a loose file → (the Unity bundles' pass pairs, Lost.extra)"""
     import cpk, unityfs
+    if IN_WORKER and any(len(e) >= 4 and e[3] >= WORKER_FILE for e in ents): raise ForParent
     pairs, lost = set(), Lost()
-    for e in ents:
-        label = f'/{rel}/{e[0]}'
-        with lost.part(label):   # one that is damaged or packed in a way cpk.py does not decode costs itself, not the others of its range, and counts as not read
-            d = cpk.read(path, e)
-            asset = unityfs.bundle_payload(d) if COMMON is not None else None
-            if asset is None:
-                before = len(out)
-                scan_blob(d, label, out)
-                if GENERIC and len(out) == before and d[:4] == b'HBH1' and os.environ.get('DM_SPLIT_NVN') != '2':
-                    ranges = gen_index(d)
-                    if not ranges: red(f'{label}: invalid HBH1 table')
-                    budget = unmarked.current()
-                    if budget.short: continue
-                    try: part = gen_indexed(d, ranges, label, budget)
-                    except unmarked.Limit as e:
-                        budget.short = f'{label}: shader budget exhausted ({e})'
-                        red(budget.short)
-                    if not part: red(f'{label}: invalid HBH1 program')
-                    if why := gen_why(*part[0][1:]): red(f'{label}: {why}')
-                    if budget.parts is not None: budget.parts.extend(part)
-                    else: out.extend(part)
-                continue
-            member = []   # a Unity bundle (Ace Angler: Fishing Spirits, by nxnative's notes); one without type trees takes unityfs.py's layouts at once
-            try: pairs |= unity_shaders(asset, label, member, {**{k: unityfs.known_tree(*k) for k in unityfs.KNOWN_TREES}, **(TREES or {})})
-            finally: out.extend(member)
+    with cpk.held(path):
+        for e in ents:
+            label = f'/{rel}/{e[0]}'
+            with lost.part(label):   # one that is damaged or packed in a way cpk.py does not decode costs itself, not the others of its range, and counts as not read
+                d = cpk.read(path, e)
+                asset = unityfs.bundle_payload(d) if COMMON is not None else None
+                if asset is None:
+                    before = len(out)
+                    scan_blob(d, label, out)
+                    if GENERIC and len(out) == before and d[:4] == b'HBH1' and os.environ.get('DM_SPLIT_NVN') != '2':
+                        ranges = gen_index(d)
+                        if not ranges: red(f'{label}: invalid HBH1 table')
+                        budget = unmarked.current()
+                        if budget.short: continue
+                        try: part = gen_indexed(d, ranges, label, budget)
+                        except unmarked.Limit as e:
+                            budget.short = f'{label}: shader budget exhausted ({e})'
+                            red(budget.short)
+                        if not part: red(f'{label}: invalid HBH1 program')
+                        if why := gen_why(*part[0][1:]): red(f'{label}: {why}')
+                        if budget.parts is not None: budget.parts.extend(part)
+                        else: out.extend(part)
+                    continue
+                member = []   # a Unity bundle (Ace Angler: Fishing Spirits, by nxnative's notes); one without type trees takes unityfs.py's layouts at once
+                try: pairs |= unity_shaders(asset, label, member, {**{k: unityfs.known_tree(*k) for k in unityfs.KNOWN_TREES}, **(TREES or {})})
+                finally: out.extend(member)
     return pairs, lost.extra()
 
 # Media.Vision's MVGL archives in their 64-bit layout (Digimon Story Time Stranger, 010062E01FE0C000: 176,835 entries in app_0.nx64.mvgl, 6.2 GB; The Hundred Line -Last Defense Academy-,
@@ -6648,7 +6656,9 @@ def split_tables(results, big, files, dumps, J, common, zdicts, cache, targeted=
     with pool(J, common, {}, zdicts) as ex:
         n = len(big) + len(files)
         has_archives = archive_sizes and any(archive_sizes.get(id(j), 0) for j in big)
-        results += pooled(ex, big, n, cache=cache, archive_sizes=archive_sizes)
+        archive_ex = PREPARE_SCAN.archive_workers(big, common, zdicts, cache) if PREPARE_SCAN and isinstance(ex, InProcess) and not has_archives else None
+        with archive_ex or contextlib.nullcontext(ex) as bx:
+            results += pooled(bx, big, n, cache=cache, archive_sizes=archive_sizes)
         close_paks()   # file workers run in other interpreters and cannot release the last archive held here
         # Verify a clean archive session before a stop in the loose files could force a full replay.
         # A later request opens a new session. Native and restarted decoders still need the final checks.

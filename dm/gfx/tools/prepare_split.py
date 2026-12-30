@@ -1,4 +1,4 @@
-"""Full Prepare split. The game's loose files are scanned by several worker interpreters; archives are read in order here, with small independent frames decoded ahead."""
+"""Full Prepare split. The game's loose files and independent CRI CPK archive ranges are scanned by several worker interpreters; other archives are read in order here, with small independent frames decoded ahead."""
 import ast
 import collections
 import contextlib
@@ -54,10 +54,19 @@ def scan_in_worker(jobs):
     """→ pickled (results with None for a file only the main interpreter may scan, frames decoded, cached results used, what the scan printed)"""
     scan = split.PREPARE_SCAN
     hits, decoded, results, said = scan.hits, scan.decoded, [], io.StringIO()
-    with contextlib.redirect_stdout(said), nup.held():
+    with nup.held():
         for job in jobs:
-            try: results += scan.batch([job])
-            except split.ForParent: results.append(None)
+            if len(job) > 2 and not split.is_cpk_job(job):
+                results.append(None)
+                continue
+            job_said = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(job_said):
+                    results += scan.batch([job])
+            except split.ForParent:
+                results.append(None)
+            else:
+                said.write(job_said.getvalue())
     text = ''.join(l for l in said.getvalue().splitlines(True) if not l.startswith(('stage:', 'progress')))
     return pickle.dumps((results, scan.decoded - decoded, scan.hits - hits, text), pickle.HIGHEST_PROTOCOL)
 
@@ -231,11 +240,22 @@ class PrepareScan:
                     self.cache = None
         return result
 
+    def _workers(self, width, common, zdicts):
+        return FileWorkers(self, width, dict(env=dict(os.environ), argv=sys.argv, path=sys.path, keep=split.KEEP, generic=split.GENERIC, common=common,
+                                             zdicts=zdicts, cache=self.cache, share=width))
+
     def file_workers(self, files, common, zdicts):
         """The workers for the game's loose files, or None: one worker allowed, few files, a split ZIP (each interpreter would check all of it), no interpreters"""
-        if self.width < 2 or len(files) < MIN_FILES or '.zip.001' in sys.argv[1].lower() or not hasattr(concurrent.futures, 'InterpreterPoolExecutor'): return None
-        return FileWorkers(self, self.width, dict(env=dict(os.environ), argv=sys.argv, path=sys.path, keep=split.KEEP, generic=split.GENERIC, common=common,
-                                                  zdicts=zdicts, cache=self.cache, share=self.width))
+        if self.width < 2 or len(files) < MIN_FILES or (len(sys.argv) > 1 and '.zip.001' in sys.argv[1].lower()) or not hasattr(concurrent.futures, 'InterpreterPoolExecutor'): return None
+        return self._workers(self.width, common, zdicts)
+
+    def archive_workers(self, jobs, common, zdicts, cache=None):
+        """The workers for self-contained archive ranges (CRI CPK jobs), or None: one worker allowed, fewer than two uncached CPK ranges, a split ZIP, or no interpreters"""
+        if self.width < 2 or (len(sys.argv) > 1 and '.zip.001' in sys.argv[1].lower()) or not hasattr(concurrent.futures, 'InterpreterPoolExecutor'): return None
+        have = cache.have if cache else ()
+        cpk_todo = sum(1 for i, j in enumerate(jobs) if i not in have and split.is_cpk_job(j))
+        if cpk_todo < 2: return None
+        return self._workers(min(self.width, cpk_todo), common, zdicts)
 
     # The loose files an earlier search of this game read to the end without a shader, a type tree or a fault in them: KEY bytes for each, a digest of the file's path
     # in the game and its content, after a digest of the search and what else it goes by. A changed file has another key and is searched; so is every file after a change
