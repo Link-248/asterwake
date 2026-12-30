@@ -16,6 +16,7 @@ DMSH_VK_RAW	developer	Diagnostics			text			both
 DMSH_VK_REQUIRE_ALL	developer	Packing			text			both							
 DMSH_VK_RESULTS	developer	Diagnostics			text			both							
 DMSH_VK_ROWS	developer	Packing			text			both							
+DMSH_VK_SPIRV_OPT	developer	Packing			text			both							
 DMSH_VK_XLATE_J	developer	Packing			text			both							
 DMSH_VK_ZSTD	developer	Diagnostics			text			both							
 DM_AB	developer	Diagnostics			text			both							
@@ -672,6 +673,7 @@ DM_VK_FRAME_RATE_HOLD	developer	Memory			text			both
 DM_VK_FREE_PARTS	developer	Performance			text		as the stored shader parts were made; 1 for a new store	both							
 DM_VK_FREE_THREAD	developer	Diagnostics			text			both							
 DM_VK_FSR	developer	Graphics			text			both							
+DM_VK_FSR3_FP16	developer	Performance			text			both							
 DM_VK_FSR3_JX	developer	Diagnostics			text			both							
 DM_VK_FSR3_JY	developer	Diagnostics			text			both							
 DM_VK_FSR3_MX	developer	Diagnostics			text			both							
@@ -1061,7 +1063,7 @@ DM_VK_SHLIB	developer	Diagnostics			text			both
 DM_VK_SHLIB_ALL	internal	Diagnostics			text			both						test harness	
 DM_VK_SHLIB_CHECK	developer	Diagnostics			text			both							
 DM_VK_SHPOOL_LOG	developer	Diagnostics			text			both							
-DM_VK_SHUFFLE_LDS	developer	Graphics			text		1 (shuffles through workgroup memory) with Turnip, 0 with other drivers	both							
+DM_VK_SHUFFLE_LDS	developer	Graphics			text		2 (shuffles through workgroup memory, rows where built) with Turnip, 0 with other drivers	both							
 DM_VK_SKIP_FS	developer	Graphics			text			both							
 DM_VK_SKIP_NDVE	developer	Diagnostics			text			both							
 DM_VK_SKIP_WARN	advanced	Diagnostics	Skipped-work notice	the notice "Part of the picture is not drawn" appears and you want it off (0) or only for larger gaps	number	0..100 %|0,5,10,25	5 %	both							
@@ -1075,6 +1077,7 @@ DM_VK_SPARSE_ROOM_MS	developer	Graphics			text			both
 DM_VK_SPEC_FOLD	developer	Graphics			text			both							
 DM_VK_SPEC_MAPS_PCT	developer	Graphics			text			both							
 DM_VK_SPV_DIR	internal	Diagnostics			text			both						test harness	
+DM_VK_SPV_OPT	developer	Performance			text			both							
 DM_VK_SPV_OVERRIDE	developer	Diagnostics			text			both							
 DM_VK_STAGING_KEEP	developer	Graphics			text			both							
 DM_VK_STAGING_WAIT	developer	Graphics			text			both							

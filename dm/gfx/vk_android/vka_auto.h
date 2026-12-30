@@ -51,7 +51,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(t, "DM_VK_SHADING_RATE", 1, "Switch 2 games");                                              // vka_dev.c x_rate
     VKA_AUTO_ADD(t, "DM_VK_FSR3_WAVE", 1, NULL);                                                             // vka_fsr3.c
     VKA_AUTO_ADD(t, "DM_VK_SUBGROUP_GS", 0, NULL);                                                           // vka_shader.c sg_plan
-    VKA_AUTO_ADD(t, "DM_VK_SHUFFLE_LDS", 1, NULL);                                                           // vka_shader.c shuffle_plan
+    VKA_AUTO_ADD(t, "DM_VK_SHUFFLE_LDS", 2, NULL);                                                           // vka_shader.c shuffle_plan
     VKA_AUTO_ADD(t, "DM_VK_HALF_BCAST", 1, NULL);                                                            // vka_shader.c half_bcast_plan
     VKA_AUTO_ADD(t, "DM_VK_MAPS_SUBBLOCK", 1, NULL);                                                         // vka_mem.c snap_read
     VKA_AUTO_ADD(t, "DM_VK_ZCLEAR_DRAW", 1, NULL);                                                           // vka_draw.c zmode

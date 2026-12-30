@@ -2544,3 +2544,4 @@ out:
 #include "vka_spv_corners.inc"
 #include "vka_spv_vpswizzle.inc"
 #include "vka_spv_flat.inc"
+#include "vka_spv_opt.inc"

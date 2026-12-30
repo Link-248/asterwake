@@ -823,7 +823,7 @@ static void g_firstgroup(void) {   // a dispatch whose first workgroup resets wh
 static PFN_vkCmdCopyBufferToImage g_b2i; static int g_nb2i;
 static VKAPI_ATTR void VKAPI_CALL n_b2i(VkCommandBuffer cb, VkBuffer b, VkImage i, VkImageLayout l, uint32_t n, const VkBufferImageCopy *r) { g_nb2i++; g_b2i(cb, b, i, l, n, r); }
 static void g_rows(void) {   // buffer textures of more than one row read through a 2D slot, written by the CPU, then by the GPU; with DM_VK_TBUF_DIRECT=1 the same, and nothing is copied into images
-    enum { N = 40000 }; const char *e = getenv("DM_VK_TBUF_DIRECT"); int direct = e && atoi(e);
+    enum { N = 40000 }; const char *e = getenv("DM_VK_TBUF_DIRECT"); int direct = !e || atoi(e);
     static const struct { NVNformat f; int w; const char *n; } F[] = {{NVN_FORMAT_RGBA32F, 4, "RGBA32F"}, {NVN_FORMAT_RGBA32UI, 4, "RGBA32UI"}, {NVN_FORMAT_R32F, 1, "R32F"}, {NVN_FORMAT_R32I, 1, "R32I"}};
     g_b2i = vk.vkCmdCopyBufferToImage; vk.vkCmdCopyBufferToImage = n_b2i;
     for (int k = 0; k < 4; k++) {

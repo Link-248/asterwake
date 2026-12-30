@@ -254,7 +254,7 @@ void vka_tf_state(vka_tf_queue *q, VkCommandBuffer cb, const p_tf_state *s) {
 // The draw and gather read the very same index snapshot, including on devices
 // without byte indices. The game still gets its indexed attributes and builtins.
 _Static_assert(TF_JOB_WORDS == TF_HEADER_WORDS, "indexed gather job layout");
-typedef struct { uint32_t stride[4], stream, base_vertex; } tf_params;
+typedef struct { uint32_t stride[4], stream, base_vertex, phase, wg_totals_off; } tf_params;
 static VkDescriptorSetLayout gather_dsl;
 static VkPipelineLayout gather_layout;
 static VkPipeline gather_pipe, compact_pipe;
@@ -283,9 +283,13 @@ static const char *tf_gather_pipeline(int geometry) {
         gather_layout = VK_NULL_HANDLE;
         return *failure = geometry ? "geometry compaction pipeline layout could not be created" : "indexed gather pipeline layout could not be created";
     }
+    if (geometry && (V.props.limits.maxComputeWorkGroupInvocations < 256 || V.props.limits.maxComputeWorkGroupSize[0] < 256))
+        return *failure = "geometry compaction requires 256-thread compute workgroups";
+    int use_sub = geometry && (V.subgroup_ops & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) && (V.subgroup_stages & VK_SHADER_STAGE_COMPUTE_BIT);
     VkShaderModule mod;
-    VkShaderModuleCreateInfo sm = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = geometry ? sizeof tf_compact_spv : sizeof tf_gather_spv,
-        .pCode = geometry ? tf_compact_spv : tf_gather_spv};
+    VkShaderModuleCreateInfo sm = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = !geometry ? sizeof tf_gather_spv : use_sub ? sizeof tf_compact_spv : sizeof tf_compact_nosub_spv,
+        .pCode = !geometry ? tf_gather_spv : use_sub ? tf_compact_spv : tf_compact_nosub_spv};
     if (vk.vkCreateShaderModule(V.dev, &sm, NULL, &mod))
         return *failure = geometry ? "geometry compaction shader module could not be created" : "indexed gather shader module could not be created";
     VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = gather_layout,
@@ -368,7 +372,12 @@ static const char *tf_geometry_job(tf_variant *v, uint32_t inputs, const uint32_
                                    uint32_t *args, vka_tf_indices *ib) {
     uint64_t slots = (uint64_t)inputs * v->gs.max_vertices;
     if (!inputs || slots > UINT32_MAX) return "geometry capture primitive range is empty or exceeds 32 bits";
-    uint64_t words = TF_JOB_WORDS + (uint64_t)inputs + slots + count;
+    uint32_t groups = (inputs + 255u) / 256u;
+    if (groups > 256u) groups = 256u;
+    if (V.props.limits.maxComputeWorkGroupCount[0] && groups > V.props.limits.maxComputeWorkGroupCount[0])
+        groups = V.props.limits.maxComputeWorkGroupCount[0];
+    uint32_t extra_totals = groups > 1u ? groups : 0u;
+    uint64_t words = TF_JOB_WORDS + (uint64_t)inputs + slots + count + extra_totals;
     for (unsigned i = 0; i < 4; i++) words += slots * (v->layout.stride[i] / 4);
     if (words > (64u << 20) / 4) return "geometry capture needs more than 64 MiB of scratch";
     if (4 * words > V.sb_range) return "geometry capture exceeds the storage buffer range";
@@ -392,9 +401,11 @@ static const char *tf_geometry_job(tf_variant *v, uint32_t inputs, const uint32_
     if (indices) {
         memcpy(job + prefix, indices, (size_t)count * 4);
         *ib = (vka_tf_indices){s.buf, s.off + (VkDeviceSize)prefix * 4, count, VK_INDEX_TYPE_UINT32};
+        prefix += count;
     }
+    gather.pc.wg_totals_off = prefix - TF_JOB_WORDS;
     desc[0] = scratch;
-    gather.groups = 1;
+    gather.groups = groups;
     return NULL;
 }
 
@@ -568,6 +579,25 @@ void vka_tf_gather(void) {
     // words before every later consumer, including an indirect draw or pause.
     VkCommandBuffer cb = vka_rp_cb();
     vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, gather.geometry ? compact_pipe : gather_pipe);
+    if (gather.geometry && gather.groups > 1u) {
+        // Pass 1 (stream-independent): each workgroup reduces its contiguous input slice to scratch[wg_totals_off + wg]
+        unsigned first_s = 0;
+        while (first_s < 4 && !gather.pc.stride[first_s]) first_s++;
+        if (first_s < 4) {
+            gather.pc.stream = first_s;
+            gather.pc.phase = 0;
+            vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, gather_layout, 0, 1, &gather.sets[first_s], 0, NULL);
+            vk.vkCmdPushConstants(cb, gather_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof gather.pc, &gather.pc);
+            vk.vkCmdDispatch(cb, gather.groups, 1, 1);
+            VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
+            vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                    0, 1, &mb, 0, NULL, 0, NULL);
+        }
+        gather.pc.phase = 1;
+    } else {
+        gather.pc.phase = 2;
+    }
     for (unsigned i = 0; i < 4; i++) if (gather.pc.stride[i]) {
         gather.pc.stream = i;
         vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, gather_layout, 0, 1, &gather.sets[i], 0, NULL);

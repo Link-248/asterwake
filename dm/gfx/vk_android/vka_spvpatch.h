@@ -135,8 +135,10 @@ uint32_t *vka_spv_widecb(const uint32_t *w, size_t nw, size_t *out_nw, int *read
 // The storage buffer word indices (T + 4k) >> 2 of a module as (T >> 2) + k, so that Turnip reads neighbouring words together (vka_spv_wordidx.inc, DM_VK_WORDIDX = mode):
 // the same words. A malloc'd copy (*sites indices); NULL: nothing to change
 uint32_t *vka_spv_wordidx(const uint32_t *w, size_t nw, int mode, size_t *out_nw, int *sites);
-// The translator's compare-exchange loops for 16- and 8-bit buffer writes as single stores of that size (vka_spv_narrow.inc, DM_VK_NARROW); sizes: 16 | 8, those the device stores.
-// A malloc'd copy (*sites helper functions replaced); NULL: none
+// The translator's compare-exchange loops for 16- and 8-bit StorageBuffer and PhysicalStorageBuffer (BDA) writes as single stores of that size (vka_spv_narrow.inc, DM_VK_NARROW);
+// sizes: 16 | 8, those the device stores, optionally OR'd with VKA_NARROW_NO_BDA (64) to skip PhysicalStorageBuffer lowering when the device lacks shaderInt64 or BDA.
+// A malloc'd copy (*sites helpers/loops replaced); NULL: none
+enum { VKA_NARROW_NO_BDA = 64 };
 uint32_t *vka_spv_narrow(const uint32_t *w, size_t nw, int sizes, size_t *out_nw, int *sites);
 // A pixel shader's reads of a 2D picture at a screen-linear (NoPerspective) input's own position, at the pixel's exact place where the two are the same but for the hardware's
 // interpolation error (vka_spv_samesize.inc, DM_VK_SAME_SIZE): a malloc'd copy (*sites reads); NULL: nothing to change
@@ -159,3 +161,23 @@ uint32_t *vka_spv_flat_cs(const uint32_t *w, size_t nw, uint32_t *merges, int *n
 // A mesh module whose vertices go straight to their outputs instead of through a copy in workgroup memory (vka_spv_vstore.inc). Only for the way to the compute form, where
 // an output may be written at any time and by any lane. A malloc'd module, or NULL: not of that shape.
 uint32_t *vka_spv_vstore(const uint32_t *w, size_t nw, size_t *out_nw);
+// Single-pass opcode/feature pre-scan (vka_spv_opt.inc) used by vka_shader.c to skip inapplicable rewrites without re-parsing the module.
+enum {
+    VKA_SPV_STAGE_VS  = 1u << 0,
+    VKA_SPV_STAGE_FS  = 1u << 1,
+    VKA_SPV_STAGE_CS  = 1u << 2,
+    VKA_SPV_CONV_PTR  = 1u << 3,
+    VKA_SPV_ATOM_CAS  = 1u << 4,
+    VKA_SPV_LOOP      = 1u << 5,
+    VKA_SPV_KILL      = 1u << 6,
+    VKA_SPV_NOPERSP   = 1u << 7,
+    VKA_SPV_RTA       = 1u << 8,
+    VKA_SPV_PHYS_PTR  = 1u << 9,
+    VKA_SPV_ROUND     = 1u << 10,
+    VKA_SPV_POOL_SET  = 1u << 11,
+    VKA_SPV_OPT_WORTH = 1u << 12,
+};
+uint32_t vka_spv_scan(const uint32_t *w, size_t nw);
+// Fast linear/near-linear C SPIR-V optimizer (vka_spv_opt.inc, DM_VK_SPV_OPT): debug strip, intra-block + single-store mem2reg, copy/bitcast/composite folding, and backward DCE.
+// A malloc'd optimized module (*out_nw words), or NULL when nothing changes or the input is malformed.
+uint32_t *vka_spv_opt(const uint32_t *w, size_t nw, size_t *out_nw);

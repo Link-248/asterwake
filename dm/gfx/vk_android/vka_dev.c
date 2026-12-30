@@ -441,6 +441,8 @@ static int init_once(void) {
     V.pc_merge = merge && f8.maintenance8;
     V.store_sizes = (f11.storageBuffer16BitAccess ? 16 : 0) | (f12.storageBuffer8BitAccess ? 8 : 0);   // (enabled with the rest of f11 and f12)
     V.int64 = f2.features.shaderInt64;   // (enabled with the rest of f2) 0 on Qualcomm's 512.676 (Adreno 740): vka_shader.c csm_i64
+    V.float16 = f12.shaderFloat16;       // (enabled with the rest of f12)
+    V.int16 = f2.features.shaderInt16;   // (enabled with the rest of f2)
     V.image_atomic64 = 0;
     if (x_image64 && V.int64 && fimage64.shaderImageInt64Atomics) {
         VkFormatProperties p;

@@ -18,13 +18,19 @@
 #include "fsr3/fsr3_prepare_inputs_fwd.h"
 #include "fsr3/fsr3_luma_pyramid_nowave.h"
 #include "fsr3/fsr3_luma_pyramid.h"
+#include "fsr3/fsr3_luma_pyramid_nowave_fp16.h"
+#include "fsr3/fsr3_luma_pyramid_fp16.h"
 #include "fsr3/fsr3_shading_change_pyramid.h"
 #include "fsr3/fsr3_shading_change_pyramid_nowave.h"
+#include "fsr3/fsr3_shading_change_pyramid_fp16.h"
+#include "fsr3/fsr3_shading_change_pyramid_nowave_fp16.h"
 #include "fsr3/fsr3_shading_change.h"
 #include "fsr3/fsr3_prepare_reactivity.h"
 #include "fsr3/fsr3_luma_instability.h"
 #include "fsr3/fsr3_accumulate.h"
 #include "fsr3/fsr3_accumulate_sharpen.h"
+#include "fsr3/fsr3_accumulate_fp16.h"
+#include "fsr3/fsr3_accumulate_sharpen_fp16.h"
 #include "fsr3/fsr3_rcas.h"
 
 enum { P_PREP, P_LUMA, P_SCP, P_SC, P_REACT, P_INSTAB, P_ACC, P_ACCS, P_RCAS, P_PREPF, P_N };   // P_PREPF: P_PREP for a game whose nearest depth is 0; it turns the depth round, and the passes after it see reversed depth
@@ -164,9 +170,22 @@ static int f3_ready(void) {
     if (vk.vkGetPhysicalDeviceProperties2) vk.vkGetPhysicalDeviceProperties2(V.pd, &pp);
     int quads = (sg.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) && (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
                 VKA_ENV("DM_VK_FSR3_WAVE", V.driver_id == VK_DRIVER_ID_MESA_TURNIP);
+    // Native FP16 passes (FFX_HALF=1): pyramids require shaderFloat16, accumulate also requires shaderInt16; falls back cleanly to FP32 otherwise.
+    int want_fp16 = VKA_ENV("DM_VK_FSR3_FP16", 1);
+    int fp16_pyr = want_fp16 && V.float16;
+    int fp16_acc = want_fp16 && V.float16 && V.int16;
     if (quads) {
-        g_code[P_LUMA].code = FSR3_UPSCALER_LUMA_PYRAMID_COMP_SPV; g_code[P_LUMA].size = sizeof FSR3_UPSCALER_LUMA_PYRAMID_COMP_SPV;
-        g_code[P_SCP].code = FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_COMP_SPV; g_code[P_SCP].size = sizeof FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_COMP_SPV;
+        g_code[P_LUMA].code = fp16_pyr ? FSR3_UPSCALER_LUMA_PYRAMID_FP16_COMP_SPV : FSR3_UPSCALER_LUMA_PYRAMID_COMP_SPV;
+        g_code[P_LUMA].size = fp16_pyr ? sizeof FSR3_UPSCALER_LUMA_PYRAMID_FP16_COMP_SPV : sizeof FSR3_UPSCALER_LUMA_PYRAMID_COMP_SPV;
+        g_code[P_SCP].code = fp16_pyr ? FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_FP16_COMP_SPV : FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_COMP_SPV;
+        g_code[P_SCP].size = fp16_pyr ? sizeof FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_FP16_COMP_SPV : sizeof FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_COMP_SPV;
+    } else if (fp16_pyr) {
+        g_code[P_LUMA].code = FSR3_UPSCALER_LUMA_PYRAMID_NOWAVE_FP16_COMP_SPV; g_code[P_LUMA].size = sizeof FSR3_UPSCALER_LUMA_PYRAMID_NOWAVE_FP16_COMP_SPV;
+        g_code[P_SCP].code = FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_NOWAVE_FP16_COMP_SPV; g_code[P_SCP].size = sizeof FSR3_UPSCALER_SHADING_CHANGE_PYRAMID_NOWAVE_FP16_COMP_SPV;
+    }
+    if (fp16_acc) {
+        g_code[P_ACC].code = FSR3_UPSCALER_ACCUMULATE_FP16_COMP_SPV; g_code[P_ACC].size = sizeof FSR3_UPSCALER_ACCUMULATE_FP16_COMP_SPV;
+        g_code[P_ACCS].code = FSR3_UPSCALER_ACCUMULATE_SHARPEN_FP16_COMP_SPV; g_code[P_ACCS].size = sizeof FSR3_UPSCALER_ACCUMULATE_SHARPEN_FP16_COMP_SPV;
     }
     for (int p = 0; p < P_N && !r; p++) {
         VkDescriptorSetLayoutBinding b[16]; uint32_t n = 0;
@@ -198,7 +217,8 @@ static int f3_ready(void) {
     if (!r) r = vk.vkMapMemory(V.dev, F.ubo_mem, 0, VK_WHOLE_SIZE, 0, (void **)&F.ubo_map);
     if (r) { VRED("FSR 3.1: setup %d; the scene is scaled with GSR 2", r); f3_teardown(); return 0; }
     F.state = 1;
-    VLOGQ(present, "FSR 3.1 upscaler ready (DLSS replacement; pyramids %s; DM_VK_DLSS=4, DM_VK_FSR3_SHARP sharpness 0-1)", quads ? "with quad shuffles" : "wave-free");
+    VLOGQ(present, "FSR 3.1 upscaler ready (DLSS replacement; pyramids %s; precision %s; DM_VK_DLSS=4, DM_VK_FSR3_FP16=%d, DM_VK_FSR3_SHARP sharpness 0-1)",
+          quads ? "with quad shuffles" : "wave-free", fp16_acc ? "FP16 (pyramids+accumulate)" : fp16_pyr ? "FP16 (pyramids)" : "FP32", want_fp16);
     return 1;
 }
 

@@ -1,71 +1,169 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#ifndef TF_NO_SUBGROUP
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#endif
 #define TF_GLSL
 #include "vka_tf_index.h"
 
-// glslangValidator -V --target-env vulkan1.1 -Os -g0 --vn tf_compact_spv -o vka_tf_compact_spv.h vka_tf_compact.comp
-// The private header gives the number of input primitives and the largest
-// number of emits per invocation. Past it come the per-input counts (emits+1),
-// one strip ordinal per reserved emit and one array of raw records per stream.
+// Regenerate vka_tf_compact_spv.h (both subgroup and fallback variants):
+//   glslangValidator -V --target-env vulkan1.1 -Os -g0 --vn tf_compact_spv -o vka_tf_compact_spv.h vka_tf_compact.comp
+//   glslangValidator -V --target-env vulkan1.1 -Os -g0 -DTF_NO_SUBGROUP --vn tf_compact_nosub_spv -o /tmp/nosub.h vka_tf_compact.comp
+//   (concatenate without duplicate #pragma once)
+//
+// Parallel 256-thread multi-workgroup geometry-shader transform-feedback compaction.
+//   phase == 0: Pass 1 (G > 1 workgroups, runs once across all streams): each WG sums emitted vertices in its contiguous input range and writes data[wgTotalsOff + wg].
+//   phase == 1: Pass 2 (G > 1 workgroups, per stream): each WG cooperatively scans data[wgTotalsOff + 0..G-1] to get its exact output base offset, then compacts its range in parallel. WG 0 lane 0 updates job.liveOffset / job.liveArgs.
+//   phase == 2: Single-pass fast path (G == 1, inputs <= 256): scans and scatters directly in 1 dispatch without touching wgTotalsOff.
 struct Job {
     uint offset[4], args[4], liveOffset[4], liveArgs[4];
     uint first, per, baseInstance, requested, primitive, capacity[4], prefix[4];
 };
-layout(local_size_x=64) in;
-layout(std430, binding=0) readonly buffer Scratch { Job capture; uint data[]; };
+layout(local_size_x=256) in;
+layout(std430, binding=0) buffer Scratch { Job capture; uint data[]; };
 layout(std430, binding=1) buffer Queue { Job job; };
 layout(std430, binding=2) writeonly buffer Stream { uint dst[]; };
-layout(push_constant) uniform Params { uint stride[4], stream, baseVertex; };
-shared uint counts[64], chunkEnd;
+layout(push_constant) uniform Params { uint stride[4], stream, baseVertex, phase, wgTotalsOff; };
+
+#ifndef TF_NO_SUBGROUP
+shared uint sg_sums[64];
+shared uint wg_total;
+
+uint wg_scan(uint val, out uint total) {
+    uint sg_excl = subgroupExclusiveAdd(val);
+    uint sg_tot = subgroupAdd(val);
+    uint sg_id = gl_SubgroupID;
+    uint n_sg = gl_NumSubgroups;
+    if (subgroupElect()) sg_sums[sg_id] = sg_tot;
+    barrier();
+    if (n_sg <= gl_SubgroupSize) {
+        if (sg_id == 0u) {
+            uint s = gl_SubgroupInvocationID < n_sg ? sg_sums[gl_SubgroupInvocationID] : 0u;
+            uint p = subgroupExclusiveAdd(s);
+            uint t = subgroupAdd(s);
+            if (gl_SubgroupInvocationID < n_sg) sg_sums[gl_SubgroupInvocationID] = p;
+            if (subgroupElect()) wg_total = t;
+        }
+    } else if (gl_LocalInvocationID.x == 0u) {
+        uint acc = 0u;
+        for (uint i = 0u; i < n_sg; ++i) {
+            uint s = sg_sums[i];
+            sg_sums[i] = acc;
+            acc += s;
+        }
+        wg_total = acc;
+    }
+    barrier();
+    total = wg_total;
+    uint res = sg_sums[sg_id] + sg_excl;
+    barrier();
+    return res;
+}
+#else
+shared uint scan_buf[2][256];
+
+uint wg_scan(uint val, out uint total) {
+    uint lane = gl_LocalInvocationID.x;
+    scan_buf[0][lane] = val;
+    barrier();
+    uint src = 0u;
+    for (uint off = 1u; off < 256u; off <<= 1u) {
+        uint dst_i = 1u - src;
+        uint v = scan_buf[src][lane];
+        if (lane >= off) v += scan_buf[src][lane - off];
+        scan_buf[dst_i][lane] = v;
+        src = dst_i;
+        barrier();
+    }
+    uint incl = scan_buf[src][lane];
+    total = scan_buf[src][255u];
+    barrier();
+    return incl - val;
+}
+#endif
+
+shared uint wg_base_out, wg_all_total;
+
+uint count_input(uint id, uint arity, out uint n_emits, out uint slot, out uint tags) {
+    n_emits = 0u;
+    if (id < capture.first && data[id] != 0u) n_emits = min(data[id] - 1u, capture.per);
+    slot = tf_gs_slot(id, capture.per, 0u);
+    tags = capture.first + slot;
+    uint count = 0u;
+    for (uint e = 0u; e < n_emits; ++e) count += tf_strip_add(data[tags + e], arity);
+    return count;
+}
 
 void main() {
-    if (data[0] == 0) return;  // no invocation even returned: the draw was suppressed
-    uint lane = gl_LocalInvocationID.x, arity = job.primitive, words = stride[stream] / 4u;
+    if (data[0] == 0u) return;  // no invocation even returned: the draw was suppressed
+    uint lane = gl_LocalInvocationID.x, wg = gl_WorkGroupID.x, nwg = gl_NumWorkGroups.x;
+    uint arity = job.primitive;
     uint limit = 0xffffffffu;
-    for (uint i = 0; i < 4; ++i)
-        if (stride[i] != 0) limit = min(limit, tf_room(job.capacity[i], job.offset[i], stride[i]));
+    for (uint i = 0u; i < 4u; ++i)
+        if (stride[i] != 0u) limit = min(limit, tf_room(job.capacity[i], job.offset[i], stride[i]));
     limit = tf_whole(limit, arity);
-    uint written = 0;
-    for (uint chunk = 0; chunk < capture.first && written < limit; chunk += 64u) {
-        uint id = chunk + lane, n = 0;
-        if (id < capture.first && data[id] != 0) n = min(data[id] - 1u, capture.per);
-        uint slot = tf_gs_slot(id, capture.per, 0), tags = capture.first + slot;
-        uint count = 0;
-        for (uint e = 0; e < n; ++e) count += tf_strip_add(data[tags + e], arity);
-        counts[lane] = count;
-        barrier();
-        // One lane scans the 64 counts; the whole group copies the records.
-        // Chunks and lanes follow PrimitiveId, regardless of execution order.
-        if (lane == 0) {
-            uint cursor = written;
-            for (uint i = 0; i < 64; ++i) {
-                uint next = tf_gs_next(cursor, counts[i], limit);
-                counts[i] = cursor;
-                cursor = next;
-            }
-            chunkEnd = cursor;
+
+    uint total_inputs = capture.first;
+    uint per_wg = (total_inputs + nwg - 1u) / nwg;
+    uint wg_begin = wg * per_wg;
+    uint wg_end = min(wg_begin + per_wg, total_inputs);
+
+    if (phase == 0u) {
+        // Pass 1: reduce emitted vertex count across this WG's contiguous input slice
+        uint acc = 0u;
+        for (uint chunk = wg_begin; chunk < wg_end; chunk += 256u) {
+            uint id = chunk + lane, n, slot, tags;
+            uint c = (id < wg_end) ? count_input(id, arity, n, slot, tags) : 0u;
+            acc = tf_gs_next(acc, c, limit);
         }
+        uint wg_sum = 0u;
+        wg_scan(acc, wg_sum);
+        if (lane == 0u) data[wgTotalsOff + wg] = min(wg_sum, limit);
+        return;
+    }
+
+    uint written = 0u;
+    uint final_written = 0u;
+    if (phase == 1u) {
+        // Pass 2: cooperatively scan all G <= 256 workgroup totals to obtain this WG's exact output offset
+        uint t = (lane < nwg) ? data[wgTotalsOff + lane] : 0u;
+        uint tot = 0u;
+        uint pref = wg_scan(t, tot);
+        if (lane == wg) wg_base_out = min(pref, limit);
+        if (lane == 0u) wg_all_total = min(tot, limit);
         barrier();
-        uint cursor = counts[lane];
-        for (uint e = 0; e < n && cursor < limit; ++e) {
+        written = wg_base_out;
+        final_written = wg_all_total;
+    }
+
+    uint words = stride[stream] / 4u;
+    for (uint chunk = wg_begin; chunk < wg_end && written < limit; chunk += 256u) {
+        uint id = chunk + lane, n = 0u, slot = 0u, tags = 0u;
+        uint count = (id < wg_end) ? count_input(id, arity, n, slot, tags) : 0u;
+        uint chunk_sum = 0u;
+        uint rel = wg_scan(count, chunk_sum);
+        uint cursor = tf_gs_next(written, rel, limit);
+        for (uint e = 0u; e < n && cursor < limit; ++e) {
             uint ordinal = data[tags + e];
-            if (tf_strip_add(ordinal, arity) == 0) continue;
-            for (uint c = 0; c < arity; ++c) {
+            if (tf_strip_add(ordinal, arity) == 0u) continue;
+            for (uint c = 0u; c < arity; ++c) {
                 uint v = tf_strip_vertex(slot + e, ordinal, arity, c);
                 uint src = capture.prefix[stream] - TF_HEADER_WORDS + v * words;
                 uint outWord = job.prefix[stream] + job.offset[stream] / 4u + cursor * words;
-                for (uint j = 0; j < words; ++j) dst[outWord + j] = data[src + j];
+                for (uint j = 0u; j < words; ++j) dst[outWord + j] = data[src + j];
                 ++cursor;
             }
         }
-        written = chunkEnd;
-        barrier();
+        written = tf_gs_next(written, chunk_sum, limit);
     }
-    if (lane == 0) {
-        job.liveOffset[stream] = job.offset[stream] + written * stride[stream];
-        for (uint i = 0; i < stream; ++i) if (stride[i] != 0) return;
-        job.liveArgs[0] = job.args[0] + written;
-        job.liveArgs[1] = 1;
-        job.liveArgs[2] = job.liveArgs[3] = 0;
+
+    if (phase != 1u) final_written = written;
+    if (wg == 0u && lane == 0u) {
+        job.liveOffset[stream] = job.offset[stream] + final_written * stride[stream];
+        for (uint i = 0u; i < stream; ++i) if (stride[i] != 0u) return;
+        job.liveArgs[0] = job.args[0] + final_written;
+        job.liveArgs[1] = 1u;
+        job.liveArgs[2] = job.liveArgs[3] = 0u;
     }
 }

@@ -33,6 +33,7 @@ FLAGS = [
 ]
 NO_SHARPEN = '-DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=0'
 NO_WAVE = '-DFFX_SPD_NO_WAVE_OPERATIONS=1'
+FP16 = '-DFFX_HALF=1'
 # The one change to the SDK: a game without NGX's DepthInverted flag has its depth turned round where the first pass reads it, so the other passes need no second build
 FORWARD_DEPTH = ('fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h', 'return texelFetch(r_input_depth, iPxPos, 0).r;', 'return 1.0 - texelFetch(r_input_depth, iPxPos, 0).r;')
 # (header name, the SDK pass it compiles, its extra defines)
@@ -41,13 +42,19 @@ VARIANTS = [
     ('prepare_inputs_fwd', 'prepare_inputs', []),   # with FORWARD_DEPTH
     ('luma_pyramid', 'luma_pyramid', []),
     ('luma_pyramid_nowave', 'luma_pyramid', [NO_WAVE]),
+    ('luma_pyramid_fp16', 'luma_pyramid', [FP16]),
+    ('luma_pyramid_nowave_fp16', 'luma_pyramid', [NO_WAVE, FP16]),
     ('shading_change_pyramid', 'shading_change_pyramid', []),
     ('shading_change_pyramid_nowave', 'shading_change_pyramid', [NO_WAVE]),
+    ('shading_change_pyramid_fp16', 'shading_change_pyramid', [FP16]),
+    ('shading_change_pyramid_nowave_fp16', 'shading_change_pyramid', [NO_WAVE, FP16]),
     ('shading_change', 'shading_change', []),
     ('prepare_reactivity', 'prepare_reactivity', []),
     ('luma_instability', 'luma_instability', []),
     ('accumulate', 'accumulate', []),
     ('accumulate_sharpen', 'accumulate', ['-DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=1']),
+    ('accumulate_fp16', 'accumulate', [FP16]),
+    ('accumulate_sharpen_fp16', 'accumulate', ['-DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=1', FP16]),
     ('rcas', 'rcas', []),
 ]
 

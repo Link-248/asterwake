@@ -5724,7 +5724,7 @@ static int pfb_avail(void) {
 unsigned vka_tex_pfb_flags(void) {
     if (!pfb_avail()) return 0;
     return (V.vstores ? VKA_PFB_VTX_STORES : 0u) | (VKA_ENV("DM_VK_POOL_FB_EARLY", 1) ? VKA_PFB_EARLY : 0u) | (VKA_ENV("DM_VK_POOL_FB_EARLY", 1) == 2 ? VKA_PFB_KILL : 0u) |
-           (VKA_ENV("DM_VK_POOL_FB_AHEAD", 0) ? VKA_PFB_AHEAD : 0u);
+           (VKA_ENV("DM_VK_POOL_FB_AHEAD", 1) ? VKA_PFB_AHEAD : 0u);
 }
 // Pool IDs can come from shader data. Count every pool bind, even when feedback is off.
 // Only the recording thread touches this high water mark. A parked reader still counts.

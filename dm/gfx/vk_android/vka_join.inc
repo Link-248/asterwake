@@ -104,14 +104,27 @@ static int join_hit(const join_mem *t, uint64_t lo, uint64_t hi, int but_same) {
     int hit = 0; for (int i = 0; i < t->n; i++) hit |= (lo < t->hi[i]) & (t->lo[i] < hi) & !(but_same & (lo == t->lo[i]) & (hi == t->hi[i]));
     return hit;
 }
-// What binding r touches: 0 nothing to compare, 1 read, 2 perhaps written. An image: all memory. A texture: the last byte, which only an image's range reaches (a job's buffer writes do not show in
-// a texture before the next upload, which is not between two dispatches)
+static inline uint64_t join_hi(uint64_t a, uint64_t sz) { return (!sz || sz > ~0ull - a) ? ~0ull : a + sz; }
+static inline uint64_t join_hi_el(uint64_t a, uint32_t el) { uint64_t sz = (uint64_t)el > (~0ull / 16ull) ? ~0ull : 16ull * (uint64_t)el; return join_hi(a, sz); }
+// What binding r touches: 0 nothing to compare, 1 read, 2 perhaps written.
+// Tracks SSBO ranges (with saturating 64-bit bounds), buffer-backed textures and storage images by guest address range, 2D/3D storage images (writable: all memory; read-only: clashes with writable images),
+// and raw BDA global memory (VKA_R_GMEM_MAP read / rw, VKA_R_GMEM_LOG write: all memory).
 static int join_range(const vka_res *r, uint64_t *lo, uint64_t *hi) {
     uint32_t el; int fm; uint64_t a;
-    if (r->what == VKA_R_IMG) { *lo = 0; *hi = ~0ull; return 2; }
-    if (r->what == VKA_R_TEX) { int b = r->tid && vka_tex_id_is_buffer(r->tid) && vka_tex_id_buffer(r->tid, &a, &el, &fm); *lo = b ? a : ~0ull - 1; *hi = b ? a + 16ull * el : ~0ull; return 1; }   // (a buffer texture: elements of at most 16 bytes)
+    int rw = (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0;
+    if (r->what == VKA_R_GMEM_LOG) { *lo = 0; *hi = ~0ull; return 2; }
+    if (r->what == VKA_R_GMEM_MAP) { *lo = 0; *hi = ~0ull; return rw ? 2 : 1; }
+    if (r->what == VKA_R_IMG) {
+        int b = r->tid && vka_tex_id_is_buffer(r->tid) && vka_tex_id_buffer(r->tid, &a, &el, &fm);
+        if (b) { *lo = a; *hi = join_hi_el(a, el); return rw ? 2 : 1; }
+        *lo = rw ? 0 : ~0ull - 1; *hi = ~0ull; return rw ? 2 : 1;
+    }
+    if (r->what == VKA_R_TEX) {
+        int b = r->tid && vka_tex_id_is_buffer(r->tid) && vka_tex_id_buffer(r->tid, &a, &el, &fm);
+        *lo = b ? a : ~0ull - 1; *hi = b ? join_hi_el(a, el) : ~0ull; return 1;   // (a buffer texture: elements of at most 16 bytes)
+    }
     if (r->what != VKA_R_BUF || !r->addr) return 0;
-    *lo = r->addr; *hi = r->size ? r->addr + r->size : ~0ull; return r->flags & DMSH_VK_BF_RW ? 2 : 1;
+    *lo = r->addr; *hi = join_hi(r->addr, r->size); return rw ? 2 : 1;
 }
 // Whether the job of g_wk may not change places with the held ones or run beside them. Two that both write one whole buffer count too, though the game set no barrier: Kirby Air Riders' particle jobs
 // (191 shaders) load and store records of one 1.25 MB buffer without atomics, at an index only the shader knows, and a job that follows the records' links never ends if one leads back
@@ -152,10 +165,10 @@ static int join_add(join_prog *g, vka_shader *sh, const vka_layout *lay, VkPipel
         const VkWriteDescriptorSet *w = &g_w.w[k];
         ok = w->descriptorCount == 1 && !w->dstArrayElement && w->dstBinding < 64 && (w->pBufferInfo ? w->pBufferInfo->buffer != VK_NULL_HANDLE : w->pImageInfo ? w->pImageInfo->imageView != VK_NULL_HANDLE : w->pTexelBufferView && *w->pTexelBufferView);
     }
-    if (!ok) return 0;
+    if (!ok) { if (vka_join_n) vka_join_flush(); return 0; }
     int row = g_jr_n - 1; while (row >= 0 && !join_fits(&g_jr[row], sh, lay, p, x, y)) row--;
     if (vka_join_n && (join_clash() || (row < 0 && g_jr_n == JOIN_ROWS) || g_jrd.n + g_wk.n[5] > JOIN_RANGES || g_jwr.n + g_wk.n[5] > JOIN_RANGES)) { vka_join_flush(); row = -1; }
-    if (g_wk.n[5] > JOIN_RANGES) return 0;
+    if (g_wk.n[5] > JOIN_RANGES) { if (vka_join_n) vka_join_flush(); return 0; }
     if (row < 0) { row = g_jr_n++; join_row *J = &g_jr[row]; g_join_cb = g_cb; J->sh = sh; J->g = g; J->lay = *lay; J->p = p; J->x = x; J->y = y; J->nw = g_w.n; J->n = 0; }
     join_row *J = &g_jr[row];
     for (uint32_t k = 0; k < g_w.n; k++) {

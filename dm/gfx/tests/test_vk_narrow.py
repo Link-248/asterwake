@@ -7,11 +7,17 @@ import tempfile
 import unittest
 
 VKA = Path(__file__).resolve().parents[1] / 'vk_android'
+ROOT = Path(__file__).resolve().parents[3]
+XLATE = ROOT / 'dm' / 'gfx' / 'tools' / 'dmsh_xlate_bin' / 'dmsh_xlate'
 TOOL = '''#include <stdio.h>
 #include <stdlib.h>
 #include "vka_spvpatch.h"
-int main(int c, char **v) { static uint32_t w[1 << 16]; FILE *f = fopen(v[1], "rb"); size_t n = fread(w, 4, 1 << 16, f), on; fclose(f); int k; uint32_t *o = vka_spv_narrow(w, n, atoi(v[3]), &on, &k);
-    if (!o) return puts("0"), 0; f = fopen(v[2], "wb"); fwrite(o, 4, on, f); fclose(f); free(o); printf("%d", k); return 0; }
+int main(int c, char **v) { static uint32_t w[1 << 18]; FILE *f = fopen(v[1], "rb"); size_t n = fread(w, 4, 1 << 18, f), on; fclose(f); int k = 0, mode = atoi(v[3]);
+    uint32_t *o = vka_spv_narrow(w, n, mode & 0xff, &on, &k);
+    if (!o) return puts("0"), 0;
+    if (mode & 256) { size_t on2 = 0; uint32_t *o2 = vka_spv_opt(o, on, &on2); if (o2) { free(o); o = o2; on = on2; } }
+    if (mode & 512) { size_t on3 = 0; int sites = 0; char err[160] = ""; uint32_t *o3 = vka_spv_i64_ptr(o, on, &on3, &sites, err, sizeof err); if (!o3) { fprintf(stderr, "i64_ptr: %s\\n", err); free(o); return 5; } free(o); o = o3; on = on3; }
+    f = fopen(v[2], "wb"); fwrite(o, 4, on, f); fclose(f); free(o); printf("%d", k); return 0; }
 '''
 HELPER = '''
 %N = OpFunction %void None %fh
@@ -145,6 +151,139 @@ class Narrow(unittest.TestCase):
         for old, new in (('%h16r %i3', '%h16r %i2'), ('%h16a %i2', '%h16a %i3'), ('%h16a %i3', '%h16a %i2'), ('%h16su %u16', '%h16su %u1'), ('%h16p %u1 %u0 %u0', '%h16p %u1 %u0 %u1'), ('OpStore %h16l %h16xi', 'OpStore %h16l %h16q'),
                          ('OpINotEqual %bool %h16xi', 'OpIEqual %bool %h16xi'), ('%h16vu %h16su', '%h16qu %h16su'), ('%h16p2 = OpAccessChain %ps %s', '%h16p2 = OpAccessChain %ps %c')):
             self.assertEqual(good.count(old), 1, old); self.assertEqual(self.run_on(good.replace(old, new))[0], 0, new)
+
+    def test_bda_narrow_stores_synthetic(self):
+        """PhysicalStorageBuffer 8- and 16-bit CAS loops lower to direct Aligned 1/2 OpStore and stay compatible with vka_spv_opt + vka_spv_i64_ptr."""
+        for bits, ety, align in ((16, 'ushort', 'Aligned 2'), (8, 'uchar', 'Aligned 1')):
+            asm = f'''
+OpCapability Shader
+OpCapability PhysicalStorageBufferAddresses
+OpCapability Int64
+OpExtension "SPV_KHR_physical_storage_buffer"
+OpMemoryModel PhysicalStorageBuffer64 GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 16 1 1
+%void = OpTypeVoid
+%bool = OpTypeBool
+%int = OpTypeInt 32 1
+%uint = OpTypeInt 32 0
+%u64 = OpTypeInt 64 0
+%v2u = OpTypeVector %uint 2
+%pphys = OpTypePointer PhysicalStorageBuffer %uint
+%pf = OpTypePointer Function %int
+%fh = OpTypeFunction %void %int %int %int
+%fm = OpTypeFunction %void
+%i0 = OpConstant %int 0
+%i3 = OpConstant %int 3
+%im4 = OpConstant %int -4
+%u0 = OpConstant %uint 0
+%u1 = OpConstant %uint 1
+%uw = OpConstant %uint {bits}
+%c_lo = OpConstant %int 4096
+%c_hi = OpConstant %int 1
+%c_val = OpConstant %int 12345
+%main = OpFunction %void None %fm
+%me = OpLabel
+%r = OpFunctionCall %void %bda_store %c_lo %c_hi %c_val
+OpReturn
+OpFunctionEnd
+%bda_store = OpFunction %void None %fh
+%alo = OpFunctionParameter %int
+%ahi = OpFunctionParameter %int
+%val = OpFunctionParameter %int
+%e = OpLabel
+%loc = OpVariable %pf Function
+%wlo = OpBitwiseAnd %int %alo %im4
+%lo_u = OpBitcast %uint %wlo
+%hi_u = OpBitcast %uint %ahi
+%v2_1 = OpCompositeConstruct %v2u %lo_u %hi_u
+%a64_1 = OpBitcast %u64 %v2_1
+%p1 = OpConvertUToPtr %pphys %a64_1
+%rd = OpAtomicIAdd %uint %p1 %u1 %u0 %u0
+%rdi = OpBitcast %int %rd
+OpStore %loc %rdi
+OpBranch %hdr
+%hdr = OpLabel
+OpLoopMerge %exit %cont None
+OpBranch %body
+%body = OpLabel
+%cur = OpLoad %int %loc
+%lo2 = OpBitcast %uint %wlo
+%hi2 = OpBitcast %uint %ahi
+%v2_2 = OpCompositeConstruct %v2u %lo2 %hi2
+%a64_2 = OpBitcast %u64 %v2_2
+%p2 = OpConvertUToPtr %pphys %a64_2
+%curu = OpBitcast %uint %cur
+%valu = OpBitcast %uint %val
+%bo = OpBitwiseAnd %int %alo %i3
+%sh = OpShiftLeftLogical %int %bo %i3
+%shu = OpBitcast %uint %sh
+%ins = OpBitFieldInsert %uint %curu %valu %shu %uw
+%xc = OpAtomicCompareExchange %uint %p2 %u1 %u0 %u0 %ins %curu
+%xci = OpBitcast %int %xc
+OpStore %loc %xci
+OpBranch %cont
+%cont = OpLabel
+%ne = OpINotEqual %bool %xci %cur
+OpBranchConditional %ne %hdr %exit
+%exit = OpLabel
+OpReturn
+OpFunctionEnd
+'''
+            for env in ('vulkan1.2', 'vulkan1.3'):
+                # Narrow alone
+                n, t = self.run_on(asm, sizes=24, env=env)
+                self.assertEqual((n, t.count('OpAtomic'), t.count('OpLoopMerge')), (1, 0, 0))
+                self.assertIn(f'OpUConvert %{ety}', t)
+                self.assertIn(align, t)
+                # Narrow + vka_spv_opt (Int64 + BDA path)
+                n2, t2 = self.run_on(asm, sizes=24 | 256, env=env)
+                self.assertEqual((n2, t2.count('OpAtomic'), t2.count('OpLoopMerge')), (1, 0, 0))
+                self.assertIn(align, t2)
+            # Disabled when VKA_NARROW_NO_BDA (bit 64, used on !V.int64 / !V.bda devices) is set
+            self.assertEqual(self.run_on(asm, sizes=24 | 64, env='vulkan1.2')[0], 0)
+            # Skipped when device lacks that bit size
+            self.assertEqual(self.run_on(asm, sizes=8 if bits == 16 else 16, env='vulkan1.2')[0], 0)
+
+    @unittest.skipUnless(XLATE.is_file(), 'needs dmsh_xlate_bin/dmsh_xlate')
+    def test_bda_narrow_stores_real_dmsh_xlate(self):
+        """Real Maxwell and Ampere raw 8/16-bit global stores from dmsh_xlate (both raw and post-vk_android_spv) lower cleanly and pass spirv-val."""
+        import json, sys
+        tools_dir = str(ROOT / 'dm' / 'gfx' / 'tools')
+        tests_dir = str(ROOT / 'dm' / 'gfx' / 'tests')
+        for p in (tools_dir, tests_dir):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        from test_dmsh_global_store import code as gs_code
+        from test_dmsh_shared_store import store_job
+        import vk_android_spv as spv
+
+        d = Path(self.dir.name)
+        for idx, (form, sz, align) in enumerate((('maxwell', 0, 'Aligned 1'), ('maxwell', 2, 'Aligned 2'), ('sm86', 1, 'Aligned 1'), ('sm86', 2, 'Aligned 2'))):
+            bin_p = d / f'bda_{idx}.bin'
+            bin_p.write_bytes(gs_code(form, 'raw', sz))
+            job = store_job(form, f'bda_{idx}', bin_p)
+            job['ssbo_align'] = 64
+            jp = d / f'bda_{idx}.json'
+            jp.write_text(json.dumps([job]))
+            subprocess.run([str(XLATE), str(jp), str(d)], check=True, capture_output=True)
+            raw_bytes = bin_p.with_suffix('.spv').read_bytes()
+            m = spv.Module(raw_bytes)
+            spv.simplify_helpers(m)
+            spv.promote_locals(m)
+            for tag, blob in (('raw', raw_bytes), ('lib', m.data())):
+                in_p = d / f'bda_{idx}_{tag}.in.spv'
+                out_p = d / f'bda_{idx}_{tag}.out.spv'
+                in_p.write_bytes(blob)
+                # Run narrow + opt (Int64 + BDA device path)!
+                n = int(subprocess.run([d / 't', in_p, out_p, str(24 | 256)], capture_output=True, text=True, check=True).stdout)
+                self.assertEqual(n, 1, f'{form} sz={sz} ({tag}) did not lower BDA narrow store')
+                subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(out_p)], check=True)
+                dis = subprocess.run(['spirv-dis', '--no-color', str(out_p)], capture_output=True, text=True, check=True).stdout
+                self.assertEqual(dis.count('OpAtomicCompareExchange'), 0)
+                self.assertIn(align, dis)
+                # gmem_log OpAtomicOr must remain intact!
+                self.assertGreaterEqual(dis.count('OpAtomicOr'), 1)
 
 
 if __name__ == '__main__': unittest.main()
