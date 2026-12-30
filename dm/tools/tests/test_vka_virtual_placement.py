@@ -85,8 +85,11 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, uint32_t head, 
 """
         code += cut(mem, "typedef struct { uintptr_t *lo;", "// Drop a pool's references;")
         code += r"""
-typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; } pool_ent;
+typedef struct { uintptr_t mem, max_end; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; } pool_ent;
 static pool_ent g_pool[4]; static int g_npool; static _Atomic int g_nlazy, g_join_n; static uint64_t g_lazy_bytes; static _Atomic uint64_t g_lzgen = 1;
+"""
+        code += cut(mem, "static inline uintptr_t pool_end(", "static void pool_insert_locked(")
+        code += r"""
 enum { NNEG = 64, NDONE = 8 };
 typedef struct { uint64_t gen; uintptr_t a, e; unsigned retry; } negent; static __thread negent t_neg[NNEG];
 #define parts_placed(...) 0
@@ -115,7 +118,7 @@ static void give_start(void) {}
         code += r"""
 static void pools(void) {
     memset(g_pool, 0, sizeof g_pool); memset(t_neg, 0, sizeof t_neg); g_nsg = 0; g_npool = 3; g_nlazy = 3;
-    for (int i = 0; i < 3; i++) g_pool[i] = (pool_ent){(i + 1) * 64 * M, 4 * M, .lazy = 1, .id = i + 1};
+    for (int i = 0; i < 3; i++) g_pool[i] = (pool_ent){(i + 1) * 64 * M, (i + 1) * 64 * M + 4 * M, 4 * M, .lazy = 1, .id = i + 1};
 }
 static int bindable(void) {   // the two physical pools as one view, in the other order
     uint64_t rows[2][3] = {{0, 128 * M, 4 * M}, {4 * M, 64 * M, 4 * M}}, gen, key; VkSparseMemoryBind b[GEO_BIND_MAX]; unsigned n = 0; const char *why;
