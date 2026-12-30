@@ -4,17 +4,13 @@ their keys, a bad file is a problem (removed once it is old enough), the tempora
 game's manifest is left out; a run takes the requests in the order asked, programs whole, at most a batch of new ones; lib/v-<V>/built.tsv records each key's status and tools
 version, one file per version; the last run's results (also of a run that was killed) are carried over to the new request tables' digest unless a vertex shader's pairs changed;
 the quota, which counts only this version's folder and the requests, stops a build."""
-import ast
-import collections
 import hashlib
-import heapq
 import json
 import os
 import re
 import struct
 import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +18,8 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
 import versions
+import vk_schedule
+from vk_schedule import live_groups, phase_batches, translate_live
 GAME = '0400A3A01EE4C000'
 with patch.dict(os.environ, DM_GAME=GAME):
     import shader_key, shader_program, split_config
@@ -169,7 +167,7 @@ class Layer(unittest.TestCase):
         self.assertRegex(L.game_inputs(g), '[0-9a-f]{12}')
 
     def test_layout_request_keeps_identity(self):
-        from test_vk_android_locate import NS as vk
+        from vk_package import record_key
         ctl, code = nvn2(5, 20)
         base = shader_program.skey(ctl, code)
         controls = (ctl, ctl[:0x58] + struct.pack('<I', 1) + ctl[0x5c:])
@@ -184,7 +182,7 @@ class Layer(unittest.TestCase):
         self.assertEqual(set(requests), keys)
         pkg, _ = L.make_inputs(self.game, requests, pairs, self.d / 'w')
         records = [b'BTCDBTCD'+r for r in (pkg / 'cs_req.bin').read_bytes().split(b'BTCDBTCD')[1:]]
-        self.assertEqual([vk['record_key'](r, shader_program.skey) for r in records], sorted(keys))
+        self.assertEqual([record_key(r, shader_program.skey) for r in records], sorted(keys))
         k = shader_key.compute_key(base, ctl)
         (self.req / f'{k}.ctl').write_bytes(controls[1])
         requests, bad, _ = L.read_requests(self.req, self.game)
@@ -685,18 +683,11 @@ class Layer(unittest.TestCase):
 
 
 class LiveBuild(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        tool = L.HERE / 'vk_android_build.py'   # a build script: take the scheduling functions by name, as test_vk_android_workers does
-        body = [n for n in ast.parse(tool.read_text()).body if isinstance(n, ast.FunctionDef) and n.name in ('live_groups', 'phase_batches', 'translate_live', 'run_graph')]
-        cls.vk = {'collections': collections, 'heapq': heapq}
-        exec(compile(ast.Module(body=body, type_ignores=[]), str(tool), 'exec'), cls.vk)
-
     def test_groups(self):
         order = 'ps1 cs1 vs1 ms1 vs2 ps2 ts1 ps3 ps4 cs2'.split()
         stages = {k: k[:2] for k in order}
         pairs = {'vs1': {'ps1', 'ps2', 'cached'}, 'vs2': {'ps2', 'ps3'}}
-        groups = self.vk['live_groups']
+        groups = live_groups
         self.assertEqual(list(groups(order, stages, pairs, 3)), [
             ['ps1', 'vs1', 'ps2'], ['cs1', 'ms1'], ['vs2', 'ps3', 'ts1'], ['ps4', 'cs2']])
         # More pixels than one group can hold: the vertex is published with the last pixel, after its other inputs exist.
@@ -706,7 +697,7 @@ class LiveBuild(unittest.TestCase):
         self.assertEqual([len(g) for g in groups(cs, {k: 'cs' for k in cs}, {}, 2, 8)], [2, 4, 8, 6])
 
     def test_even_split(self):
-        batches = self.vk['phase_batches']
+        batches = phase_batches
         for n, workers, sizes in ((0, 2, []), (1, 3, [1]), (5, 2, [3, 2]), (46, 2, [23, 23]), (46, 1, [46]), (2049, 3, [64] * 32 + [1])):
             with self.subTest(n=n, workers=workers):
                 phase = list(range(n)); bs = batches(phase, 64, workers)
@@ -727,10 +718,10 @@ class LiveBuild(unittest.TestCase):
             def submit(self, b): self.q.append(b)
             def wait(self): return self.q.pop(0)
             def close(self): pass
-        with patch.dict(self.vk, os=os, threading=threading, PROCS=1, NJ=1, XLATE_J=1, STAGE_OF=dict(zip(order, ['cs', 'ps', 'vs', 'ps', 'cs', 'cs'])), PAIRS={'v': {'p'}}, VK_BUILD_ORDER=order,
+        with patch.multiple(vk_schedule, create=True, PROCS=1, NJ=1, XLATE_J=1, STAGE_OF=dict(zip(order, ['cs', 'ps', 'vs', 'ps', 'cs', 'cs'])), PAIRS={'v': {'p'}}, VK_BUILD_ORDER=order,
                         pool_for=lambda n: None, Threads=Ex, pixel_inputs=lambda ks: None, progress=lambda *a: None, read_results=read, write_library=lambda rs: published.append([k for k, st in rs if st == 'ok']),
                         live_published=lambda *args: None), patch.dict(os.environ, DMSH_VK_LIVE_GROUP='2'):
-            self.vk['translate_live'](sorted(order[1:]), available)
+            translate_live(sorted(order[1:]), available)
         self.assertEqual(reads, [['p', 'v'], ['bad', 'c'], ['last']])
         self.assertEqual(published, [['old', 'p', 'v'], ['old', 'p', 'v', 'c']])
         self.assertEqual(list(available), order)   # the ordinary final write takes the last group too
@@ -743,10 +734,10 @@ class LiveBuild(unittest.TestCase):
             def submit(self, b): self.q.append(b)
             def wait(self): return self.q.pop(0)
             def close(self): pass
-        with patch.dict(self.vk, os=os, threading=threading, PROCS=1, NJ=1, XLATE_J=1, STAGE_OF={k: 'cs' for k in order}, PAIRS={}, VK_BUILD_ORDER=order,
+        with patch.multiple(vk_schedule, create=True, PROCS=1, NJ=1, XLATE_J=1, STAGE_OF={k: 'cs' for k in order}, PAIRS={}, VK_BUILD_ORDER=order,
                         pool_for=lambda n: None, Threads=Ex, pixel_inputs=lambda ks: None, progress=lambda *a: None, read_results=lambda g, in_memory: {k: (k, 'ok') for k in g},
                         write_library=lambda rs: published.append([k for k, st in rs]), live_published=lambda *args: None), patch.dict(os.environ, DMSH_VK_LIVE_GROUP='2', DMSH_VK_LIVE_FIRST='gone used'):
-            self.vk['translate_live'](order, {'old': ('old', 'ok')})
+            translate_live(order, {'old': ('old', 'ok')})
         self.assertEqual(published, [['old', 'a', 'b', 'c', 'used']])   # (not after a and b; the last group is the final write's)
 
 

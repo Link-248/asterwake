@@ -1,5 +1,4 @@
 """Disposable split results: exercise the real result, library, summary and delta writers without a translator."""
-import ast
 import collections
 import contextlib
 import hashlib
@@ -7,27 +6,26 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import runpy
-import stat
-import struct
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-TOOLS = Path(__file__).resolve().parents[2] / 'prepare/shaders'
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import dmsh_chain
+import vk_results, vk_writer, vk_publish
+from vk_results import read_result, write_result
+from vk_writer import write_library
+from vk_publish import publish
 import shader_library as delta
-import versions
 
-
-def select(source, names, ns):
-    nodes = [n for n in ast.parse(source).body if getattr(n, 'name', None) in names or
-             isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) in names]
-    exec(compile(ast.Module(nodes, []), 'split-space', 'exec'), ns)
+# The split configuration reads a profile on import. This fixture needs no shader tables.
+with tempfile.TemporaryDirectory() as profiles, patch.dict(sys.modules), patch.dict(os.environ, DM_GAME='0000000000000001', DM_GAMES_DIR=profiles):
+    profile = Path(profiles) / os.environ['DM_GAME']
+    profile.mkdir()
+    (profile / 'game.tsv').write_text('shader_groups\t\nshader_note\tfixture\n')
+    from prepare_shaders import SplitLibrary, build_split, main
 
 
 class Space(unittest.TestCase):
@@ -35,11 +33,6 @@ class Space(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.prepare = dict(hashlib=hashlib, json=json, os=os, Path=Path, re=re, runpy=runpy, stat=stat, sys=sys, tempfile=tempfile,
-                            dmsh_chain=dmsh_chain, versions=versions, BUILD=TOOLS / 'vk_android_build.py')
-        select((TOOLS / 'prepare_shaders.py').read_text(),
-               ('main', 'SplitLibrary', 'signature', 'digest', 'PROOF_JSON', 'split_resume', 'build_split', 'file_hash', 'stream_hash', 'atomic_write'), self.prepare)
-        self.source = (TOOLS / 'vk_android_build.py').read_text()
         self.peaks = []
 
     def fixture(self, out, interrupt, **scope):
@@ -56,36 +49,33 @@ class Space(unittest.TestCase):
             if interrupt is True and (out / 'dmsh_vk.lib.tmp').exists() and (out / 'dmsh_vk.lib.tmp').stat().st_size >= 1 << 20:
                 raise InterruptedError
 
-        ns = dict(**scope, collections=collections, hashlib=hashlib, json=json, os=os, re=re, struct=struct, sys=sys, shader_library=delta, dmsh_chain=dmsh_chain, versions=versions,
-                  RES=str(res), out=str(out), VK=delta.VK, RAW=True, VAL_ID='val',
-                  VKV='a' * 12, INPUTS='b' * 12, CHAIN='chain', ABI='abcdef123456', abi=SimpleNamespace(C0_BASE_INSTANCE=0), GAME=SimpleNamespace(id='0' * 16),
-                  TOOLS='a' * 12, STAGE_OF=dict.fromkeys(keys, 'cs'), STAGE={'cs': delta.VK['STAGE_CS']},
-                  ANSWERS=dict(subgroup_size=64, ssbo_align=16, gather_bias=8), zstd=None, NJ=1, keys=keys,
-                  want=set(), LIVE=False, checkpoint=scope.get('_split_library'), resuming=False, REUSED={}, MANIFEST=None, progress=lambda _: sample(), stage=stage)
-        select(self.source, ('RESULT_MAGIC', 'BLOB_MAX', 'Stored', 'StoredRefl', 'result_file', 'result_head', 'result_path',
-                             'write_result', 'read_result', 'key_int', 'entry_parts', 'refl_of', 'stored_bytes', 'write_library'), ns)
+        settings = dict(out=str(out), VKV='a' * 12, INPUTS='b' * 12, GAME=SimpleNamespace(id='0' * 16))
+        stages = dict.fromkeys(keys, 'cs')
+        self.enterContext(patch.multiple(vk_results, create=True, **settings, RES=str(res), RAW=True, VAL_ID='val',
+                                         STAGE_OF=stages, _split_scope=scope.get('_split_scope')))
+        self.enterContext(patch.multiple(vk_writer, create=True, **settings, stage=stage))
+        self.enterContext(patch.multiple(vk_publish, create=True, **settings, stage=stage, progress=lambda _: sample(),
+                                         keys=keys, want=set(), STAGE_OF=stages, RES=str(res), NJ=1, report_failures=lambda rows: None))
         for i, key in enumerate(keys):
             reflection = dict(stage='cs', flags=0, vin={}, fout={}, c1='001122' if i % 2 else '', local=[], shared=0,
                               bindings=[], drv_reads={}, variants=[0, 1], caps=[], exts=[], hmma_fns=[], precise=0,
                               vs_pad=False, extra='x' * 8192)
             modules = [(v, n, bytes([2*i+v]) * n, delta.VK['CODEC_RAW'], None)
                        for v, n in enumerate((65536, 131072))]
-            ns['write_result'](key, 'ok', '', (reflection, modules), None)
-        ns['results'] = [ns['read_result'](k) for k in keys]
+            write_result(key, 'ok', '', (reflection, modules), None)
+        results = [read_result(k) for k in keys]
         if interrupt == 'failure':
-            ns['results'][0] = (keys[0], 'translation failed', 'failed', None)
-            ns.update(load_manifest=lambda: (None,), report_failures=lambda rows: None)
+            results[0] = (keys[0], 'translation failed', 'failed', None)
         if interrupt == 'all fail':
-            ns['results'] = [(k, 'translation failed', 'no tool', None) for k in keys]
-            ns.update(load_manifest=lambda: (None,), report_failures=lambda rows: None)
+            results = [(k, 'translation failed', 'no tool', None) for k in keys]
         sample()
         try:
-            exec(self.source[self.source.index("progress('library')"):], ns)
+            failed, hashes = publish(results, set(), scope.get('_split_library'), False, None, False, (), scope.get('_release_split_result'))
         finally:
             sample()
             self.peaks.append(peak)
         self.assertEqual(len(list(res.glob('*.r'))), 0 if scope and interrupt != 'failure' else 1 if scope else len(keys))
-        return ns
+        return dict(out=str(out), keys=keys, _hashes=hashes, FAILED=failed, RAW=True, _split_library=scope.get('_split_library'))
 
     def build(self, disposable, interrupt=False):
         out = self.root / str(disposable)
@@ -103,14 +93,14 @@ class Space(unittest.TestCase):
                 patch.object(sys, 'argv', argv), patch.object(runpy, 'run_path', run), contextlib.redirect_stdout(log):
             if interrupt:
                 if interrupt == 'failure':
-                    with self.assertRaisesRegex(SystemExit, '1 of 16 shaders did not build'): self.prepare['main']()
+                    with self.assertRaisesRegex(SystemExit, '1 of 16 shaders did not build'): main()
                 else:
-                    with self.assertRaises(InterruptedError): self.prepare['main']()
+                    with self.assertRaises(InterruptedError): main()
                 self.assertEqual(old.read_bytes(), b'previous')
                 self.assertFalse((out / '.split-source').exists())
                 self.assertNotIn('DMSH_VK_RESULTS', os.environ)
                 return
-            self.prepare['main']()
+            main()
             self.assertNotIn('DMSH_VK_RESULTS', os.environ)
         self.assertEqual((out / 'index.json').exists(), not disposable)
         self.assertEqual((out / '.split-source').read_text(), 'source ' + hashlib.sha256(old.read_bytes()).hexdigest())
@@ -128,8 +118,8 @@ class Space(unittest.TestCase):
             ns = self.fixture(out, False)
             def library(key_of, release=None):
                 """The library of the same 16 names; key_of(i): whose modules the name i has"""
-                rows = [ns['read_result'](k) for k in ns['keys']]
-                ns['write_library']([(k, st, d, (rows[i][3][0], rows[key_of(i)][3][1])) for i, (k, st, d, _) in enumerate(rows)], release)
+                rows = [read_result(k) for k in ns['keys']]
+                write_library([(k, st, d, (rows[i][3][0], rows[key_of(i)][3][1])) for i, (k, st, d, _) in enumerate(rows)], release)
                 path = out / 'dmsh_vk.lib'
                 return path.stat().st_size, delta.library_hashes(str(path), None)[1]
             size, _ = library(lambda i: i)
@@ -149,7 +139,7 @@ class Space(unittest.TestCase):
         out = self.root / 'out'
         out.mkdir()
         def checkpoint(scope='same', version='tools'):
-            record = self.prepare['SplitLibrary'](folder, scope)
+            record = SplitLibrary(folder, scope)
             record.start((version, 'inputs', 'validator'))
             return record
         def release(path):
@@ -214,7 +204,7 @@ class Space(unittest.TestCase):
             with self.assertRaises(ValueError): release(str(link))
             self.assertEqual(link.read_bytes(), b'preserve')
         with patch.dict(os.environ, DMSH_VK_REQUIRE_ALL='1'), patch.object(runpy, 'run_path', run):
-            self.prepare['build_split'](str(folder))
+            build_split(str(folder))
         self.assertEqual(external.read_bytes(), b'preserve')
 
 

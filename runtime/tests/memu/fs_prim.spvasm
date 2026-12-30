@@ -1,4 +1,4 @@
-; A pixel shader of a per-primitive input as the library build leaves one (vk_android_spv.py per_primitive_inputs; written by hand, no game code): location 1
+; A pixel shader of a per-primitive input as the library build leaves one (spv_io.py per_primitive_inputs; written by hand, no game code): location 1
 ; PerPrimitiveEXT and Flat, location 0 interpolated; colour = in0 + in1
                OpCapability Shader
                OpCapability MeshShadingEXT

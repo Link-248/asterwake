@@ -1,4 +1,4 @@
-"""The Vulkan library's compute modules with their subgroup shuffles through workgroup memory (vk_android_spv.py shuffle_lds, DMSH_VK_MOD_SHUFFLE_LDS): the rewrite of a
+"""The Vulkan library's compute modules with their subgroup shuffles through workgroup memory (spv_lds.py shuffle_lds, DMSH_VK_MOD_SHUFFLE_LDS): the rewrite of a
 compute shader with the translator's shuffle patterns (LDSM's four reads of one address in the lane's 32-lane segment, MOVM's two, shuffles in a branch, in a loop and
 around a function call), its structure (one store a value per block, the barriers), spirv-val of the result, what it leaves alone, and on this Mac's GPU (spirv-cross to
 MSL, 32-lane SIMD-groups) the rewritten module's output against the original's, bit for bit."""
@@ -12,7 +12,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
+from spv_lds import shuffle_lds, workgroup_bytes
+from spv_module import (BUILTIN_SUBGROUP_ID, BUILTIN_SUBGROUP_SIZE, Module, OP_ACCESS_CHAIN, OP_CONTROL_BARRIER,
+                        OP_GROUP_NON_UNIFORM_SHUFFLE, OP_LOAD, OP_STORE, SC_INPUT)
 
 SPIRV_CROSS = shutil.which('spirv-cross')
 
@@ -112,7 +114,7 @@ int main(int argc, char **argv) {
 def compile_module(d, src=SHADER):
     (d / 's.comp').write_text(src)
     subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.1', str(d / 's.comp'), '-o', str(d / 's.spv')], check=True, capture_output=True)
-    return spv.Module((d / 's.spv').read_bytes())
+    return Module((d / 's.spv').read_bytes())
 
 
 def compile_ssa(d, src):   # (values instead of variables, as the translator's modules are when the library builder sees them)
@@ -130,20 +132,20 @@ class ShuffleLdsRewrite(unittest.TestCase):
     def test_rewritten_and_valid(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); m = compile_module(d)
-            n = len(ops(m, spv.OP_GROUP_NON_UNIFORM_SHUFFLE)); before = spv.workgroup_bytes(m)
-            self.assertEqual(spv.shuffle_lds(m, 32768), 8 * 128)   # two rows of a 128-invocation workgroup
-            self.assertEqual(ops(m, spv.OP_GROUP_NON_UNIFORM_SHUFFLE), [])
-            self.assertEqual(spv.workgroup_bytes(m), before + 8 * 128)
+            n = len(ops(m, OP_GROUP_NON_UNIFORM_SHUFFLE)); before = workgroup_bytes(m)
+            self.assertEqual(shuffle_lds(m, 32768), 8 * 128)   # two rows of a 128-invocation workgroup
+            self.assertEqual(ops(m, OP_GROUP_NON_UNIFORM_SHUFFLE), [])
+            self.assertEqual(workgroup_bytes(m), before + 8 * 128)
             xs = next(v for v, nm in m.names.items() if nm == 'dm_shuffle_rows')
-            stores = [x for x in ops(m, spv.OP_STORE) if any(y[2] == x[1] and y[3] == xs for y in ops(m, spv.OP_ACCESS_CHAIN))]
-            loads = [x for x in ops(m, spv.OP_LOAD) if any(y[2] == x[3] and y[3] == xs for y in ops(m, spv.OP_ACCESS_CHAIN))]
+            stores = [x for x in ops(m, OP_STORE) if any(y[2] == x[1] and y[3] == xs for y in ops(m, OP_ACCESS_CHAIN))]
+            loads = [x for x in ops(m, OP_LOAD) if any(y[2] == x[3] and y[3] == xs for y in ops(m, OP_ACCESS_CHAIN))]
             self.assertEqual(len(loads), n)                  # every shuffle reads once
             self.assertEqual((n, len(stores)), (14, 9))     # LDSM's four reads of a share one store, MOVM's two of v one, the second read of b its first's
             (d / 'r.spv').write_bytes(m.data())
             r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'r.spv')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            for b in (spv.BUILTIN_SUBGROUP_ID, spv.BUILTIN_SUBGROUP_SIZE):
-                self.assertIn(m.builtin_var(spv.SC_INPUT, b)[0], m.interface())
+            for b in (BUILTIN_SUBGROUP_ID, BUILTIN_SUBGROUP_SIZE):
+                self.assertIn(m.builtin_var(SC_INPUT, b)[0], m.interface())
 
     def test_one_store_for_ldsm(self):
         src = SHADER[:SHADER.index('shared uint other')] + '''void main()
@@ -154,42 +156,42 @@ class ShuffleLdsRewrite(unittest.TestCase):
 '''
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); m = compile_module(d, src)
-            self.assertTrue(spv.shuffle_lds(m, 32768))
-            barriers = ops(m, spv.OP_CONTROL_BARRIER)
+            self.assertTrue(shuffle_lds(m, 32768))
+            barriers = ops(m, OP_CONTROL_BARRIER)
             self.assertEqual(len(barriers), 2)   # the store's, and the trailing one at the block's end
             xs = next(v for v, nm in m.names.items() if nm == 'dm_shuffle_rows')
-            self.assertEqual(sum(1 for x in ops(m, spv.OP_STORE) if any(y[2] == x[1] and y[3] == xs for y in ops(m, spv.OP_ACCESS_CHAIN))), 1)
+            self.assertEqual(sum(1 for x in ops(m, OP_STORE) if any(y[2] == x[1] and y[3] == xs for y in ops(m, OP_ACCESS_CHAIN))), 1)
 
     @unittest.skipUnless(shutil.which('spirv-opt'), 'needs spirv-opt')
     def test_kept_rows(self):
         with tempfile.TemporaryDirectory() as d:
-            d = Path(d); data = compile_ssa(d, KEPT); plain, kept = spv.Module(data), spv.Module(data)
-            self.assertEqual(spv.shuffle_lds(plain, 32768), 2 * 4 * 128)
-            self.assertEqual(spv.shuffle_lds(kept, 32768, keep=True), 4 * 4 * 128)   # f and the loop's t (c is exchanged in two blocks only)
-            self.assertEqual(ops(kept, spv.OP_GROUP_NON_UNIFORM_SHUFFLE), [])
+            d = Path(d); data = compile_ssa(d, KEPT); plain, kept = Module(data), Module(data)
+            self.assertEqual(shuffle_lds(plain, 32768), 2 * 4 * 128)
+            self.assertEqual(shuffle_lds(kept, 32768, keep=True), 4 * 4 * 128)   # f and the loop's t (c is exchanged in two blocks only)
+            self.assertEqual(ops(kept, OP_GROUP_NON_UNIFORM_SHUFFLE), [])
             # around the store of each, two for each exchange of c, two in the original helper that nothing calls any more
-            self.assertEqual(len(ops(kept, spv.OP_CONTROL_BARRIER)), 2 * 2 + 2 * 2 + 2)
-            self.assertGreater(len(ops(plain, spv.OP_CONTROL_BARRIER)), 10)
+            self.assertEqual(len(ops(kept, OP_CONTROL_BARRIER)), 2 * 2 + 2 * 2 + 2)
+            self.assertGreater(len(ops(plain, OP_CONTROL_BARRIER)), 10)
             (d / 'r.spv').write_bytes(kept.data())
             r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'r.spv')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            m = spv.Module(data)
-            self.assertEqual(spv.shuffle_lds(m, 3 * 4 * 128, keep=True), 3 * 4 * 128)   # room for one row: the most used
-            m = spv.Module(data)
-            self.assertEqual(spv.shuffle_lds(m, 3 * 4 * 128 - 4, keep=True), 0)
+            m = Module(data)
+            self.assertEqual(shuffle_lds(m, 3 * 4 * 128, keep=True), 3 * 4 * 128)   # room for one row: the most used
+            m = Module(data)
+            self.assertEqual(shuffle_lds(m, 3 * 4 * 128 - 4, keep=True), 0)
             self.assertEqual(m.data(), data)
 
     def test_left_alone(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); m = compile_module(d)
             before = m.data()
-            self.assertEqual(spv.shuffle_lds(m, spv.workgroup_bytes(m) + 8 * 128 - 4), 0)   # past the shared memory limit with the rows
+            self.assertEqual(shuffle_lds(m, workgroup_bytes(m) + 8 * 128 - 4), 0)   # past the shared memory limit with the rows
             self.assertEqual(m.data(), before)
             m = compile_module(d, SHADER.replace('subgroupShuffle(', 'subgroupBroadcastFirst(').replace(', seg() |', ' + 0u *').replace('#extension GL_KHR_shader_subgroup_shuffle : require',
                                                                                                                                          '#extension GL_KHR_shader_subgroup_ballot : require'))
             before = m.data()
-            self.assertEqual(spv.shuffle_lds(m, 32768), 0)   # no shuffle
-            self.assertEqual(spv.shuffle_lds(m, 32768, keep=True), 0)
+            self.assertEqual(shuffle_lds(m, 32768), 0)   # no shuffle
+            self.assertEqual(shuffle_lds(m, 32768, keep=True), 0)
             self.assertEqual(m.data(), before)
 
 
@@ -209,9 +211,9 @@ class ShuffleLdsOnGpu(unittest.TestCase):
 
     def same_output(self, src, keep):
         with tempfile.TemporaryDirectory() as d:
-            d = Path(d); m = spv.Module(compile_ssa(d, src)) if keep else compile_module(d, src)
+            d = Path(d); m = Module(compile_ssa(d, src)) if keep else compile_module(d, src)
             ref = self.run_module(d, 'native', m.data())
-            self.assertTrue(spv.shuffle_lds(m, 32768, keep))
+            self.assertTrue(shuffle_lds(m, 32768, keep))
             out = self.run_module(d, 'lds', m.data())
             self.assertEqual(len(out), len(ref))
             diff = sum(1 for i in range(0, len(ref), 4) if ref[i:i + 4] != out[i:i + 4])

@@ -50,7 +50,7 @@ FIX = ('run platform/android/ondevice/build.sh <work dir> tools (it runs prepare
 
 def check_lib(path):
     """→ what is wrong with the translator library at path for this tree ([] when nothing): its embedded tree digest, its embedded Program.cs, and the lock's
-    xlate_source, which vk_android_build.py check_translator compares on the phone (the same three, read here without running the library)"""
+    xlate_source, which vk_tools.py check_translator compares on the phone (the same three, read here without running the library)"""
     sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
     import dmsh_chain
     with open(path, 'rb') as f: data = f.read()

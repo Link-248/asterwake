@@ -13,20 +13,21 @@ ruff	prepare/shaders/shader_split.py	B023	3	Function definition does not bind lo
 ruff	prepare/shaders/shader_split.py	B023	3	Function definition does not bind loop variable `secs`
 ruff	prepare/shaders/shader_split.py	F841	1	Local variable `pre` is assigned to but never used
 ruff	prepare/formats/unityfs.py	B023	2	Function definition does not bind loop variable `buf`
-ruff	prepare/shaders/vk_android_build.py	B904	1	Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
-ruff	prepare/shaders/vk_android_spv.py	B023	1	Function definition does not bind loop variable `block`
-ruff	prepare/shaders/vk_android_spv.py	B023	1	Function definition does not bind loop variable `body`
-ruff	prepare/shaders/vk_android_spv.py	B023	1	Function definition does not bind loop variable `c0`
-ruff	prepare/shaders/vk_android_spv.py	B023	1	Function definition does not bind loop variable `c1`
-ruff	prepare/shaders/vk_android_spv.py	B023	1	Function definition does not bind loop variable `pre`
-ruff	prepare/shaders/vk_android_spv.py	B023	1	Function definition does not bind loop variable `stage`
-ruff	prepare/shaders/vk_android_spv.py	B023	1	Function definition does not bind loop variable `uses`
-ruff	prepare/shaders/vk_android_spv.py	B023	1	Function definition does not bind loop variable `vi`
-ruff	prepare/shaders/vk_android_spv.py	B023	10	Function definition does not bind loop variable `defs`
-ruff	prepare/shaders/vk_android_spv.py	B023	2	Function definition does not bind loop variable `b4`
-ruff	prepare/shaders/vk_android_spv.py	B023	2	Function definition does not bind loop variable `out`
-ruff	prepare/shaders/vk_android_spv.py	B023	3	Function definition does not bind loop variable `at`
-ruff	prepare/shaders/vk_android_spv.py	E743	1	Ambiguous function name: `I`
+ruff	prepare/shaders/spv_bindless.py	B023	1	Function definition does not bind loop variable `block`
+ruff	prepare/shaders/spv_bindless.py	B023	1	Function definition does not bind loop variable `stage`
+ruff	prepare/shaders/spv_gmem.py	B023	1	Function definition does not bind loop variable `body`
+ruff	prepare/shaders/spv_gmem.py	B023	3	Function definition does not bind loop variable `at`
+ruff	prepare/shaders/spv_images.py	B023	1	Function definition does not bind loop variable `pre`
+ruff	prepare/shaders/spv_lds.py	B023	1	Function definition does not bind loop variable `c0`
+ruff	prepare/shaders/spv_lds.py	B023	1	Function definition does not bind loop variable `c1`
+ruff	prepare/shaders/spv_lds.py	B023	1	Function definition does not bind loop variable `uses`
+ruff	prepare/shaders/spv_lds.py	B023	1	Function definition does not bind loop variable `vi`
+ruff	prepare/shaders/spv_lds.py	B023	2	Function definition does not bind loop variable `b4`
+ruff	prepare/shaders/spv_lds.py	B023	2	Function definition does not bind loop variable `out`
+ruff	prepare/shaders/spv_lds.py	E743	1	Ambiguous function name: `I`
+ruff	prepare/shaders/spv_loads.py	B023	7	Function definition does not bind loop variable `defs`
+ruff	prepare/shaders/spv_locals.py	B023	3	Function definition does not bind loop variable `defs`
+ruff	prepare/shaders/vk_workers.py	B904	1	Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
 ruff	tools/advanced_fix.py	B023	1	Function definition does not bind loop variable `k`
 ruff	tools/advanced_fix.py	B023	1	Function definition does not bind loop variable `n`
 ruff	tools/advanced_switches.py	B023	1	Function definition does not bind loop variable `n`

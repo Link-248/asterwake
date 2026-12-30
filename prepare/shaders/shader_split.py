@@ -19,7 +19,7 @@
 #   shaders paired with them (what vk_android_build.py builds from a key list); every other shader's record is empty (KEEP, Shaders). The tables (shader_map.tsv ...) are those of a full split
 # Memory: the shaders are deduplicated by key as they are found (Shaders), and a large compressed container is inflated into a temporary file rather than memory (idrk_shaders); a file of
 #   RomFS over LARGE bytes prints 'progress: <done>/<total> <n>%' as it is read, when the scan runs in this process (J=1)
-# Pair table: (vertex key, pixel key) of every BNSH variation (every Unity program); vk_android_build.py uses it to give vertex shaders the outputs their pixel shaders read but they do not write (see vk_android_build.py finish)
+# Pair table: (vertex key, pixel key) of every BNSH variation (every Unity program); vk_android_build.py uses it to give vertex shaders the outputs their pixel shaders read but they do not write (see vk_finish.py finish)
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)

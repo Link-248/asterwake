@@ -18,7 +18,12 @@ from test_dmsh_value_lanes import pixels, warp
 from test_vk_image_ops import ASM, TXQ
 from test_vk_spv_module import assemble
 
-spv = run.vk_android_spv
+from spv_caps import precise_minmax, wide_image_atomics
+from spv_images import lower_image_offsets, txq_extra_components
+from spv_io import gl_depth, retype_outputs
+from spv_lds import shuffle_lds
+from spv_locals import promote_locals
+from spv_module import Module, SC_FUNCTION
 available = unittest.skipUnless(shutil.which('spirv-as') and fixture.VAL and fixture.DIS, 'requires SPIR-V Tools')
 
 
@@ -31,7 +36,7 @@ def validated(m, target='vulkan1.3'):
 
 
 def fragment(body, capabilities='', extra='', local=''):
-    return spv.Module(assemble(f'''
+    return Module(assemble(f'''
 OpCapability Shader
 {capabilities}
 %glsl = OpExtInstImport "GLSL.std.450"
@@ -133,11 +138,11 @@ OpBranch %merge
 %positive = OpConstant %uint 2147483647
 %sign = OpConstant %uint 2147483648''', local='%saved = OpVariable %ptr Function')
         original = validated(m)
-        self.assertTrue(any(storage == spv.SC_FUNCTION for _, storage in m.vars.values()))
-        spv.promote_locals(m)
-        self.assertFalse(any(storage == spv.SC_FUNCTION for _, storage in m.vars.values()))
+        self.assertTrue(any(storage == SC_FUNCTION for _, storage in m.vars.values()))
+        promote_locals(m)
+        self.assertFalse(any(storage == SC_FUNCTION for _, storage in m.vars.values()))
         promoted = validated(m)
-        self.assertEqual(spv.retype_outputs(m, {0}), [0])
+        self.assertEqual(retype_outputs(m, {0}), [0])
         high = 1 << 31
         for stage, mod in enumerate((original, promoted, validated(m))):
             for a, b, _, _ in PAIRS:
@@ -176,9 +181,9 @@ OpStore %tmp %n
 %width = OpConstant %uint 32
 %base = OpConstant %uint 1520786085''', local='%tmp = OpVariable %ptr Function')
         original = validated(m)
-        spv.promote_locals(m)
-        self.assertFalse(any(sc == spv.SC_FUNCTION for _, sc in m.vars.values()))
-        self.assertEqual(spv.retype_outputs(m, {0}), [0])
+        promote_locals(m)
+        self.assertFalse(any(sc == SC_FUNCTION for _, sc in m.vars.values()))
+        self.assertEqual(retype_outputs(m, {0}), [0])
         for stage, mod in enumerate((original, validated(m))):
             for x, count, _, _ in SHIFTS:
                 for pos in (0, 1, 7, 16, 30, 31):
@@ -264,8 +269,8 @@ OpStore %local %mark5
 OpReturnValue %mark6
 OpFunctionEnd''')
         original = validated(m)
-        spv.promote_locals(m)
-        self.assertFalse(any(storage == spv.SC_FUNCTION for _, storage in m.vars.values()))
+        promote_locals(m)
+        self.assertFalse(any(storage == SC_FUNCTION for _, storage in m.vars.values()))
         for stage, mod in enumerate((original, validated(m))):
             for count, flags, path in traces():
                 with self.subTest(stage=stage, count=count, flags=flags, path=path):
@@ -285,7 +290,7 @@ OpFunctionEnd''')
 %result = OpBitcast %v4 %ints''', extra='''%int = OpTypeInt 32 1
 %v4i = OpTypeVector %int 4''')
         original = validated(m)
-        self.assertEqual(spv.retype_outputs(m, {0}), [0])
+        self.assertEqual(retype_outputs(m, {0}), [0])
         for stage, mod in enumerate((original, validated(m))):
             for _, raw, _, _ in FRACTIONS:
                 with self.subTest(stage=stage, raw=hex(raw)):
@@ -309,8 +314,8 @@ OpStore %slot %p
                      extra='''%v2 = OpTypeVector %float 2
 %ptr = OpTypePointer Function %uint''', local='%slot = OpVariable %ptr Function')
         original = validated(m)
-        spv.promote_locals(m)
-        self.assertFalse(any(storage == spv.SC_FUNCTION for _, storage in m.vars.values()))
+        promote_locals(m)
+        self.assertFalse(any(storage == SC_FUNCTION for _, storage in m.vars.values()))
         for stage, mod in enumerate((original, validated(m))):
             for _, raw, _, _ in NARROW:
                 b = raw ^ (1 << 31)
@@ -323,7 +328,7 @@ OpStore %slot %p
     def test_indexed_attributes(self):
         # Inputs and outputs use different byte addresses from the uniform
         # block. Promotion must keep both the array and component indices.
-        m = spv.Module(assemble('''OpCapability Shader
+        m = Module(assemble('''OpCapability Shader
 OpMemoryModel Logical GLSL450
 OpEntryPoint Vertex %main "main" %attrs %out %params
 OpName %params "vp_c3"
@@ -381,20 +386,20 @@ OpStore %write %result
 OpReturn
 OpFunctionEnd'''))
         check_addresses(self, validated(m), 'original')
-        self.assertTrue(any(storage == spv.SC_FUNCTION for _, storage in m.vars.values()))
-        spv.promote_locals(m)
-        self.assertFalse(any(storage == spv.SC_FUNCTION for _, storage in m.vars.values()))
+        self.assertTrue(any(storage == SC_FUNCTION for _, storage in m.vars.values()))
+        promote_locals(m)
+        self.assertFalse(any(storage == SC_FUNCTION for _, storage in m.vars.values()))
         check_addresses(self, validated(m), 'promoted')
 
     def test_min_max_clamp(self):
-        # GLSL.std.450 NMin, NMax and NClamp (vk_android_spv.precise_minmax).
+        # GLSL.std.450 NMin, NMax and NClamp (spv_caps.precise_minmax).
         m = fragment('''
 %lo = OpExtInst %float %glsl FMin %a %b
 %hi = OpExtInst %float %glsl FMax %a %b
 %ca = OpExtInst %float %glsl FClamp %a %zero %one
 %cb = OpExtInst %float %glsl FClamp %b %zero %one
 %result = OpCompositeConstruct %v4 %lo %hi %ca %cb''')
-        self.assertEqual(spv.precise_minmax(m), 4)
+        self.assertEqual(precise_minmax(m), 4)
         mod = validated(m)
         nan = 0xffc12345
         for a, b, values in [(nan, bits(-2), (-2, -2, 0, 0)), (bits(2), nan, (2, 2, 1, 0)),
@@ -427,7 +432,7 @@ OpCapability GroupNonUniformQuad''',
     def test_shared_exchange(self):
         # Use different payloads in both 32-lane segments and chain two
         # exchanges so reusing an earlier scratch row is observable.
-        m = spv.Module(assemble('''
+        m = Module(assemble('''
 OpCapability Shader
 OpCapability GroupNonUniform
 OpCapability GroupNonUniformShuffle
@@ -485,7 +490,7 @@ OpStore %s %right
 OpReturn
 OpFunctionEnd'''))
         original = validated(m)
-        self.assertTrue(spv.shuffle_lds(m, 4096))
+        self.assertTrue(shuffle_lds(m, 4096))
         for mod in (original, validated(m)):
             data = warp(mod, result='results')
             self.assertEqual([data[i] for i in range(64)], [11 * (i ^ 31) for i in range(64)])
@@ -505,7 +510,7 @@ OpFunctionEnd'''))
 OpStore %position %v{n}
 OpStore %copy %v{n}
 OpEmitVertex'''
-        m = spv.Module(assemble('''
+        m = Module(assemble('''
 OpCapability Shader
 OpCapability Geometry
 OpMemoryModel Logical GLSL450
@@ -537,7 +542,7 @@ OpDecorate %copy Location 0
 OpEndPrimitive
 OpReturn
 OpFunctionEnd'''))
-        self.assertTrue(spv.gl_depth(m, 17))
+        self.assertTrue(gl_depth(m, 17))
         mod = validated(m)
         switch, = (var for var, dec in mod.deco.items() if ['SpecId', '17'] in dec)
         rows = [tuple(map(bits, v)) for v in ((1, 0, -4, 4), (0, 1, 1, 3), (-1, -1, 2, 2))]
@@ -553,7 +558,7 @@ OpFunctionEnd'''))
     def test_wide_reduction(self):
         # This pair is a marker. Only the folded, single atomic can execute.
         for name in ('UMin', 'UMax'):
-            m = spv.Module(assemble(f'''OpCapability Shader
+            m = Module(assemble(f'''OpCapability Shader
 OpCapability StorageImageExtendedFormats
 OpMemoryModel Logical GLSL450
 OpEntryPoint GLCompute %main "main" %image
@@ -580,7 +585,7 @@ OpDecorate %image DescriptorSet 0
 %b = OpAtomic{name} %u %word %one %zero %hi
 OpReturn
 OpFunctionEnd'''))
-            self.assertEqual(spv.wide_image_atomics(m), 1)
+            self.assertEqual(wide_image_atomics(m), 1)
             check_wide(self, validated(m), name == 'UMax', 0x8000000000000001, (10, 1))
 
     def test_gather(self):
@@ -614,20 +619,20 @@ OpFunctionEnd'''))
 OpStore %out %r
 OpReturn
 OpFunctionEnd'''
-                m = spv.Module(assemble(code))
-                spv.lower_image_offsets(m)
+                m = Module(assemble(code))
+                lower_image_offsets(m)
                 image = Image(validated(m), {0: (bits(0.375), bits(0.5)), 1: (5, (-4) & MASK)})
                 self.assertEqual(image.result(), tuple(bits(10000 * channel + t) for t in taps))
 
     def test_dimensions(self):
-        m = spv.Module(assemble(TXQ))
-        self.assertEqual(spv.txq_extra_components(m), 1)
+        m = Module(assemble(TXQ))
+        self.assertEqual(txq_extra_components(m), 1)
         self.assertEqual(Image(validated(m), {}).result(3), (64, 32, 1))
 
     def test_queried_descriptors(self):
         # Four independent resource queries in a single fragment. Swapping
         # the two LODs or treating the buffer as a 1D image changes the result.
-        m = spv.Module(assemble('''OpCapability Shader
+        m = Module(assemble('''OpCapability Shader
 OpCapability ImageQuery
 OpCapability Sampled1D
 OpCapability SampledBuffer
@@ -684,7 +689,7 @@ OpStore %out %raw
 OpReturn
 OpFunctionEnd'''))
         original = validated(m)
-        self.assertEqual(spv.retype_outputs(m, {0}), [0])
+        self.assertEqual(retype_outputs(m, {0}), [0])
         for stage, mod in enumerate((original, validated(m))):
             for samples in (2, 4, 8):
                 with self.subTest(stage=stage, samples=samples):
@@ -695,8 +700,8 @@ OpFunctionEnd'''))
     def test_offset_per_level(self):
         # VUID-RuntimeSpirv-Offset-10213. A shift by two texels at levels
         # 0, 1 and 2 covers three different distances in normalised units.
-        m = spv.Module(assemble(ASM))
-        self.assertTrue(spv.lower_image_offsets(m))
+        m = Module(assemble(ASM))
+        self.assertTrue(lower_image_offsets(m))
         mod = validated(m)
         for dx, dy in [(2, -1), (-3, 2), (0, 0)]:
             with self.subTest(offset=(dx, dy)):
@@ -724,7 +729,7 @@ OpFunctionEnd'''))
 %input = OpTypePointer Input %array
 %in = OpTypePointer Input %v4
 '''
-        control = spv.Module(assemble('''OpCapability Tessellation
+        control = Module(assemble('''OpCapability Tessellation
 OpMemoryModel Logical GLSL450
 OpEntryPoint TessellationControl %main "main" %points %id %a %b %c
 OpExecutionMode %main OutputVertices 4
@@ -770,8 +775,8 @@ OpFunctionEnd'''))
         rows = [tuple(map(bits, point)) for point in ((0, 0, -4, 4), (8, 0, 4, 4), (0, 8, -2, 4), (8, 8, 2, 4))]
         for promoted in (False, True):
             if promoted:
-                spv.promote_locals(control)
-                self.assertFalse(any(sc == spv.SC_FUNCTION for _, sc in control.vars.values()))
+                promote_locals(control)
+                self.assertFalse(any(sc == SC_FUNCTION for _, sc in control.vars.values()))
             mod = validated(control)
             shared = run.Env(mod, {})
             invocations = []
@@ -794,7 +799,7 @@ OpFunctionEnd'''))
 %right{d} = OpVectorTimesScalar %v4 %{b} %{coord}
 %{d} = OpFAdd %v4 %left{d} %right{d}
 '''
-        evaluation = spv.Module(assemble('''OpCapability Tessellation
+        evaluation = Module(assemble('''OpCapability Tessellation
 OpMemoryModel Logical GLSL450
 OpEntryPoint TessellationEvaluation %main "main" %points %coord %position
 OpExecutionMode %main Quads
@@ -824,7 +829,7 @@ OpDecorate %position BuiltIn Position
 OpStore %position %result
 OpReturn
 OpFunctionEnd'''))
-        self.assertTrue(spv.gl_depth(evaluation, 17))
+        self.assertTrue(gl_depth(evaluation, 17))
         mod = validated(evaluation)
         switch, = (var for var, dec in mod.deco.items() if ['SpecId', '17'] in dec)
         for adjust in (False, True):

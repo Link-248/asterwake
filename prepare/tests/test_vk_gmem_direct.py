@@ -1,8 +1,8 @@
-"""The Vulkan library's direct_raw_loads (vk_android_spv.py): a vertex main whose raw global memory loads take their address from pointers in a storage
+"""The Vulkan library's direct_raw_loads (spv_direct.py): a vertex main whose raw global memory loads take their address from pointers in a storage
 buffer runs as a copy that finds each pointer's pool table entry once and reads every load directly behind an arithmetic check, with the original main after it for
 a vertex whose check failed.
 
-The fixture is a vertex shader as vk_android_build.py's finish hands it over (promote_locals, loop_pool_search, cache_raw_loads): the word helper of
+The fixture is a vertex shader as vk_finish.py's finish hands it over (promote_locals, loop_pool_search, cache_raw_loads): the word helper of
 test_vk_gmem_helpers, and a wide helper as the translator writes it (one read of four words, word 0 returned, words 1..3 left in a Private array, zeros in no
 pool). main reads two pointers A and B and an index x from io and loads: a record of three wide loads at A + (x + c) * 48 (c = 0, 1, 3: the address the translator's
 way, the 64-bit product and its carry), one wide load at B + 8, a run of four words at B + 32 and a run of two at A + 4, and it reads the wide helper's words
@@ -21,7 +21,11 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
+from spv_direct import direct_raw_loads
+from spv_gmem import loop_pool_search
+from spv_loads import cache_raw_loads
+from spv_locals import promote_locals
+from spv_module import Module, OP_BRANCH, OP_BRANCH_CONDITIONAL, OP_FUNCTION_CALL, OP_LABEL, SC_OUTPUT
 from test_vk_gmem_cache import run  # noqa: E402
 from test_vk_gmem_helpers import ADDR, FIND_NEW, pool_table  # noqa: E402
 
@@ -97,30 +101,30 @@ def prepare(d, more='', io='readonly', pre=''):
     (d / 's.vert').write_text(SHADER.replace('@MORE@', more).replace('@IO@', io).replace('@PRE@', pre))
     r = subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', str(d / 's.vert'), '-o', str(d / 's.spv')], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
-    m = spv.Module((d / 's.spv').read_bytes())
-    spv.promote_locals(m)
-    spv.loop_pool_search(m)
+    m = Module((d / 's.spv').read_bytes())
+    promote_locals(m)
+    loop_pool_search(m)
     tables, runs = {next(v['id'] for v in m.resources() if v['binding'] == 0)}, {}
-    spv.cache_raw_loads(m, tables, runs)
+    cache_raw_loads(m, tables, runs)
     return m, tables, runs
 
 
 def build(d, more='', io='readonly', pre=''):
     """the fixture as finish hands it to the pass → (module before, module after, the pass's result, spirv-val's result of the module after)"""
     m, tables, runs = prepare(d, more, io, pre)
-    before = spv.Module(m.data())
-    n = spv.direct_raw_loads(m, tables, runs)
+    before = Module(m.data())
+    n = direct_raw_loads(m, tables, runs)
     (d / 'r.spv').write_bytes(m.data())
-    return before, spv.Module(m.data()), n, subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'r.spv')], capture_output=True, text=True)
+    return before, Module(m.data()), n, subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'r.spv')], capture_output=True, text=True)
 
 
 def copy_only(m):
     """the module without the original main's second run: what the copy alone gives"""
-    x = spv.Module(m.data())
+    x = Module(m.data())
     a, e = x.function_range(x.entry_function())
-    end = max(k for k in range(a, e) if x.ins[k][0] & 0xffff == spv.OP_BRANCH)
-    br = next(k for k in range(a, e) if x.ins[k][0] & 0xffff == spv.OP_BRANCH_CONDITIONAL and x.ins[k][2] == x.ins[end][1])
-    assert x.ins[br + 1][:2] == [2 << 16 | spv.OP_LABEL, x.ins[br][3]] and x.ins[end][1] == x.ins[br][2], 'main ends in `if (!ok) { the original }`'
+    end = max(k for k in range(a, e) if x.ins[k][0] & 0xffff == OP_BRANCH)
+    br = next(k for k in range(a, e) if x.ins[k][0] & 0xffff == OP_BRANCH_CONDITIONAL and x.ins[k][2] == x.ins[end][1])
+    assert x.ins[br + 1][:2] == [2 << 16 | OP_LABEL, x.ins[br][3]] and x.ins[end][1] == x.ins[br][2], 'main ends in `if (!ok) { the original }`'
     del x.ins[br + 2:end]
     return x
 
@@ -129,7 +133,7 @@ def outputs(m, table, io, reads=None):
     mem = {}
     io2, stores = run(m, table, io, mem, reads)
     assert io2 == io and not stores, 'main writes no memory'
-    return {loc: mem[('v', v)] for loc, (v, _) in m.io(spv.SC_OUTPUT).items()}
+    return {loc: mem[('v', v)] for loc, (v, _) in m.io(SC_OUTPUT).items()}
 
 
 @unittest.skipUnless(shutil.which('glslangValidator') and shutil.which('spirv-val'), 'needs glslang and SPIRV-Tools')
@@ -153,7 +157,7 @@ class GmemDirect(unittest.TestCase):
         ref = weakref.ref(m)
         if gc.isenabled(): self.addCleanup(gc.enable)
         gc.disable()
-        self.assertEqual(spv.direct_raw_loads(m, tables, runs), LOADS)
+        self.assertEqual(direct_raw_loads(m, tables, runs), LOADS)
         self.assertEqual(m.data(), self.after.data())
         del m
         self.assertIsNone(ref())
@@ -161,7 +165,7 @@ class GmemDirect(unittest.TestCase):
     def test_shape(self):
         """every load of main is read directly in the copy: it calls nothing, and the original's calls are all still there, after it"""
         self.assertEqual((self.n, self.forked[2]), (LOADS, LOADS))
-        calls = lambda m: [x for x in m.ins[slice(*m.function_range(m.entry_function()))] if x[0] & 0xffff == spv.OP_FUNCTION_CALL]
+        calls = lambda m: [x for x in m.ins[slice(*m.function_range(m.entry_function()))] if x[0] & 0xffff == OP_FUNCTION_CALL]
         self.assertEqual(len(calls(self.before)), LOADS, 'four wide loads and two runs')
         self.assertEqual(calls(self.after), calls(self.before), 'the original main kept as it was')
         self.assertEqual(calls(copy_only(self.after)), [])

@@ -1,4 +1,4 @@
-"""The Vulkan library's warp_reduces (vk_android_spv.py): the translator's REDUX (InstEmitAmpereTensor.cs ARedux: 32 subgroup shuffles, each lane's value combined when the
+"""The Vulkan library's warp_reduces (spv_reduce.py): the translator's REDUX (InstEmitAmpereTensor.cs ARedux: 32 subgroup shuffles, each lane's value combined when the
 lane is active) as the device's own reduction. The fixture is a compute shader with that code for each operation. main runs before and after over the 64 lanes of a
 subgroup (two warps) in step, with every lane active, some of them and one alone; every active lane gets the same result, and a chain that is no such reduction (a lane left
 out, another value's shuffle, a wrong start value) stays as it is."""
@@ -12,7 +12,11 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
+from spv_locals import promote_locals
+from spv_module import (BUILTIN_SUBGROUP_LOCAL_INVOCATION_ID, Module, OP_ACCESS_CHAIN, OP_BITCAST, OP_COMPOSITE_EXTRACT,
+                        OP_CONSTANT_COMPOSITE, OP_COPY_OBJECT, OP_EXT_INST, OP_GROUP_NON_UNIFORM_SHUFFLE, OP_LOAD, OP_SELECT, OP_STORE,
+                        OP_VARIABLE, SC_INPUT)
+from spv_reduce import warp_reduces
 
 M = 0xffffffff
 sg = lambda v: v - (1 << 32) if v >> 31 else v
@@ -48,12 +52,12 @@ def build(d, src):
     (d / 's.comp').write_text(src)
     r = subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.1', str(d / 's.comp'), '-o', str(d / 's.spv')], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
-    m = spv.Module((d / 's.spv').read_bytes()); spv.promote_locals(m)
-    before = spv.Module(m.data()); n = spv.warp_reduces(m); (d / 'r.spv').write_bytes(m.data())
-    return before, spv.Module(m.data()), n, subprocess.run(['spirv-val', '--target-env', 'vulkan1.1', str(d / 'r.spv')], capture_output=True, text=True)
+    m = Module((d / 's.spv').read_bytes()); promote_locals(m)
+    before = Module(m.data()); n = warp_reduces(m); (d / 'r.spv').write_bytes(m.data())
+    return before, Module(m.data()), n, subprocess.run(['spirv-val', '--target-env', 'vulkan1.1', str(d / 'r.spv')], capture_output=True, text=True)
 
 
-def shuffles(m): return sum(x[0] & 0xffff == spv.OP_GROUP_NON_UNIFORM_SHUFFLE for x in m.ins)
+def shuffles(m): return sum(x[0] & 0xffff == OP_GROUP_NON_UNIFORM_SHUFFLE for x in m.ins)
 
 
 def run(m, words, active):
@@ -62,29 +66,29 @@ def run(m, words, active):
     ext = {38: min, 39: OPS['smin'][3], 41: max, 42: OPS['smax'][3]}
     two = {128: red[349], 194: lambda a, b: a >> b, 197: red[360], 198: red[361], 199: red[359], 170: lambda a, b: a == b, 171: lambda a, b: a != b,
            129: lambda a, b: hash((a, b)) & M}   # (OpFAdd: another value, whichever)
-    lane_id = m.builtin_var(spv.SC_INPUT, spv.BUILTIN_SUBGROUP_LOCAL_INVOCATION_ID)[0]
+    lane_id = m.builtin_var(SC_INPUT, BUILTIN_SUBGROUP_LOCAL_INVOCATION_ID)[0]
     glob = {i: v[0] for i, (_, v) in m.consts.items()}
     for x in m.ins:
         if x[0] & 0xffff in (41, 42): glob[x[2]] = x[0] & 0xffff == 41
-        elif x[0] & 0xffff == spv.OP_CONSTANT_COMPOSITE: glob[x[2]] = tuple(glob[c] for c in x[3:])
+        elif x[0] & 0xffff == OP_CONSTANT_COMPOSITE: glob[x[2]] = tuple(glob[c] for c in x[3:])
     val = {n: dict(glob) for n in active}; out = {}
     a, e = m.function_range(m.entry_function())
     for x in m.ins[a + 2:e - 1]:
         op = x[0] & 0xffff
-        if op == spv.OP_STORE: out = {n: val[n][x[2]] for n in active}; continue
-        if op == spv.OP_VARIABLE: continue
-        prev = {n: val[n].get(x[4]) for n in active} if op == spv.OP_GROUP_NON_UNIFORM_SHUFFLE else None
+        if op == OP_STORE: out = {n: val[n][x[2]] for n in active}; continue
+        if op == OP_VARIABLE: continue
+        prev = {n: val[n].get(x[4]) for n in active} if op == OP_GROUP_NON_UNIFORM_SHUFFLE else None
         if op in red: got = {n: val[n][x[5]] for n in active}
         for n in active:
             v = val[n]
-            if op == spv.OP_ACCESS_CHAIN: r = ('w', v[x[-1]] if x[-1] in v else None)
-            elif op == spv.OP_LOAD: r = n if x[3] == lane_id else words[n]
-            elif op in (spv.OP_BITCAST, spv.OP_COPY_OBJECT): r = v[x[3]]
+            if op == OP_ACCESS_CHAIN: r = ('w', v[x[-1]] if x[-1] in v else None)
+            elif op == OP_LOAD: r = n if x[3] == lane_id else words[n]
+            elif op in (OP_BITCAST, OP_COPY_OBJECT): r = v[x[3]]
             elif op == 339: r = tuple(sum(1 << k for k in range(32) if 32 * w + k in active) for w in range(4))   # OpGroupNonUniformBallot
-            elif op == spv.OP_COMPOSITE_EXTRACT: r = v[x[3]][x[4]]
-            elif op == spv.OP_SELECT: r = v[x[4]] if v[x[3]] else v[x[5]]
-            elif op == spv.OP_GROUP_NON_UNIFORM_SHUFFLE: r = prev.get(v[x[5]], 0xdeadbeef ^ n)   # a lane that is not active: anything
-            elif op == spv.OP_EXT_INST: r = ext[x[4]](v[x[5]], v[x[6]])
+            elif op == OP_COMPOSITE_EXTRACT: r = v[x[3]][x[4]]
+            elif op == OP_SELECT: r = v[x[4]] if v[x[3]] else v[x[5]]
+            elif op == OP_GROUP_NON_UNIFORM_SHUFFLE: r = prev.get(v[x[5]], 0xdeadbeef ^ n)   # a lane that is not active: anything
+            elif op == OP_EXT_INST: r = ext[x[4]](v[x[5]], v[x[6]])
             elif op in red:
                 size = glob[x[6]] if x[4] == 3 else 64
                 lanes = [got[k] for k in active if k // size == n // size]; r = lanes[0]

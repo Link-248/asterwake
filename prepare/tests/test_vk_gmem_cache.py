@@ -1,7 +1,7 @@
-"""The Vulkan library's cache_raw_loads (vk_android_spv.py): the GlobalToStorage raw load helpers' calls read through the pool table entry kept last.
+"""The Vulkan library's cache_raw_loads (spv_loads.py): the GlobalToStorage raw load helpers' calls read through the pool table entry kept last.
 
 The helper is shaped as the translator's since a319e773 (the entry chosen last, the 2 MiB chunk's hint, the 13-step search, the inPool check, the access through a
-physical pointer: test_vk_gmem_helpers.py), after promote_locals and loop_pool_search as vk_android_build.py runs them. main reads the base address from io and
+physical pointer: test_vk_gmem_helpers.py), after promote_locals and loop_pool_search as vk_finish.py runs them. main reads the base address from io and
 loads words at base + 0, 4, 8, 12 (the high word with the translator's carry), then one word after a store to io (a run ends there), then a single word and a run
 of two at another address. cache_raw_loads makes the 4-word run one call, the 2-word run one call, keeps the store between the runs and leaves the store helper alone.
 
@@ -18,7 +18,14 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
+from spv_gmem import loop_pool_search
+from spv_loads import cache_raw_loads
+from spv_locals import promote_locals
+from spv_module import (Module, OP_ACCESS_CHAIN, OP_BITCAST, OP_BRANCH, OP_BRANCH_CONDITIONAL, OP_COMPOSITE_CONSTRUCT,
+                        OP_COMPOSITE_EXTRACT, OP_CONSTANT_COMPOSITE, OP_CONSTANT_NULL, OP_CONVERT_U_TO_PTR, OP_COPY_OBJECT, OP_FUNCTION,
+                        OP_FUNCTION_CALL, OP_FUNCTION_PARAMETER, OP_LABEL, OP_LOAD, OP_LOOP_MERGE, OP_PHI, OP_RETURN, OP_RETURN_VALUE,
+                        OP_SELECT, OP_SELECTION_MERGE, OP_STORE, OP_TYPE_INT, OP_TYPE_POINTER, OP_TYPE_VECTOR, OP_VARIABLE, SC_OUTPUT,
+                        SC_PRIVATE)
 from test_vk_gmem_helpers import ADDR, FIND_NEW, LOG, pool_table, word_at  # noqa: E402
 
 SHADER = '''#version 450
@@ -92,38 +99,38 @@ def run(m, table, io, mem=None, reads=None):
     for x in m.ins:
         op = x[0] & 0xffff
         if op in (41, 42): glob[x[2]] = op == 41   # OpConstantTrue / False
-        elif op == spv.OP_CONSTANT_NULL: glob[x[2]] = (0, 0, 0, 0) if m.op(x[1]) == spv.OP_TYPE_VECTOR else 0
-        elif op == spv.OP_CONSTANT_COMPOSITE: glob[x[2]] = tuple(glob[c] for c in x[3:])
+        elif op == OP_CONSTANT_NULL: glob[x[2]] = (0, 0, 0, 0) if m.op(x[1]) == OP_TYPE_VECTOR else 0
+        elif op == OP_CONSTANT_COMPOSITE: glob[x[2]] = tuple(glob[c] for c in x[3:])
     mem = {} if mem is None else mem
     for x in m.ins:
-        if x[0] & 0xffff == spv.OP_VARIABLE and x[3] in (spv.SC_PRIVATE, spv.SC_OUTPUT):
+        if x[0] & 0xffff == OP_VARIABLE and x[3] in (SC_PRIVATE, SC_OUTPUT):
             glob[x[2]] = ('v', x[2]); mem[('v', x[2])] = glob[x[4]] if len(x) > 4 else 0
-        if x[0] & 0xffff == spv.OP_FUNCTION: break
+        if x[0] & 0xffff == OP_FUNCTION: break
     steps = [0]
 
     def call(f, args):
         a, e = m.function_range(f)
         body = m.ins[a:e + 1]
         val = dict(glob)
-        labels = {x[1]: k for k, x in enumerate(body) if x[0] & 0xffff == spv.OP_LABEL}
-        for x, v in zip([x for x in body if x[0] & 0xffff == spv.OP_FUNCTION_PARAMETER], args):
-            if m.op(x[1]) == spv.OP_TYPE_POINTER: val[x[2]] = v
+        labels = {x[1]: k for k, x in enumerate(body) if x[0] & 0xffff == OP_LABEL}
+        for x, v in zip([x for x in body if x[0] & 0xffff == OP_FUNCTION_PARAMETER], args):
+            if m.op(x[1]) == OP_TYPE_POINTER: val[x[2]] = v
             else: val[x[2]] = v
-        k = next(i for i, x in enumerate(body) if x[0] & 0xffff == spv.OP_LABEL)
+        k = next(i for i, x in enumerate(body) if x[0] & 0xffff == OP_LABEL)
         blk = prev = None
         while True:
             steps[0] += 1
             assert steps[0] < 2_000_000, 'interpreter: too many steps'
             x = body[k]; op = x[0] & 0xffff; k += 1
-            if op == spv.OP_LABEL: prev, blk = blk, x[1]; continue
-            if op in (spv.OP_SELECTION_MERGE, spv.OP_LOOP_MERGE): continue
-            if op == spv.OP_PHI: val[x[2]] = next(val[v] for v, p in zip(x[3::2], x[4::2]) if p == prev); continue
-            if op == spv.OP_VARIABLE: val[x[2]] = ('v', (x[2], steps[0])); mem[val[x[2]]] = val.get(x[4]) if len(x) > 4 else 0; continue
-            if op == spv.OP_BRANCH: k = labels[x[1]]; continue
-            if op == spv.OP_BRANCH_CONDITIONAL: k = labels[x[2] if val[x[1]] else x[3]]; continue
-            if op == spv.OP_RETURN_VALUE: return val[x[1]]
-            if op == spv.OP_RETURN: return None
-            if op == spv.OP_STORE:
+            if op == OP_LABEL: prev, blk = blk, x[1]; continue
+            if op in (OP_SELECTION_MERGE, OP_LOOP_MERGE): continue
+            if op == OP_PHI: val[x[2]] = next(val[v] for v, p in zip(x[3::2], x[4::2]) if p == prev); continue
+            if op == OP_VARIABLE: val[x[2]] = ('v', (x[2], steps[0])); mem[val[x[2]]] = val.get(x[4]) if len(x) > 4 else 0; continue
+            if op == OP_BRANCH: k = labels[x[1]]; continue
+            if op == OP_BRANCH_CONDITIONAL: k = labels[x[2] if val[x[1]] else x[3]]; continue
+            if op == OP_RETURN_VALUE: return val[x[1]]
+            if op == OP_RETURN: return None
+            if op == OP_STORE:
                 p = val[x[1]]
                 if p[0] == 'io': io[p[1]] = val[x[2]]
                 elif p[0] == 'phys': phys_stores[p[1]] = val[x[2]]
@@ -132,13 +139,13 @@ def run(m, table, io, mem=None, reads=None):
                 continue
             if op in (8, 317): continue   # OpLine, OpNoLine
             r = x[2]
-            if op == spv.OP_LOAD:
+            if op == OP_LOAD:
                 p = val[x[3]]
-                wide = p[0] == 'phys' and m.op(x[1]) == spv.OP_TYPE_VECTOR   # four words at once
+                wide = p[0] == 'phys' and m.op(x[1]) == OP_TYPE_VECTOR   # four words at once
                 if p[0] == 'phys' and reads is not None: reads.append((p[1], 16 if wide else 4))
                 val[r] = (tuple(word_at(p[1] + 4 * k) for k in range(4)) if wide else table[p[1]] if p[0] == 'map' else io.get(p[1], 0) if p[0] == 'io'
                           else word_at(p[1]) if p[0] == 'phys' else 0 if p[0] == 'log' else mem.get(p, 0))
-            elif op == spv.OP_ACCESS_CHAIN:
+            elif op == OP_ACCESS_CHAIN:
                 b = val.get(x[3])
                 if isinstance(b, tuple) and b[0] == 'phys': val[r] = b   # Word(p).v
                 elif x[3] == mapvar: val[r] = ('map', val[x[5]])
@@ -146,13 +153,13 @@ def run(m, table, io, mem=None, reads=None):
                 elif x[3] == logvar: val[r] = ('log', val[x[5]])
                 elif isinstance(b, tuple) and b[0] == 'v': val[r] = ('v', (b[1], val[x[4]]))   # an element of a Private array
                 else: raise AssertionError(f'interpreter: access chain into {x[3]}')
-            elif op == spv.OP_FUNCTION_CALL: val[r] = call(x[3], [val[i] for i in x[4:]])
-            elif op in (spv.OP_BITCAST, spv.OP_COPY_OBJECT):
+            elif op == OP_FUNCTION_CALL: val[r] = call(x[3], [val[i] for i in x[4:]])
+            elif op in (OP_BITCAST, OP_COPY_OBJECT):
                 v = val[x[3]]
-                val[r] = v[0] | v[1] << 32 if isinstance(v, tuple) and m.op(x[1]) == spv.OP_TYPE_INT else v
-            elif op == spv.OP_CONVERT_U_TO_PTR: val[r] = ('phys', val[x[3]])
-            elif op == spv.OP_COMPOSITE_CONSTRUCT: val[r] = tuple(val[i] for i in x[3:])
-            elif op == spv.OP_COMPOSITE_EXTRACT:
+                val[r] = v[0] | v[1] << 32 if isinstance(v, tuple) and m.op(x[1]) == OP_TYPE_INT else v
+            elif op == OP_CONVERT_U_TO_PTR: val[r] = ('phys', val[x[3]])
+            elif op == OP_COMPOSITE_CONSTRUCT: val[r] = tuple(val[i] for i in x[3:])
+            elif op == OP_COMPOSITE_EXTRACT:
                 v = val[x[3]]
                 for i in x[4:]: v = v[i]
                 val[r] = v
@@ -162,7 +169,7 @@ def run(m, table, io, mem=None, reads=None):
             elif op == 155: val[r] = all(val[x[3]])   # OpAll
             elif op == 168: val[r] = not val[x[3]]   # OpLogicalNot
             elif op == 200: val[r] = ~val[x[3]] & M   # OpNot
-            elif op == spv.OP_SELECT:
+            elif op == OP_SELECT:
                 c, a1, a0 = (val[i] for i in x[3:6])
                 if isinstance(c, tuple): a1, a0 = (v if isinstance(v, tuple) else (v,) * len(c) for v in (a1, a0))   # (a vector variable not written yet reads as a plain 0)
                 val[r] = tuple(p if q else z for q, p, z in zip(c, a1, a0)) if isinstance(c, tuple) else a1 if c else a0
@@ -179,7 +186,7 @@ def calls(m):
     """{callee: number of calls} over the module"""
     out = {}
     for x in m.ins:
-        if x[0] & 0xffff == spv.OP_FUNCTION_CALL: out[x[3]] = out.get(x[3], 0) + 1
+        if x[0] & 0xffff == OP_FUNCTION_CALL: out[x[3]] = out.get(x[3], 0) + 1
     return out
 
 
@@ -192,15 +199,15 @@ class GmemCache(unittest.TestCase):
             (d / 's.comp').write_text(SHADER)
             r = subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', str(d / 's.comp'), '-o', str(d / 's.spv')], capture_output=True, text=True)
             assert r.returncode == 0, r.stdout + r.stderr
-            m = spv.Module((d / 's.spv').read_bytes())
-            spv.promote_locals(m)
-            spv.loop_pool_search(m)
-            cls.before = spv.Module(m.data())
+            m = Module((d / 's.spv').read_bytes())
+            promote_locals(m)
+            loop_pool_search(m)
+            cls.before = Module(m.data())
             cls.table_id = next(v['id'] for v in m.resources() if v['binding'] == 0)
-            cls.n = spv.cache_raw_loads(m, {cls.table_id})
+            cls.n = cache_raw_loads(m, {cls.table_id})
             (d / 'r.spv').write_bytes(m.data())
             cls.val = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'r.spv')], capture_output=True, text=True)
-            cls.after = spv.Module(m.data())
+            cls.after = Module(m.data())
 
     def test_valid(self):
         self.assertEqual(self.val.returncode, 0, self.val.stdout + self.val.stderr)
@@ -214,11 +221,11 @@ class GmemCache(unittest.TestCase):
         self.assertEqual(self.n, 9, 'every load call replaced')
         c = calls(self.after)
         self.assertNotIn(gload, c, 'gload has no caller left')
-        self.assertNotIn(gload, [x[2] for x in self.after.ins if x[0] & 0xffff == spv.OP_FUNCTION], 'and is gone')
+        self.assertNotIn(gload, [x[2] for x in self.after.ins if x[0] & 0xffff == OP_FUNCTION], 'and is gone')
         self.assertEqual(c.get(gstore), 1, 'the store helper is called as before')
         new = {f: k for f, k in c.items() if f not in self.before.names}
         self.assertEqual(sorted(new.values()), [1, 1, 3], 'one call of the 4- and of the 2-word function, three of the 1-word one (one in plus1)')
-        self.assertIn(spv.OP_CONVERT_U_TO_PTR, [x[0] & 0xffff for x in self.after.ins], 'the store helper keeps its access')
+        self.assertIn(OP_CONVERT_U_TO_PTR, [x[0] & 0xffff for x in self.after.ins], 'the store helper keeps its access')
 
     def test_store_order(self):
         """the run's word stores (io 8..11) come after its one call, and the next load (io 12) after them: no load moved over a store"""
@@ -226,9 +233,9 @@ class GmemCache(unittest.TestCase):
         a, e = m.function_range(m.entry_function())
         body = m.ins[a:e + 1]
         iovar = next(v['id'] for v in m.resources() if v['binding'] == 2)
-        chains = {x[2]: m.consts[x[5]][1][0] for x in body if x[0] & 0xffff == spv.OP_ACCESS_CHAIN and x[3] == iovar and len(x) == 6 and x[5] in m.consts}
-        at = {chains[x[1]]: k for k, x in enumerate(body) if x[0] & 0xffff == spv.OP_STORE and x[1] in chains}
-        k_call = [k for k, x in enumerate(body) if x[0] & 0xffff == spv.OP_FUNCTION_CALL]
+        chains = {x[2]: m.consts[x[5]][1][0] for x in body if x[0] & 0xffff == OP_ACCESS_CHAIN and x[3] == iovar and len(x) == 6 and x[5] in m.consts}
+        at = {chains[x[1]]: k for k, x in enumerate(body) if x[0] & 0xffff == OP_STORE and x[1] in chains}
+        k_call = [k for k, x in enumerate(body) if x[0] & 0xffff == OP_FUNCTION_CALL]
         self.assertLess(k_call[0], at[8])
         self.assertTrue(any(at[11] < k < at[12] for k in k_call), 'the load of io 12 after the stores of the run')
 

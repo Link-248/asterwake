@@ -319,7 +319,7 @@ int rg_read(rg_t *s, size_t *epp, int any, size_t nf) {
         else if (!no_result(op) && len >= 3) r = w[i + 2];
         if (r && r < m->bound) m->at[r] = (uint32_t)i;
     }
-    if (!ep || !w[ep + 1] || !s->tvoid || !s->tbool || !s->u32) return 0;   // (a vertex shader's loads are read direct in a copy of its main: vk_android_spv.py direct_raw_loads)
+    if (!ep || !w[ep + 1] || !s->tvoid || !s->tbool || !s->u32) return 0;   // (a vertex shader's loads are read direct in a copy of its main: spv_direct.py direct_raw_loads)
     if (!(s->fn = calloc(nf, sizeof *s->fn)) || !(s->isfn = calloc(m->bound, 4)) || !(s->map = calloc(m->bound, 4))) return 0;
     for (size_t i = m->first_fn, a = i; i < nw; i += w[i] >> 16) {
         if ((w[i] & 0xffff) == OpFunction) a = i;

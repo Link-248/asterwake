@@ -7,7 +7,8 @@ import tempfile
 import unittest
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv
+from spv_locals import promote_locals
+from spv_module import Module
 from test_dmsh_ampere_bindless import fixture, pixel, evaluate, contents
 
 
@@ -23,7 +24,7 @@ class GuardedWord(unittest.TestCase):
             jobs = p / 'jobs.json'
             jobs.write_text(json.dumps([j]))
             subprocess.run([fixture.XLATE, jobs, p], check=True, capture_output=True)
-            m = spv.Module((p / 'ps.spv').read_bytes())
+            m = Module((p / 'ps.spv').read_bytes())
         return m
 
     def validated(self, module):
@@ -38,7 +39,7 @@ class GuardedWord(unittest.TestCase):
             with self.subTest(kind=kind, offset=offset):
                 m = self.translate(kind, offset, indexed=dynamic)
                 original = self.validated(m)
-                spv.promote_locals(m)
+                promote_locals(m)
                 result = self.validated(m)
                 entry = result.split('OpFunctionEnd')[0]
                 self.assertNotIn('OpPhi', entry)
@@ -54,7 +55,7 @@ class GuardedWord(unittest.TestCase):
         # Vary both address bits adjacent to the size and word offsets at the wrap point.
         for offset in (-32768, -4, 0, 12, 16, 32764):
             m = self.translate('ldc', offset)
-            spv.promote_locals(m)
+            promote_locals(m)
             asm = self.validated(m)
             for base in (0x10, 0x1ffff00000000, 0x1fffffffffff0):
                 for size in (0, 16, 32, 32752, 32768, 0x400000, 0x7ffff0):
@@ -64,7 +65,7 @@ class GuardedWord(unittest.TestCase):
     def test_crossing_pair(self):
         base = 0x1234567890
         m = self.translate('uldc', 12, size=5, pair=True)
-        spv.promote_locals(m)
+        promote_locals(m)
         asm = self.validated(m)
         self.assertNotIn('OpBranchConditional', asm.split('OpFunctionEnd')[0])
         self.assertEqual(evaluate(asm, base, 0), ((0, 0), []))

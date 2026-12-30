@@ -506,7 +506,7 @@ if (nxPackEngine == 'native') {
     def nxPack = layout.buildDirectory.dir('nxpack')
     def need = ['lib/libpython3.14.so', 'lib/libnxpack.so', 'lib/libzbicdec.so', 'lib/libcra.so', 'lib/libnxaes.so', 'lib/libdmsh_xlate.so', 'lib/libSPIRV-Tools-shared.so', 'python/lib/python3.14/os.py']
     need.each { if (!new File(stage, it).isFile()) throw new GradleException("$stage has no $it: run platform/android/ondevice/build.sh <work dir> (it makes <work dir>/stage)") }
-    // The stage's translator must be built from this tree: vk_android_build.py check_translator refuses any other on the phone, so an APK with a stale one fails
+    // The stage's translator must be built from this tree: vk_tools.py check_translator refuses any other on the phone, so an APK with a stale one fails
     // every Prepare at the shaders step (2026-11-10: a stage made before a translator change). xlate_tree.py --check-lib reads the digests the library embeds
     // (it is arm64 Android code: it does not run here); it runs at every build, as the stage can be rebuilt between two builds
     def xlateCheck = tasks.register('nxPackXlateCheck') {

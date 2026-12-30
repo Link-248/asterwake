@@ -40,9 +40,9 @@ class Header(unittest.TestCase):
 
 class Build(unittest.TestCase):
     def test_every_kind_is_written_by_the_build(self):
-        src = (REPO / 'prepare/shaders/vk_android_build.py').read_text() + (REPO / 'prepare/shaders/shader_job.py').read_text()
+        from vk_layout import KIND_NUM
         kinds = {k for k in abi.VALUES if k.startswith('KIND_')} - {'KIND_GEOMETRY', 'KIND_BORDER'}
-        self.assertEqual(sorted(k for k in kinds if f'abi.{k}' not in src), [], 'binding kinds in dmsh_abi.h that the build never writes')
+        self.assertEqual({abi.VALUES[k] for k in kinds}, set(KIND_NUM), 'binding kinds in dmsh_abi.h and the build differ')
 
 
 class Translator(unittest.TestCase):

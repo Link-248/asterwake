@@ -8,14 +8,20 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'prepare/shaders/vk_android_spv.py'
+sys.path.insert(0, str(ROOT)); import prepare  # noqa: E702 (its folders)
 SOURCE = ROOT / 'platform/android/ondevice/spv_words.c'
 
 
 def load():
-    scope = types.ModuleType('spv')
-    exec(compile(SCRIPT.read_text(), str(SCRIPT), 'exec'), vars(scope))
-    return scope
+    # Give each implementation its own imports, including the accelerator bound by the passes.
+    with patch.dict(sys.modules):
+        for name in ('spv_module', 'spv_locals', 'spv_reduce'):
+            sys.modules.pop(name, None)
+        from spv_module import Module, _words, _WORDS_SOURCE
+        from spv_locals import _promote_function, _RANGES, _crossing_loads
+        from spv_reduce import _drop_unread
+        return types.SimpleNamespace(Module=Module, _words=_words, _WORDS_SOURCE=_WORDS_SOURCE, _promote_function=_promote_function,
+                                     _RANGES=_RANGES, _crossing_loads=_crossing_loads, _drop_unread=_drop_unread)
 
 
 def op(code, *args):

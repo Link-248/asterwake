@@ -84,7 +84,7 @@ public final class PrepareTextJvmTest {
         plain(f.text, "not in the package");
         check(f.fix.equals(PrepareText.FIX_RETRY) && f.text.equals("Graphics don’t match this version. Make a fresh copy of the game and tap Retry."), "a dump of other shaders: dump again: " + f.text);
 
-        // Try anyway on another game version: vk_android_build.py open_packs' line (DMSH_VK_REQUIRE_ALL=0), and the stop without it is not taken for it
+        // Try anyway on another game version: vk_package.py open_packs' line (DMSH_VK_REQUIRE_ALL=0), and the stop without it is not taken for it
         long[] miss = PrepareText.missingShaders("[RED] 120 of the 8161 shaders to build are not in the package /x/pkg (a game version the profile's shader_map.tsv was not made from): "
                 + "the library is written without them (DMSH_VK_REQUIRE_ALL=0). abc: not in the package");
         check(miss != null && miss[0] == 120 && miss[1] == 8161, "missing shaders counted");
@@ -105,7 +105,7 @@ public final class PrepareTextJvmTest {
         plain(mt, "missing shaders");
         check(mt.contains("120 of its 8,161") && mt.endsWith("All of them are in update 655360."), "missing shaders text: " + mt);
 
-        // An APK whose translator library is not the one its own tools expect (2026-11-10: a stage made before a translator change): vk_android_build.py check_translator's
+        // An APK whose translator library is not the one its own tools expect (2026-11-10: a stage made before a translator change): vk_tools.py check_translator's
         // lines, the last one the reason. Retry could never succeed: its own text, no Retry (FIX_UPDATE); every form of the refusal (tree, embedded source, no
         // --tree-sha, the program form's dlls) is the same kind
         String[] stale = {"[RED] translator does not match the lock file: translator library: embedded source c55667af1b257a46 / lock a50d55af6f34ac59 / in repo a50d55af6f34ac59",

@@ -53,7 +53,7 @@ cp $L/lz4/block/__init__.py $SP/lz4/block/
 EXT=(-shared -fPIC -O2 -I$INC -I$L/lz4libs -L$P/lib -lpython3.14 -Wl,-z,max-page-size=16384)
 $=CC $EXT -o $SP/lz4/_version.$SFX $L/lz4/_version.c $L/lz4libs/lz4.c $L/lz4libs/lz4hc.c
 $=CC $EXT -o $SP/lz4/block/_block.$SFX $L/lz4/block/_block.c $L/lz4libs/lz4.c $L/lz4libs/lz4hc.c
-# Optional SPIR-V accelerator. Its source digest must match vk_android_spv.py.
+# Optional SPIR-V accelerator. Its source digest must match spv_module.py.
 WORDS_HASH=$(shasum -a 256 $HERE/spv_words.c | cut -d' ' -f1)
 $=CC $HERE/spv_words.c $EXT -DNDEBUG -Wall -Wextra -Werror -DDMSH_SPV_SOURCE=\"$WORDS_HASH\" -ffile-prefix-map=$P=python -ffile-prefix-map=$HERE/../../..=. -Wl,-z,defs -o $SP/_dmsh_spv.$SFX
 # libnxpack.so (dm_pack.c: the C entry and the JNI one, class dev.nxnative.android.PackNative) and the test runner

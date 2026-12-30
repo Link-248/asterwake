@@ -296,7 +296,7 @@ def red_bits(asm, words, *, flush_compare=False, precision_loss=None):
                     result = {'RoundEven': round, 'Floor': math.floor, 'Ceil': math.ceil, 'Trunc': math.trunc}[mode](x)
                 values[dest] = int.from_bytes(struct.pack('<f', result), 'little')
                 continue
-            if mode in ('Fma', 'FClamp'):   # the chain makes FClamp NaN-exact (vk_android_spv.py precise)
+            if mode in ('Fma', 'FClamp'):   # the chain makes FClamp NaN-exact (spv_caps.py precise_minmax)
                 values[dest] = ext1(mode, [values[v] for v in args[3:]])
                 continue
             if mode == 'SAbs':

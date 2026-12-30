@@ -38,7 +38,8 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).res
 import test_dmsh_indexed_interp as fixture
 from test_dmsh_maxwell_rules import MASK, PT, RZ, i20, select, signed, unpack_predicates, word
 import spv_mesh_run as spirv
-import vk_android_spv
+from spv_caps import formatless_storage_caps
+from spv_module import Module
 
 EXIT = 0xe30000000007000f
 STORAGE = 0x1010   # c0[0x110]: the storage buffer's address; its word 4 with 64-byte alignment
@@ -135,9 +136,9 @@ def translate_jobs(programs, rewrite=None, target='vulkan1.1'):
         if run.returncode: raise AssertionError(run.stdout + run.stderr)
         out = []
         for i in range(len(programs)):
-            module = vk_android_spv.Module((p/f'k{i}.spv').read_bytes())
+            module = Module((p/f'k{i}.spv').read_bytes())
             changed = rewrite(module) if rewrite else False
-            if vk_android_spv.formatless_storage_caps(module) or changed:
+            if formatless_storage_caps(module) or changed:
                 (p/f'k{i}.spv').write_bytes(module.data())   # as the Android build does
             check = subprocess.run([fixture.VAL, '--target-env', target, str(p/f'k{i}.spv')], capture_output=True, text=True)
             if check.returncode: raise AssertionError(f'program {i}: {check.stdout + check.stderr}')

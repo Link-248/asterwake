@@ -11,6 +11,8 @@ from tools.parts import take, whole
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 from dmsh_values import Fragment, bits, fixture, output, run
+from spv_io import buffer_block_to_storage
+from spv_module import Module
 from test_dmsh_maxwell_rules import signed
 from test_dmsh_value_memory import INITIAL, read
 from test_dmsh_value_vulkan import available, validated
@@ -163,12 +165,12 @@ class VertexInputs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         data = vertex_input()
-        validated(run.vk_android_spv.Module(data))
+        validated(Module(data))
         with tempfile.TemporaryDirectory() as d:
             check = compile_tool(Path(d), vertex_tool())
             rewritten = subprocess.check_output([check], input=data)
         cls.signed = tuple(rewritten[:7])
-        cls.mod = validated(run.vk_android_spv.Module(rewritten[7:]))
+        cls.mod = validated(Module(rewritten[7:]))
         cls.high = cls.read((0x80000000, 0xffff0000, 0x80000100, 0xffffff00))
 
     @classmethod
@@ -271,9 +273,9 @@ OpMemberDecorate %block 0 Offset 0
 OpReturn
 OpFunctionEnd'''
         data = subprocess.check_output(['spirv-as', '--target-env', 'vulkan1.1', '-o', '-', '-'], input=source.encode())
-        m = run.vk_android_spv.Module(data)
+        m = Module(data)
         original = validated(m, 'vulkan1.1')
-        self.assertEqual(run.vk_android_spv.buffer_block_to_storage(m), 1)
+        self.assertEqual(buffer_block_to_storage(m), 1)
         for stage, mod in enumerate((original, validated(m))):
             for data in (INITIAL[:16], bytes(x ^ 255 for x in INITIAL[:16])):
                 with self.subTest(stage=stage, data=data.hex()):

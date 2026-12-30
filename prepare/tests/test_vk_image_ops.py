@@ -1,7 +1,7 @@
-"""Two image-instruction rewrites of the Vulkan library. (1) Non-constant Offset image operands on image samples moved into the coordinates (vk_android_spv.py lower_sample_offsets, VUID-RuntimeSpirv-Offset-10213): a pixel
+"""Two image-instruction rewrites of the Vulkan library. (1) Non-constant Offset image operands on image samples moved into the coordinates (spv_images.py lower_sample_offsets, VUID-RuntimeSpirv-Offset-10213): a pixel
 shader with an implicit-lod sample, an explicit-lod sample of a 2D array and a depth-compare sample whose offsets come from an input, assembled with spirv-as; before, spirv-val
 refuses it; after, it passes, no Offset operand is left, and each sample's coordinates gain float(offset) / float(level size). (2) A size query's component past the image's dimensions
-(vk_android_spv.py txq_extra_components): the z of a 2D texture's size becomes the constant 1, the module valid, the components in range untouched."""
+(spv_images.py txq_extra_components): the z of a 2D texture's size becomes the constant 1, the module valid, the components in range untouched."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,7 +11,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
+from spv_images import lower_image_offsets, txq_extra_components
+from spv_locals import promote_locals
+from spv_module import Module, OP_COMPOSITE_EXTRACT, OP_COPY_OBJECT, OP_FUNCTION, OP_IMAGE_WRITE, OP_VARIABLE
 
 ASM = '''
                OpCapability Shader
@@ -85,8 +87,8 @@ class SampleOffsets(unittest.TestCase):
             r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'a.spv')], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn('Offset-10213', r.stdout + r.stderr)
-            m = spv.Module((d / 'a.spv').read_bytes())
-            self.assertTrue(spv.lower_image_offsets(m))
+            m = Module((d / 'a.spv').read_bytes())
+            self.assertTrue(lower_image_offsets(m))
             ops = [x[0] & 0xffff for x in m.ins]
             self.assertEqual(ops.count(105), 2)   # OpImageQueryLod: the two implicit-lod samples
             self.assertEqual(ops.count(103), 3)   # OpImageQuerySizeLod: one a sample
@@ -99,7 +101,7 @@ class SampleOffsets(unittest.TestCase):
             (d / 'b.spv').write_bytes(m.data())
             r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'b.spv')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertFalse(spv.lower_image_offsets(spv.Module(m.data())))   # nothing left to do
+            self.assertFalse(lower_image_offsets(Module(m.data())))   # nothing left to do
 
 
 TXQ = '''
@@ -146,16 +148,16 @@ class TxqComponents(unittest.TestCase):
             subprocess.run(['spirv-as', '--target-env', 'vulkan1.3', str(d / 'a.spvasm'), '-o', str(d / 'a.spv')], check=True)
             r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'a.spv')], capture_output=True, text=True)
             self.assertIn('Vector access is out of bounds', r.stdout + r.stderr)
-            m = spv.Module((d / 'a.spv').read_bytes())
-            self.assertEqual(spv.txq_extra_components(m), 1)
-            ex = [x for x in m.ins if x[0] & 0xffff == spv.OP_COMPOSITE_EXTRACT]
+            m = Module((d / 'a.spv').read_bytes())
+            self.assertEqual(txq_extra_components(m), 1)
+            ex = [x for x in m.ins if x[0] & 0xffff == OP_COMPOSITE_EXTRACT]
             self.assertEqual([x[4] for x in ex], [0, 1])   # x and y stay
-            cp = next(x for x in m.ins if x[0] & 0xffff == spv.OP_COPY_OBJECT)
+            cp = next(x for x in m.ins if x[0] & 0xffff == OP_COPY_OBJECT)
             self.assertEqual(m.consts[cp[3]][1], [1])
             (d / 'b.spv').write_bytes(m.data())
             r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'b.spv')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertEqual(spv.txq_extra_components(spv.Module(m.data())), 0)
+            self.assertEqual(txq_extra_components(Module(m.data())), 0)
 
 
 PROMOTE = '''
@@ -203,14 +205,14 @@ class PromoteImageWrite(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); (d / 'a.spvasm').write_text(PROMOTE)
             subprocess.run(['spirv-as', '--target-env', 'vulkan1.3', str(d / 'a.spvasm'), '-o', str(d / 'a.spv')], check=True)
-            m = spv.Module((d / 'a.spv').read_bytes())
-            spv.promote_locals(m)
+            m = Module((d / 'a.spv').read_bytes())
+            promote_locals(m)
             (d / 'b.spv').write_bytes(m.data())
             r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'b.spv')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             ops = [x[0] & 0xffff for x in m.ins]
-            self.assertNotIn(spv.OP_VARIABLE, ops[ops.index(spv.OP_FUNCTION):], 'the local is promoted')
-            write = next(x for x in m.ins if x[0] & 0xffff == spv.OP_IMAGE_WRITE)
+            self.assertNotIn(OP_VARIABLE, ops[ops.index(OP_FUNCTION):], 'the local is promoted')
+            write = next(x for x in m.ins if x[0] & 0xffff == OP_IMAGE_WRITE)
             bitcast = next(x for x in m.ins if x[0] & 0xffff == 124)   # OpBitcast: the stored value
             self.assertEqual(write[2], bitcast[2])
 

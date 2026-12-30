@@ -1,9 +1,10 @@
 """The Android app's Retry of the shaders step: ShaderResults.java (app/src/ondevice) removes the kept results of shaders that failed, so a rerun of
 vk_android_build.py translates them again instead of failing on them every time (DMSH_VK_REQUIRE_ALL). The result files here are written in the tool's own layout
-(vk_android_build.py write_result: its RESULT_MAGIC, read from the source, the JSON head's length as uint32 LE, the head, the modules). Skipped without a JDK."""
+(vk_results.py write_result: its RESULT_MAGIC, the JSON head's length as uint32 LE, the head, the modules). Skipped without a JDK."""
 import json
 import os
-import re
+from unittest.mock import patch
+import sys
 import shutil
 import struct
 import subprocess
@@ -15,21 +16,16 @@ import launcher_src
 REPO = Path(__file__).resolve().parents[2]
 SRC = launcher_src.APP / 'ondevice/java/dev/nxnative/android/ShaderResults.java'
 TEST = launcher_src.APP / 'jvmtest/java/dev/nxnative/android/ShaderResultsJvmTest.java'
-TOOL = REPO / 'prepare/shaders/vk_android_build.py'
+sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+import vk_results
+from vk_results import RESULT_MAGIC, write_result
 
 
-def magic():
-    return re.search(r"^RESULT_MAGIC = b'([^']+)'", TOOL.read_text(encoding='utf-8'), re.M).group(1).encode()
-
-
-def write_result(d, key, st, err, refl=None, modules=()):
-    """As vk_android_build.py write_result (the same keys in the same order, the same separators)"""
-    h = {'vk': 'bdf12a2caade', 'inputs': '0123456789ab', 'raw': False, 'val': 'v2025.1', 'key': key, 'stage': 'ps', 'st': st, 'err': err, 'ps_inputs': None,
-         'refl': refl, 'modules': [[v, len(b), len(b), 0] for v, b in modules]}
-    j = json.dumps(h, separators=(',', ':')).encode()
-    with open(d / f'{key}.r', 'wb') as f:
-        f.write(magic() + struct.pack('<I', len(j)) + j)
-        for _, b in modules: f.write(b)
+def result(d, key, st, err, refl=None, modules=()):
+    with patch.multiple(vk_results, create=True, RES=str(d), VKV='bdf12a2caade', INPUTS='0123456789ab', RAW=False, VAL_ID='v2025.1',
+                        STAGE_OF={key: 'ps'}, _split_scope=None):
+        payload = (refl, [(v, len(b), b, 0, None) for v, b in modules]) if refl else None
+        write_result(key, st, err, payload, None)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -52,10 +48,10 @@ class Retry(unittest.TestCase):
     def test_drops_only_failures(self):
         d = self.tmp / 'xlate'; d.mkdir()
         big = {'bindings': [{'kind': 'ubo', 'set': 0, 'binding': i, 'name': 'x' * 40} for i in range(200)]}   # a head far longer than the start the app reads first
-        write_result(d, '00000000000000aa', 'ok', '', big, [('', b'\x03\x02\x23\x07' * 50)])
-        write_result(d, '00000000000000bb', 'translation failed', 'out of memory "here"')
-        write_result(d, '00000000000000cc', 'spirv-val failed', 'ID 12 has not been defined')
-        write_result(d, '00000000000000dd', 'reflection failed', 'ValueError: no slot')
+        result(d, '00000000000000aa', 'ok', '', big, [('', b'\x03\x02\x23\x07' * 50)])
+        result(d, '00000000000000bb', 'translation failed', 'out of memory "here"')
+        result(d, '00000000000000cc', 'spirv-val failed', 'ID 12 has not been defined')
+        result(d, '00000000000000dd', 'reflection failed', 'ValueError: no slot')
         (d / '00000000000000ee.r').write_bytes(b'DMVKRES1\x00')   # cut short: left for the tool, which rebuilds it
         (d / '00000000000000ff.r').write_bytes(b'not a result')
         (d / 'x.r.tmp').write_bytes(b'')
@@ -72,7 +68,7 @@ class Retry(unittest.TestCase):
         d = self.tmp / 'long'; d.mkdir()
         h = {'vk': 'x' * 5000, 'key': '0000000000000011', 'st': 'translation failed', 'err': 'e'}
         j = json.dumps(h, separators=(',', ':')).encode()
-        (d / '0000000000000011.r').write_bytes(magic() + struct.pack('<I', len(j)) + j)
+        (d / '0000000000000011.r').write_bytes(RESULT_MAGIC + struct.pack('<I', len(j)) + j)
         self.assertEqual([g[:2] for g in self.run_on(d)], [['0000000000000011', 'translation failed']])
 
     def seed(self, cache, title, step):
@@ -107,15 +103,6 @@ class Retry(unittest.TestCase):
         for k in ('1', '2', '3'): (far / 'shaders' / f'{k}.r').write_bytes(b'own')
         self.assertEqual(self.seed(far, '0100F43008C44000', 'shaders'), 'seed null')
         self.assertEqual(len(list((far / 'shaders').iterdir())), 3)
-
-
-class Layout(unittest.TestCase):
-    def test_magic_and_order(self):   # the app reads the tool's layout: the same magic, and "st" written before the reflection
-        src = SRC.read_text(encoding='utf-8')
-        self.assertIn(f'"{magic().decode()}"', src)
-        tool = TOOL.read_text(encoding='utf-8')
-        head = re.search(r"h = \{'vk': VKV.*?\}", tool, re.S).group(0)   # stamped with the library version (VKV), not the tools digest
-        self.assertLess(head.index("'st'"), head.index("'refl'"))
 
 
 if __name__ == '__main__':

@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 from dmsh_values import Program, Translated, Fragment, amp, bits, fixture, fp, pixel, program, run, shader
 from test_dmsh_ampere_image_rules import NO_FAULT, TEXTURE, mov32
+from spv_caps import wide_image_atomics
 from test_dmsh_maxwell_rules import signed, word
 
 
@@ -97,7 +98,7 @@ def check_wide(test, mod, maximum, candidate, coords):
 
 def reductions():
     # SUATOM with discarded result and SM86 SURED. See the 64-bit image
-    # contract in InstEmitSurface.EmitSuatom and vk_android_spv.wide_image_atomics.
+    # contract in InstEmitSurface.EmitSuatom and spv_caps.wide_image_atomics.
     for sm86 in (False, True):
         for dim in (3, 4, 5):
             for op in (1, 2):
@@ -190,7 +191,7 @@ def gathers():
 
 
 class Pixel(Translated):
-    rewrite = staticmethod(run.vk_android_spv.wide_image_atomics)
+    rewrite = staticmethod(wide_image_atomics)
 
     @shader(reductions)
     def test_wide_image(self, mod, sm86, dim, op, ins):

@@ -487,13 +487,13 @@ class ZipRecords(unittest.TestCase):
 
     def test_structured_layout_package_reorder(self):
         import prepare_shaders as prep
-        from test_vk_android_locate import NS as vk
+        from vk_package import locate, record_key
         ctl, code = zip_nvn2('cs', 33, n=0x100, own=0xe0)
         base = shader_program.skey(ctl, code)
         other = ctl[:0x58] + struct.pack('<I', 1) + ctl[0x5c:]
         members = [('a', zip_bahs(ctl, code)), ('b', zip_bahs(other, code))]
         borrowed = shader_program.skey
-        self.assertEqual(vk['record_key'](shader_program.package_record(ctl, code), borrowed), base)
+        self.assertEqual(record_key(shader_program.package_record(ctl, code), borrowed), base)
         expected = None
         for jobs in self.compute_splits(members):
             t = shader_split.split_tables([], jobs, [], [], 1, {}, {}, None)
@@ -514,13 +514,13 @@ class ZipRecords(unittest.TestCase):
                 for (name, i), row in rows.items():
                     key = row[3]
                     rec = files[name][i]
-                    self.assertEqual(vk['record_key'](rec, borrowed), key)
+                    self.assertEqual(record_key(rec, borrowed), key)
                     self.assertEqual(shader_key.compute_key(base, rec[-len(ctl):]), key)
                     loc[key] = ('cs_wrong.bin', i)
-                found, bad = vk['locate'](list(loc), loc, files, borrowed)
+                found, bad = locate(list(loc), loc, files, borrowed)
                 self.assertEqual(bad, [])
                 self.assertEqual(found, {row[3]: off for off, row in rows.items()})
-                self.assertEqual(vk['locate']([base], {base: ('cs_wrong.bin', 0)}, files, borrowed)[0], {})
+                self.assertEqual(locate([base], {base: ('cs_wrong.bin', 0)}, files, borrowed)[0], {})
                 self.assertIn('"local":[1,1,1]', t['facts'])
                 self.assertIn('"local":[32,1,1]', t['facts'])
 

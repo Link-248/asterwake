@@ -1,4 +1,4 @@
-"""The Vulkan library's lowering of the translator's HMMA.16816 helper at its call sites (vk_android_spv.py hmma_lds): the rewrite of a compute shader whose helper has
+"""The Vulkan library's lowering of the translator's HMMA.16816 helper at its call sites (spv_lds.py hmma_lds): the rewrite of a compute shader whose helper has
 the translator's shape (straight-line GLSL written as HelperFunctionManager.GenerateHmma16816F16 emits it, compiled with glslang), the gathers shared by calls with the same
 fragments, spirv-val of the result, a helper of another shape left alone, and on this Mac's GPU (spirv-cross to MSL) the lowered module bit for bit against the translator's
 body on four dependent calls, and against the CPU reference of PTX mma.m16n8k16 (test_dmsh_hmma.py's runner) on one."""
@@ -11,7 +11,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
+from spv_lds import GLSL_FMA, HMMA_NAME, hmma_lds
+from spv_module import (Module, OP_CONTROL_BARRIER, OP_EXT_INST, OP_FUNCTION_CALL, OP_LOAD, OP_NAME, OP_TYPE_INT, OP_TYPE_VECTOR,
+                        functions_named, lit_string, string_at)
 
 
 
@@ -76,10 +78,10 @@ void main()
 def compile_module(d, src, name='h'):
     (d / f'{name}.comp').write_text(src)
     subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.1', str(d / f'{name}.comp'), '-o', str(d / f'{name}.spv')], check=True, capture_output=True)
-    m = spv.Module((d / f'{name}.spv').read_bytes())
+    m = Module((d / f'{name}.spv').read_bytes())
     for x in m.ins:   # glslang's mangled name → the translator's
-        if x[0] & 0xffff == spv.OP_NAME and spv.string_at(x, 2)[0].startswith(spv.HMMA_NAME + '('):
-            s = spv.lit_string(spv.HMMA_NAME); x[:] = [(2 + len(s)) << 16 | spv.OP_NAME, x[1], *s]
+        if x[0] & 0xffff == OP_NAME and string_at(x, 2)[0].startswith(HMMA_NAME + '('):
+            s = lit_string(HMMA_NAME); x[:] = [(2 + len(s)) << 16 | OP_NAME, x[1], *s]
     m.index()
     return m
 
@@ -92,18 +94,18 @@ class HmmaLdsRewrite(unittest.TestCase):
     def test_lowered_and_valid(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); m = compile_module(d, FOUR)
-            self.assertEqual(spv.hmma_lds(m, 4), 5)   # a limit above the 3 tiles this block has live, so every tile is gathered once (HMMA_KEEP: test_bounded_cache)
-            self.assertNotIn(spv.HMMA_NAME, spv.functions_named(m))
-            self.assertEqual(len(ops(m, spv.OP_FUNCTION_CALL)), 0)
+            self.assertEqual(hmma_lds(m, 4), 5)   # a limit above the 3 tiles this block has live, so every tile is gathered once (HMMA_KEEP: test_bounded_cache)
+            self.assertNotIn(HMMA_NAME, functions_named(m))
+            self.assertEqual(len(ops(m, OP_FUNCTION_CALL)), 0)
             # gathers: A0 B0 (1st), B1 (2nd), A1 (3rd), none (4th), A0' (5th: a0 was stored again): 4 gathers, two barriers each
-            self.assertEqual(len(ops(m, spv.OP_CONTROL_BARRIER)), 8)
-            uv4 = m.find_type(spv.OP_TYPE_VECTOR, m.find_type(spv.OP_TYPE_INT, 32, 0), 4)
-            self.assertEqual(sum(1 for x in ops(m, spv.OP_LOAD) if x[1] == uv4), 5 * 4)   # A0 + B0, B1, A1, A0': 4 uvec4 each
-            self.assertEqual(sum(1 for x in ops(m, spv.OP_EXT_INST) if x[4] == spv.GLSL_FMA), 5 * 64)
+            self.assertEqual(len(ops(m, OP_CONTROL_BARRIER)), 8)
+            uv4 = m.find_type(OP_TYPE_VECTOR, m.find_type(OP_TYPE_INT, 32, 0), 4)
+            self.assertEqual(sum(1 for x in ops(m, OP_LOAD) if x[1] == uv4), 5 * 4)   # A0 + B0, B1, A1, A0': 4 uvec4 each
+            self.assertEqual(sum(1 for x in ops(m, OP_EXT_INST) if x[4] == GLSL_FMA), 5 * 64)
             (d / 'r.spv').write_bytes(m.data())
             r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'r.spv')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertEqual(spv.hmma_lds(m), 0)   # no helper left
+            self.assertEqual(hmma_lds(m), 0)   # no helper left
 
     def test_bounded_cache(self):
         with tempfile.TemporaryDirectory() as d:
@@ -111,10 +113,10 @@ class HmmaLdsRewrite(unittest.TestCase):
             for keep, loads in ((0, 5 * 8), (1, 8 + 4 + 8 + 4 + 8), (2, 8 + 4 + 4 + 8)):
                 # keep 0: every call gathers both tiles; keep 1: the tile needed soonest stays (A0, then B1, then A1); keep 2: B0 is dropped for A1 and B1 and gathered again with A0'
                 m = compile_module(d, FOUR)
-                self.assertEqual(spv.hmma_lds(m, keep), 5)
-                uv4 = m.find_type(spv.OP_TYPE_VECTOR, m.find_type(spv.OP_TYPE_INT, 32, 0), 4)
-                self.assertEqual(sum(1 for x in ops(m, spv.OP_LOAD) if x[1] == uv4), loads, f'keep {keep}')
-                self.assertEqual(sum(1 for x in ops(m, spv.OP_EXT_INST) if x[4] == spv.GLSL_FMA), 5 * 64)
+                self.assertEqual(hmma_lds(m, keep), 5)
+                uv4 = m.find_type(OP_TYPE_VECTOR, m.find_type(OP_TYPE_INT, 32, 0), 4)
+                self.assertEqual(sum(1 for x in ops(m, OP_LOAD) if x[1] == uv4), loads, f'keep {keep}')
+                self.assertEqual(sum(1 for x in ops(m, OP_EXT_INST) if x[4] == GLSL_FMA), 5 * 64)
                 (d / 'r.spv').write_bytes(m.data())
                 r = subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', str(d / 'r.spv')], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -122,11 +124,11 @@ class HmmaLdsRewrite(unittest.TestCase):
     def test_other_shape_left_alone(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); m = compile_module(d, ONE)
-            a, e = m.function_range(spv.functions_named(m)[spv.HMMA_NAME])
-            k = next(k for k in range(a, e) if m.ins[k][0] & 0xffff == spv.OP_CONTROL_BARRIER)
+            a, e = m.function_range(functions_named(m)[HMMA_NAME])
+            k = next(k for k in range(a, e) if m.ins[k][0] & 0xffff == OP_CONTROL_BARRIER)
             del m.ins[k]; m.index()   # one barrier fewer
             before = m.data()
-            self.assertEqual(spv.hmma_lds(m), 0)
+            self.assertEqual(hmma_lds(m), 0)
             self.assertEqual(m.data(), before)
 
 

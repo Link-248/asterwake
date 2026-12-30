@@ -3,7 +3,7 @@
 // Guest memory loads of a task or mesh module moved down to their first use, before vka_memu_cs makes the module compute (DM_VK_MEMU_SINK, default on). Every guest
 // global load whose address the shader read from memory is a call of a lookup helper: the translator's raw load helper (GlobalToStorage TryGenerateRawStorageOp: the
 // pool table entry it chose last kept in a Private word, else the chunk's hint or a DontUnroll binary search of the table, then a load through a physical pointer; a
-// 128-bit load returns word 0 and leaves words 1 to 3 in the Private array gmem_vec, which the caller reads right after the call) or vk_android_spv.py's
+// 128-bit load returns word 0 and leaves words 1 to 3 in the Private array gmem_vec, which the caller reads right after the call) or spv_loads.py's
 // cache_raw_loads form (a uvec4 returned, the last entry kept in six Private words). The game's code, scheduled by its own compiler, issues its loads far ahead of their
 // uses, and once the driver has inlined a call its load sits behind the helper's branches and loop, where Turnip's scheduler cannot move it: about 50 vec4 loads are
 // live at once, and the Adreno 740 compiled mesh module f85bb2e8d78b864c with 337-357 spill stores and 573-609 spill loads an invocation (48 registers, the most).

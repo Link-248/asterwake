@@ -1,9 +1,7 @@
 """NVN2 stage constants and Vulkan storage-image reductions through the offline translator."""
-import ast
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import struct
 import subprocess
@@ -16,22 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # 
 import dmsh_ampere
 import dmsh_abi as abi
 import shader_job
-import vk_android_spv as spv
+from spv_caps import strip_unused_caps, wide_image_atomics
+from spv_module import Module, OP_COPY_OBJECT, VK_STORAGE_BUFFER, VK_STORAGE_IMAGE
+
+from vk_batch import fold_push_offsets
+from vk_layout import dim_byte
+
 
 XLATE = os.environ.get('DMSH_TEST_XLATE')
-
-
-def functions():
-    ns = dict(os=os, struct=struct, dmsh_ampere=dmsh_ampere, re=re, abi=abi,
-              VK=dict(DIM_UINT=128, DIM_SINT=64, DIM_MASK=7))
-    for file, names in [('vk_android_build.py', ('dim_byte', 'fold_push_offsets'))]:
-        tree = ast.parse((TOOLS / file).read_text())
-        funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
-        exec(compile(ast.Module(funcs, []), file, 'exec'), ns)
-    return ns
-
-
-NS = functions()
 
 
 def inst(hi, lo):
@@ -107,7 +97,7 @@ class StageBanks(unittest.TestCase):
             with self.subTest(schedule=i):
                 is_load = cases[i].endswith(output)
                 bindings = shaders[key]['bindings']
-                pointers = [(b['kind'], b['reg'], b['off'], b['flags']) for b in bindings if b['desc'] == spv.VK_STORAGE_BUFFER]
+                pointers = [(b['kind'], b['reg'], b['off'], b['flags']) for b in bindings if b['desc'] == VK_STORAGE_BUFFER]
                 expected = [(abi.KIND_SBUF_UBO, abi.PUSH_BANK - 3, abi.PUSH_SIZE, int(not is_load))]
                 if is_load: expected.append((abi.KIND_SBUF, 0, 0, 1))
                 self.assertCountEqual(pointers, expected)
@@ -115,7 +105,7 @@ class StageBanks(unittest.TestCase):
                                  (out / 'spv' / (keys[i + len(cases)] + '.spv')).read_bytes())
 
     def test_push_offset_guards(self):
-        fold = NS['fold_push_offsets']
+        fold = fold_push_offsets
         layout = [1, 1, 0, 0x50, 8, 0, 0, 16]
         c1 = struct.pack('<I', 0x80000008)
         mov = inst(0x000fe20000000f00, 1 << 54 | 2 << 16 | 0x7a02)
@@ -150,7 +140,7 @@ class StageBanks(unittest.TestCase):
         jobs.write_text(json.dumps([job]))
         r = subprocess.run([XLATE, jobs, self.work], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return spv.Module((self.work / 'k.spv').read_bytes())
+        return Module((self.work / 'k.spv').read_bytes())
 
     @unittest.skipUnless(XLATE, 'set DMSH_TEST_XLATE')
     def test_pixel_push_address_plus_constant(self):
@@ -211,15 +201,15 @@ class StageBanks(unittest.TestCase):
             with self.subTest(op=op):
                 code = inst(0x000fe2000010e000 | (2 << 9) | (op << 23), 0x60000c000400759f) + EXIT
                 m = self.translate(self.job('cs', code))
-                self.assertEqual(spv.wide_image_atomics(m), 1)
-                self.assertEqual(spv.wide_image_atomics(m), 0)
+                self.assertEqual(wide_image_atomics(m), 1)
+                self.assertEqual(wide_image_atomics(m), 0)
                 self.assertTrue({11, 12, 5016}.issubset(m.caps))
                 atom, = [x for x in m.ins if x[0] & 0xffff in (237, 239)]
                 self.assertEqual((atom[0] & 0xffff, m.int_type(atom[1])), (expected, (64, 0)))
                 self.assertTrue(any(x[0] & 0xffff == 104 for x in m.ins))
-                dim, = [r['dim'] for r in m.resources() if r['desc'] == spv.VK_STORAGE_IMAGE]
-                self.assertEqual(NS['dim_byte'](json.loads(json.dumps(dim))), 1 | 64 | 128)
-                spv.strip_unused_caps(m)
+                dim, = [r['dim'] for r in m.resources() if r['desc'] == VK_STORAGE_IMAGE]
+                self.assertEqual(dim_byte(json.loads(json.dumps(dim))), 1 | 64 | 128)
+                strip_unused_caps(m)
                 subprocess.run(['spirv-val', '--target-env', 'vulkan1.3', '-'], input=m.data(), check=True)
 
     @unittest.skipUnless(XLATE, 'set DMSH_TEST_XLATE')
@@ -229,16 +219,16 @@ class StageBanks(unittest.TestCase):
             return self.translate(self.job('cs', inst(base | (size << 9), 0x60000c000400759f) + EXIT))
         m = module(0)
         data = m.data()
-        self.assertEqual(spv.wide_image_atomics(m), 0)
+        self.assertEqual(wide_image_atomics(m), 0)
         self.assertEqual(data, m.data())
         m = module(2)
         i = next(i for i, x in enumerate(m.ins) if x[0] & 0xffff == 239)
         del m.ins[i]
         with self.assertRaisesRegex(ValueError, 'unpaired'):
-            spv.wide_image_atomics(m)
+            wide_image_atomics(m)
         m = module(2)
         i = next(i for i, x in enumerate(m.ins) if x[0] & 0xffff == 239)
         x = m.ins[i]
-        m.ins.insert(i + 2, [4 << 16 | spv.OP_COPY_OBJECT, x[1], m.new_id(), x[2]])
+        m.ins.insert(i + 2, [4 << 16 | OP_COPY_OBJECT, x[1], m.new_id(), x[2]])
         with self.assertRaisesRegex(ValueError, 'reused'):
-            spv.wide_image_atomics(m)
+            wide_image_atomics(m)

@@ -1,7 +1,5 @@
 """Exercise reflected sampler words and descriptor selection on the host."""
-import ast
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -12,8 +10,8 @@ GFX = Path(__file__).resolve().parents[2] / 'runtime'
 VK = GFX / 'vulkan'
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 import dmsh_abi as abi
-import shader_job
-import vk_android_spv as spv
+from vk_layout import classify
+from spv_module import VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -32,15 +30,6 @@ def draw_source():
     draw = whole(VK / 'vka_draw.c')
     a = draw.index('static void conservative_state('); b = draw.index('\n}\n', a) + 3
     return draw[:a] + draw[b:]
-
-
-def bindings():
-    ns = {'abi': abi, 'spv': spv, 're': re, 'shader_job': shader_job, 'POOL_SUFFIX': '_cb0_40000000', 'VK': {'BF_SAMP_RAW': 16}}
-    for file, names in [('vk_android_build.py', ('classify', 'sampler_half'))]:
-        tree = ast.parse((Path(__file__).resolve().parents[2] / 'prepare/shaders' / file).read_text())
-        funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
-        exec(compile(ast.Module(funcs, []), file, 'exec'), ns)
-    return ns['classify']
 
 
 class RenderGates(unittest.TestCase):
@@ -850,22 +839,21 @@ int main(void) {
             subprocess.run([compile_fixture(tmp, code, VK / 'vka_bind.c')], check=True)
 
     def test_uniform_sampler_word(self):
-        classify = bindings()
         def record(desc, bank, handle):
             r = dict(name=f'fp_t_cb{bank}_{handle:08X}', desc=desc, count=2, id=1, binding=0, dim=None)
             return classify('ps', r, {}, None)
         bank, handle = 2 | 11 << 16, 2 << 28 | 8 << 14 | 0x5a
-        combined = record(spv.VK_COMBINED, bank, handle)
-        separate = record(spv.VK_SAMPLER, bank, handle)
-        self.assertEqual(record(spv.VK_SAMPLER, 2 | (abi.PUSH_BANK + 1) << 16, handle)['reg'], abi.PUSH_BANK - 3)
+        combined = record(VK_COMBINED, bank, handle)
+        separate = record(VK_SAMPLER, bank, handle)
+        self.assertEqual(record(VK_SAMPLER, 2 | (abi.PUSH_BANK + 1) << 16, handle)['reg'], abi.PUSH_BANK - 3)
         self.assertEqual((combined['kind'], combined['reg'], combined['off']), (abi.KIND_TEX_C2A, 128, 0x168))
         self.assertEqual(separate['soff'], 0x168)
         self.assertEqual((combined['skind'], combined['sreg'], combined['soff'], combined['flags']),
                          (abi.KIND_SAMP_UBO, 7, 32, 16))
         self.assertEqual((separate['kind'], separate['reg'], separate['off'], separate['flags']),
                          (abi.KIND_SAMP_UBO, 7, 32, 16))
-        for desc, b, h in [(spv.VK_SAMPLED_IMAGE, bank, handle), (spv.VK_COMBINED, 2, handle),
-                           (spv.VK_COMBINED, 2 | 18 << 16, handle), (spv.VK_COMBINED, bank, handle ^ 3 << 28)]:
+        for desc, b, h in [(VK_SAMPLED_IMAGE, bank, handle), (VK_COMBINED, 2, handle),
+                           (VK_COMBINED, 2 | 18 << 16, handle), (VK_COMBINED, bank, handle ^ 3 << 28)]:
             self.assertEqual(record(desc, b, h)['flags'], 0)
         with tempfile.TemporaryDirectory() as tmp:
             exe = compile_fixture(tmp, r"""

@@ -11,7 +11,10 @@ import unittest
 HERE = Path(__file__).resolve().parent
 VKA = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
+from spv_gmem import loop_pool_search
+from spv_loads import cache_raw_loads
+from spv_locals import promote_locals
+from spv_module import Module, OP_BITCAST, OP_COMPOSITE_CONSTRUCT, OP_FUNCTION_CALL, OP_IADD, OP_SELECT, OP_TYPE_INT, OP_TYPE_VECTOR
 from test_vk_gmem_cache import M, SHADER, run  # noqa: E402
 from test_vk_gmem_helpers import pool_table  # noqa: E402
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
@@ -83,12 +86,12 @@ class GmemPages(unittest.TestCase):
         src.write_text(shader(offsets, **kw))
         p = self.d / 's.spv'
         subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', src, '-o', p], check=True, stdout=subprocess.DEVNULL)
-        m = spv.Module(p.read_bytes())
-        spv.promote_locals(m)
-        spv.loop_pool_search(m)
+        m = Module(p.read_bytes())
+        promote_locals(m)
+        loop_pool_search(m)
         table = next(r['id'] for r in m.resources() if r['binding'] == 0)
         made = {}
-        self.assertEqual(spv.cache_raw_loads(m, {table}, made), len(offsets))
+        self.assertEqual(cache_raw_loads(m, {table}, made), len(offsets))
         self.assertTrue(all(n == 1 for n, _ in made.values()))
         return m
 
@@ -101,7 +104,7 @@ class GmemPages(unittest.TestCase):
         self.assertEqual(bool(out), groups[0] > 0)
         if out:
             check(out)
-            return spv.Module(out)
+            return Module(out)
 
     def compare(self, m, new, table, addresses):
         rng = random.Random(4783)
@@ -135,16 +138,16 @@ class GmemPages(unittest.TestCase):
     def test_packed_addition_is_not_address_arithmetic(self):
         m = self.module(OFFSETS[:8])
         m.ins.insert(0, [2 << 16 | 17, 22])  # OpCapability Int16
-        packed = m.add_type(spv.OP_TYPE_VECTOR, m.add_type(spv.OP_TYPE_INT, 16, 0), 2)
-        lows = {x[4] for x in m.ins if x[0] == 6 << 16 | spv.OP_FUNCTION_CALL}
+        packed = m.add_type(OP_TYPE_VECTOR, m.add_type(OP_TYPE_INT, 16, 0), 2)
+        lows = {x[4] for x in m.ins if x[0] == 6 << 16 | OP_FUNCTION_CALL}
         out = []
         for x in m.ins:
-            if x[0] & 0xffff == spv.OP_IADD and x[2] in lows:
+            if x[0] & 0xffff == OP_IADD and x[2] in lows:
                 a, b, r = m.new_id(), m.new_id(), m.new_id()
-                out.extend([[4 << 16 | spv.OP_BITCAST, packed, a, x[3]],
-                            [4 << 16 | spv.OP_BITCAST, packed, b, x[4]],
+                out.extend([[4 << 16 | OP_BITCAST, packed, a, x[3]],
+                            [4 << 16 | OP_BITCAST, packed, b, x[4]],
                             [x[0], packed, r, a, b],
-                            [4 << 16 | spv.OP_BITCAST, x[1], x[2], r]])
+                            [4 << 16 | OP_BITCAST, x[1], x[2], r]])
             else:
                 out.append(x)
         self.assertEqual(len(out) - len(m.ins), 3 * 8)
@@ -153,12 +156,12 @@ class GmemPages(unittest.TestCase):
 
     def test_unknown_helper(self):
         m = self.module(OFFSETS[:8])
-        i, x = next((i, x) for i, x in enumerate(m.ins) if x[0] == 7 << 16 | spv.OP_COMPOSITE_CONSTRUCT)
+        i, x = next((i, x) for i, x in enumerate(m.ins) if x[0] == 7 << 16 | OP_COMPOSITE_CONSTRUCT)
         ty = m.consts[x[4]][0]
-        m.ins.insert(i+1, [5 << 16 | spv.OP_IADD, ty, m.new_id(), x[4], x[4]])
+        m.ins.insert(i+1, [5 << 16 | OP_IADD, ty, m.new_id(), x[4], x[4]])
         self.rewrite(m, (0, 0))
         m.ins.pop(i+1)
         sel = next(x[4] for x in m.ins if x[0] & 0xffff == 78)
-        op = next(x for x in m.ins if x[0] & 0xffff == spv.OP_SELECT and x[2] == sel)
+        op = next(x for x in m.ins if x[0] & 0xffff == OP_SELECT and x[2] == sel)
         op[5] = m.add_const(op[1], 1)
         self.rewrite(m, (0, 0))

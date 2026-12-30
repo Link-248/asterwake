@@ -23,11 +23,11 @@ public final class PrepareText {
     public static final String FIX_RETRY = "retry", FIX_ANYWAY = "anyway", FIX_NONE = "none", FIX_UPDATE = "update";
 
     /**
-     * The start of vk_android_build.py check_translator's refusal after "[RED] ": the APK's translator library is not the one its own tools expect (a library from
+     * The start of vk_tools.py check_translator's refusal after "[RED] ": the APK's translator library is not the one its own tools expect (a library from
      * another source tree, an embedded source that is not the lock's, a library without --tree-sha). Nothing on the phone can mend it; Gradle's nxPackXlateCheck
      * stops such a build. test_android_preparetext.py checks the tool still prints this text
      */
-    static final String XLATE_MISMATCH = "translator does not match the lock file: ";   // the tool's own words (vk_android_build.py check_translator): matched, never translated
+    static final String XLATE_MISMATCH = "translator does not match the lock file: ";   // the tool's own words (vk_tools.py check_translator): matched, never translated
 
     /** The card's text for an APK whose translator does not match its tools (XLATE_MISMATCH) */
     static String XLATE_MISMATCH_TEXT() { return Words.s("prepare_this_app_build_s_shader_transl", "App files don’t match. Install the latest version.")
@@ -232,7 +232,7 @@ public final class PrepareText {
         return Words.s("prepare_no_pack_yet_prepare_makes", "Not prepared yet. Prepare does it from your game file.");
     }
 
-    /** vk_android_build.py open_packs under Try anyway (DMSH_VK_REQUIRE_ALL=0): "[RED] <n> of the <m> shaders to build are not in the package …" */
+    /** vk_package.py open_packs under Try anyway (DMSH_VK_REQUIRE_ALL=0): "[RED] <n> of the <m> shaders to build are not in the package …" */
     private static final Pattern MISSING = Pattern.compile("^\\[RED\\] (\\d+) of the (\\d+) shaders to build are not in the package .*library is written without them");
 
     /** {n, m} from the shaders step's line naming the shaders this game version lacks (Try anyway), else null */

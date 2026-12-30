@@ -1,4 +1,4 @@
-"""The Vulkan library's buffer_loads (vk_android_spv.py): words read through a constant buffer's 64-bit handle, the buffer looked up in the pool table once.
+"""The Vulkan library's buffer_loads (spv_loads.py): words read through a constant buffer's 64-bit handle, the buffer looked up in the pool table once.
 
 main holds the reads as the translator writes them (InstEmitAmpere.cs ABindlessConstant): two handles from io, read in turn at constant offsets, at an index + a positive,
 a negative and no offset, and inside a branch. The interpreter of test_vk_gmem_cache.py runs main before and after over a table of pools: every word is the same, and is the
@@ -13,7 +13,10 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
+from spv_gmem import loop_pool_search
+from spv_loads import buffer_loads
+from spv_locals import promote_locals
+from spv_module import Module
 from test_vk_gmem_cache import M, SHADER, calls, run  # noqa: E402
 from test_vk_gmem_helpers import pool_table, word_at  # noqa: E402
 
@@ -44,8 +47,8 @@ def build(d, more=''):
     (d / 's.comp').write_text(BODY + MAIN.replace('@MORE@', more))
     r = subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', str(d / 's.comp'), '-o', str(d / 's.spv')], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
-    m = spv.Module((d / 's.spv').read_bytes())
-    spv.promote_locals(m); spv.loop_pool_search(m)
+    m = Module((d / 's.spv').read_bytes())
+    promote_locals(m); loop_pool_search(m)
     return m, {next(v['id'] for v in m.resources() if v['binding'] == 0)}
 
 
@@ -59,8 +62,8 @@ class BufferLoads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
             m, tables = build(d)
-            cls.before = spv.Module(m.data())
-            cls.n = spv.buffer_loads(m, tables)
+            cls.before = Module(m.data())
+            cls.n = buffer_loads(m, tables)
             (d / 'r.spv').write_bytes(m.data())
             cls.val = subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(d / 'r.spv')], capture_output=True, text=True)
             cls.after = m
@@ -77,7 +80,7 @@ class BufferLoads(unittest.TestCase):
         ref = weakref.ref(m)
         if gc.isenabled(): self.addCleanup(gc.enable)
         gc.disable()
-        self.assertEqual(spv.buffer_loads(m, tables), len(READS) + 1)
+        self.assertEqual(buffer_loads(m, tables), len(READS) + 1)
         self.assertEqual(m.data(), self.after.data())
         del m
         self.assertIsNone(ref())
@@ -90,7 +93,7 @@ class BufferLoads(unittest.TestCase):
             with tempfile.TemporaryDirectory() as t:
                 m, tables = build(Path(t), more)
                 helper = {v: k for k, v in m.names.items()}['gload(u1;u1;']
-                self.assertEqual(spv.buffer_loads(m, tables), len(READS) + 1)
+                self.assertEqual(buffer_loads(m, tables), len(READS) + 1)
                 self.assertEqual(calls(m)[helper], 1, more)
 
     def check(self, table, pools, handles):

@@ -1,6 +1,5 @@
 """The Android Vulkan shader library ABI (runtime/gpu/dmsh_abi_vk.h): the C structs have the sizes the build packs, every binding kind the build may write has a number,
 the library version header is current, and the SPIR-V rewrites keep a module valid. No game files needed; the spirv-val check is skipped without SPIRV-Tools."""
-import ast
 import re
 import shutil
 import struct
@@ -11,10 +10,21 @@ from pathlib import Path
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
-TOOLS = REPO / 'prepare/shaders'
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 import dmsh_abi as abi   # noqa: E402
-import vk_android_spv as spv   # noqa: E402
+import spv_locals
+from vk_layout import classify, place
+from vk_writer import entry_parts
+from shader_library import HEAD, ENTRY, MOD
+from spv_bindless import pool_ubo_textures
+from spv_caps import precise_minmax, strip_unused_caps
+from spv_io import (CAP_MESH_SHADING, alpha_test, const_written_outputs, dual_source, gl_depth, init_outputs, int_outputs,
+                    per_primitive_inputs, private_viewport_mask, retype_outputs)
+from spv_lds import shuffle_lds
+from spv_locals import promote_locals, scale_identity
+from spv_module import (MAGIC, Module, OP_ACCESS_CHAIN, OP_BITCAST, OP_BITWISE_AND, OP_BITWISE_OR, OP_BRANCH, OP_BRANCH_CONDITIONAL,
+                        OP_FUNCTION, OP_FUNCTION_CALL, OP_GROUP_NON_UNIFORM_SHUFFLE, OP_LABEL, OP_LOAD, OP_SHR_LOGICAL, OP_STORE,
+                        VK_SAMPLED_IMAGE, VK_SAMPLER, VK_UNIFORM_BUFFER, _dominance)
 
 HEADER = REPO / 'runtime/gpu/dmsh_abi_vk.h'
 METAL_ONLY = {abi.KIND_GEOMETRY, abi.KIND_BORDER}   # the geometry lowering's helpers and the border colour block: no Vulkan binding
@@ -42,10 +52,11 @@ class Abi(unittest.TestCase):
         self.assertEqual(struct.calcsize('<QQBBHIIHH3HBBIIII8x'), v['ENTRY_SIZE'])
         self.assertEqual(struct.calcsize('<BBHBBHhHBBhHHI'), v['BIND_SIZE'])
         self.assertEqual(struct.calcsize('<IIIBBH'), v['MOD_SIZE'])
-        # the header, entry and module layouts are shader_library.py's (the build and the delta update read and write them alike), the binding record the build's
-        src = (TOOLS / 'vk_android_build.py').read_text() + (TOOLS / 'shader_library.py').read_text()
-        for fmt in ("'<II16s16s16s16sIIIIIIQQHH12s'", "'<QQBBHIIHH3HBBIIII8x'", "'<BBHBBHhHBBhHHI'", "'<IIIBBH'"):
-            self.assertIn(fmt, src, 'the build packs another layout than this test checks')
+        self.assertEqual((HEAD.format, ENTRY.format, MOD.format), ('<II16s16s16s16sIIIIIIQQHH12s', '<QQBBHIIHH3HBBIIII8x', '<IIIBBH'))
+        binding = dict(kind=abi.KIND_CBUF, desc=VK_UNIFORM_BUFFER, binding=12, set=0, flags=1, count=2, reg=3, off=16)
+        refl = dict(bindings=[binding], c1='', vin={}, fout={}, local=[], stage='cs', flags=0, shared=0)
+        _, data, _ = entry_parts('1', refl, 1)
+        self.assertEqual(data, struct.pack('<BBHBBHhHBBhHHI', v['KIND_CBUF'], VK_UNIFORM_BUFFER, 12, 0, 1, 2, 3, 16, 0, 0, -1, 65535, 0, 0))
 
     def test_every_kind_numbered(self):
         v = vk_values()
@@ -365,7 +376,7 @@ class Rewrites(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'a.spvasm').write_text(text)
             subprocess.run(['spirv-as', '--target-env', 'spv1.3', str(Path(d) / 'a.spvasm'), '-o', str(Path(d) / 'a.spv')], check=True)
-            return spv.Module((Path(d) / "a.spv").read_bytes())   # SPIR-V 1.3, as the translator writes
+            return Module((Path(d) / "a.spv").read_bytes())   # SPIR-V 1.3, as the translator writes
 
     def valid(self, m):
         with tempfile.TemporaryDirectory() as d:
@@ -413,51 +424,45 @@ OpFunctionEnd
                     m.header[1] = version
                     self.valid(m)
                     before = m.data()
-                    self.assertEqual(spv.shuffle_lds(m, 1023), 0)
+                    self.assertEqual(shuffle_lds(m, 1023), 0)
                     self.assertEqual(m.data(), before)
-                    self.assertEqual(spv.shuffle_lds(m, 1024), 1024)
+                    self.assertEqual(shuffle_lds(m, 1024), 1024)
                     self.valid(m)
-                    self.assertFalse(any(x[0] & 0xffff == spv.OP_GROUP_NON_UNIFORM_SHUFFLE for x in m.ins))
+                    self.assertFalse(any(x[0] & 0xffff == OP_GROUP_NON_UNIFORM_SHUFFLE for x in m.ins))
 
     def test_pushed_table_reads_rebased_handle(self):
         m = self.module(DYNAMIC_UBO.replace('cb4_0', 'cb24_0').replace('cb196612_', 'cb196632_'))
-        self.assertEqual(spv.pool_ubo_textures(m, abi.PUSH_BANK), 2)
+        self.assertEqual(pool_ubo_textures(m, abi.PUSH_BANK), 2)
         self.valid(m)
         bank = next(r['id'] for r in m.resources() if r['name'] == 'cp_c24')
         words = [tuple(m.consts[i][1][0] for i in x[4:]) for x in m.ins
-                 if x[0] & 0xffff == spv.OP_ACCESS_CHAIN and x[3] == bank]
+                 if x[0] & 0xffff == OP_ACCESS_CHAIN and x[3] == bank]
         self.assertEqual(words, [(0, 19, 3), (0, 19, 3)])   # byte 316 in the second compute block
 
     def test_dynamic_ubo_reads_original_words(self):
         m = self.module(DYNAMIC_UBO)
         self.valid(m)
-        self.assertEqual(spv.pool_ubo_textures(m), 2)
+        self.assertEqual(pool_ubo_textures(m), 2)
         self.valid(m)
         resources = m.resources()
-        banks = {r['id']: r['name'] for r in resources if r['desc'] == spv.VK_UNIFORM_BUFFER}
+        banks = {r['id']: r['name'] for r in resources if r['desc'] == VK_UNIFORM_BUFFER}
         words = [(banks[x[3]], tuple(m.consts[i][1][0] for i in x[4:])) for x in m.ins
-                 if x[0] & 0xffff == spv.OP_ACCESS_CHAIN and x[3] in banks]
+                 if x[0] & 0xffff == OP_ACCESS_CHAIN and x[3] in banks]
         self.assertEqual(words, [('cp_c4', (0, 19, 3)), ('cp_c4', (0, 19, 3)), ('cp_c2', (0, 86, 2))])
-        self.assertEqual(sum(x[0] & 0xffff == spv.OP_BITWISE_OR for x in m.ins), 1)
+        self.assertEqual(sum(x[0] & 0xffff == OP_BITWISE_OR for x in m.ins), 1)
         self.assertEqual(sorted((r['desc'], r['count']) for r in resources if r['id'] not in banks),
-                         [(spv.VK_SAMPLER, 0), (spv.VK_SAMPLED_IMAGE, 0)])
+                         [(VK_SAMPLER, 0), (VK_SAMPLED_IMAGE, 0)])
         # Run the production reflection and binding placement. A runtime array reports count zero
         # in SPIR-V, but the ABI describes its whole pool on set 1. The two UBOs stay on set 0.
-        tree = ast.parse((TOOLS / 'vk_android_build.py').read_text())
-        needed = {'classify', 'place'}
-        ns = {'abi': abi, 'spv': spv, 're': re, 'VK': vk_values(), 'BIND_RANGE': {'cs': 0}}
-        parts = [x for x in tree.body if ((isinstance(x, ast.FunctionDef) and x.name in needed) or
-                 (isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Name) and x.targets[0].id in ('SLOT_KINDS', 'POOL_SUFFIX')))]
-        exec(compile(ast.Module(body=parts, type_ignores=[]), 'vk_android_build.py', 'exec'), ns)
-        records = [ns['classify']('cs', r, {}, m) for r in resources]
-        ns['place']('cs', records, m)
+        records = [classify('cs', r, {}, m) for r in resources]
+        place('cs', records, m)
         kinds = {r['kind']: (r['set'],r['binding'],r['count']) for r in records}
         self.assertEqual(kinds[abi.KIND_TEX_POOL], (1, 0, 1 << 20))
         self.assertEqual(kinds[abi.KIND_SAMP_POOL], (1, 1, 1 << 12))
         self.assertTrue(all(r['set'] == 0 for r in records if r['id'] in banks))
         self.valid(m)
         result = m.data()
-        self.assertEqual(spv.pool_ubo_textures(m), 0)
+        self.assertEqual(pool_ubo_textures(m), 0)
         self.assertEqual(m.data(), result)
 
     def test_compute_handle_index_from_shared_memory(self):
@@ -470,31 +475,31 @@ OpFunctionEnd
                   .replace('%label = OpLabel', '%label = OpLabel\nOpStore %shared %initial\n%row = OpLoad %u %shared'))
         m = self.module(source)
         self.valid(m)
-        store, = (x for x in m.ins if x[0] & 0xffff == spv.OP_STORE)
-        row, = (x[2] for x in m.ins if x[0] & 0xffff == spv.OP_LOAD and x[3] == store[1])
+        store, = (x for x in m.ins if x[0] & 0xffff == OP_STORE)
+        row, = (x[2] for x in m.ins if x[0] & 0xffff == OP_LOAD and x[3] == store[1])
         self.assertEqual(m.consts[store[2]][1], [201])
-        self.assertEqual(spv.pool_ubo_textures(m), 2)
+        self.assertEqual(pool_ubo_textures(m), 2)
         self.valid(m)
-        banks = {r['name']: r['id'] for r in m.resources() if r['desc'] == spv.VK_UNIFORM_BUFFER}
-        reads = [x for x in m.ins if x[0] & 0xffff == spv.OP_ACCESS_CHAIN and x[3] == banks['cp_c4']]
+        banks = {r['name']: r['id'] for r in m.resources() if r['desc'] == VK_UNIFORM_BUFFER}
+        reads = [x for x in m.ins if x[0] & 0xffff == OP_ACCESS_CHAIN and x[3] == banks['cp_c4']]
         self.assertEqual([(x[5], m.consts[x[6]][1]) for x in reads], [(row, [3]), (row, [3])])
         # Trace the handle back through the bitcasts and loads, so using just
         # the sampler word or the clamped descriptor index cannot pass.
         defs = {x[2]: x for x in m.ins if x[0] & 0xffff in
-                (spv.OP_BITCAST, spv.OP_LOAD, spv.OP_ACCESS_CHAIN, spv.OP_BITWISE_OR)}
-        handle, = (x for x in defs.values() if x[0] & 0xffff == spv.OP_BITWISE_OR)
+                (OP_BITCAST, OP_LOAD, OP_ACCESS_CHAIN, OP_BITWISE_OR)}
+        handle, = (x for x in defs.values() if x[0] & 0xffff == OP_BITWISE_OR)
         def source_bank(v):
-            for op in (spv.OP_BITCAST, spv.OP_LOAD, spv.OP_ACCESS_CHAIN):
+            for op in (OP_BITCAST, OP_LOAD, OP_ACCESS_CHAIN):
                 self.assertEqual(defs[v][0] & 0xffff, op)
                 v = defs[v][3]
             return v
         self.assertEqual([source_bank(v) for v in handle[3:]], [banks['cp_c4'], banks['cp_c2']])
         indices = {x[2]: (x[0] & 0xffff, m.consts[x[4]][1][0]) for x in m.ins
-                   if x[0] & 0xffff in (spv.OP_BITWISE_AND, spv.OP_SHR_LOGICAL) and x[3] == handle[2]}
+                   if x[0] & 0xffff in (OP_BITWISE_AND, OP_SHR_LOGICAL) and x[3] == handle[2]}
         pools = {r['id']: r['desc'] for r in m.resources() if r['count'] == 0}
         self.assertEqual({pools[x[3]]: indices[x[4]] for x in m.ins
-                          if x[0] & 0xffff == spv.OP_ACCESS_CHAIN and x[4] in indices},
-                         {spv.VK_SAMPLED_IMAGE: (spv.OP_BITWISE_AND, 0xfffff), spv.VK_SAMPLER: (spv.OP_SHR_LOGICAL, 20)})
+                          if x[0] & 0xffff == OP_ACCESS_CHAIN and x[4] in indices},
+                         {VK_SAMPLED_IMAGE: (OP_BITWISE_AND, 0xfffff), VK_SAMPLER: (OP_SHR_LOGICAL, 20)})
 
     def test_ubo_pool_scope(self):
         storage = DYNAMIC_UBO.replace('0 1 Unknown', '0 2 Rgba32f').replace('%sampled = OpTypeSampledImage %image\n', '').replace('%sampled', '%image')
@@ -512,14 +517,14 @@ OpFunctionEnd
                 m = self.module(source)
                 self.valid(m)
                 original = m.data()
-                self.assertEqual(spv.pool_ubo_textures(m), 0)
+                self.assertEqual(pool_ubo_textures(m), 0)
                 self.assertEqual(m.data(), original)
 
     def test_vertex_rewrites(self):
         m = self.module(VS)
-        self.assertEqual(spv.strip_unused_caps(m), ['Float64'])
-        self.assertEqual(spv.init_outputs(m, {1, 3}), [3])   # location 1 exists, 3 is added
-        self.assertTrue(spv.gl_depth(m, 0))
+        self.assertEqual(strip_unused_caps(m), ['Float64'])
+        self.assertEqual(init_outputs(m, {1, 3}), [3])   # location 1 exists, 3 is added
+        self.assertTrue(gl_depth(m, 0))
         text = self.valid(m)
         if text:
             self.assertIn('Fma', text)
@@ -530,55 +535,55 @@ OpFunctionEnd
     def test_precise(self):
         text = VS.replace('OpMemoryModel', '%glsl = OpExtInstImport "GLSL.std.450"\nOpMemoryModel').replace('OpStore %p %x', '%y = OpExtInst %v4 %glsl FMax %x %x\nOpStore %p %y')
         m = self.module(text)
-        self.assertEqual(spv.precise_minmax(m), 1)
+        self.assertEqual(precise_minmax(m), 1)
         out = self.valid(m)
         if out: self.assertIn('NMax', out)
 
     def test_fragment_variants(self):
         m = self.module(FS)
-        self.assertEqual(spv.int_outputs(m), {1})
-        self.assertEqual(spv.const_written_outputs(m), set())
-        self.assertTrue(spv.alpha_test(m, 1))
+        self.assertEqual(int_outputs(m), {1})
+        self.assertEqual(const_written_outputs(m), set())
+        self.assertTrue(alpha_test(m, 1))
         text = self.valid(m)
         if text: self.assertIn('SpecId 1', text); self.assertIn('OpKill', text)
-        u = spv.Module(m.data()); self.assertEqual(spv.retype_outputs(u, {0, 1}), [0, 1])
+        u = Module(m.data()); self.assertEqual(retype_outputs(u, {0, 1}), [0, 1])
         text = self.valid(u)
         if text: self.assertNotIn('OpVariable %_ptr_Output_v4float', text)
-        mx = spv.Module(m.data()); self.assertEqual(spv.retype_outputs(mx, {1}), [1])
+        mx = Module(m.data()); self.assertEqual(retype_outputs(mx, {1}), [1])
         text = self.valid(mx)
         if text: self.assertIn('OpVariable %_ptr_Output_v4uint', text); self.assertIn('OpVariable %_ptr_Output_v4float', text)
-        d = spv.Module(m.data()); self.assertTrue(spv.dual_source(d))
+        d = Module(m.data()); self.assertTrue(dual_source(d))
         text = self.valid(d)
         if text: self.assertIn('Index 1', text)
-        self.assertEqual(spv.const_written_outputs(self.module(FS.replace('OpStore %p %bits', 'OpStore %p %f1').replace('OpStore %p %back', ''))), {0, 1})
+        self.assertEqual(const_written_outputs(self.module(FS.replace('OpStore %p %bits', 'OpStore %p %f1').replace('OpStore %p %back', ''))), {0, 1})
 
     def test_per_primitive_inputs(self):
         # a pixel shader of a mesh program: input 0 per primitive; its storage buffer (Uniform + BufferBlock in SPIR-V 1.3) becomes StorageBuffer + Block in 1.4
         m = self.module(MESH_FS)
-        self.assertEqual(spv.per_primitive_inputs(m, {0, 5}), [0])
+        self.assertEqual(per_primitive_inputs(m, {0, 5}), [0])
         self.assertEqual(m.header[1], 0x10400)
-        self.assertIn(spv.CAP_MESH_SHADING, m.caps)
+        self.assertIn(CAP_MESH_SHADING, m.caps)
         self.assertEqual(m.exts, ['SPV_EXT_mesh_shader'])
         text = self.valid(m)
         if text:
             self.assertIn('PerPrimitiveEXT', text); self.assertIn('StorageBuffer', text); self.assertNotIn('BufferBlock', text)
-        self.assertEqual(spv.per_primitive_inputs(self.module(MESH_FS), {3}), [])   # no such input: unchanged
+        self.assertEqual(per_primitive_inputs(self.module(MESH_FS), {3}), [])   # no such input: unchanged
 
     def test_scale_identity(self):
         # the translator's TexelFetchScale (compute form) and TextureSizeUnscale (|scale|) called from main, and a look-alike that compares another support member
         m = self.module(SCALE_CS)
-        self.assertEqual(spv.scale_identity(m), 3)   # two fetch-scale calls and one unscale call; the look-alike's call stays
+        self.assertEqual(scale_identity(m), 3)   # two fetch-scale calls and one unscale call; the look-alike's call stays
         text = self.valid(m)
-        calls = [x for x in m.ins if x[0] & 0xffff == spv.OP_FUNCTION_CALL]
+        calls = [x for x in m.ins if x[0] & 0xffff == OP_FUNCTION_CALL]
         self.assertEqual(len(calls), 1)
-        self.assertEqual(sum(1 for x in m.ins if x[0] & 0xffff == spv.OP_FUNCTION), 2)   # main and the look-alike: the helpers without callers removed
+        self.assertEqual(sum(1 for x in m.ins if x[0] & 0xffff == OP_FUNCTION), 2)   # main and the look-alike: the helpers without callers removed
         if text: self.assertEqual(text.count('OpCopyObject'), 3)
-        self.assertEqual(spv.scale_identity(m), 0)   # nothing left to replace
-        self.assertEqual(spv.scale_identity(self.module(SCALE_CS.replace('OpName %sup "support_buffer"', ''))), 0)   # no support buffer: untouched
+        self.assertEqual(scale_identity(m), 0)   # nothing left to replace
+        self.assertEqual(scale_identity(self.module(SCALE_CS.replace('OpName %sup "support_buffer"', ''))), 0)   # no support buffer: untouched
 
     def test_viewport_mask_private(self):
         m = self.module(GS)
-        self.assertTrue(spv.private_viewport_mask(m))
+        self.assertTrue(private_viewport_mask(m))
         text = self.valid(m)
         self.assertNotIn(5255, m.caps)
         self.assertEqual(m.exts, [])
@@ -595,17 +600,17 @@ class PromoteLocals(unittest.TestCase):
                op(54, void, fn, 0, fnty), op(248, block), *[op(59, ptr, v, 7) for v in (a, b, twice, early, unused)],
                op(61, f32, le, early), op(62, early, one), op(62, a, one), op(61, f32, la, a), op(62, b, la), op(61, f32, lb, b), op(62, twice, one), op(62, twice, two), op(61, f32, lt, twice),
                op(129, f32, use, lb, lt), op(253), op(56)]
-        return spv.Module(struct.pack('<5I', spv.MAGIC, 0x10500, 0, 40, 0) + b''.join(struct.pack('<%dI' % len(x), *x) for x in ins))
+        return Module(struct.pack('<5I', MAGIC, 0x10500, 0, 40, 0) + b''.join(struct.pack('<%dI' % len(x), *x) for x in ins))
 
     def test_which_locals_go(self):
         from unittest.mock import patch
         m = self.module()
-        with patch.object(spv, '_dominance', side_effect=AssertionError('all loads are local to their store block')):
-            spv.promote_locals(m)
+        with patch.object(spv_locals, '_dominance', side_effect=AssertionError('all loads are local to their store block')):
+            promote_locals(m)
         self.assertEqual(sorted(m.vars), [22, 23])
         self.assertEqual([x[3:] for x in m.ins if x[0] & 0xffff == 129], [[5, 32]])   # the constant, through both locals
         self.assertEqual([x[1] for x in m.ins if x[0] & 0xffff == 5], [22])   # the name of a local that went goes too
-        before = m.data(); spv.promote_locals(m); self.assertEqual(m.data(), before)
+        before = m.data(); promote_locals(m); self.assertEqual(m.data(), before)
 
     def test_store_must_dominate_a_load_in_another_block(self):
         for bypass in (False, True):
@@ -614,19 +619,19 @@ class PromoteLocals(unittest.TestCase):
                 op = lambda code, *w: [(1 + len(w)) << 16 | code, *w]
                 at = m.first_function()
                 m.ins[at:at] = [op(20, 9), op(41, 9, 10)]   # bool, true
-                at = m.ins.index(op(spv.OP_STORE, 20, 5))
+                at = m.ins.index(op(OP_STORE, 20, 5))
                 # Put only a's store in block 11. With a second path to 12, the load in 12 must stay.
-                edge = [op(247, 12, 0), op(spv.OP_BRANCH_CONDITIONAL, 10, 11, 12)] if bypass else [op(spv.OP_BRANCH, 11)]
-                m.ins[at:at + 1] = [*edge, op(spv.OP_LABEL, 11), m.ins[at], op(spv.OP_BRANCH, 12), op(spv.OP_LABEL, 12)]
+                edge = [op(247, 12, 0), op(OP_BRANCH_CONDITIONAL, 10, 11, 12)] if bypass else [op(OP_BRANCH, 11)]
+                m.ins[at:at + 1] = [*edge, op(OP_LABEL, 11), m.ins[at], op(OP_BRANCH, 12), op(OP_LABEL, 12)]
                 m.index()
-                spv.promote_locals(m)
+                promote_locals(m)
                 self.assertEqual(sorted(m.vars), [20, 22, 23] if bypass else [22, 23])
                 self.assertEqual([x[3:] for x in m.ins if x[0] & 0xffff == 129], [[30 if bypass else 5, 32]])
 
     def test_copy_is_its_own(self):
         m = self.module(); before = m.data(); c = m.copy()
         self.assertEqual(c.data(), before); self.assertEqual((c.vars, c.types, c.names), (m.vars, m.types, m.names))
-        spv.promote_locals(c); c.new_id(); self.assertEqual(m.data(), before)
+        promote_locals(c); c.new_id(); self.assertEqual(m.data(), before)
 
 
 class Dominance(unittest.TestCase):
@@ -648,7 +653,7 @@ class Dominance(unittest.TestCase):
             n = rnd.randint(1, 10); blks = rnd.sample(range(100, 200), n)
             preds = {b: set() for b in blks}
             for _ in range(rnd.randint(0, 3 * n)): preds[rnd.choice(blks)].add(rnd.choice(blks))
-            d, f = sets(blks, preds), spv._dominance(blks, preds)
+            d, f = sets(blks, preds), _dominance(blks, preds)
             for a in blks:
                 for b in blks: self.assertEqual(a in d[b], f(a, b), (blks, preds, a, b))
 

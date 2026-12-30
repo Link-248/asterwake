@@ -1,9 +1,9 @@
-"""vk_android_build.py's worker interpreters (DMSH_VK_PROCS): the parent's Pool and the workers' loop (serve), taken from the tool's source by name and run in a tiny
+"""vk_android_build.py's worker interpreters (DMSH_VK_PROCS): the parent's Pool and the workers' loop (serve), run in a tiny
 fixture build whose batches write one file per shader from its package record (and, for a vertex shader, its pixel shaders' inputs, as the real build pads it).
 Checked: every shader's file is what one thread writes, the progress counts every batch once, the translator gate holds across interpreters, a worker's error ends the
 build with its message, workers that cannot start leave the build to threads, and a stop (the phone's Pause: KeyboardInterrupt) ends the workers after the shader in hand.
 Skipped without concurrent.interpreters (Python 3.14)."""
-import ast
+from unittest.mock import patch
 import json
 import os
 import shutil
@@ -15,10 +15,10 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-
 REPO = Path(__file__).resolve().parents[2]
-TOOL = REPO / 'prepare/shaders/vk_android_build.py'
+sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+import vk_batch
+from vk_batch import share_twins, with_twins, write_twins
 
 try:
     from concurrent import interpreters   # noqa: F401
@@ -26,13 +26,17 @@ try:
 except ImportError:
     HAVE = False
 
-# The fixture build: the parent and each worker run this file (Pool runs it by its path as the real tool runs itself). It defines what vk_android_build.py's worker
-# section uses (loc, packs, PS_INPUTS, PAIRS, STAGE_OF, run_batch, stopped, progress, ...) and takes that section from the tool's source
+# The pool runs the fixture by path in each interpreter. It supplies a small batch function and the same tables as the build.
 FIXTURE = textwrap.dedent('''
-    import ast, collections, gc, heapq, itertools, json, os, signal, sys, threading, time, weakref
-    import concurrent.futures as cf
+    import itertools, json, os, signal, sys, threading, time, weakref
     E = os.environ
-    TOOL, dm_dir, RES, w = E['FIX_TOOL'], E['FIX_PKG'], E['FIX_RES'], E['FIX_W']
+    sys.path.insert(0, E['FIX_ROOT'])
+    import prepare, vk_batch, vk_state, vk_workers, vk_schedule
+    from vk_workers import bind_workers, close_pool, pool_for, run_worker, Threads
+    from vk_schedule import run_graph
+    from vk_batch import with_twins
+    from vk_package import packs
+    dm_dir, RES, w = E['FIX_PKG'], E['FIX_RES'], E['FIX_W']
     WORKER = globals().get('VK_BUILD_WORKER')
     if WORKER and E.get('FIX_SETUP_FAIL'): sys.exit('[RED] this worker cannot start')
     NJ, PROCS, XLATE_J, DELAY = int(E['FIX_J']), int(E['FIX_PROCS']), int(E['FIX_XLATE_J']), float(E.get('FIX_DELAY', '0'))
@@ -43,7 +47,6 @@ FIXTURE = textwrap.dedent('''
     PAIRS = json.loads(E['FIX_PAIRS'])
     PS_INPUTS, TWINS = {}, {}
     XLATE_GATE = threading.Semaphore(XLATE_J)
-    packs = {}
 
     def _rec(name, k):
         fd, offs = packs[name]
@@ -88,15 +91,20 @@ FIXTURE = textwrap.dedent('''
             time.sleep(DELAY)
         if count: progress('translate', with_twins(batch))
 
-    _tree = ast.parse(open(TOOL).read(), TOOL)
-    def _take(names, worker_block=False):
-        body = [n for n in _tree.body if (isinstance(n, (ast.ClassDef, ast.FunctionDef)) and n.name in names)
-                or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets))
-                or (worker_block and isinstance(n, ast.If) and isinstance(n.test, ast.Name) and n.test.id == 'WORKER')]
-        exec(compile(ast.Module(body=body, type_ignores=[]), TOOL, 'exec'), globals())
-    _take({'with_twins'})
-    _take({'Stop', 'worker_message'}, worker_block=True)   # a worker serves here and ends
-    _take({'WORKER_SETUP', 'WORKER_RUN', 'WorkerSetupFailed', 'Pool', 'POOL', 'pool_for', 'close_pool', 'Threads', 'run_graph'})
+    def bind_batch(work, read, stop, gate):
+        global w, _rec, stopped, XLATE_GATE
+        w, _rec, stopped, XLATE_GATE = work, read, stop, gate
+
+    vk_state.NJ, vk_state.XLATE_J, vk_state.dm_dir = NJ, XLATE_J, dm_dir
+    vk_state.loc, vk_state.pc_of, vk_state.STAGE_OF = loc, pc_of, STAGE_OF
+    vk_state.PAIRS, vk_state.PS_INPUTS, vk_state.TWINS = PAIRS, PS_INPUTS, TWINS
+    vk_state._split_scope = None
+    vk_batch.TWINS = TWINS
+    vk_workers.run_batch = run_batch
+    vk_workers.progress = vk_schedule.progress = progress
+    vk_workers.bind_batch = bind_batch
+    if WORKER: run_worker(WORKER)
+    bind_workers(__file__, w, PROCS)
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
     for name in sorted({v[0] for v in MAP.values()}):
@@ -160,7 +168,7 @@ class Workers(unittest.TestCase):
         return m, pairs, ps, vs
 
     def env(self, m, pairs, **kw):
-        e = dict(os.environ, FIX_TOOL=str(TOOL), FIX_PKG=str(self.tmp / 'pkg'), FIX_RES=str(self.tmp / 'res'), FIX_W=str(self.tmp / 'w'), FIX_MAP=json.dumps(m),
+        e = dict(os.environ, FIX_ROOT=str(REPO), FIX_PKG=str(self.tmp / 'pkg'), FIX_RES=str(self.tmp / 'res'), FIX_W=str(self.tmp / 'w'), FIX_MAP=json.dumps(m),
                  FIX_PAIRS=json.dumps(pairs), FIX_J='4', FIX_PROCS='3', FIX_XLATE_J='1', FIX_BATCH='2')
         e.update({k: str(v) for k, v in kw.items()})
         return e
@@ -266,47 +274,37 @@ class Workers(unittest.TestCase):
                 self.assertEqual(self.results(), self.expected(ps, vs, 14, 9))
                 self.assertEqual(sum(int(l.split()[1]) for l in r.stdout.splitlines() if l.startswith('progress')), 23)   # each shader counted once
 
-    def test_messages(self):
-        src = TOOL.read_text()
-        self.assertIn("def worker_message(kind, n, text=''): return json.dumps([kind, n, text])", src)
-        self.assertIn('self.jobs.put(json.dumps([n, b, where, ps_in, twins]))', src)   # [n, batch, {key: [file, record, offset, length, pc]}, {pixel shader: inputs} or None, {key: its twins}]
-
-
 
 class Twins(unittest.TestCase):
     """share_twins: which shaders one translation serves, by the job the translator would get (shader_job.py job_for)"""
     def setUp(self):
         self.w = tempfile.mkdtemp(prefix='vktwins_')
         code = {'a': b'one', 'b': b'one', 'c': b'two', 'd': b'one', 'v': b'vtx', 'x': b'vtx', 'y': b'vtx', 'm': b'one', 'g': b'one'}
-        import shader_job
         records = [bytes(0x38 + 0x30) + body + bytes.fromhex('34127698') + bytes(0x880) for body in code.values()]
         facts = {k: {} for k in code}
         facts['d'] = {'fout': {'0': 1}}
         self.wrote = []
-        self.ns = {'__name__': 'x', 'shader_job': shader_job, 'FACTS': facts, 'w': self.w, 'loc': {k: ('vs.bin' if k in 'vxy' else 'ps.bin', i) for i, k in enumerate(code)},
+        state = {'TWINS': {}, 'FACTS': facts, 'w': self.w, 'loc': {k: ('vs.bin' if k in 'vxy' else 'ps.bin', i) for i, k in enumerate(code)},
                    '_rec': lambda n, i: records[i], 'STAGE_OF': {k: 'vs' if k in 'vxy' else 'ps' for k in code}, 'DUAL_WANT': {'g'}, 'MESH_PRIM': {'m': {1}},
                    'MESH_SHARED': {}, 'PAIRS': {'v': ['a'], 'x': ['b'], 'y': ['c']}, 'PS_INPUTS': {'a': {0}, 'b': {0}, 'c': {0, 1}}, 'stage': lambda *a: None,
                    'pc_of': {k: 'pc' + k for k in code}, 'write_result': lambda *a, sync: self.wrote.append((a, sync)) or 'tmp' + a[0]}
-        tree = ast.parse(TOOL.read_text())
-        take = {'TWINS', 'twin_sig', 'share_twins', 'with_twins', 'write_twins'}
-        body = [n for n in tree.body if getattr(n, 'name', None) in take or isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) in take]
-        exec('import hashlib, json, os', self.ns); exec(compile(ast.Module(body=body, type_ignores=[]), str(TOOL), 'exec'), self.ns)
+        self.enterContext(patch.multiple(vk_batch, create=True, **state))
 
     def tearDown(self): shutil.rmtree(self.w)
 
     def test_only_the_same_job_is_shared(self):
         # d has other facts, m and g are looked up by their key later
-        self.assertEqual(self.ns['share_twins'](['a', 'b', 'c', 'd', 'm', 'g']), ['a', 'c', 'd', 'm', 'g'])
-        self.assertEqual(self.ns['TWINS'], {'a': ['b']})
-        self.assertEqual(self.ns['with_twins'](['a', 'c']), 3)
+        self.assertEqual(share_twins(['a', 'b', 'c', 'd', 'm', 'g']), ['a', 'c', 'd', 'm', 'g'])
+        self.assertEqual(vk_batch.TWINS, {'a': ['b']})
+        self.assertEqual(with_twins(['a', 'c']), 3)
         self.assertEqual(os.listdir(self.w), [])
 
     def test_a_vertex_shader_padded_otherwise_is_its_own(self):
-        self.assertEqual(self.ns['share_twins'](['v', 'x', 'y']), ['v', 'y'])
+        self.assertEqual(share_twins(['v', 'x', 'y']), ['v', 'y'])
 
     def test_a_twin_has_its_own_name(self):
-        self.ns['TWINS']['a'] = ['b']; refl = {'key': 'a', 'source': 'ps.bin#0', 'pc_paired': 'pca', 'flags': 7}
-        self.assertEqual(self.ns['write_twins']('a', (refl, ['mod'])), [('tmpb', 'b')])
+        vk_batch.TWINS['a'] = ['b']; refl = {'key': 'a', 'source': 'ps.bin#0', 'pc_paired': 'pca', 'flags': 7}
+        self.assertEqual(write_twins('a', (refl, ['mod'])), [('tmpb', 'b')])
         self.assertEqual(self.wrote, [(('b', 'ok', '', ({'key': 'b', 'source': 'ps.bin#1', 'pc_paired': 'pcb', 'flags': 7}, ['mod']), {0}), False)])
         self.assertEqual(refl['key'], 'a')
 

@@ -6,7 +6,7 @@ import json, os, re, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv
+from spv_module import DEC_BINDING, DEC_SET, Module
 
 EXIT = (0x000fea0003800000, 0x000000000000794d)   # hi, lo: EXIT
 # SUATOM.ADD.U32 R12, [R3], R12 on the 1D image whose handle is word 12 of c0 (AMapC0: image slot 1), as the game encodes it but unpredicated (PT)
@@ -19,12 +19,12 @@ UP2UR = (0x000fe20008000000, 0x000000403f067883)
 
 def flatten_sets(path):
     """Give the two auxiliary descriptor sets separate binding ranges for SPIRV-Cross."""
-    module = spv.Module(path.read_bytes())
+    module = Module(path.read_bytes())
     for ident, decorations in module.decos.items():
-        group = decorations.get(spv.DEC_SET, [0])[0]
+        group = decorations.get(DEC_SET, [0])[0]
         if group:
             offset = {1: 10000, 2: 11000}[group]
-            module.set_binding(ident, 0, offset + decorations[spv.DEC_BINDING][0])
+            module.set_binding(ident, 0, offset + decorations[DEC_BINDING][0])
     path.write_bytes(module.data())
 
 

@@ -5,7 +5,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 from dmsh_values import Fragment, Program, Translated, amp, bits, fp, pixel, run, shader
-from test_dmsh_value_vulkan import Sample, available, spv, validated
+from test_dmsh_value_vulkan import Sample, available, validated
+from spv_images import lower_image_offsets
+from spv_module import Module
 from test_dmsh_ampere_image_rules import NO_FAULT, TEXTURE
 from test_dmsh_maxwell_rules import signed, word
 from test_vk_image_ops import ASM
@@ -18,7 +20,7 @@ def fetch(dim, array):
     def shape(n):
         return '%int' if n == 1 else f'%v{n}'
 
-    return spv.Module(assemble(f'''OpCapability Shader
+    return Module(assemble(f'''OpCapability Shader
 OpCapability Sampled1D
 OpCapability ImageGatherExtended
 OpMemoryModel Logical GLSL450
@@ -97,7 +99,7 @@ class Offsets(unittest.TestCase):
         cls.results = {}
         for dim, array in cls.CASES:
             m = fetch(dim, array)
-            if not spv.lower_image_offsets(m):
+            if not lower_image_offsets(m):
                 raise AssertionError((dim, array))
             try:
                 mod = validated(m)
@@ -139,7 +141,7 @@ def minimum_mip(bias):
     header = header.replace('OpCapability Shader', 'OpCapability Shader\nOpCapability MinLod')
     header = header.replace('%main = OpFunction', f'%bias = OpConstant %float {bias}\n%main = OpFunction')
     operands = 'Bias|Offset|MinLod %bias' if bias else 'Offset|MinLod'
-    return spv.Module(assemble(header + f'''
+    return Module(assemble(header + f'''
 %r = OpImageSampleImplicitLod %v4f %s %c {operands} %off %f2
 OpStore %out %r
 OpReturn
@@ -169,7 +171,7 @@ class MinimumLevel(unittest.TestCase):
     @staticmethod
     def sample(bias, lower):
         m = minimum_mip(bias)
-        if lower and not spv.lower_image_offsets(m):
+        if lower and not lower_image_offsets(m):
             raise AssertionError(bias)
         mod = validated(m, 'vulkan1.3' if lower else 'spv1.6')
         image = Nearest(mod, {0: (bits(35/64), bits(19/32)), 1: (3, 0xfffffffe)})

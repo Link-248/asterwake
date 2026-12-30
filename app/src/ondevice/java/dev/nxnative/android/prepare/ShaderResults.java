@@ -14,10 +14,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The shaders step's per-shader results (vk_android_build.py write_result: {@code <xlate>/<key>.r}, "DMVKRES1", the JSON head's length as uint32 LE, the JSON head, the
+ * The shaders step's per-shader results (vk_results.py write_result: {@code <xlate>/<key>.r}, "DMVKRES1", the JSON head's length as uint32 LE, the JSON head, the
  * modules). The tool keeps a failed shader's result as well as a good one, and a rerun skips every key that has a result, so a failure would come back on every Retry
  * (DMSH_VK_REQUIRE_ALL then writes no library). Before the step runs, the app removes the results whose status is not "ok", so Retry translates those shaders again and
- * only those. This is done here, not in the tool: a change to vk_android_build.py moves its tools digest, which every result is stamped with.
+ * only those. The tool stamps every result with the shader version, profile inputs, codec mode, validator and key.
  * No Android classes: app/tests/test_android_shader_results.py runs it on the Mac's JVM.
  */
 public final class ShaderResults {

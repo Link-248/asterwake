@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""vk_android_spv.Module's look-ups against a plain walk of the module, and vk_android_build.py's checker naming an error's ids though it checks without names first."""
+"""spv_module.Module's look-ups against a plain walk of the module, and vk_tools.py's checker naming an error's ids though it checks without names first."""
 import os, shutil, subprocess, sys, tempfile, unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv
+from spv_caps import precise_minmax
+from spv_locals import promote_locals
+from spv_module import Module, OP_EXT_INST, OP_FUNCTION, OP_FUNCTION_END, OP_LOAD, OP_STORE, OP_SWITCH, OP_VARIABLE
 
 TEXT = '''OpCapability Shader
 %glsl = OpExtInstImport "GLSL.std.450"
@@ -56,41 +57,38 @@ def assemble(text):
 
 @unittest.skipUnless(shutil.which('spirv-as'), 'needs spirv-as')
 class ModuleLookups(unittest.TestCase):
-    def setUp(self): self.m = spv.Module(assemble(TEXT))
+    def setUp(self): self.m = Module(assemble(TEXT))
 
     def test_functions_and_variables_as_a_walk_finds_them(self):
         ins = self.m.ins; op = [x[0] & 0xffff for x in ins]
-        starts = [k for k, o in enumerate(op) if o == spv.OP_FUNCTION]
-        ends = [k for k, o in enumerate(op) if o == spv.OP_FUNCTION_END]
+        starts = [k for k, o in enumerate(op) if o == OP_FUNCTION]
+        ends = [k for k, o in enumerate(op) if o == OP_FUNCTION_END]
         self.assertEqual(list(self.m.functions()), list(zip(starts, ends)))
         for a, e in zip(starts, ends): self.assertEqual(self.m.function_range(ins[a][2]), (a, e))
-        self.assertEqual(self.m.vars, {x[2]: (x[1], x[3]) for x in ins if x[0] & 0xffff == spv.OP_VARIABLE})
+        self.assertEqual(self.m.vars, {x[2]: (x[1], x[3]) for x in ins if x[0] & 0xffff == OP_VARIABLE})
         self.assertEqual(len(self.m.vars), 3)
         with self.assertRaises(StopIteration): self.m.function_range(99999)
 
     def test_what_a_module_held_stays_known_to_its_copy(self):
-        self.assertTrue(self.m.had(spv.OP_EXT_INST)); self.assertFalse(self.m.had(95, 103))
-        self.assertTrue(self.m.copy().had(spv.OP_EXT_INST))
-        self.assertEqual(spv.precise_minmax(self.m), 1)
+        self.assertTrue(self.m.had(OP_EXT_INST)); self.assertFalse(self.m.had(95, 103))
+        self.assertTrue(self.m.copy().had(OP_EXT_INST))
+        self.assertEqual(precise_minmax(self.m), 1)
 
     def test_locals_go(self):
-        spv.promote_locals(self.m)
-        self.assertEqual(self.m.vars, {}); self.assertNotIn(spv.OP_LOAD, [x[0] & 0xffff for x in self.m.ins])
+        promote_locals(self.m)
+        self.assertEqual(self.m.vars, {}); self.assertNotIn(OP_LOAD, [x[0] & 0xffff for x in self.m.ins])
 
     def checker(self):
         lib = os.environ.get('SPIRV_VAL', '/opt/homebrew/lib/libSPIRV-Tools-shared.dylib')
         if not os.path.exists(lib): self.skipTest('needs the SPIRV-Tools library')
-        import ctypes, threading
-        with open(os.path.join(HERE, '../shaders/vk_android_build.py')) as f: s = f.read()
-        ns = {'ctypes': ctypes, 'threading': threading}
-        exec(s[s.index('class SpirvValLib'):s.index('def spirv_validator')], ns)
-        return ns['SpirvValLib'](lib)
+        from vk_tools import SpirvValLib
+        return SpirvValLib(lib)
 
     def test_checker_names_the_ids_of_an_error(self):
         check = self.checker()
         self.assertIsNone(check(self.m.data()))
-        store = next(x for x in self.m.ins if x[0] & 0xffff == spv.OP_STORE and self.m.names.get(x[1]) == 'value')
-        store[2] = next(x[2] for x in self.m.ins if x[0] & 0xffff == spv.OP_FUNCTION)   # a function is no value
+        store = next(x for x in self.m.ins if x[0] & 0xffff == OP_STORE and self.m.names.get(x[1]) == 'value')
+        store[2] = next(x[2] for x in self.m.ins if x[0] & 0xffff == OP_FUNCTION)   # a function is no value
         self.assertIn('%helper', check(self.m.data()))
 
     def test_block_order_ignores_source_line_numbers(self):
@@ -114,8 +112,8 @@ OpBranch %end
 OpReturn
 OpFunctionEnd
 '''
-        module = spv.Module(assemble(start + dispatch))
-        switch = next(x for x in module.ins if x[0] & 0xffff == spv.OP_SWITCH)
+        module = Module(assemble(start + dispatch))
+        switch = next(x for x in module.ins if x[0] & 0xffff == OP_SWITCH)
         self.assertEqual(switch[1], 300001)
         self.assertIsNone(check(module.data()))
         switch[1] = 299999  # undefined, but below the bound

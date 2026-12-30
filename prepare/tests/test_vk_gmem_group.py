@@ -14,8 +14,10 @@ import unittest
 HERE = Path(__file__).resolve().parent
 VKA = HERE.parents[1] / 'runtime/vulkan'
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
-import vk_android_spv as spv  # noqa: E402
-from test_vk_gmem_cache import calls  # noqa: E402
+from spv_gmem import loop_pool_search
+from spv_loads import cache_raw_loads
+from spv_locals import promote_locals
+from spv_module import Module, OP_ACCESS_CHAIN, OP_CONVERT_U_TO_PTR, OP_TYPE_POINTER, OP_TYPE_VECTOR
 from test_vk_gmem_direct import SHADER, outputs  # noqa: E402
 from test_vk_gmem_helpers import pool_table  # noqa: E402
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
@@ -46,22 +48,22 @@ class GmemGroup(unittest.TestCase):
                 return r.stdout
             (d / 's.frag').write_text(SHADER.replace('@MORE@', '    o3 += t;\n').replace('@IO@', 'readonly').replace('@PRE@', FIRST).replace('gwide(uint lo, uint hi)', 'gwide(const uint lo, const uint hi)'))   # (by value, as the translator's)
             do('glslangValidator', '-V', '--target-env', 'vulkan1.2', d / 's.frag', '-o', d / 's.spv')
-            m = spv.Module((d / 's.spv').read_bytes())
-            spv.promote_locals(m); spv.loop_pool_search(m)
-            spv.cache_raw_loads(m, {next(v['id'] for v in m.resources() if v['binding'] == 0)})
+            m = Module((d / 's.spv').read_bytes())
+            promote_locals(m); loop_pool_search(m)
+            cache_raw_loads(m, {next(v['id'] for v in m.resources() if v['binding'] == 0)})
             # the wide load through a pointer to the uvec4 itself, as the translator's, not to a block that holds it
-            for c in [x for x in m.ins if x[0] & 0xffff == spv.OP_ACCESS_CHAIN]:
-                p = next((x for x in m.ins if x[0] & 0xffff == spv.OP_CONVERT_U_TO_PTR and x[2] == c[3]), None)
-                if not p or m.op(next(x[3] for x in m.ins if x[0] & 0xffff == spv.OP_TYPE_POINTER and x[1] == c[1])) != spv.OP_TYPE_VECTOR: continue
+            for c in [x for x in m.ins if x[0] & 0xffff == OP_ACCESS_CHAIN]:
+                p = next((x for x in m.ins if x[0] & 0xffff == OP_CONVERT_U_TO_PTR and x[2] == c[3]), None)
+                if not p or m.op(next(x[3] for x in m.ins if x[0] & 0xffff == OP_TYPE_POINTER and x[1] == c[1])) != OP_TYPE_VECTOR: continue
                 p[1], p[2] = c[1], c[2]; m.ins.remove(c)
-            cls.before = spv.Module(m.data()); (d / 'b.spv').write_bytes(m.data())
+            cls.before = Module(m.data()); (d / 'b.spv').write_bytes(m.data())
             (d / 't.c').write_text(TOOL)
             do('cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2] / 'runtime'}', '-o', d / 't', d / 't.c', *VKA.glob('vka_spv*.c'))
             cls.after, cls.n = {}, {}
             for mode in (1, 2):
                 cls.n[mode] = tuple(map(int, do(d / 't', d / 'b.spv', d / f'{mode}.spv', mode).split()))
                 do('spirv-val', '--target-env', 'vulkan1.3', d / f'{mode}.spv')
-                cls.after[mode] = spv.Module((d / f'{mode}.spv').read_bytes())
+                cls.after[mode] = Module((d / f'{mode}.spv').read_bytes())
 
     def test_shape(self):
         for mode in (1, 2):

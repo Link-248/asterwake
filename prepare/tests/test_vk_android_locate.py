@@ -1,7 +1,5 @@
 """vk_android_build.py's package records found by their keys (locate), and pack_android.py's split check: a shader package from another split numbers its records
 otherwise than the profile's shader_map.tsv, so a record read by the map's number alone can be another shader's code. Each record's hash must be its key."""
-import ast
-import functools
 import hashlib
 import os
 import struct
@@ -13,23 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
-TOOLS = REPO / 'prepare/shaders'
 sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
-import shader_job, shader_key   # noqa: E402
-
-
-def vk_functions(*names):
-    """Functions of vk_android_build.py (a script: it cannot be imported), with the globals they use"""
-    src = (TOOLS / 'vk_android_build.py').read_text()
-    tree = ast.parse(src)
-    keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
-    ns = {'ast': ast, 'os': os, 'sys': sys, 'struct': struct, 'hashlib': hashlib, 'HERE': str(TOOLS), 'functools': functools, 'shader_key': shader_key, 'shader_job': shader_job}
-    keep.sort(key=lambda n: n.lineno)
-    exec(compile(ast.Module(body=keep, type_ignores=[]), 'vk_android_build.py', 'exec'), ns)
-    return ns
-
-
-NS = vk_functions('record_key', 'locate')
+import shader_key, vk_package
+from vk_package import locate, open_packs, record_key
 SKEY = shader_key.skey
 
 with patch.dict(os.environ, DM_GAME='01007BB017812000'):
@@ -51,16 +35,16 @@ def record(tag):
 class Keys(unittest.TestCase):
     def test_record_key_is_the_splits_key(self):
         rec, key = record(b'a')
-        self.assertEqual(NS['record_key'](rec, SKEY), key)
-        self.assertIsNone(NS['record_key'](b'not a record' * 8, SKEY))
-        self.assertIsNone(NS['record_key'](rec[:0x50], SKEY), 'a cut record has no key')
+        self.assertEqual(record_key(rec, SKEY), key)
+        self.assertIsNone(record_key(b'not a record' * 8, SKEY))
+        self.assertIsNone(record_key(rec[:0x50], SKEY), 'a cut record has no key')
 
     def test_an_empty_record_has_no_key(self):
         # a selected split's record of a shader whose code it does not keep: hashing it read control +0x20 of an empty section (struct.error, Pokopia on update 327680)
         self.assertEqual(len(EMPTY), 0x38)
-        self.assertIsNone(NS['record_key'](EMPTY, SKEY))
+        self.assertIsNone(record_key(EMPTY, SKEY))
         rec = bytearray(EMPTY); struct.pack_into('<2I', rec, 0x28, 0x10, 4); rec += bytes(0x14)
-        self.assertIsNone(NS['record_key'](bytes(rec), SKEY), 'a control section too short to hold its own length (+0x20) has no key')
+        self.assertIsNone(record_key(bytes(rec), SKEY), 'a control section too short to hold its own length (+0x20) has no key')
 
 
 class Locate(unittest.TestCase):
@@ -71,14 +55,14 @@ class Locate(unittest.TestCase):
     def test_the_maps_package(self):
         files = {'ps_x.bin': [self.r[b'a'][0], self.r[b'b'][0]], 'vs_x.bin': [self.r[b'c'][0]]}
         loc = {self.k[b'a']: ('ps_x.bin', 0), self.k[b'b']: ('ps_x.bin', 1), self.k[b'c']: ('vs_x.bin', 0)}
-        found, bad = NS['locate'](list(loc), loc, files, SKEY)
+        found, bad = locate(list(loc), loc, files, SKEY)
         self.assertEqual((found, bad), (loc, []))
 
     def test_another_split_is_read_by_key(self):
         # a split that scanned more (base and DLC RomFS): an extra shader first, the others shifted and one in another file of its stage
         files = {'ps_x.bin': [self.r[b'd'][0], self.r[b'a'][0]], 'ps_y.bin': [self.r[b'b'][0]]}
         loc = {self.k[b'a']: ('ps_x.bin', 0), self.k[b'b']: ('ps_x.bin', 1)}
-        found, bad = NS['locate'](list(loc), loc, files, SKEY)
+        found, bad = locate(list(loc), loc, files, SKEY)
         self.assertEqual(bad, [])
         self.assertEqual(found, {self.k[b'a']: ('ps_x.bin', 1), self.k[b'b']: ('ps_y.bin', 0)})
 
@@ -91,7 +75,7 @@ class Locate(unittest.TestCase):
         files = {'ps.bin': [lambda i=i: read(i) for i in range(len(tags))]}
         a, b, c = self.k[b'a'], self.k[b'b'], self.k[b'c']
         loc = {self.k[b'd']: ('ps.bin', 0), a: ('ps.bin', 1), b: ('ps.bin', 3), c: ('ps.bin', 5)}
-        found, bad = NS['locate'](list(loc), loc, files, SKEY)
+        found, bad = locate(list(loc), loc, files, SKEY)
         self.assertEqual((found, bad), ({**loc, a: ('ps.bin', 2)}, []))
         self.assertEqual(list(found), list(loc))
         self.assertLessEqual(len(reads), len(tags) + 1, 'only the initial mismatch can be read again')
@@ -99,7 +83,7 @@ class Locate(unittest.TestCase):
     def test_a_shader_the_package_lacks_stops(self):
         files = {'ps_x.bin': [self.r[b'b'][0]], 'vs_x.bin': [self.r[b'a'][0]]}
         loc = {self.k[b'a']: ('ps_x.bin', 0)}   # another shader at the map's place, and its own record only under another stage
-        found, bad = NS['locate'](list(loc), loc, files, SKEY)
+        found, bad = locate(list(loc), loc, files, SKEY)
         self.assertEqual(found, {}); self.assertEqual(len(bad), 1); self.assertIn(self.k[b'a'], bad[0])
 
     def test_a_selected_split_of_another_build(self):
@@ -107,7 +91,7 @@ class Locate(unittest.TestCase):
         # records, and one key of the map is not in this build at all. The index of the whole package skips the empty records instead of hashing them
         files = {'ps_x.bin': [EMPTY, self.r[b'd'][0], EMPTY, self.r[b'b'][0]], 'ps_y.bin': [EMPTY, self.r[b'a'][0]]}
         loc = {self.k[b'a']: ('ps_x.bin', 0), self.k[b'b']: ('ps_x.bin', 1), self.k[b'c']: ('ps_x.bin', 2)}
-        found, bad = NS['locate'](list(loc), loc, files, SKEY)
+        found, bad = locate(list(loc), loc, files, SKEY)
         self.assertEqual(found, {self.k[b'a']: ('ps_y.bin', 1), self.k[b'b']: ('ps_x.bin', 3)})
         self.assertEqual(len(bad), 1); self.assertIn(self.k[b'c'], bad[0])
 
@@ -118,7 +102,7 @@ class Locate(unittest.TestCase):
             return f
         files = {'ps_x.bin': [lazy(self.r[b'a'][0]), lazy(self.r[b'b'][0])]}
         loc = {self.k[b'b']: ('ps_x.bin', 1)}
-        found, bad = NS['locate'](list(loc), loc, files, SKEY)
+        found, bad = locate(list(loc), loc, files, SKEY)
         self.assertEqual((found, bad, len(reads)), (loc, [], 1), 'a record at its place is the only one read')
 
 
@@ -127,31 +111,34 @@ class OpenPacks(unittest.TestCase):
     def setUp(self):
         self.r = {t: record(t) for t in (b'a', b'b', b'c')}
         self.k = {t: v[1] for t, v in self.r.items()}
-        ns = vk_functions('record_key', 'locate', 'open_packs')
-        recs = {'ps_x.bin': [EMPTY, self.r[b'b'][0], self.r[b'a'][0]]}   # a selected split of another build: c is not in it
-        ns.update(packs={'ps_x.bin': (None, list(range(4)))}, index_packs=lambda: None, close_packs=lambda: None, _rec=lambda n, j: recs[n][j],
-                  GAME={}, dm_dir='pkg', MISSING=set(), TOTAL=[3], ORDER=[self.k[b'a'], self.k[b'b'], self.k[b'c']],
-                  loc={self.k[b'a']: ('ps_x.bin', 0), self.k[b'b']: ('ps_x.bin', 1), self.k[b'c']: ('ps_x.bin', 2)})
-        self.ns = ns
         self.env = os.environ.get('DMSH_VK_REQUIRE_ALL')
 
     def tearDown(self):
         if self.env is None: os.environ.pop('DMSH_VK_REQUIRE_ALL', None)
         else: os.environ['DMSH_VK_REQUIRE_ALL'] = self.env
 
+    def fake_package(self):
+        recs = {'ps_x.bin': [EMPTY, self.r[b'b'][0], self.r[b'a'][0]]}   # a selected split of another build: c is not in it
+        order = [self.k[t] for t in (b'a', b'b', b'c')]
+        self.enterContext(patch.multiple(vk_package, create=True, packs={'ps_x.bin': (None, list(range(4)))}, GAME={}, dm_dir='pkg',
+                                         index_packs=lambda: None, close_packs=lambda: None, _rec=lambda n, j: recs[n][j],
+                                         MISSING=set(), TOTAL=[3], ORDER=order, loc={k: ('ps_x.bin', i) for i, k in enumerate(order)}))
+
     def test_stops_by_default_and_with_require_all(self):
+        self.fake_package()
         for v in (None, '1'):
             if v is None: os.environ.pop('DMSH_VK_REQUIRE_ALL', None)
             else: os.environ['DMSH_VK_REQUIRE_ALL'] = v
-            with self.assertRaises(SystemExit) as e: self.ns['open_packs'](list(self.ns['ORDER']))
+            with self.assertRaises(SystemExit) as e: open_packs(list(vk_package.ORDER))
             self.assertIn('1 of the 3 shaders to build are not in the package', str(e.exception.code))
 
     def test_try_anyway_builds_without_them(self):
+        self.fake_package()
         os.environ['DMSH_VK_REQUIRE_ALL'] = '0'
         a, b, c = self.k[b'a'], self.k[b'b'], self.k[b'c']
-        self.assertEqual(self.ns['open_packs']([a, b, c]), [a, b])
-        self.assertEqual((self.ns['MISSING'], self.ns['ORDER'], self.ns['TOTAL']), ({c}, [a, b], [2]))
-        self.assertEqual((self.ns['loc'][a], self.ns['loc'][b]), (('ps_x.bin', 2), ('ps_x.bin', 1)))
+        self.assertEqual(open_packs([a, b, c]), [a, b])
+        self.assertEqual((vk_package.MISSING, vk_package.ORDER, vk_package.TOTAL), ({c}, [a, b], [2]))
+        self.assertEqual((vk_package.loc[a], vk_package.loc[b]), (('ps_x.bin', 2), ('ps_x.bin', 1)))
 
     def test_real_package_files_and_windows_wrapper(self):
         """index_packs, _rec and close_packs on a real .bin package (with CR LF and 0x1a bytes in the shader code, which Windows text mode alters, and
@@ -161,17 +148,17 @@ class OpenPacks(unittest.TestCase):
         if os.name == 'nt': vk_android_win.install()
         ra, ka = record(b'a\r\n\x1ab')
         rb, kb = record(b'c\x1a\r\nd')
-        ns = vk_functions('record_key', 'locate', 'index_packs', '_rec', 'open_packs', 'close_packs')
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'ps_x.bin').write_bytes(ra + rb)
-            ns.update(packs={}, dm_dir=d, GAME={}, MISSING=set(), TOTAL=[2], ORDER=[ka, kb], loc={ka: ('ps_x.bin', 0), kb: ('ps_x.bin', 1)})
+            real = patch.multiple(vk_package, create=True, packs={}, dm_dir=d, GAME={}, MISSING=set(), TOTAL=[2], ORDER=[ka, kb], loc={ka: ('ps_x.bin', 0), kb: ('ps_x.bin', 1)})
+            self.enterContext(real)
             try:
-                self.assertEqual(ns['open_packs']([ka, kb]), [ka, kb])
+                self.assertEqual(open_packs([ka, kb]), [ka, kb])
                 with cf.ThreadPoolExecutor(4) as ex:
-                    got = list(ex.map(lambda i: ns['_rec']('ps_x.bin', i % 2), range(32)))
+                    got = list(ex.map(lambda i: vk_package._rec('ps_x.bin', i % 2), range(32)))
                 self.assertEqual(got, [ra if i % 2 == 0 else rb for i in range(32)])
             finally:
-                ns['close_packs']()
+                vk_package.close_packs()
 
 
 class SplitCheck(unittest.TestCase):
