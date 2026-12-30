@@ -3,13 +3,30 @@ name: Announce releases in Discord
 on:
   release:
     types: [published]
+  # release.yml calls this: GitHub starts no workflow for a release that another workflow published
+  workflow_call:
+    inputs:
+      tag:
+        description: The release to announce
+        type: string
+        required: true
+      published_attempt:
+        description: The run attempt that published it
+        type: string
+        required: true
+    secrets:
+      DISCORD_RELEASE_WEBHOOK:
+        required: true
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   announce:
+    name: Discord
     # Re-running a completed or partially delivered announcement must not ping twice.
-    if: github.repository == 'Link-248/asterwake' && !github.event.release.draft && github.run_attempt == '1'
+    # inputs.published_attempt: a re-run of this job alone has a higher attempt than the one that published
+    if: github.repository == 'Link-248/asterwake' && !github.event.release.draft && github.run_attempt == (inputs.published_attempt || '1')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -19,6 +36,8 @@ jobs:
           WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
           CHANNEL: ${{ vars.DISCORD_ANNOUNCEMENTS_CHANNEL_ID }}
           MEMBER_ROLE: ${{ vars.DISCORD_MEMBER_ROLE_ID }}
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           import http.client
           import json
@@ -67,8 +86,24 @@ jobs:
                   yield chunk.rstrip()
                   text = text[len(chunk):].lstrip()
 
-          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
-              release = json.load(event)["release"]
+          def published(tag):
+              conn = http.client.HTTPSConnection("api.github.com", timeout=20)
+              try:
+                  conn.request("GET", f"/repos/{os.environ['GITHUB_REPOSITORY']}/releases/tags/{tag}", headers={
+                      "Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                      "User-Agent": "Asterwake-Releases/1.0"})
+                  response = conn.getresponse()
+                  if response.status != 200:
+                      raise SystemExit(f"GitHub returned HTTP {response.status} for the release")
+                  return json.load(response)
+              finally:
+                  conn.close()
+
+          if os.environ["TAG"]:
+              release = published(os.environ["TAG"])
+          else:
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+                  release = json.load(event)["release"]
           title = release["name"] or release["tag_name"]
           notes = (release["body"] or "").replace("\r\n", "\n").strip()
           if notes.partition("\n")[0] == f"**{title}**":

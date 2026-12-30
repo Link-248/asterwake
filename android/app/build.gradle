@@ -55,10 +55,14 @@ if (nxReleaseKind && !(nxReleaseKind in ['major', 'hotfix', 'critical', 'preview
 if (nxVersion.endsWith('-preview') && nxReleaseKind && nxReleaseKind != 'preview') throw new GradleException("nxVersion $nxVersion is a preview but nxReleaseKind is $nxReleaseKind")
 if (nxReleaseKind == 'preview' && !nxVersion.endsWith('-preview')) throw new GradleException("nxReleaseKind=preview needs an nxVersion ending in -preview, not $nxVersion")
 def nxVersionCode = providers.gradleProperty('nxVersionCode').getOrElse('1') as int
+// -PnxUnsigned=true builds the release without a key, for a pipeline that signs the APK in a step of its own; that step checks the certificate
+def nxUnsigned = providers.gradleProperty('nxUnsigned').getOrElse('false') == 'true'
+if (nxUnsigned && !nxLive) throw new GradleException('nxUnsigned is for the release app: give nxLive too')
+def nxSign = nxLive && !nxUnsigned
 def signStore = System.getenv('NX_SIGN_STORE'), signAlias = System.getenv('NX_SIGN_ALIAS'), signPass = System.getenv('NX_SIGN_PASS')
-if (nxLive && !(signStore && signAlias && signPass && new File(signStore).isFile()))
+if (nxSign && !(signStore && signAlias && signPass && new File(signStore).isFile()))
     throw new GradleException('nxLive needs the release key: NX_SIGN_STORE (an existing keystore), NX_SIGN_ALIAS and NX_SIGN_PASS')
-if (nxLive) {
+if (nxSign) {
     // Preserve the installed player's Android update identity across release machines.
     def store = java.security.KeyStore.getInstance(new File(signStore), signPass.toCharArray())
     def certificate = store.getCertificate(signAlias)
@@ -337,14 +341,14 @@ android {
         debug { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
     }
     signingConfigs {
-        if (nxLive) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }
+        if (nxSign) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }
     }
     buildTypes {
         debug { jniDebuggable true }
         release {
             minifyEnabled false
             debuggable !nxLive       // bring-up builds: run-as and the app's files stay reachable over adb; the release is not debuggable
-            signingConfig nxLive ? signingConfigs.live : signingConfigs.debug
+            signingConfig nxUnsigned ? null : nxLive ? signingConfigs.live : signingConfigs.debug
         }
     }
     externalNativeBuild {

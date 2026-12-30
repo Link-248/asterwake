@@ -1,0 +1,375 @@
+# Builds, signs and publishes a release when a version tag is pushed:
+#
+#   git tag v2.0.5 && git push origin v2.0.5
+#
+# The tag must match android/release.properties. The build has no signing key and uses no cache; the signing job runs no code from the
+# repository.
+#
+# The `release` environment holds the key: secrets NX_SIGN_STORE_BASE64, NX_SIGN_ALIAS and NX_SIGN_PASS. It opens only to v* tags.
+# The certificate is the published app's; a fork sets the environment variable RELEASE_CERT_SHA256 to its own.
+#
+# The parts that are built elsewhere and cannot be rebuilt byte for byte (the Turnip drivers, Mesa's OpenGL and the FSR 4.1 Lite shaders)
+# come from the release `build-inputs-2` of this repository; the in-app updater ignores it, as its tag is not a version. Everything else is
+# fetched from where it is published. Every download is checked against a pinned SHA-256 or commit, so none of those places has to be trusted.
+#
+# The repository variable NX_REPORT_URL names the service that takes the app's problem reports.
+#
+# Actions are pinned to a commit SHA (the tag in the comment).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # Tool versions. The Gradle version is in android/app/gradle/wrapper/gradle-wrapper.properties.
+  JAVA_VERSION: "17"
+  NDK_VERSION: 28.2.13676358
+  CMAKE_VERSION: 3.22.1
+  BUILD_TOOLS_VERSION: 36.0.0
+  RUST_VERSION: 1.100.1
+  DOTNET_SDK_VERSION: 10.0.405
+  FONTTOOLS_VERSION: 4.67.0
+  FONTTOOLS_SHA256: 4304f03ed7f4ba000a8dcc941ad854bfa52e2f3b6112b8f099b6f431cf98e701
+
+  # SPIRV-Tools records its version from these tags; the commits are what is trusted
+  SPIRV_TOOLS_TAG: vulkan-sdk-1.4.363.0
+  SPIRV_TOOLS_RELEASE_TAG: v2026.4
+  SPIRV_TOOLS_COMMIT: ef96ed763b43b59b33b31b362f09a02b729fa1c9
+  SPIRV_HEADERS_COMMIT: 496543121ce6419f23d6fa5d7194ba66c36212d2
+
+  # Parts built elsewhere
+  INPUTS_TAG: build-inputs-2
+  INPUTS_SHA256: d22f2a0cbbaa9d9532486d6b602aa0fc6c8c56f19967f9c3e7255ebede9500f9
+  LSFG_HEXAGON_COMMIT: 87bfb7da742de4127ed155d93f0cc393045028a5
+  NPU_SUPPORT_URL: https://github.com/Link-248/asterwake/releases/download/npu-3/asterwake-npu-3.apk
+  NPU_SUPPORT_SHA256: bd44018cf27d7b0ec25b1aedfac905b1f3f8539ec0bfd48dc8d6fde6841f2f33
+  NPU_KIT_URL: https://github.com/daniel-h-0/thor-npu-kit/releases/download/v0.10.0/thor-npu-0.10.0.apk
+  NPU_KIT_SHA256: b062c93fc1c64ce4ec826ce3e051da9d400c4c15de5c616f62aaf0290671479c
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      code: ${{ steps.read.outputs.code }}
+      kind: ${{ steps.read.outputs.kind }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag and the version code
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          value() { sed -n "s/^$1=//p" android/release.properties; }
+          version=$(value version); code=$(value versionCode); kind=$(value kind)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview)?$ ]] || fail "version in android/release.properties is not X.Y.Z"
+          [[ "$code" =~ ^[0-9]+$ ]] || fail "versionCode in android/release.properties is not a number"
+          [[ "$kind" =~ ^(major|hotfix|critical|preview)$ ]] || fail "kind in android/release.properties is not major, hotfix, critical or preview"
+          [ "v$version" = "$GITHUB_REF_NAME" ] || fail "Tag $GITHUB_REF_NAME does not match version $version"
+
+          last=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName -q '[.[].tagName | select(startswith("v"))][0] // ""')
+          if [ -n "$last" ]; then
+            gh release download "$last" -R "$GITHUB_REPOSITORY" -p '*-manifest.json' -D "$RUNNER_TEMP/last"
+            previous=$(jq -r .version_code "$RUNNER_TEMP"/last/*-manifest.json)
+            [ "$code" -gt "$previous" ] || fail "versionCode $code is not higher than $last's $previous"
+          fi
+          { echo "version=$version"; echo "code=$code"; echo "kind=$kind"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: version
+    runs-on: ubuntu-26.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      VERSION_CODE: ${{ needs.version.outputs.code }}
+      RELEASE_KIND: ${{ needs.version.outputs.kind }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
+
+      - name: Report address
+        env:
+          NX_REPORT_URL: ${{ vars.NX_REPORT_URL }}
+        run: |
+          [ -n "$NX_REPORT_URL" ] || { echo "::error::Set the repository variable NX_REPORT_URL: without it the app ships with problem reports off"; exit 1; }
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q zsh ninja-build
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-linux-android
+          echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "fonttools==$FONTTOOLS_VERSION --hash=sha256:$FONTTOOLS_SHA256" > "$RUNNER_TEMP/requirements.txt"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes --only-binary :all: -r "$RUNNER_TEMP/requirements.txt"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          # Generated files that record when they were made (the button-icon font) take the commit's time, so every build of a commit gives the same
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - name: Inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          in="$RUNNER_TEMP/inputs"
+          mkdir -p "$in"
+          check() { echo "$2  $1" | sha256sum -c -; }
+          gh release download "$INPUTS_TAG" -R "$GITHUB_REPOSITORY" -p "$INPUTS_TAG.tar.gz" -D "$RUNNER_TEMP"
+          check "$RUNNER_TEMP/$INPUTS_TAG.tar.gz" "$INPUTS_SHA256"
+          tar -xzf "$RUNNER_TEMP/$INPUTS_TAG.tar.gz" -C "$in"
+
+          curl -fsSL -o "$in/asterwake-npu-3.apk" "$NPU_SUPPORT_URL"
+          check "$in/asterwake-npu-3.apk" "$NPU_SUPPORT_SHA256"
+          curl -fsSL -o "$in/thor-npu-kit.apk" "$NPU_KIT_URL"
+          check "$in/thor-npu-kit.apk" "$NPU_KIT_SHA256"
+          # The graphs the build checks the support APK against, taken from that APK
+          unzip -q -o "$in/asterwake-npu-3.apk" 'assets/fsr4/v*' 'assets/fsr4/fsr412_lite/*.wpack' -d "$RUNNER_TEMP/support"
+          cp -R "$RUNNER_TEMP/support/assets/fsr4/." "$in/fsr4/"
+
+          git init -q "$in/hexagon"
+          git -C "$in/hexagon" fetch -q --depth 1 https://github.com/daniel-h-0/lsfg-hexagon.git "$LSFG_HEXAGON_COMMIT"
+          git -C "$in/hexagon" checkout -q FETCH_HEAD
+          mkdir -p "$in/hexagon/out"
+          cp "$in/fsr4/adsp/libthorflow_skel.so" "$in/hexagon/out/"
+
+          python3 dm/third_party/eden-duo-mods/fetch_packages.py "$in/companions"
+
+      # build_spirv_tools.sh clones by tag, which can be moved; it keeps sources that are already there, so they are fetched first and checked by commit
+      - name: SPIRV-Tools sources
+        run: |
+          src="$RUNNER_TEMP/pack/spvtools/src"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/KhronosGroup/SPIRV-Tools.git \
+            "refs/tags/$SPIRV_TOOLS_TAG:refs/tags/$SPIRV_TOOLS_TAG" "refs/tags/$SPIRV_TOOLS_RELEASE_TAG:refs/tags/$SPIRV_TOOLS_RELEASE_TAG"
+          git -C "$src" checkout -q "$SPIRV_TOOLS_TAG"
+          [ "$(git -C "$src" rev-parse HEAD)" = "$SPIRV_TOOLS_COMMIT" ] || { echo "::error::$SPIRV_TOOLS_TAG is not the pinned commit"; exit 1; }
+
+          headers="$src/external/spirv-headers"
+          git init -q "$headers"
+          git -C "$headers" fetch -q --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git "$SPIRV_HEADERS_COMMIT"
+          git -C "$headers" checkout -q FETCH_HEAD
+
+      # global.json is read from the working directory up, so it sits outside the checkout and the tree stays clean
+      - name: Packer
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$DOTNET_SDK_VERSION" > global.json
+          zsh "$GITHUB_WORKSPACE/android/ondevice/build.sh" "$RUNNER_TEMP/pack" all
+
+      - name: APK
+        working-directory: android/app
+        env:
+          NX_REPORT_URL: ${{ vars.NX_REPORT_URL }}
+        run: |
+          in="$RUNNER_TEMP/inputs"
+          ./gradlew --no-daemon --stacktrace assembleRelease \
+            -PnxLive=true -PnxUnsigned=true \
+            -PnxVersion="$VERSION" -PnxVersionCode="$VERSION_CODE" -PnxReleaseKind="$RELEASE_KIND" \
+            -PnxPackStage="$RUNNER_TEMP/pack/stage" \
+            -PnxThorDriver="$in/turnip.zip" -PnxThorDriverOq="$in/turnip-oq.zip" -PnxThorDriverR3="$in/turnip-r3.zip" \
+            -PnxMesaGl="$in/mesa-gl.zip" \
+            -PnxCompanions="$in/companions" \
+            -PnxHexagon="$in/hexagon" -PnxFsr4Files="$in" \
+            -PnxNpuSupport="$in/asterwake-npu-3.apk" -PnxNpuSupportUrl="$NPU_SUPPORT_URL" \
+            -PnxNpuKit="$in/thor-npu-kit.apk"
+
+      - name: Source archive and manifest
+        run: |
+          mkdir -p "$RUNNER_TEMP/files"
+          source="$RUNNER_TEMP/files/asterwake-$VERSION-source.tar.gz"
+          git archive --format=tar.gz --prefix="asterwake-$VERSION/" -o "$source" HEAD
+          python3 dm/tools/release_manifest.py \
+            --apk android/app/build/outputs/apk/release/*.apk --source "$source" \
+            --npu "$RUNNER_TEMP/inputs/asterwake-npu-3.apk" --npu-url "$NPU_SUPPORT_URL" \
+            --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --tree "$(git rev-parse 'HEAD^{tree}')" \
+            --aapt2 "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/aapt2" --out "$RUNNER_TEMP/files/manifest.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files/*
+          retention-days: 1
+          if-no-files-found: error
+
+  # The only job that sees the key. It runs no code from the repository.
+  sign:
+    name: Sign
+    needs: [version, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: release
+    permissions: {}
+    outputs:
+      certificate: ${{ steps.sign.outputs.certificate }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+          path: unsigned
+
+      - name: Sign
+        id: sign
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          VERSION_CODE: ${{ needs.version.outputs.code }}
+          KEYSTORE: ${{ secrets.NX_SIGN_STORE_BASE64 }}
+          ALIAS: ${{ secrets.NX_SIGN_ALIAS }}
+          PASS: ${{ secrets.NX_SIGN_PASS }}
+          EXPECTED: ${{ github.event.repository.fork && vars.RELEASE_CERT_SHA256 || '86c2e8eda842acc227dd09b954921f5f6fdd52f66935470636e8d0b2d280f6b0' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$KEYSTORE" ] && [ -n "$ALIAS" ] && [ -n "$PASS" ] || fail "A signing secret is missing in the release environment"
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          apks=(unsigned/*.apk)
+          [ "${#apks[@]}" = 1 ] || fail "Expected one APK"
+
+          "$tools/aapt2" dump badging "${apks[0]}" > "$RUNNER_TEMP/badging.txt"
+          grep -q "^package: name='dev.asterwake.android' versionCode='$VERSION_CODE' versionName='$VERSION'" "$RUNNER_TEMP/badging.txt" || fail "The APK is not Asterwake $VERSION ($VERSION_CODE)"
+          ! grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt" || fail "The APK is debuggable"
+
+          mkdir -p out
+          apk="out/asterwake-$VERSION.apk"
+          key="$RUNNER_TEMP/release.keystore"
+          echo "$KEYSTORE" | base64 -d > "$key"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$ALIAS" --ks-pass env:PASS --key-pass env:PASS \
+            --v3-signing-enabled false --v4-signing-enabled false --out "$apk" "${apks[0]}"
+          rm -f "$key"
+
+          "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/certs.txt"
+          certificate=$(sed -n 's/.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")
+          [ "$certificate" = "$EXPECTED" ] || fail "Signed with ${certificate:-no certificate}, not with the release certificate"
+          "$tools/zipalign" -c -P 16 4 "$apk" || fail "The signed APK is not aligned for 16 KB pages"
+          echo "certificate=$certificate" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-apk
+          path: out/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Release
+    needs: [version, sign]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release and upload the files
+      id-token: write # sign the attestation
+      attestations: write # store it
+    outputs:
+      attempt: ${{ github.run_attempt }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      VERSION_CODE: ${{ needs.version.outputs.code }}
+      KIND: ${{ needs.version.outputs.kind }}
+      CERTIFICATE: ${{ needs.sign.outputs.certificate }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-apk
+          path: out
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: out
+
+      # The in-app updater takes the first APK of a release, so there is only one
+      - name: Manifest and checksums
+        run: |
+          cd out
+          jq --arg apk "$(sha256sum "asterwake-$VERSION.apk" | cut -d' ' -f1)" --arg certificate "$CERTIFICATE" \
+            '. + {apk_sha256: $apk, certificate_sha256: $certificate}' manifest.json > "asterwake-$VERSION-manifest.json"
+          rm manifest.json
+          sha256sum "asterwake-$VERSION.apk" "asterwake-$VERSION-source.tar.gz" "asterwake-$VERSION-manifest.json" > SHA256SUMS.txt
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The changes are the commit titles since the last release: feat, fix and perf, the ones a player notices
+          last=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName -q '[.[].tagName | select(startswith("v"))][0] // ""')
+          titles=""
+          if [ -n "$last" ]; then
+            titles=$(gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$last...$GITHUB_REF_NAME?per_page=100" -q '.commits[].commit.message | split("\n")[0]')
+          fi
+          section() {
+            list=$(sed -nE "s/^$1(\([^)]*\))?!?: *//p" <<< "$titles" |
+              awk 'NR <= 60 { print "- " toupper(substr($0, 1, 1)) substr($0, 2) }')
+            [ -z "$list" ] || printf '## %s\n\n%s\n\n' "$2" "$list"
+          }
+          {
+            echo "**Asterwake $VERSION**"
+            echo
+            echo "**Update type:** $KIND"
+            echo
+            section feat New
+            section fix Fixes
+            section perf Performance
+            [ -z "$last" ] || { echo "**Full changelog:** $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$last...$GITHUB_REF_NAME"; echo; }
+            echo "## Files"
+            echo
+            echo "- \`asterwake-$VERSION.apk\`: the app (\`dev.asterwake.android\`, version code $VERSION_CODE)"
+            echo "- \`asterwake-$VERSION-source.tar.gz\`: source at tag \`$GITHUB_REF_NAME\`, commit \`$GITHUB_SHA\`"
+            echo "- \`asterwake-$VERSION-manifest.json\`: version, signing certificate and hashes"
+            echo "- \`SHA256SUMS.txt\`: checksums of the three files above"
+            echo
+            echo "Signing certificate SHA-256: \`$CERTIFICATE\`"
+            echo
+            echo "To check where a file was built: \`gh attestation verify asterwake-$VERSION.apk -R $GITHUB_REPOSITORY\`"
+          } > "$RUNNER_TEMP/notes.md"
+          prerelease=(); [ "$KIND" != preview ] || prerelease=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" out/* -R "$GITHUB_REPOSITORY" --verify-tag "${prerelease[@]}" \
+            --title "Asterwake $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+  announce:
+    name: Announce
+    needs: [version, publish]
+    uses: ./.github/workflows/discord-release.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ github.ref_name }}
+      published_attempt: ${{ needs.publish.outputs.attempt }}
+    secrets:
+      DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
