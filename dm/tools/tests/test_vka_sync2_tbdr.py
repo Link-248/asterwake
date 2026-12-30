@@ -2,7 +2,6 @@
 coalescing, TBDR load/store op elision, classic render pass stability/defaults, and
 present HUD overlay pass merging."""
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
