@@ -6,7 +6,23 @@ void vka_gp_pass(const char *desc) {}
 void vka_crash_mark(const char *kind, uint64_t pass, uint32_t draws, uint64_t shader, uint64_t pixel) {}
 void vka_oq_pass_end(void) {}
 void vka_rcg_pass_end(void) {}
-void vka_rcg_results(void) {}
+int vka_rcg_results(void) { return 0; }
+void vka_bar_mem2_at(VkCommandBuffer cb, VkPipelineStageFlags2 ss, VkAccessFlags2 sa, VkPipelineStageFlags2 ds, VkAccessFlags2 da, int full, const char *file, int line) { (void)ss; (void)sa; (void)ds; (void)da; (void)full; vka_barrier_at(cb, file, line); }
+void vka_bar_transfer_to_gfx_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_transfer_to_compute_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_transfer_to_transfer_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_transfer_to_all_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_gfx_to_transfer_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_compute_to_gfx_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_compute_to_transfer_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_compute_to_all_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_gfx_to_compute_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_compute_to_compute_at(VkCommandBuffer cb, int ind, const char *file, int line) { (void)ind; vka_barrier_at(cb, file, line); }
+void vka_bar_color_to_sample_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_depth_to_sample_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_bar_pass_end_at(VkCommandBuffer cb, int cw, int dw, int sw, int xw, const char *file, int line) { (void)dw; (void)sw; (void)xw; if (cw >= 0) vka_barrier_at(cb, file, line); }
+void vka_bar_full_at(VkCommandBuffer cb, const char *file, int line) { vka_barrier_at(cb, file, line); }
+void vka_img_bar2(VkCommandBuffer cb, VkImage img, VkImageAspectFlags asp, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 ss, VkAccessFlags2 sa, VkPipelineStageFlags2 ds, VkAccessFlags2 da) { (void)ss; (void)sa; (void)ds; (void)da; vka_img_barrier(cb, img, asp, from, to); }
 int vka_tf_geometry_active(void) { return 0; }
 void vka_nan_pass(VkCommandBuffer cb, vka_img *const *im, const uint32_t *lv, const uint32_t *l0, int n) { abort(); }
 void vka_part_split(void) { abort(); }

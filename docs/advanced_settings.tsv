@@ -595,7 +595,7 @@ DM_VK_CHUNK	advanced	Performance	Submission part size	the GPU waits while a long
 DM_VK_CHUNK_FIRST	developer	Performance			text			both							
 DM_VK_CHUNK_IDLE	developer	Performance			text			both							
 DM_VK_CHUNK_PASS	developer	Graphics			text			both							
-DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Older drawing method					
+DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle		On with Qualcomm (imagelessFramebuffer), off with other drivers	game		Game settings > Older drawing method					
 DM_VK_CLIP_CONTROL	developer	Graphics			text			both							
 DM_VK_COALESCE_PCT	developer	Graphics			text			both							
 DM_VK_COARSE_SURFACES	developer	Graphics			text		Off	both							

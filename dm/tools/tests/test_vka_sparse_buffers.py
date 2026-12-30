@@ -120,6 +120,19 @@ static int vka_ub_overlaps(uint64_t a, uint64_t n) { return pending >= a && pend
 static struct { int on, swrite, block_mask, block_new; mdi_source mdi; } R;
 static void vka_rp_end(void) { assert(R.on); R.on = 0; passes++; }
 static void vka_barrier(int cb) { assert(cb == g_cb && !R.on); barriers++; }
+#define vka_bar_mem2(cb, ...) vka_barrier(cb)
+#define vka_bar_transfer_to_gfx(cb) vka_barrier(cb)
+#define vka_bar_transfer_to_transfer(cb) vka_barrier(cb)
+#define vka_bar_transfer_to_all(cb) vka_barrier(cb)
+#define xfer_buf_read(...) ((void)0)
+#define xfer_buf_write(...) ((void)0)
+#define xfer_op_begin() ((void)0)
+#define xfer_op_end() ((void)0)
+enum {
+    VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT = 1, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT = 2,
+    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT = 4, VK_PIPELINE_STAGE_2_COPY_BIT = 8,
+    VK_ACCESS_2_SHADER_WRITE_BIT = 1, VK_ACCESS_2_TRANSFER_WRITE_BIT = 2, VK_ACCESS_2_TRANSFER_READ_BIT = 4
+};
 static void gather_copy(int cb, VkBuffer a, VkBuffer b, int n, VkBufferCopy *c) {
     assert(cb == g_cb && a == 2 && b == 1 && !R.on && (barriers & 1));
     for (int i = 0; i < n; i++) {

@@ -14,6 +14,8 @@
 
 static _Atomic(VkCommandBuffer) g_tcb;   // the replay's command buffer being recorded (vka_gbar_cb); the state below is the replay thread's
 static vkgb G; static vkgb_stats GS, GS0;
+static uint64_t g_work_seq;              // monotonic count of GPU work commands on g_tcb (for vka_rp_sub_begin duplicate barrier elision)
+static int g_tail_full;                  // 1 if the last command recorded on g_tcb was a full barrier
 
 #define GB_FNS(X) X(vkCmdPipelineBarrier) X(vkCmdCopyBuffer) X(vkCmdUpdateBuffer) X(vkCmdFillBuffer) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) \
     X(vkCmdCopyImage) X(vkCmdBlitImage) X(vkCmdResolveImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdBeginRendering) X(vkCmdBeginRenderPass) \
@@ -22,6 +24,13 @@ static vkgb G; static vkgb_stats GS, GS0;
 static struct { GB_FNS(GB_DECL) } N;   // the next layer (the encoder's entries, or the driver's)
 
 static void rec(VkCommandBuffer cb, int b, int ind) {
+    if (V.sync2) {
+        if (b == VKGB_B_NARROW) vka_bar_compute_to_compute(cb, ind);
+        else if (b == VKGB_B_INDIRECT) vka_bar_mem2(cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                                                    VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT, 0);
+        else vka_bar_compute_to_all(cb);
+        return;
+    }
     VkPipelineStageFlags src = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, dst;
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT};
     if (b == VKGB_B_NARROW) {   // compute writes to the next dispatches' reads and writes (and their indirect group counts)
@@ -31,28 +40,38 @@ static void rec(VkCommandBuffer cb, int b, int ind) {
     else { dst = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT; mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT; }   // VKGB_B_SETTLE
     N.vkCmdPipelineBarrier(cb, src, dst, 0, 1, &mb, 0, NULL, 0, NULL);
 }
-static inline void pre(VkCommandBuffer cb, int kind) {
+static int g_in_notify;
+static inline void pre_ex(VkCommandBuffer cb, int kind, int xfer_dom) {
     if (!cb || cb != atomic_load_explicit(&g_tcb, memory_order_relaxed)) return;
     if (vka_join_n) vka_join_flush();   // (the net: held dispatches go before any other command)
+    if (kind == VKGB_C_FULL) {
+        g_tail_full = 1;
+        vka_xfer_on_full_barrier();
+    } else {
+        g_work_seq++;
+        g_tail_full = 0;
+        if (xfer_dom && !vka_xfer_in_op()) vka_xfer_flush(cb, xfer_dom);
+    }
     int ind, b = vkgb_cmd(&G, kind, &ind, &GS);
-    if (b) rec(cb, b, ind);
+    if (b) { g_in_notify++; rec(cb, b, ind); g_in_notify--; }
 }
-#define W(f, kind, params, ...) static void VKAPI_CALL g_##f params { pre(cb, kind); N.f(cb, __VA_ARGS__); }
-W(vkCmdCopyBuffer, VKGB_C_WORK, (VkCommandBuffer cb, VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy *r), s, d, n, r)
-W(vkCmdUpdateBuffer, VKGB_C_WORK, (VkCommandBuffer cb, VkBuffer d, VkDeviceSize o, VkDeviceSize n, const void *p), d, o, n, p)
-W(vkCmdFillBuffer, VKGB_C_WORK, (VkCommandBuffer cb, VkBuffer d, VkDeviceSize o, VkDeviceSize n, uint32_t v), d, o, n, v)
-W(vkCmdCopyBufferToImage, VKGB_C_WORK, (VkCommandBuffer cb, VkBuffer b, VkImage im, VkImageLayout l, uint32_t n, const VkBufferImageCopy *r), b, im, l, n, r)
-W(vkCmdCopyImageToBuffer, VKGB_C_WORK, (VkCommandBuffer cb, VkImage im, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy *r), im, l, b, n, r)
-W(vkCmdCopyImage, VKGB_C_WORK, (VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy *r), s, sl, d, dl, n, r)
-W(vkCmdBlitImage, VKGB_C_WORK, (VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageBlit *r, VkFilter f), s, sl, d, dl, n, r, f)
-W(vkCmdResolveImage, VKGB_C_WORK, (VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageResolve *r), s, sl, d, dl, n, r)
-W(vkCmdClearColorImage, VKGB_C_WORK, (VkCommandBuffer cb, VkImage im, VkImageLayout l, const VkClearColorValue *v, uint32_t n, const VkImageSubresourceRange *r), im, l, v, n, r)
-W(vkCmdClearDepthStencilImage, VKGB_C_WORK, (VkCommandBuffer cb, VkImage im, VkImageLayout l, const VkClearDepthStencilValue *v, uint32_t n, const VkImageSubresourceRange *r), im, l, v, n, r)
-W(vkCmdBeginRendering, VKGB_C_WORK, (VkCommandBuffer cb, const VkRenderingInfo *ri), ri)
-W(vkCmdBeginRenderPass, VKGB_C_WORK, (VkCommandBuffer cb, const VkRenderPassBeginInfo *rb, VkSubpassContents sc), rb, sc)
-W(vkCmdDispatch, VKGB_C_DISPATCH, (VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z), x, y, z)
-W(vkCmdDispatchIndirect, VKGB_C_DISPATCH_IND, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o), b, o)
-W(vkCmdDispatchBase, VKGB_C_DISPATCH, (VkCommandBuffer cb, uint32_t bx, uint32_t by, uint32_t bz, uint32_t x, uint32_t y, uint32_t z), bx, by, bz, x, y, z)
+static inline void pre(VkCommandBuffer cb, int kind) { pre_ex(cb, kind, kind == VKGB_C_FULL ? 0 : VKA_CONSUME_ALL); }
+#define W(f, kind, dom, params, ...) static void VKAPI_CALL g_##f params { pre_ex(cb, kind, dom); N.f(cb, __VA_ARGS__); }
+W(vkCmdCopyBuffer, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy *r), s, d, n, r)
+W(vkCmdUpdateBuffer, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkBuffer d, VkDeviceSize o, VkDeviceSize n, const void *p), d, o, n, p)
+W(vkCmdFillBuffer, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkBuffer d, VkDeviceSize o, VkDeviceSize n, uint32_t v), d, o, n, v)
+W(vkCmdCopyBufferToImage, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkBuffer b, VkImage im, VkImageLayout l, uint32_t n, const VkBufferImageCopy *r), b, im, l, n, r)
+W(vkCmdCopyImageToBuffer, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkImage im, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy *r), im, l, b, n, r)
+W(vkCmdCopyImage, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy *r), s, sl, d, dl, n, r)
+W(vkCmdBlitImage, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageBlit *r, VkFilter f), s, sl, d, dl, n, r, f)
+W(vkCmdResolveImage, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageResolve *r), s, sl, d, dl, n, r)
+W(vkCmdClearColorImage, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkImage im, VkImageLayout l, const VkClearColorValue *v, uint32_t n, const VkImageSubresourceRange *r), im, l, v, n, r)
+W(vkCmdClearDepthStencilImage, VKGB_C_WORK, VKA_CONSUME_TRANSFER, (VkCommandBuffer cb, VkImage im, VkImageLayout l, const VkClearDepthStencilValue *v, uint32_t n, const VkImageSubresourceRange *r), im, l, v, n, r)
+W(vkCmdBeginRendering, VKGB_C_WORK, VKA_CONSUME_GFX, (VkCommandBuffer cb, const VkRenderingInfo *ri), ri)
+W(vkCmdBeginRenderPass, VKGB_C_WORK, VKA_CONSUME_GFX, (VkCommandBuffer cb, const VkRenderPassBeginInfo *rb, VkSubpassContents sc), rb, sc)
+W(vkCmdDispatch, VKGB_C_DISPATCH, VKA_CONSUME_COMPUTE, (VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z), x, y, z)
+W(vkCmdDispatchIndirect, VKGB_C_DISPATCH_IND, VKA_CONSUME_COMPUTE, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o), b, o)
+W(vkCmdDispatchBase, VKGB_C_DISPATCH, VKA_CONSUME_COMPUTE, (VkCommandBuffer cb, uint32_t bx, uint32_t by, uint32_t bz, uint32_t x, uint32_t y, uint32_t z), bx, by, bz, x, y, z)
 // A full barrier (vka_barrier_at: every stage, every write to every read) covers anything pending; any other barrier (an image's layout change, the submission's end
 // toward the host) is work of its own: what is pending is recorded before it
 static void VKAPI_CALL g_vkCmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m,
@@ -60,7 +79,7 @@ static void VKAPI_CALL g_vkCmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStag
     int full = 0;
     if (s == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT && d == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
         for (uint32_t k = 0; k < nm && !full; k++) full = (m[k].srcAccessMask & VK_ACCESS_MEMORY_WRITE_BIT) && (m[k].dstAccessMask & (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT)) == (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-    pre(cb, full ? VKGB_C_FULL : VKGB_C_WORK);
+    pre_ex(cb, full ? VKGB_C_FULL : VKGB_C_WORK, 0);
     N.vkCmdPipelineBarrier(cb, s, d, f, nm, m, nb, b, ni, i);
 }
 #define GB_HOOK(f) N.f = vk.f; if (N.f) vk.f = g_##f;
@@ -69,9 +88,18 @@ void vka_gbar_install(void) {   // vka_dev.c, after vka_enc_install
     GB_FNS(GB_HOOK)
 }
 // The replay's command buffer: a submission's first, or the next part's (vka_exec.c). What came before it is not known until its first full barrier
-void vka_gbar_cb(VkCommandBuffer cb) { vkgb_reset(&G); atomic_store_explicit(&g_tcb, cb, memory_order_relaxed); }
+void vka_gbar_cb(VkCommandBuffer cb) { vkgb_reset(&G); g_tail_full = 0; atomic_store_explicit(&g_tcb, cb, memory_order_relaxed); }
 // Before the command buffer ends (a part of the submission goes to the queue): what is pending or owed, recorded (a barrier in one part covers the parts after it)
-void vka_gbar_settle(VkCommandBuffer cb) { pre(cb, VKGB_C_WORK); }
+void vka_gbar_settle(VkCommandBuffer cb) { pre_ex(cb, VKGB_C_WORK, 0); }
+uint64_t vka_gbar_work_seq(void) { return g_work_seq; }
+int vka_gbar_tail_full(void) { return g_tail_full; }
+void vka_gbar_notify_sync2(VkCommandBuffer cb, int full) {
+    if (g_in_notify || !cb || cb != atomic_load_explicit(&g_tcb, memory_order_relaxed)) return;
+    if (vka_join_n) vka_join_flush();
+    int ind, b = vkgb_cmd(&G, full ? VKGB_C_FULL : VKGB_C_WORK, &ind, &GS);
+    if (b) { g_in_notify++; rec(cb, b, ind); g_in_notify--; }
+    g_tail_full = full;
+}
 // A game barrier outside a draw pass (vka_exec.c OP_BARRIER): 1 = taken, 0 = the caller records the full barrier
 int vka_gbar_game(VkCommandBuffer cb, uint32_t bits) {
     if (vka_join_n) vka_join_flush();

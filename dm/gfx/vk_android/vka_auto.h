@@ -28,6 +28,7 @@ typedef struct {
     int prof_oq_split;      // the profile's occlusion_split_pass (DM_GAME_OCCLUSION_SPLIT_PASS)
     int a8xx;               // an Adreno 8xx (vka_auto_a8xx)
     int a740;               // an Adreno 740 (vka_auto_a740)
+    int imageless;          // imagelessFramebuffer (V.imageless)
 } vka_auto_in;
 
 typedef struct { const char *key, *why; char val[8]; } vka_auto_rule;   // why: NULL or what else the rule keys on, besides the driver ID
@@ -62,6 +63,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(q, "DM_VK_GS_FILL", 1, NULL);                                                               // vka_shader.c gs_fill
     VKA_AUTO_ADD(q && !in->memu && in->prof_prepass_cut, "DM_VK_MESH_PREPASS_SKIP", 1, "the profile's mesh_prepass_cut, mesh shaders on");   // vka_draw.c mesh_cut
     VKA_AUTO_ADD(q && in->prof_oq_split, "DM_VK_OQ_SPLIT_PASS", 1, "the profile's occlusion_split_pass");   // vka_exec.c oq_report
+    VKA_AUTO_ADD(q && in->imageless, "DM_VK_CLASSIC_RP", 1, "imagelessFramebuffer");                         // vka_draw.c vka_classic_rp
 #undef VKA_AUTO_ADD
     return n;
 }

@@ -178,6 +178,18 @@ typedef struct {
     uint64_t tl_queued;                             // the highest timeline value (tick) a vkQueueSubmit so far signals (under qmu): what a later submission on the queue may wait for
     int tl_host;                                    // the GPU signals no timeline: submissions get fences and the host signals their values (vka_dev.c "Host-signalled timelines")
     int cube_views, image_cube_array;   // sampled single-cube views experiment and the enabled Vulkan feature
+    // Mobile TBDR & synchronization2 capabilities (vka_dev.c)
+    int sync2;                                      // Vulkan 1.3 synchronization2 + vkCmdPipelineBarrier2
+    int store_op_none;                              // VK_ATTACHMENT_STORE_OP_NONE (1.3 core, KHR/EXT_load_store_op_none, QCOM_render_pass_store_ops)
+    int load_op_none;                               // VK_ATTACHMENT_LOAD_OP_NONE (KHR/EXT_load_store_op_none, Vulkan 1.4)
+    int feedback_loop;                              // VK_EXT_attachment_feedback_loop_layout
+    int unused_att;                                 // VK_EXT_dynamic_rendering_unused_attachments
+    int unified_layout;                             // VK_KHR_unified_image_layouts
+    int tile_props;                                 // VK_QCOM_tile_properties
+#ifdef VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME
+    PFN_vkGetDynamicRenderingTilePropertiesQCOM get_dr_tile_props;
+    PFN_vkGetFramebufferTilePropertiesQCOM get_fb_tile_props;
+#endif
 } vka_dev;
 extern vka_dev V;
 
@@ -633,6 +645,45 @@ void vka_gp_sub_begin(VkCommandBuffer cb, uint64_t frame);
 void vka_gp_commit(VkCommandBuffer cb, uint64_t fence);
 void vka_gp_sub_frame(uint64_t f);
 void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to);
+// Targeted VK_KHR_synchronization2 barriers & transfer coalescing (vka_sync2.inc, compiled in vka_exec.c)
+enum { VKA_CONSUME_TRANSFER = 1, VKA_CONSUME_GFX = 2, VKA_CONSUME_COMPUTE = 4, VKA_CONSUME_ALL = 7 };
+void vka_bar_transfer_to_gfx_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_transfer_to_compute_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_transfer_to_transfer_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_transfer_to_all_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_gfx_to_transfer_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_compute_to_gfx_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_compute_to_transfer_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_compute_to_all_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_gfx_to_compute_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_compute_to_compute_at(VkCommandBuffer cb, int indirect, const char *file, int line);
+void vka_bar_color_to_sample_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_depth_to_sample_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_pass_end_at(VkCommandBuffer cb, int color_w, int depth_w, int shader_w, int xfer_w, const char *file, int line);
+void vka_bar_full_at(VkCommandBuffer cb, const char *file, int line);
+void vka_bar_mem2_at(VkCommandBuffer cb, VkPipelineStageFlags2 src_st, VkAccessFlags2 src_ac,
+                     VkPipelineStageFlags2 dst_st, VkAccessFlags2 dst_ac, int full, const char *file, int line);
+void vka_img_bar2(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to,
+                  VkPipelineStageFlags2 src_st, VkAccessFlags2 src_ac, VkPipelineStageFlags2 dst_st, VkAccessFlags2 dst_ac);
+#define vka_bar_transfer_to_gfx(cb) vka_bar_transfer_to_gfx_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_transfer_to_compute(cb) vka_bar_transfer_to_compute_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_transfer_to_transfer(cb) vka_bar_transfer_to_transfer_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_transfer_to_all(cb) vka_bar_transfer_to_all_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_gfx_to_transfer(cb) vka_bar_gfx_to_transfer_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_compute_to_gfx(cb) vka_bar_compute_to_gfx_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_compute_to_transfer(cb) vka_bar_compute_to_transfer_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_compute_to_all(cb) vka_bar_compute_to_all_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_gfx_to_compute(cb) vka_bar_gfx_to_compute_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_compute_to_compute(cb, ind) vka_bar_compute_to_compute_at(cb, ind, __FILE_NAME__, __LINE__)
+#define vka_bar_color_to_sample(cb) vka_bar_color_to_sample_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_depth_to_sample(cb) vka_bar_depth_to_sample_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_pass_end(cb, cw, dw, sw, xw) vka_bar_pass_end_at(cb, cw, dw, sw, xw, __FILE_NAME__, __LINE__)
+#define vka_bar_full(cb) vka_bar_full_at(cb, __FILE_NAME__, __LINE__)
+#define vka_bar_mem2(cb, ss, sa, ds, da, f) vka_bar_mem2_at(cb, ss, sa, ds, da, f, __FILE_NAME__, __LINE__)
+void vka_xfer_flush(VkCommandBuffer cb, int consume_mask);
+void vka_xfer_on_full_barrier(void);
+int vka_xfer_in_op(void);
+void vka_sync2_stats(char *b, size_t n, double frames);
 // NVN2's DLSS stand-in upscalers (vka_dlss.c): mode 2 = FSR 1 with the jitter taken out, 3 = Snapdragon GSR2 3-pass; writes the output rectangle of d (level dl) from
 // the input rectangle of s (level sl), outside any render pass. Returns the mode done (3, or 2 when GSR2 lacks depth / motion), 0 = not done (the caller blits).
 // sfmt: the input texture's view format (an sRGB texture's decodes; its image may be shared with the UNORM twin); enc: the output texture is sRGB (stored as its UNORM
@@ -1018,6 +1069,12 @@ void vka_gbar_settle(VkCommandBuffer cb);   // before it ends: what is pending, 
 int vka_gbar_game(VkCommandBuffer cb, uint32_t bits);   // a game barrier outside a draw pass: 1 = taken, 0 = record the full barrier
 int vka_gbar_before(void);
 void vka_gbar_stats(char *b, size_t n, double frames);
+uint64_t vka_gbar_work_seq(void);
+int vka_gbar_tail_full(void);
+void vka_gbar_notify_sync2(VkCommandBuffer cb, int full);
+// Depth/stencil usage lookahead hint for the next render pass (vka_exec.c -> vka_draw.c)
+enum { VKA_DSH_VALID = 1, VKA_DSH_D_READ = 2, VKA_DSH_D_WRITE = 4, VKA_DSH_S_READ = 8, VKA_DSH_S_WRITE = 16 };
+void vka_rp_ds_hint(unsigned flags);
 void vka_enc_start(VkCommandBuffer cb);     // after vkBeginCommandBuffer on the replay thread: its calls into cb are deferred (when DM_VK_ENC is on)
 void vka_enc_stop(void);                    // before vkEndCommandBuffer / a submit / a pool use: every deferred call made, none deferred from now on
 void vka_enc_sync(void);                    // every deferred call made (a direct call that must land in order follows)
@@ -1086,7 +1143,7 @@ void vka_oq_pass_end(void);      // the open pass ends, or a clear is recorded i
 vka_span vka_rcg_draw(int single, vka_span *args);  // predicate for one indirect draw, or begin conditional rendering
 void vka_visibility_setup(unsigned mode);   // register the crash snapshot when the device is selected
 void vka_rcg_pass_end(void);     // the open pass ends: conditional rendering begun in it ends
-void vka_rcg_results(void);    // vka_exec.c: a pass has ended: the results of its occlusion queries for render conditions later in the submission
+int vka_rcg_results(void);     // vka_exec.c: a pass has ended: the results of its occlusion queries for render conditions later in the submission (1 = copied)
 int vka_is_ndve_key(uint64_t k);
 
 // ---------- Present (vka_present.c) ----------

@@ -27,6 +27,7 @@
 #include <string.h>
 #include "vka_share.h"
 #include "vka_tstick.h"
+#include "vka_lateblend.h"
 
 typedef struct { uint64_t serial; p_set_rt rt; int has_rt; p_scissor sc; int has_sc; int64_t copy_stride, copy_img_stride; int rc_skip, rc_eval, rc_gpu, rc_cat, cs_skip, copy_skip; uint32_t rc_slot, rc_inv; vka_dstate d; vka_tf_queue tf;
     uint32_t graphics_scg, priority_report[2];
@@ -51,6 +52,7 @@ static int g_copy_fmt, g_copy_slices;
 static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
+#include "vka_sync2.inc"
 // Only the recorder touches this flag. The encoder gets its own copy in part_arg
 // because the recorder can already be several command buffers ahead.
 static int g_part_moves;
@@ -196,6 +198,7 @@ void mtl_set_frame(uint64_t f) {
           vka_floor_stats(pb, sizeof pb); if (pb[0]) VLOGQ(perf, "%s", pb);
           vka_rp_bar_stats(pb, sizeof pb, n); if (pb[0]) VLOGQ(perf, "%s", pb);
           vka_gbar_stats(pb, sizeof pb, n); if (pb[0]) VLOGQ(perf, "%s", pb);
+          vka_sync2_stats(pb, sizeof pb, n); if (pb[0]) VLOGQ(perf, "%s", pb);
           oq_stats(pb, sizeof pb, n); if (pb[0]) VLOGQ(perf, "%s", pb);
           rc_stats(pb, sizeof pb, n); if (pb[0]) VLOGQ(perf, "%s", pb);
           { void vka_drv_memo_stats(char *b, size_t n); vka_drv_memo_stats(pb, sizeof pb); if (pb[0]) VLOGQ(perf, "%s", pb); }
@@ -548,19 +551,20 @@ static void rcg_block_end(void) { vka_rcg_pass_end(); if (S.rc_gpu) { S.rc_gpu =
 // 32-bit results (the predicate is 32 bits): Vulkan wraps or saturates a larger count, so only a query of exactly a multiple of 2^32 samples could read 0
 typedef struct { VkCommandBuffer cb; uint32_t first, n; } rcg_cp;
 static void rcg_copy_cmd(const void *a) { rcg_cp w; memcpy(&w, a, sizeof w); if (!vka_hung()) G.copy(w.cb, OQ.pool, w.first, w.n, G.buf, 4ull * w.first, 4, VK_QUERY_RESULT_WAIT_BIT); }
-static void rcg_flush(void) {   // sub_commit, outside any pass: the queries this submission began (each ended in its pass), copied to their slots
-    if (!g_cb || vka_hung() || g_oq != 1 || g_oq_head == g_rcg_copied || !rcg_init()) return;
-    if (!VKA_ENV("DM_VK_RC_GPU", V.driver_id == VK_DRIVER_ID_MESA_TURNIP)) { g_rcg_lo = g_rcg_copied = g_oq_head; return; }   // (none copied: no condition may use them)
+static int rcg_flush(void) {   // sub_commit, outside any pass: the queries this submission began (each ended in its pass), copied to their slots; 1 = copied
+    if (!g_cb || vka_hung() || g_oq != 1 || g_oq_head == g_rcg_copied || !rcg_init()) return 0;
+    if (!VKA_ENV("DM_VK_RC_GPU", V.driver_id == VK_DRIVER_ID_MESA_TURNIP)) { g_rcg_lo = g_rcg_copied = g_oq_head; return 0; }   // (none copied: no condition may use them)
     for (uint64_t s = g_rcg_copied; s < g_oq_head;) {
         uint32_t i = (uint32_t)(s % OQ_N), k = (uint32_t)(g_oq_head - s < OQ_N - i ? g_oq_head - s : OQ_N - i);
         rcg_cp w = {g_cb, i, k}; if (!vka_enc_call(rcg_copy_cmd, &w, sizeof w)) rcg_copy_cmd(&w);
         s += k; g_rcs_copies++;
     }
     g_rcg_copied = g_oq_head;
+    return 1;
 }
 // vka_rp_end: a game may ask what is visible and use the answer in one submission (Pokémon Legends: Z-A, 300 to 500 draws a frame), so each pass's results are copied when
 // it has ended, not only at the commit. Nothing is recorded for a pass without queries
-void vka_rcg_results(void) { if (VKA_ENV("DM_VK_RC_GPU", V.driver_id == VK_DRIVER_ID_MESA_TURNIP)) rcg_flush(); }
+int vka_rcg_results(void) { return VKA_ENV("DM_VK_RC_GPU", V.driver_id == VK_DRIVER_ID_MESA_TURNIP) ? rcg_flush() : 0; }
 static void rcg_resolve(void) {   // sub_begin: the predicated blocks of finished submissions, from the predicate buffer (what the GPU decided)
     while (g_rcgr_t < g_rcgr_h) {
         const rcg_ent *r = &g_rcgr[g_rcgr_t % RCG_RING];
@@ -1187,10 +1191,15 @@ void vka_rp_sub_begin(void) {
     if (vka_hung()) { abandon_recording(); return; }
     vka_gp_sub_begin(g_cb, g_frame);
     vka_enc_start(g_cb);
-    vka_barrier(g_cb);   // the host's writes to guest memory before this submission (made available by the submit), and earlier submissions' writes
+    vka_bar_full(g_cb);   // the host's writes to guest memory before this submission (made available by the submit), and earlier submissions' writes
     vka_crumb(g_cb, CR_PART_BEGIN, 0);
-    if (!cont) { uint64_t tp0 = now_ns(); vka_tex_prepare(g_cb); g_t_prep += now_ns() - tp0;
-                 vka_barrier(g_cb); }   // the re-uploads of CPU-written textures before the submission's draws read them
+    if (!cont) {
+        uint64_t tp0 = now_ns(), w0 = vka_gbar_work_seq();
+        vka_tex_prepare(g_cb);
+        g_t_prep += now_ns() - tp0;
+        // Skip the duplicate post-prepare barrier when vka_tex_prepare recorded no commands into g_cb (or already ended with a full barrier)
+        if (vka_gbar_work_seq() != w0 && !vka_gbar_tail_full()) vka_bar_transfer_to_all(g_cb);
+    }
     vka_draw_sub_begin(g_cb, k);
     vka_later_part(); if (!cont) vka_later_run();
     g_copy_fmt = VKA_ENV("DM_VK_COPY_FMT", 1);
@@ -1949,6 +1958,7 @@ static void chunk(void) {
     if (ts) { g_part_draws[k][part - 1] = (uint32_t)(g_stat_draws - g_chunk_d0); g_slot_parts[k] = part + 1; }
     if (VKA_ENV("DM_VK_PARTLOG", 0)) { char zb[400]; vka_rp_zstats(zb, sizeof zb);
         VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
+    vka_xfer_flush(g_cb, VKA_CONSUME_ALL);
     vka_gbar_settle(g_cb);   // a game barrier left pending (vka_gbar.c), in this part: it covers the parts after it
     vka_crumb(g_cb, CR_PART_END, 0);
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
@@ -2034,6 +2044,7 @@ static uint64_t sub_commit(uint64_t reserved, int final) {
         return fence;
     }
     vka_rp_end();
+    vka_xfer_flush(g_cb, VKA_CONSUME_ALL);
     if (VKA_ENV("DM_VK_PARTLOG", 0) && g_nx) { char zb[400]; vka_rp_zstats(zb, sizeof zb); VLOG("last part of the submission of frame %llu: %llu draws%s", (unsigned long long)g_frame, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")
     rcg_flush();   // its occlusion queries' results into the predicate buffer (Render conditions on the GPU), the passes ended
@@ -2041,8 +2052,9 @@ static uint64_t sub_commit(uint64_t reserved, int final) {
     vka_tex_writeback(g_cb, fence);   // publish GPU writes to CPU-readable storage before the host barrier
     if (vka_grid_enabled) vka_grid_flush(g_cb);
     vka_tex_pfb_commit(g_cb, fence);   // the texture IDs its shaders read through the pool: copied out for the host (the barrier below) and cleared
-    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
-    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    vka_xfer_on_full_barrier();
+    vka_bar_mem2(g_cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_HOST_WRITE_BIT, 0);
     vka_crumb(g_cb, CR_PART_END, 0);
     uint64_t tc0 = now_ns();
     vka_enc_stop();   // every call made: the command buffer is complete
@@ -2156,7 +2168,11 @@ static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
             static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("buffer copy %#llx → %#llx (%llu bytes): %s is not in placed guest RAM", (unsigned long long)src, (unsigned long long)dst, (unsigned long long)n, a ? "the destination" : "the source"); return; }
         if (ps != pd) {
             if ((ps < pd ? pd - ps : ps - pd) < k) { VRED_ONCE("buffer copy overlaps its physical source"); return; }
+            xfer_buf_read(g_cb, sb, so, k);
+            xfer_buf_write(g_cb, db, dof, k);
+            xfer_op_begin();
             VkBufferCopy c = {so, dof, k}; vk.vkCmdCopyBuffer(g_cb, sb, db, 1, &c);
+            xfer_op_end();
             if (g_crumb_lv >= 5) prefix_transfer_note(db, dof, k, "copy");
             // Only a complete, contiguous command can transfer a whole tiled image.
             vka_tex_gw_copy(k == total ? g_cb : VK_NULL_HANDLE, ps, pd, k);
@@ -2177,7 +2193,11 @@ static void buf_fill(uint64_t dst, uint64_t n, uint32_t value) {
             VRED_ONCE("buffer fill at %#llx is not in placed guest RAM", (unsigned long long)dst); return; }
         if ((o | k) & 3) { VRED_ONCE("buffer fill crosses a misaligned physical range"); return; }
         vka_tex_gw_fill(p, k, value);
-        fill_range(g_cb, b, o, k, value); dst += k; n -= k;
+        xfer_buf_write(g_cb, b, o, k);
+        xfer_op_begin();
+        fill_range(g_cb, b, o, k, value);
+        xfer_op_end();
+        dst += k; n -= k;
         if (g_crumb_lv >= 5) prefix_transfer_note(b, o, k, value ? "fill" : "zero");
     }
 }
@@ -2206,7 +2226,10 @@ int vka_update_inline(VkCommandBuffer cb, uint64_t dst, uint64_t n, const void *
                 if (!deferred) vka_tex_gw_update(p, k, src);
                 for (uint64_t i = 0; i < k;) {
                     uint64_t size = k - i > 65536 ? 65536 : k - i;
+                    if (!deferred && cb == g_cb) xfer_buf_write(cb, b, off + i, size);
+                    if (!deferred && cb == g_cb) xfer_op_begin();
                     vk.vkCmdUpdateBuffer(cb, b, off + i, size, src + i);
+                    if (!deferred && cb == g_cb) xfer_op_end();
                     if (g_crumb_lv >= 5) prefix_transfer_note(b, off + i, size, "inline");
                     i += size;
                 }
@@ -2229,7 +2252,11 @@ static void buf_update(const void *data, uint64_t dst, uint64_t n) {   // inline
             return;
         }
         vka_tex_gw_update(p, k, (const uint8_t *)data + done);
-        VkBufferCopy c = {s.off + done, o, k}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &c); done += k;
+        xfer_buf_write(g_cb, b, o, k);
+        xfer_op_begin();
+        VkBufferCopy c = {s.off + done, o, k}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &c);
+        xfer_op_end();
+        done += k;
         if (g_crumb_lv >= 5) prefix_transfer_note(b, o, k, "stage");
     }
 }
@@ -2261,15 +2288,20 @@ static uint32_t rgb9e5(const float c[4]) {   // the shared-exponent texel neares
     uint32_t w = (uint32_t)(e + 15) << 27; for (int i = 0; i < 3; i++) w |= (uint32_t)floorf(ldexpf(v[i], 9 - e) + 0.5f) << (9 * i);
     return w;
 }
-// A clear of part of a level: one dynamic-rendering pass over the attachment, vkCmdClearAttachments in the rectangle
+// A clear of part of a level: one dynamic-rendering pass over the clipped rectangle with LOAD_OP_CLEAR
+// (eliminates loading untouched tiles into GMEM and avoids a separate vkCmdClearAttachments draw)
 static void clear_rect(vka_img *im, VkFormat fmt, VkImageAspectFlags asp, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, const VkClearValue *val) {
     int color = asp == VK_IMAGE_ASPECT_COLOR_BIT; uint32_t lw, lh; level_size(im, lv, &lw, &lh);
+    int64_t x0 = rc.offset.x > 0 ? rc.offset.x : 0, y0 = rc.offset.y > 0 ? rc.offset.y : 0;
+    int64_t x1 = (int64_t)rc.offset.x + rc.extent.width, y1 = (int64_t)rc.offset.y + rc.extent.height;
+    if (x1 > lw) x1 = lw; if (y1 > lh) y1 = lh;
+    if (x1 <= x0 || y1 <= y0) return;
+    VkRect2D clip = {{(int32_t)x0, (int32_t)y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
     if (im->f.vk == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 && fmt == im->f.vk && !im->block_writer) {   // no attachment on any device: the texel, written as data
-        int64_t x0 = rc.offset.x > 0 ? rc.offset.x : 0, y0 = rc.offset.y > 0 ? rc.offset.y : 0, x1 = (int64_t)rc.offset.x + rc.extent.width, y1 = (int64_t)rc.offset.y + rc.extent.height; vka_span b;
-        if (x1 > lw) x1 = lw; if (y1 > lh) y1 = lh; if (x1 <= x0 || y1 <= y0) return;
-        uint32_t w = (uint32_t)(x1 - x0), h = (uint32_t)(y1 - y0); int is3d = im->d.target == NVN_TEXTURE_TARGET_3D;
+        vka_span b;
+        uint32_t w = clip.extent.width, h = clip.extent.height; int is3d = im->d.target == NVN_TEXTURE_TARGET_3D;
         if (!vka_scratch((VkDeviceSize)w * h * 4, 4, &b)) { VRED_ONCE("partial clear of an RGB9E5 texture: no scratch memory: left out"); return; }
-        vk.vkCmdFillBuffer(g_cb, b.buf, b.off, (VkDeviceSize)w * h * 4, rgb9e5(val->color.float32)); vka_barrier(g_cb);
+        vk.vkCmdFillBuffer(g_cb, b.buf, b.off, (VkDeviceSize)w * h * 4, rgb9e5(val->color.float32)); vka_bar_transfer_to_transfer(g_cb);
         for (uint32_t l = l0; l < l0 + nl; l++) {
             VkBufferImageCopy r = {b.off, 0, 0, {asp, lv, is3d ? 0 : l, 1}, {(int32_t)x0, (int32_t)y0, is3d ? (int32_t)l : 0}, {w, h, 1}}; vk.vkCmdCopyBufferToImage(g_cb, b.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r); }
         return;
@@ -2278,15 +2310,14 @@ static void clear_rect(vka_img *im, VkFormat fmt, VkImageAspectFlags asp, uint32
         VRED_ONCE("partial clear of a texture that cannot be an attachment (serial %llu format %#x)", (unsigned long long)im->serial, im->d.format); return; }
     VkImageView view = vka_view(im, fmt, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l0, nl, NULL);
     if (!view) return;
-    uint32_t w, h; level_size(im, lv, &w, &h);
-    VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = nl, .colorAttachmentCount = color, .pColorAttachments = color ? &a : NULL,
-                          .pDepthAttachment = im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? &a : NULL, .pStencilAttachment = im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT ? &a : NULL};
+    VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                   .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .clearValue = *val};
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = clip, .layerCount = nl, .colorAttachmentCount = color, .pColorAttachments = color ? &a : NULL,
+                          .pDepthAttachment = (!color && (asp & VK_IMAGE_ASPECT_DEPTH_BIT)) ? &a : NULL,
+                          .pStencilAttachment = (!color && (asp & VK_IMAGE_ASPECT_STENCIL_BIT)) ? &a : NULL};
     vk.vkCmdBeginRendering(g_cb, &ri);
-    VkClearAttachment ca = {asp, 0, *val}; VkClearRect cr = {rc, 0, nl};
-    vk.vkCmdClearAttachments(g_cb, 1, &ca, 1, &cr);
     vk.vkCmdEndRendering(g_cb);
-    im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, l0, nl, rc);
+    im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, l0, nl, clip);
 }
 static int scissored(const vka_img *im, uint32_t lv, VkRect2D *rc) {   // 1 = the scissor leaves part of the level out; rc = what is left (may be empty)
     uint32_t w, h; level_size(im, lv, &w, &h);
@@ -2309,18 +2340,33 @@ static int clear_in_pass(const vka_pclear *c) {
 }
 void vka_clear_outside(const vka_pclear *c) {
     vka_img *im = c->im; VkClearValue val = c->out;
+    int xfer = 0;
     if (c->ci >= 0) {
         int is3d = im->d.target == NVN_TEXTURE_TARGET_3D, some = is3d && (c->l0 || c->nl < vka_img_slices(im, c->lv));   // some of a 3D texture's slices: through a 2D-array view of them
         if (c->whole && c->fmt == im->f.vk && !some) {
             VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, c->lv, 1, is3d ? 0 : c->l0, is3d ? 1 : c->nl};
+            xfer_img_write(g_cb, im->img);
+            xfer_op_begin();
             vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
-            im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, c->lv, c->l0, c->nl, c->rc);
+            xfer_op_end();
+            im->block_wrote = 1;
+            if (im->block_writer) { vka_xfer_flush(g_cb, VKA_CONSUME_ALL); vka_block_store(g_cb, im, c->lv, c->l0, c->nl, c->rc); }
+            xfer = !im->block_writer;
         } else clear_rect(im, c->fmt, VK_IMAGE_ASPECT_COLOR_BIT, c->lv, c->l0, c->nl, c->rc, &val);
     } else {
-        if (c->whole) { VkImageSubresourceRange rg = {c->asp, c->lv, 1, c->l0, c->nl}; vk.vkCmdClearDepthStencilImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.depthStencil, 1, &rg); }
-        else clear_rect(im, im->f.vk, c->asp, c->lv, c->l0, c->nl, c->rc, &val);
+        if (c->whole) {
+            VkImageSubresourceRange rg = {c->asp, c->lv, 1, c->l0, c->nl};
+            xfer_img_write(g_cb, im->img);
+            xfer_op_begin();
+            vk.vkCmdClearDepthStencilImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.depthStencil, 1, &rg);
+            xfer_op_end();
+            xfer = 1;
+        } else clear_rect(im, im->f.vk, c->asp, c->lv, c->l0, c->nl, c->rc, &val);
     }
-    vka_barrier(g_cb);
+    if (!xfer) {
+        if (c->ci >= 0 && im->f.vk == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 && c->fmt == im->f.vk && !im->block_writer) vka_bar_transfer_to_all(g_cb);
+        else vka_bar_pass_end(g_cb, c->ci >= 0, c->ci < 0, 0, 0);
+    }
 }
 // A colour clear with a channel mask (STAR WARS: The Force Unleashed clears alpha alone, mask 0x8): Vulkan's clears write every channel, so it is a draw. A full-viewport
 // triangle (the present's rot.vert) whose fragment shader writes the clear colour (a push constant at offset 32; float, uint or sint by the target's kind) with the mask as the
@@ -2367,23 +2413,28 @@ static void color_masked(vka_img *im, VkFormat fmt, int kind, uint32_t lv, uint3
     VkPipeline p = im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT ? cmc_pipeline(fmt, im->samples, kind, mask) : VK_NULL_HANDLE;
     if (!p) { VRED_ONCE("colour clear with channel mask %#x (format %d): no pipeline or not a render target: left", mask, fmt); return; }
     uint32_t w, h; level_size(im, lv, &w, &h);
+    int64_t x0 = rc.offset.x > 0 ? rc.offset.x : 0, y0 = rc.offset.y > 0 ? rc.offset.y : 0;
+    int64_t x1 = (int64_t)rc.offset.x + rc.extent.width, y1 = (int64_t)rc.offset.y + rc.extent.height;
+    if (x1 > w) x1 = w; if (y1 > h) y1 = h;
+    if (x1 <= x0 || y1 <= y0) return;
+    VkRect2D clip = {{(int32_t)x0, (int32_t)y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
     // A later view can fail after the first layer bound a static pipeline.
     vka_dyn_invalidate();
     for (uint32_t l = l0; l < l0 + nl; l++) {   // a layer at a time: the vertex shader writes no layer
         VkImageView view = vka_view(im, fmt, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, l, 1, NULL);
         if (!view) return;
         VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &a};
+        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = clip, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &a};
         vk.vkCmdBeginRendering(g_cb, &ri);
         float pv[6] = {0};
         VkViewport v = {0, 0, (float)w, (float)h, 0, 1};
         vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
         vk.vkCmdPushConstants(g_cb, g_cmc_lay, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pv, pv);
         vk.vkCmdPushConstants(g_cb, g_cmc_lay, VK_SHADER_STAGE_FRAGMENT_BIT, 32, sizeof *val, val);
-        vk.vkCmdSetViewport(g_cb, 0, 1, &v); vk.vkCmdSetScissor(g_cb, 0, 1, &rc);
+        vk.vkCmdSetViewport(g_cb, 0, 1, &v); vk.vkCmdSetScissor(g_cb, 0, 1, &clip);
         vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
         vk.vkCmdEndRendering(g_cb);
-        im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, l, 1, rc);
+        im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, l, 1, clip);
     }
 }
 // DM_VK_SUP_DIAG: a clear of one view need not clear all the image whose guest range the prune sees.
@@ -2504,7 +2555,7 @@ static void clear_color(const p_clear_color *c, uint32_t op, uint32_t size) {
     if ((c->mask & 0xf) != 0xf) {   // some channels only: a draw outside the pass (the sRGB view encodes the linear colour)
         vka_rp_end();
         color_masked(im, f.vk, f.kind, lv, l0, nl, rc, c->mask & 0xf, &pc.out.color);
-        vka_img_written(im, VKA_SUP_PART); g_stat_ops++; vka_barrier(g_cb);
+        vka_img_written(im, VKA_SUP_PART); g_stat_ops++; vka_bar_pass_end(g_cb, 1, 0, 0, 0);
         return;
     }
     vka_img_written(im, sup_clear(im, lv, l0, nl, !part)); g_stat_ops++;
@@ -2549,20 +2600,28 @@ static void stencil_masked(vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl, V
     VkPipeline p = smc_pipeline(im);
     if (!p || !(im->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) { VRED_ONCE("stencil clear with write mask %#x: no pipeline, stencil left", mask); return; }
     uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1;
+    int64_t x0 = rc.offset.x > 0 ? rc.offset.x : 0, y0 = rc.offset.y > 0 ? rc.offset.y : 0;
+    int64_t x1 = (int64_t)rc.offset.x + rc.extent.width, y1 = (int64_t)rc.offset.y + rc.extent.height;
+    if (x1 > w) x1 = w; if (y1 > h) y1 = h;
+    if (x1 <= x0 || y1 <= y0) return;
+    VkRect2D clip = {{(int32_t)x0, (int32_t)y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
     // A later view can fail after the first layer bound a static pipeline.
     vka_dyn_invalidate();
     for (uint32_t l = l0; l < l0 + nl; l++) {   // a layer at a time: the vertex shader writes no layer
         VkImageView view = vka_view(im, im->f.vk, VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l, 1, NULL);
         if (!view) return;
-        VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1,
-                              .pDepthAttachment = im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? &a : NULL, .pStencilAttachment = &a};
+        VkRenderingAttachmentInfo sa = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+        VkRenderingAttachmentInfo da = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                        .loadOp = V.load_op_none ? VK_ATTACHMENT_LOAD_OP_NONE : VK_ATTACHMENT_LOAD_OP_LOAD,
+                                        .storeOp = V.store_op_none ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_STORE};
+        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = clip, .layerCount = 1,
+                              .pDepthAttachment = im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? &da : NULL, .pStencilAttachment = &sa};
         vk.vkCmdBeginRendering(g_cb, &ri);
         float pc[6] = {0};
         VkViewport v = {0, 0, (float)w, (float)h, 0, 1};
         vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
         vk.vkCmdPushConstants(g_cb, g_smc_lay, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
-        vk.vkCmdSetViewport(g_cb, 0, 1, &v); vk.vkCmdSetScissor(g_cb, 0, 1, &rc);
+        vk.vkCmdSetViewport(g_cb, 0, 1, &v); vk.vkCmdSetScissor(g_cb, 0, 1, &clip);
         vk.vkCmdSetStencilWriteMask(g_cb, VK_STENCIL_FACE_FRONT_AND_BACK, mask); vk.vkCmdSetStencilReference(g_cb, VK_STENCIL_FACE_FRONT_AND_BACK, value);
         vk.vkCmdDraw(g_cb, 3, 1, 0, 0);
         vk.vkCmdEndRendering(g_cb);
@@ -2587,7 +2646,7 @@ static void clear_ds(const p_clear_ds *c) {
     vka_pclear pc = {-1, im, im->f.vk, asp, lv, l0, nl, rc, !part, val, val};
     if (!masked && asp && clear_in_pass(&pc)) { vka_img_written(im, sup_clear(im, lv, l0, nl, !part && asp == im->aspect)); g_stat_ops++; return; }
     vka_rp_end();
-    if (masked) { stencil_masked(im, lv, l0, nl, rc, sm, (uint32_t)c->stencil & 0xff); vka_img_written(im, VKA_SUP_PART); g_stat_ops++; vka_barrier(g_cb); if (!asp) return; }
+    if (masked) { stencil_masked(im, lv, l0, nl, rc, sm, (uint32_t)c->stencil & 0xff); vka_img_written(im, VKA_SUP_PART); g_stat_ops++; vka_bar_pass_end(g_cb, 0, 1, 0, 0); if (!asp) return; }
     vka_clear_outside(&pc);
     vka_img_written(im, sup_clear(im, lv, l0, nl, !part && asp == im->aspect)); g_stat_ops++;
 }
@@ -2615,17 +2674,27 @@ static void clear_tex(const p_clear_tex *c) {
         if (x1 <= x0 || y1 <= y0) return;
         vka_rp_end();
         color_masked(im, f.vk, f.kind, lv, l0, nl, (VkRect2D){{(int32_t)x0, (int32_t)y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}}, c->mask & 0xf, &val.color);
-        vka_img_written(im, VKA_SUP_PART); g_stat_ops++; vka_barrier(g_cb);
+        vka_img_written(im, VKA_SUP_PART); g_stat_ops++; vka_bar_pass_end(g_cb, 1, 0, 0, 0);
         return;
     }
+    int xfer = 0;
     if (c->r.xoffset == 0 && c->r.yoffset == 0 && (uint32_t)c->r.width >= w && (uint32_t)c->r.height >= h && f.vk == im->f.vk && (!is3d || (!l0 && nl == all))) {
-        VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, is3d ? 0 : l0, is3d ? 1 : nl}; vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
-        im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, l0, nl, (VkRect2D){{0, 0}, {w, h}});
+        VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, is3d ? 0 : l0, is3d ? 1 : nl};
+        xfer_img_write(g_cb, im->img);
+        xfer_op_begin();
+        vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
+        xfer_op_end();
+        im->block_wrote = 1;
+        if (im->block_writer) { vka_xfer_flush(g_cb, VKA_CONSUME_ALL); vka_block_store(g_cb, im, lv, l0, nl, (VkRect2D){{0, 0}, {w, h}}); }
+        else xfer = 1;
     } else clear_rect(im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, (VkRect2D){{c->r.xoffset, c->r.yoffset}, {(uint32_t)c->r.width, (uint32_t)c->r.height}}, &val);
     if (g_rcl > 0 && is3d) { g_rcl--; VLOG("rc 3d cleartexture: frame %llu serial %llu %ux%ux%u fmt %#x level %u slices %u+%u of %u, rect %d,%d %dx%d, %s, value %08x %08x %08x %08x", (unsigned long long)g_frame, (unsigned long long)im->serial,
         im->w, im->h, vka_img_slices(im, 0), c->tex->d.format, lv, l0, nl, all, c->r.xoffset, c->r.yoffset, c->r.width, c->r.height, f.vk == im->f.vk ? "own format" : "view format", val.color.uint32[0], val.color.uint32[1], val.color.uint32[2], val.color.uint32[3]); }   // DM_VK_RC_LOG
     vka_img_written(im, sup_clear(im, lv, l0, nl, !c->r.xoffset && !c->r.yoffset && (uint32_t)c->r.width >= w && (uint32_t)c->r.height >= h)); g_stat_ops++;
-    vka_barrier(g_cb);
+    if (!xfer) {
+        if (im->f.vk == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 && f.vk == im->f.vk && !im->block_writer) vka_bar_transfer_to_all(g_cb);
+        else vka_bar_pass_end(g_cb, 1, 0, 0, 0);
+    }
 }
 
 // ---------- Copies ----------
@@ -2692,7 +2761,7 @@ static int ds_move(vka_img *im, unsigned lv, uint32_t layer, uint32_t n, int rev
             vk.vkCmdDispatch(g_cb, (sw + 7) / 8, (h + 7) / 8, n);
             vka_dyn_invalidate();
         }
-        if (!pass) vka_barrier(g_cb);
+        if (!pass) { if (to_tex) vka_bar_compute_to_transfer(g_cb); else vka_bar_transfer_to_compute(g_cb); }
     }
     return 1;
 }
@@ -2729,7 +2798,7 @@ static void ds_merge(vka_img *im, const VkBufferImageCopy *rg, int n, VkBuffer b
     VkBufferImageCopy sr[64];
     for (int i = 0; i < n; i++) { sr[i] = rg[i]; sr[i].bufferOffset = st.off + (VkDeviceSize)i * sl; sr[i].bufferRowLength = w; sr[i].bufferImageHeight = h; sr[i].imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT; }
     vk.vkCmdCopyImageToBuffer(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, st.buf, (uint32_t)n, sr);
-    vka_barrier(g_cb);   // the depth words and the stencil bytes in place before the merge reads them
+    vka_bar_transfer_to_compute(g_cb);   // the depth words and the stencil bytes in place before the merge reads them
     VkDeviceSize ob = o / al * al, span = (VkDeviceSize)img * (n - 1) + (VkDeviceSize)row * (h - 1) + (VkDeviceSize)w * 4;
     VkDescriptorBufferInfo di[2] = {{b, ob, o - ob + span}, {st.buf, st.off, sl * (VkDeviceSize)n}};
     VkWriteDescriptorSet wr[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &di[0]},
@@ -2864,11 +2933,13 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         b = first_run.buf; o = first_run.off; physical = first_run.physical;
     }
     int bounce = !k && (split || o % al != 0 || (img % row) != 0 || (align_slices && img % 4));   // Vulkan wants block-aligned offsets and layers a whole number of rows apart
+    int packed_ds = !dsm && ds_layout(im);
+    int coalesce_bt = !bounce && !packed_ds && !dsm && !split && !(to_tex && im->block_writer);
     if (bounce) {
         if (!vka_scratch(packed * (size_t)nz, al * 16, &s)) { free(split); return; }
         if (to_tex && split) bt_move(split, &s, 1, wb, rows, row, img, packed, nz);
         else if (to_tex) for (int z = 0; z < nz; z++) for (size_t y = 0; y < rows; y++) { VkBufferCopy bc = {o + z * img + y * row, s.off + z * packed + y * wb, wb}; vk.vkCmdCopyBuffer(g_cb, b, s.buf, 1, &bc); }
-        if (to_tex) vka_barrier(g_cb);
+        if (to_tex) vka_bar_transfer_to_transfer(g_cb);
         row = wb; img = packed;
     }
     // Keep buffer offsets ascending, including the depth words that ds_merge pairs with stencil.
@@ -2885,8 +2956,12 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         } else vka_tex_gw_opaque(physical, span);
         vka_img_read(im);
     }
-    int packed_ds = !dsm && ds_layout(im);
     if (packed_ds && !ds_move(im, lv, start, (uint32_t)nz, reverse, (VkOffset3D){c->r.xoffset, c->r.yoffset, 0}, (uint32_t)c->r.width, (uint32_t)c->r.height, buf, offset, row, img, to_tex)) { free(split); return; }
+    if (coalesce_bt) {
+        if (to_tex) { if (!k) xfer_buf_read(g_cb, buf, offset, span); xfer_img_write(g_cb, im->img); }
+        else { xfer_img_read(g_cb, im->img); xfer_buf_write(g_cb, buf, offset, span); }
+        xfer_op_begin();
+    }
     for (int first = packed_ds ? regions : 0; first < regions;) {
         VkBufferImageCopy rg[64];
         int n = regions - first < 64 ? regions - first : 64;
@@ -2904,13 +2979,14 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         }
         first += n;
     }
+    if (coalesce_bt) xfer_op_end();
     if (to_tex) {
         vka_img_written(im, VKA_SUP_COPY);
         im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, is3d ? 0 : start, is3d ? 1 : (uint32_t)(whole ? nz : regions),
                                               (VkRect2D){{c->r.xoffset, c->r.yoffset}, {c->r.width, c->r.height}});
     } else {
         if (bounce) {
-            vka_barrier(g_cb);
+            if (packed_ds || dsm) vka_bar_compute_to_transfer(g_cb); else vka_bar_transfer_to_transfer(g_cb);
             size_t srow = S.copy_stride ? (size_t)S.copy_stride : wb, simg = S.copy_img_stride ? (size_t)S.copy_img_stride : srow * rows;
             if (split) bt_move(split, &s, 0, wb, rows, srow, simg, packed, nz);
             else for (int z = 0; z < nz; z++) for (size_t y = 0; y < rows; y++) { VkBufferCopy bc = {s.off + z * packed + y * wb, o + z * simg + y * srow, wb}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &bc); }
@@ -2918,7 +2994,10 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     }
     if (split) free(split);
     g_stat_ops++;
-    vka_barrier(g_cb);
+    if (!coalesce_bt) {
+        if (!to_tex && !bounce && (packed_ds || dsm)) vka_bar_compute_to_all(g_cb);
+        else vka_bar_transfer_to_all(g_cb);
+    }
 }
 // A scaled or mirrored depth copy into a format the driver has no blit destination for (vka_t2tpath.h T2T_DEPTH_DRAW): per layer, a full-viewport triangle over the destination
 // rectangle (the present's rot.vert, its texture coordinates an affine map onto the source rectangle, so a mirror is a negative scale) whose fragment shader samples the source
@@ -3045,10 +3124,11 @@ static void draw_tex(const p_draw_tex *c) {
                        (c->s.x0 - c->d.x0 * dx) / size.width, (c->s.y0 - c->d.y0 * dy) / size.height};
         VkViewport vp = {0, 0, w, h, 0, 1};
         VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dst, .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
-                                       .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+                                       .loadOp = (!blend.blendEnable && blend.colorWriteMask == 0xf) ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD,
+                                       .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
         VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = rc, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &a};
         VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
-        vka_barrier(g_cb);
+        vka_xfer_flush(g_cb, VKA_CONSUME_GFX);
         vk.vkCmdBeginRendering(g_cb, &ri);
         vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
         vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dcp_lay, 0, 1, &wr);
@@ -3058,7 +3138,7 @@ static void draw_tex(const p_draw_tex *c) {
         vk.vkCmdEndRendering(g_cb);
         vka_dyn_invalidate();
         vka_img_written(im, VKA_SUP_PART); g_stat_draws++; g_stat_ops++;
-        vka_barrier(g_cb);
+        vka_bar_pass_end(g_cb, 1, 0, 0, 0);
     }
     vka_tex_drop(src);
 }
@@ -3069,7 +3149,7 @@ static int t2t_bits(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImage
     if (row % s->f.bpb || !V.push_desc || !vka_scratch((VkDeviceSize)row * h * n, 16, &b)) return 0;
     for (int to = 0; to < 2; to++) {
         vka_img *im = to ? d : s; VkImageSubresourceLayers l = to ? ds : ss; VkOffset3D at = to ? dd : so; int rev = reverse && !to;
-        if (to) vka_barrier(g_cb);
+        if (to) { if (ds_layout(s)) vka_bar_compute_to_transfer(g_cb); else vka_bar_transfer_to_transfer(g_cb); }
         if (ds_layout(im)) { if (!ds_move(im, l.mipLevel, l.baseArrayLayer, n, rev, at, w, h, b.buf, b.off, row, row * h, to)) return 0; continue; }
         l.aspectMask = im->f.kind < 3 ? VK_IMAGE_ASPECT_COLOR_BIT : im->f.kind == 4 ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT; l.layerCount = 1;
         for (uint32_t i = 0; i < n; i++) {
@@ -3082,12 +3162,13 @@ static int t2t_bits(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImage
 // A multisampled depth or stencil texture's resolve: sample 0 of each texel (the one mode every device has), by a pass that draws nothing
 static int depth_resolve(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, VkRect2D rc) {
     if (s->f.vk != d->f.vk || !(s->usage & d->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) { VRED_ONCE("depth resolve between formats %#x and %#x: left out", s->d.format, d->d.format); return 0; }
-    vka_barrier(g_cb);
+    vka_xfer_flush(g_cb, VKA_CONSUME_GFX);
     for (uint32_t i = 0; i < ds.layerCount; i++) {
         VkImageView sv = vka_view(s, s->f.vk, VK_IMAGE_VIEW_TYPE_2D, s->aspect, ss.mipLevel, 1, ss.baseArrayLayer + i, 1, NULL), dv = vka_view(d, d->f.vk, VK_IMAGE_VIEW_TYPE_2D, d->aspect, ds.mipLevel, 1, ds.baseArrayLayer + i, 1, NULL);
         if (!sv || !dv) return 0;
+        // MSAA source is read-only here: STORE_OP_NONE elides MSAA tile writeback while still executing the resolve into dv
         VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = sv, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT, .resolveImageView = dv, .resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL,
-                                       .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+                                       .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = V.store_op_none ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_STORE};
         VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = rc, .layerCount = 1, .pDepthAttachment = s->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? &a : NULL, .pStencilAttachment = s->aspect & VK_IMAGE_ASPECT_STENCIL_BIT ? &a : NULL};
         vk.vkCmdBeginRendering(g_cb, &ri); vk.vkCmdEndRendering(g_cb);
     }
@@ -3104,14 +3185,16 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
     uint32_t sw, sh; level_size(s, ss.mipLevel, &sw, &sh);
     float pc[6] = {(float)(x1 - x0) / sw, 0, 0, (float)(y1 - y0) / sh, (float)x0 / sw, (float)y0 / sh};   // uv = m * p + t, p = 0..1 over the viewport
     VkViewport v = {(float)dr.offset.x, (float)dr.offset.y, (float)dr.extent.width, (float)dr.extent.height, 0, 1};
-    vka_barrier(g_cb);
+    vka_xfer_flush(g_cb, VKA_CONSUME_GFX);
     // A later view can fail after the first layer bound a static pipeline.
     vka_dyn_invalidate();
     for (uint32_t i = 0; i < ds.layerCount; i++) {
         VkImageView sv = vka_view(s, s->f.view ? s->f.view : s->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, ss.mipLevel, 1, ss.baseArrayLayer + (reverse ? ss.layerCount - 1 - i : i), 1, NULL);
         VkImageView dv = vka_view(d, d->f.vk, VK_IMAGE_VIEW_TYPE_2D, d->aspect, ds.mipLevel, 1, ds.baseArrayLayer + i, 1, NULL);
         if (!sv || !dv) return 0;
-        VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dv, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+        // Full-renderArea overwrite with COMPARE_OP_ALWAYS + depthWriteEnable: DONT_CARE elides the Sysmem->GMEM depth tile load
+        VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dv, .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                       .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
         VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = dr, .layerCount = 1, .pDepthAttachment = &a};
         VkDescriptorImageInfo ii = {g_dcp_smp, sv, VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
@@ -3169,7 +3252,8 @@ static VkImage t2t_scratch(VkFormat format, uint32_t w, uint32_t h, int exact, V
     }
     if (slots[replace]) vka_after(slots[replace]->fence, t2t_free, slots[replace]);
     slots[replace] = slot; slot->format = format; slot->w = w; slot->h = h; slot->fence = fence;
-    vka_img_barrier(g_cb, slot->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    vka_img_bar2(g_cb, slot->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                 VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     return slot->img;
 }
 
@@ -3217,9 +3301,11 @@ static void copy_t2t(const p_copy_t2t *c) {
     VkImageSubresourceLayers ss = {sa, sl, s3 ? 0 : sz, s3 ? 1 : (uint32_t)nz}, ds = {sa, dl, d3 ? 0 : dz, d3 ? 1 : (uint32_t)nz};
     if (ss.baseArrayLayer + ss.layerCount > s->layers || ds.baseArrayLayer + ds.layerCount > d->layers) { VRED_ONCE("texture copy layers out of range"); return; }
     VkRect2D stored = {{c->dr.xoffset, c->dr.yoffset}, {c->dr.width, c->dr.height}};
+    int t2t_kind = 0;   // 0 = pure transfer (coalesceable), 1 = depth_resolve pass, 2 = t2t_bits/scratch (flush transfer_to_all)
     if (bits) {
         if (c->sr.width <= 0 || c->sr.height <= 0) return;
         if (!t2t_bits(s, d, ss, ds, reverse, (VkOffset3D){c->sr.xoffset, c->sr.yoffset, 0}, (VkOffset3D){c->dr.xoffset, c->dr.yoffset, 0}, (uint32_t)c->sr.width, (uint32_t)c->sr.height)) { VRED_ONCE("copy between a color and a depth texture (formats %#x → %#x): no scratch memory or push descriptors: left out", c->src->d.format, c->dst->d.format); return; }
+        t2t_kind = 2;
         goto written;
     }
     if (c->flags & DM_COPY_RESOLVE && s->samples > 1 && d->samples == 1) {
@@ -3232,9 +3318,15 @@ static void copy_t2t(const p_copy_t2t *c) {
             if (!r.extent.width || !r.extent.height) return;
             stored = (VkRect2D){{r.dstOffset.x, r.dstOffset.y}, {r.extent.width, r.extent.height}};
         }
-        if (sa == VK_IMAGE_ASPECT_COLOR_BIT) vk.vkCmdResolveImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+        if (sa == VK_IMAGE_ASPECT_COLOR_BIT) {
+            xfer_img_read(g_cb, s->img); xfer_img_write(g_cb, d->img);
+            xfer_op_begin();
+            vk.vkCmdResolveImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+            xfer_op_end();
+        }
         else if (r.srcOffset.x != r.dstOffset.x || r.srcOffset.y != r.dstOffset.y) { VRED_ONCE("depth resolve that moves its rectangle: left out"); return; }
         else if (!depth_resolve(s, d, ss, ds, stored)) return;
+        else t2t_kind = 1;
         goto written;
     }
     // Depth/stencil transfers require matching formats even if the texels have the same size.
@@ -3264,6 +3356,8 @@ bit_copy:
         VkImageCopy r = {ss, {c->sr.xoffset, c->sr.yoffset, src_z}, ds, {c->dr.xoffset, c->dr.yoffset, dst_z},
                          {(uint32_t)c->sr.width, (uint32_t)c->sr.height, s3 || (g_copy_slices && d3) ? (uint32_t)nz : 1}};
         if (reverse) r.srcSubresource.layerCount = r.dstSubresource.layerCount = r.extent.depth = 1;
+        xfer_img_read(g_cb, s->img); xfer_img_write(g_cb, d->img);
+        xfer_op_begin();
         for (int i = 0; i < (reverse ? nz : 1); i++) {
             if (reverse) {
                 if (s3) r.srcOffset.z = src_z + nz - 1 - i;
@@ -3273,6 +3367,7 @@ bit_copy:
             }
             vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
         }
+        xfer_op_end();
     } else {   // a scaled, mirrored or format-changing copy: a blit (filtered with LINEAR_FILTER), or a draw into a depth format that is no blit destination (vka_t2tpath.h)
         VkFormat bs = s->f.vk, bd = d->f.vk;
         VkImage src = s->img, dst = d->img;
@@ -3307,7 +3402,7 @@ bit_copy:
         if (path == T2T_DEPTH_DRAW) {
             if (df->kind == 5) VRED_ONCE("scaled depth-stencil copy (format %#x) without a blit destination: its depth is copied, its stencil is not", d->d.format);
             if (!t2t_depth_draw(s, d, ss, ds, reverse, x0, y0, x1, y1, (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}})) return;
-            vka_img_read(s); vka_img_written(d, VKA_SUP_COPY); g_stat_ops++; vka_barrier(g_cb); return;
+            vka_img_read(s); vka_img_written(d, VKA_SUP_COPY); g_stat_ops++; vka_bar_pass_end(g_cb, 0, 1, 0, 0); return;
         }
         VkImageBlit r = {ss, {{x0, y0, 0}, {x1, y1, 1}}, ds, {{c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.xoffset + c->dr.width, c->dr.yoffset + c->dr.height, 1}}};
         VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, bs, &fp);
@@ -3325,6 +3420,8 @@ bit_copy:
                 if (s3) { r.srcOffsets[0].z = sz + (reverse ? nz : 0); r.srcOffsets[1].z = sz + (reverse ? 0 : nz); }
                 if (d3) { r.dstOffsets[0].z = dz; r.dstOffsets[1].z = dz + nz; }
             }
+            xfer_img_read(g_cb, s->img); xfer_img_write(g_cb, d->img);
+            xfer_op_begin();
             if (reverse && !s3) {
                 r.srcSubresource.layerCount = r.dstSubresource.layerCount = 1;
                 for (int i = 0; i < nz; i++) {
@@ -3333,7 +3430,9 @@ bit_copy:
                     vk.vkCmdBlitImage(g_cb, src, VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &r, fl);
                 }
             } else vk.vkCmdBlitImage(g_cb, src, VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &r, fl);
+            xfer_op_end();
         } else {
+            t2t_kind = 2;
             VkImageSubresourceLayers layer = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             VkImageCopy in = {ss, {c->sr.xoffset, c->sr.yoffset, 0}, layer, {0, 0, 0}, {c->sr.width, c->sr.height, 1}};
             VkImageCopy out = {layer, {0, 0, 0}, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {c->dr.width, c->dr.height, 1}};
@@ -3351,14 +3450,14 @@ bit_copy:
                 else out.dstSubresource.baseArrayLayer = dz + k;
                 r.srcSubresource = src == s->img ? in.srcSubresource : layer;
                 r.dstSubresource = dst == d->img ? out.dstSubresource : layer;
-                if (i) vka_barrier(g_cb);   // the previous layer's reads finish before scratch is reused
+                if (i) vka_bar_transfer_to_transfer(g_cb);   // the previous layer's reads finish before scratch is reused
                 if (src != s->img) {
                     vk.vkCmdCopyImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, src, VK_IMAGE_LAYOUT_GENERAL, 1, &in);
-                    vka_barrier(g_cb);
+                    vka_bar_transfer_to_transfer(g_cb);
                 }
                 vk.vkCmdBlitImage(g_cb, src, VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &r, fl);
                 if (dst != d->img) {
-                    vka_barrier(g_cb);
+                    vka_bar_transfer_to_transfer(g_cb);
                     vk.vkCmdCopyImage(g_cb, dst, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &out);
                 }
             }
@@ -3368,8 +3467,14 @@ written:
     vka_img_read(s);
     vka_img_written(d, VKA_SUP_COPY);
     g_stat_ops++;
-    d->block_wrote = 1; if (d->block_writer) vka_block_store(g_cb, d, dl, ds.baseArrayLayer, ds.layerCount, stored);
-    vka_barrier(g_cb);
+    d->block_wrote = 1;
+    if (d->block_writer) {
+        if (!t2t_kind) vka_xfer_flush(g_cb, VKA_CONSUME_ALL);
+        else if (t2t_kind == 1) vka_bar_pass_end(g_cb, 0, 1, 0, 0);
+        else vka_bar_transfer_to_all(g_cb);
+        vka_block_store(g_cb, d, dl, ds.baseArrayLayer, ds.layerCount, stored);
+    } else if (t2t_kind == 1) vka_bar_pass_end(g_cb, 0, 1, 0, 0);
+    else if (t2t_kind == 2) vka_bar_transfer_to_all(g_cb);
 }
 
 // NVN2's DLSS (OP_DLSS, hle_nvn.c "NVN2's DLSS"): the network has no Vulkan counterpart, so the replay writes the output texture itself, so the game's post chain reads a
@@ -3510,7 +3615,7 @@ static void dlss_eval(const p_dlss *o) {
     VkFilter fl = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     vk.vkCmdBlitImage(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r, fl);
     vka_img_read(s); vka_img_written(d, VKA_SUP_COPY); g_stat_ops++;
-    vka_barrier(g_cb);
+    vka_bar_transfer_to_all(g_cb);
     n++;
     if (n == 1 || (!(n & (n - 1)) && n <= 4096))
         VLOGQ(draw, "DLSS stand-in (%s): %dx%d at %d,%d of %#x %ux%u → %dx%d at %d,%d of %#x %ux%u, reset %u, jitter %.3f %.3f (%llu evaluations)", fl == VK_FILTER_LINEAR ? "bilinear" : "nearest",
@@ -3713,7 +3818,9 @@ static void mdx_copy(const uint64_t *inds, int n) {
     vka_span s;
     if (!n) return;
     if (!vka_scratch(16 * (VkDeviceSize)n, 16, &s)) { VRED_ONCE("indirect mesh draws: no scratch memory for the {count, 1, 1} copies"); return; }
-    vka_barrier(g_cb);   // after what wrote the records
+    vka_bar_mem2(g_cb, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                 VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, 0);   // after what wrote the records
     for (int k = 0; k < n; k++) {
         VkBuffer b; VkDeviceSize o; VkDeviceSize d = s.off + 16 * (VkDeviceSize)k;
         if (!vka_indirect_range(inds[k], 8, &b, &o) || (o & 3)) continue;   // (the draw skips it, logged there)
@@ -3724,7 +3831,8 @@ static void mdx_copy(const uint64_t *inds, int n) {
         uint32_t w[2] = {0};
         if (vka_cpu_read(inds[k], w, sizeof w) && w[1]) VRED_ONCE("indirect mesh draw record at %#llx has first workgroup %u (as the CPU sees it): not applied", (unsigned long long)inds[k], w[1]);
     }
-    vka_barrier(g_cb);   // before the indirect reads
+    vka_bar_mem2(g_cb, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT, 0);   // before the indirect reads
     if (g_mdx_scans + g_mdx_splits == 1 || (g_mdx_scans + g_mdx_splits) % 20000 == 0)
         VLOGQ(draw, "indirect mesh draws: {count, first} records copied as {count, 1, 1}: %llu copies, %llu look-aheads, %llu render passes split for one", (unsigned long long)g_mdx_copies,
              (unsigned long long)g_mdx_scans, (unsigned long long)g_mdx_splits);
@@ -3801,12 +3909,9 @@ VkBuffer vka_qdx_ib(void) {
     return g_qdx_ib;
 }
 static void qdx_phase_barrier(VkCommandBuffer cb, int phase) {
-    VkPipelineStageFlags src = phase == 1 ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    VkPipelineStageFlags dst = phase == 1 ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
-    VkAccessFlags sa = phase == 1 ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_SHADER_WRITE_BIT;
-    VkAccessFlags da = phase == 1 ? (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT) : VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = sa, .dstAccessMask = da};
-    vk.vkCmdPipelineBarrier(cb, src, dst, 0, 1, &mb, 0, NULL, 0, NULL);
+    if (phase == 1) vka_bar_transfer_to_compute(cb);
+    else vka_bar_mem2(cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT, 0);
 }
 static void qdx_convert(const uint64_t *inds, int n) {
     if (!n) return;
@@ -3815,7 +3920,9 @@ static void qdx_convert(const uint64_t *inds, int n) {
     vka_span s;
     if (!vka_scratch((VkDeviceSize)n * stride, stride, &s)) { VRED_ONCE("indirect quad draws: no scratch memory for conversion"); return; }
     memset(s.ptr, 0, (size_t)((VkDeviceSize)n * stride));
-    vka_barrier(g_cb);
+    vka_bar_mem2(g_cb, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                 VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, 0);
     uint64_t vi[256]; VkDeviceSize vo[256]; int nv = 0;
     for (int k = 0; k < n && k < 256; k++) {
         VkBuffer b; VkDeviceSize o;
@@ -4180,6 +4287,70 @@ static int unseen_op(uint32_t op, const void *a) {
     default: return 0;
     }
 }
+// Lightweight bounded lookahead across the current pass's linear command stream to tell
+// vka_draw.c rp_begin whether depth/stencil is read-only (STORE_OP_NONE) or unused (LOAD_OP_NONE + STORE_OP_NONE).
+// Returns 0 on any call/jump/cap ambiguity; rp_begin also enforces a runtime split-on-write safety guard.
+static unsigned rp_ds_scan(const uint8_t *p, const vka_dstate *d, const p_set_rt *rt, int has_rt) {
+    if (!has_rt || !rt->depth || (!V.store_op_none && !V.load_op_none)) return 0;
+    ds_st ds = d->ds;
+    uint32_t st_wmask[2] = {d->st_wmask[0], d->st_wmask[1]};
+    int dbnd_on = d->dbnd.on != 0, rast_discard = d->rast_discard != 0;
+    unsigned flags = 0;
+    for (int step = 0; step < 256; step++) {
+        op_hdr h; memcpy(&h, p, sizeof h);
+        if (h.size < 8) return 0;
+        const void *a = p + 8;
+        switch (h.op) {
+        case OP_DRAW: case OP_DRAW_IDX:
+            if (!rast_discard) {
+                if (ds.dt || (V.depth_bounds && dbnd_on)) flags |= VKA_DSH_D_READ;
+                if (ds.dt && ds.dw) flags |= VKA_DSH_D_WRITE;
+                if (ds.st) {
+                    flags |= VKA_DSH_S_READ;
+                    #define DSSOP(x) (uint8_t)((x) >= 1 && (x) <= 8 ? (x) - 1 : 0)
+                    const uint8_t so[6] = {DSSOP(ds.fail_f), DSSOP(ds.zpass_f), DSSOP(ds.zfail_f),
+                                           DSSOP(ds.fail_b), DSSOP(ds.zpass_b), DSSOP(ds.zfail_b)};
+                    #undef DSSOP
+                    if (vklb_stencil_writes(1, st_wmask[0], st_wmask[1], so)) flags |= VKA_DSH_S_WRITE;
+                }
+                if ((flags & (VKA_DSH_D_WRITE | VKA_DSH_S_WRITE)) == (VKA_DSH_D_WRITE | VKA_DSH_S_WRITE))
+                    return VKA_DSH_VALID | flags;
+            }
+            break;
+        case OP_BIND_STATE: {
+            const p_bind_state *b = a;
+            if (b->kind == 5) memcpy(&ds, b->bytes, sizeof ds);
+            break;
+        }
+        case OP_STENCIL: {
+            const p_stencil *b = a;
+            if (b->which == 1)
+                for (int f = 0; f < 2; f++) if (b->face & (1 << f)) st_wmask[f] = (uint32_t)b->mask;
+            break;
+        }
+        case OP_DEPTH_BOUNDS: dbnd_on = ((const p_depth_bounds *)a)->on != 0; break;
+        case OP_RAST_DISCARD: rast_discard = ((const p_rast_discard *)a)->on != 0; break;
+        case OP_CLEAR_DS: {
+            const p_clear_ds *c = a;
+            if (c->depth_mask) flags |= VKA_DSH_D_WRITE;
+            if ((unsigned)c->stencil_mask & 0xffu) flags |= VKA_DSH_S_WRITE;
+            break;
+        }
+        case OP_SET_RT:
+            if (!vka_rt_same((const p_set_rt *)a, 1, rt, 1)) return VKA_DSH_VALID | flags;
+            break;
+        case OP_END: case OP_DISPATCH: case OP_DLSS: case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B:
+        case OP_COPY_T2T: case OP_CLEAR_BUF: case OP_CLEAR_TEX: case OP_DRAW_TEX: case OP_RESOLVE_DEPTH:
+        case OP_AS_BUILD: case OP_AS_COPY: case OP_MESSAGE_RESET:
+            return VKA_DSH_VALID | flags;
+        case OP_CALL: case OP_JUMP: case OP_WAIT_EVENT: case OP_WAIT_SYNC:
+            return 0;
+        default: break;
+        }
+        p += h.size;
+    }
+    return 0;
+}
 #include "vka_accel.inc"
 static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk holds where it goes on)
     for (;;) {
@@ -4334,8 +4505,8 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             break; }
         case OP_ENGINE_COND: engine_cond(a); break;
         case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8); if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) oq_reset(); else if (tfc_type(t) && vka_tf_enabled()) { g_tfc_on = 1; post((pop){8, 0, 0, (uint32_t)t}); } else ps_mark(t, 0); break; }
-        case OP_CLEAR_BUF: mdx_write(); qdx_write(); if (g_cb && !S.copy_skip) { const p_clear_buf *cb = a; vka_rw_pre(g_cb); buf_fill(cb->addr, cb->size, cb->value); vka_barrier(g_cb); vka_rw_point(g_cb, 'f', 0, cb->value, cb->addr); } break;
-        case OP_COPY_B2B: mdx_write(); qdx_write(); if (g_cb && !S.copy_skip) { uint64_t s_, d, n; memcpy(&s_, a, 8); memcpy(&d, (const uint8_t *)a + 8, 8); memcpy(&n, (const uint8_t *)a + 16, 8); vka_rw_pre(g_cb); buf_copy(s_, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'c', 0, s_, d); } break;
+        case OP_CLEAR_BUF: mdx_write(); qdx_write(); if (g_cb && !S.copy_skip) { const p_clear_buf *cb = a; vka_rw_pre(g_cb); buf_fill(cb->addr, cb->size, cb->value); if (g_crumb_lv >= 5) vka_xfer_flush(g_cb, VKA_CONSUME_ALL); vka_rw_point(g_cb, 'f', 0, cb->value, cb->addr); } break;
+        case OP_COPY_B2B: mdx_write(); qdx_write(); if (g_cb && !S.copy_skip) { uint64_t s_, d, n; memcpy(&s_, a, 8); memcpy(&d, (const uint8_t *)a + 8, 8); memcpy(&n, (const uint8_t *)a + 16, 8); vka_rw_pre(g_cb); buf_copy(s_, d, n); if (g_crumb_lv >= 5) vka_xfer_flush(g_cb, VKA_CONSUME_ALL); vka_rw_point(g_cb, 'c', 0, s_, d); } break;
         case OP_MESSAGE_RESET: {
             if (!g_cb || h.size != 8 + sizeof(p_msg_reset)) break;
             p_msg_reset msg;
@@ -4353,10 +4524,11 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (done != sizeof header) { VRED_ONCE("unmapped message header"); break; }
             mdx_write(); qdx_write(); vka_rw_pre(g_cb);
             buf_update(header, msg.target, sizeof header);
-            vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, sizeof header, msg.target);
+            if (g_crumb_lv >= 5) vka_xfer_flush(g_cb, VKA_CONSUME_ALL);
+            vka_rw_point(g_cb, 'u', 0, sizeof header, msg.target);
             break;
         }
-        case OP_UPDATE_UB: mdx_write(); qdx_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end(); vka_rw_pre(g_cb); buf_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
+        case OP_UPDATE_UB: mdx_write(); qdx_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end(); vka_rw_pre(g_cb); buf_update((const uint8_t *)a + 16, d, n); if (g_crumb_lv >= 5) vka_xfer_flush(g_cb, VKA_CONSUME_ALL); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
         case OP_SET_RT: S.rt = *(const p_set_rt *)a; S.has_rt = 1; if (vka_grid_enabled) grid_target_request("target"); break;
         case OP_SCISSOR: S.sc = *(const p_scissor *)a; S.has_sc = 1; break;
         case OP_COPY_STRIDE: { const p_copy_stride *cs = a; if (cs->image) S.copy_img_stride = cs->stride; else S.copy_stride = cs->stride; break; }
@@ -4369,17 +4541,19 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_COPY_B2T: if (g_cb && !S.copy_skip) copy_bt(a, 1); break;
         case OP_COPY_T2B: mdx_write(); qdx_write(); if (g_cb && !S.copy_skip) { vka_rw_pre(g_cb); copy_bt(a, 0); vka_rw_point(g_cb, 't', 0, 0, 0); } break;
         case OP_COPY_T2T: if (g_cb && !S.copy_skip) copy_t2t(a); break;
-        case OP_DLSS: if (!compute_skipped() && g_cb) dlss_eval(a); break;
-        case OP_AS_BUILD: mdx_write(); qdx_write(); if (!compute_skipped() && g_cb) as_build(g_cb, a); break;
-        case OP_AS_COPY: mdx_write(); qdx_write(); if (!compute_skipped() && g_cb) as_copy(g_cb, a); break;
-        case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
+        case OP_DLSS: if (!compute_skipped() && g_cb) { vka_xfer_flush(g_cb, VKA_CONSUME_ALL); dlss_eval(a); } break;
+        case OP_AS_BUILD: mdx_write(); qdx_write(); if (!compute_skipped() && g_cb) { vka_xfer_flush(g_cb, VKA_CONSUME_ALL); as_build(g_cb, a); } break;
+        case OP_AS_COPY: mdx_write(); qdx_write(); if (!compute_skipped() && g_cb) { vka_xfer_flush(g_cb, VKA_CONSUME_ALL); as_copy(g_cb, a); } break;
+        case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_bar_full(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
         case OP_DRAW: if (vka_grid_enabled) grid_target_request("draw_request"); if (S.rc_eval) rc_draw_count();
                       if (S.rc_skip) { vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition"); memu_cond_skip(p, a, h.size); }
                       if (!S.rc_skip && g_cb) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t); g_stat_draws++; mdx_before_draw(p, d); qdx_before_draw(p, d); memu_before_draw(p, d); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
+                          if (!vka_rp_is_open() && S.has_rt && S.rt.depth) vka_rp_ds_hint(rp_ds_scan(p, &S.d, &S.rt, S.has_rt));
                           vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, NULL); oq_lost(sk); } else if (!S.rc_skip && g_oq_count) g_oq_lost++; break;
         case OP_DRAW_IDX: if (vka_grid_enabled) grid_target_request("draw_idx_request"); if (S.rc_eval) rc_draw_count();
                           if (S.rc_skip) vka_rtlog_skip(&S.rt, S.has_rt, &S.d, "skipped by a render condition");
                           if (!S.rc_skip && g_cb) { p_draw_idx t; g_stat_draws++; mdx_before_draw(p, NULL); qdx_before_draw(p, NULL); memu_before_draw(p, NULL); uint64_t sk = 0; if (g_oq_count) vka_draw_stats(NULL, &sk, NULL, NULL);
+                          if (!vka_rp_is_open() && S.has_rt && S.rt.depth) vka_rp_ds_hint(rp_ds_scan(p, &S.d, &S.rt, S.has_rt));
                           vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, NULL, draw_idx_rec(a, h.size, &t)); oq_lost(sk); } else if (!S.rc_skip && g_oq_count) g_oq_lost++; break;
         case OP_DISPATCH:
             mdx_write(); qdx_write();
@@ -4422,6 +4596,7 @@ void vka_rp_gate(uint64_t g, VkEvent ev) {
     if (g > g_gate_next) g_gate_next = g;   // (two gates before a submission: the later one, as gates open in order)
     if (g_cb && ev) {   // (outside a pass: a wait with the host stage may not be in one)
         vka_rp_end();
+        vka_xfer_flush(g_cb, VKA_CONSUME_ALL);
         gate_ev_arg ga = {g_cb, ev};
         if (!vka_enc_call(gate_ev_wait, &ga, sizeof ga)) gate_ev_wait(&ga);
         vka_crumb(g_cb, CR_GATE, g);   // DM_VK_CRUMBS: the GPU got past the gate's semaphore and its event (warm-play losses at a gate: which of the two held it)

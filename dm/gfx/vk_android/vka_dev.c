@@ -317,6 +317,28 @@ static int init_once(void) {
     // VK_KHR_compute_shader_derivatives: the SPIR-V of the FSR 4.1 Lite passes (DM_VK_NDSR=5, vka_draw.c ndsr_fsr4) takes derivatives in compute workgroups
     int x_cderiv = has_ext(de, nde, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
     if (x_cderiv) dext[ndext++] = VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME;
+    // Mobile TBDR & synchronization extensions: store/load op NONE, feedback loop layout, unused attachments, unified image layouts, QCOM tile properties
+    const char *x_lsop = has_ext(de, nde, VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME) ? VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME
+                       : has_ext(de, nde, VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME) ? VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME : NULL;
+    int x_qstore = !x_lsop && has_ext(de, nde, VK_QCOM_RENDER_PASS_STORE_OPS_EXTENSION_NAME);
+    if (x_lsop) dext[ndext++] = x_lsop;
+    else if (x_qstore) dext[ndext++] = VK_QCOM_RENDER_PASS_STORE_OPS_EXTENSION_NAME;
+#ifdef VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME
+    int x_fbloop = has_ext(de, nde, VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME);
+    if (x_fbloop) dext[ndext++] = VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME;
+#endif
+#ifdef VK_EXT_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_EXTENSION_NAME
+    int x_unused = has_ext(de, nde, VK_EXT_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_EXTENSION_NAME);
+    if (x_unused) dext[ndext++] = VK_EXT_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_EXTENSION_NAME;
+#endif
+#ifdef VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME
+    int x_uil = has_ext(de, nde, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
+    if (x_uil) dext[ndext++] = VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME;
+#endif
+#ifdef VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME
+    int x_tprops = has_ext(de, nde, VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME);
+    if (x_tprops) dext[ndext++] = VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME;
+#endif
     V.fsr_ahb = 0;
 #ifdef NX_FSR4_LITE
     const char *fg_engine = getenv("DM_FG_ENGINE");
@@ -406,6 +428,22 @@ static int init_once(void) {
     static VkPhysicalDeviceRayQueryFeaturesKHR frq = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
     LINK(x_ray, fas) LINK(x_ray, frq)
     LINK(x_image64, fimage64) LINK(x_code, fcode) LINK(merge, f8) LINK(x_vin, fvin) LINK(x_rob, frob) LINK(x_i8, fi8) LINK(x_div, fdiv) LINK(x_ph, fph) LINK(x_gpl, fgpl) LINK(x_mesh, fmesh) LINK(x_fault, ffault) LINK(x_cr, fcr) LINK(x_tba, ftba) LINK(x_cderiv, fcd)
+#ifdef VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME
+    static VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT ffbloop = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_FEATURES_EXT};
+    LINK(x_fbloop, ffbloop)
+#endif
+#ifdef VK_EXT_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_EXTENSION_NAME
+    static VkPhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT funused = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_FEATURES_EXT};
+    LINK(x_unused, funused)
+#endif
+#ifdef VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME
+    static VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR fuil = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR};
+    LINK(x_uil, fuil)
+#endif
+#ifdef VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME
+    static VkPhysicalDeviceTilePropertiesFeaturesQCOM ftprops = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TILE_PROPERTIES_FEATURES_QCOM};
+    LINK(x_tprops, ftprops)
+#endif
     static VkPhysicalDeviceRepresentativeFragmentTestFeaturesNV frep = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_REPRESENTATIVE_FRAGMENT_TEST_FEATURES_NV};
     LINK(x_rep, frep)
     static VkPhysicalDeviceExtendedDynamicState3FeaturesEXT fmask = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT};
@@ -483,6 +521,21 @@ static int init_once(void) {
     V.nonuniform = !!f12.shaderUniformBufferArrayNonUniformIndexing | !!f12.shaderSampledImageArrayNonUniformIndexing << 1 | !!f12.shaderStorageBufferArrayNonUniformIndexing << 2 |
         !!f12.shaderStorageImageArrayNonUniformIndexing << 3;   // (enabled with the rest of f12) vka_guestnu.h
     V.imageless = f12.imagelessFramebuffer;   // (enabled with the rest of f12)
+    V.store_op_none = x_lsop != NULL || x_qstore || V.props.apiVersion >= VK_API_VERSION_1_3;
+    V.load_op_none = x_lsop != NULL || V.props.apiVersion >= VK_MAKE_API_VERSION(0, 1, 4, 0);
+#ifdef VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME
+    V.feedback_loop = x_fbloop && ffbloop.attachmentFeedbackLoopLayout;
+#endif
+#ifdef VK_EXT_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_EXTENSION_NAME
+    V.unused_att = x_unused && funused.dynamicRenderingUnusedAttachments;
+#endif
+#ifdef VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME
+    fuil.unifiedImageLayoutsVideo = VK_FALSE;
+    V.unified_layout = x_uil && fuil.unifiedImageLayouts;
+#endif
+#ifdef VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME
+    V.tile_props = x_tprops && ftprops.tileProperties;
+#endif
     V.draw_count = f12.drawIndirectCount;
     V.minmax = f12.samplerFilterMinmax;   // (enabled with the rest of f12)
     fas.accelerationStructureCaptureReplay = fas.accelerationStructureHostCommands = VK_FALSE;
@@ -523,6 +576,14 @@ static int init_once(void) {
     V.sample_pos = x_pos && vk.vkCmdSetSampleLocationsEXT ? (int)ppos.sampleLocationSampleCounts : 0;
     V.sample_pos_depth = pdr0.driverID == VK_DRIVER_ID_MESA_TURNIP ? V.sample_pos : V.sample_pos & ~1;
     V.discard_rect = x_discard && pdiscard.maxDiscardRectangles && vk.vkCmdSetDiscardRectangleEXT;
+    V.sync2 = f13.synchronization2 && vk.vkCmdPipelineBarrier2 != NULL;
+#ifdef VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME
+    if (V.tile_props) {
+        V.get_dr_tile_props = (PFN_vkGetDynamicRenderingTilePropertiesQCOM)vk.vkGetDeviceProcAddr(V.dev, "vkGetDynamicRenderingTilePropertiesQCOM");
+        V.get_fb_tile_props = (PFN_vkGetFramebufferTilePropertiesQCOM)vk.vkGetDeviceProcAddr(V.dev, "vkGetFramebufferTilePropertiesQCOM");
+        if (!V.get_dr_tile_props && !V.get_fb_tile_props) V.tile_props = 0;
+    }
+#endif
 #undef D
     void vka_hostmem_install(void); vka_hostmem_install();   // the live objects counted (vka_hostmem.c): first, so the wrappers below call through it
     if (!vk.vkMapMemory2KHR) vk.vkMapMemory2KHR = (PFN_vkMapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkMapMemory2");   // core in 1.4
@@ -647,7 +708,7 @@ static int init_once(void) {
     }
     auto_log(&(vka_auto_in){.driver_id = V.driver_id, .qcom_old = V.qcom_old, .mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT, .prof_oq_split = DM_GAME_OCCLUSION_SPLIT_PASS,
-                            .a8xx = vka_auto_a8xx(V.props.deviceID), .a740 = vka_auto_a740(V.props.deviceID)}, pdr.driverName);
+                            .a8xx = vka_auto_a8xx(V.props.deviceID), .a740 = vka_auto_a740(V.props.deviceID), .imageless = V.imageless}, pdr.driverName);
     vka_enc_install();
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;
@@ -695,6 +756,9 @@ static int init_once(void) {
          V.push_desc ? "yes" : "no", V.max_push, V.vin_dyn ? "yes" : "no", V.null_desc ? "yes" : "no", V.idx8 ? "yes" : "no", V.divisor ? "yes" : "no", V.logic_op ? "yes" : "no",
          V.dual_src ? "yes" : "no", V.geom ? "yes" : "no", V.tess ? "yes" : "no", (unsigned long long)V.ub_align, (unsigned long long)V.ub_range, (unsigned long long)V.sb_align, V.subgroup_size, V.subgroup_min, V.subgroup_max,
          V.props.limits.maxVertexInputAttributes, V.max_vin_bindings);
+    VLOGQ(dev, "TBDR / sync2: sync2 %s, store_op_none %s, load_op_none %s, feedback_loop %s, unused_attachments %s, unified_image_layouts %s, tile_properties %s",
+          V.sync2 ? "yes" : "no", V.store_op_none ? "yes" : "no", V.load_op_none ? "yes" : "no",
+          V.feedback_loop ? "yes" : "no", V.unused_att ? "yes" : "no", V.unified_layout ? "yes" : "no", V.tile_props ? "yes" : "no");
     if (placed && V.placed && VKA_ENV("DM_VK_PLACED_PROBE", 1)) { vka_placed_probe_n(64 << 10, 1); vka_placed_probe_n(32 << 20, 1); }   // (diagnostic only: V.placed stays as advertised)
     void vka_driver_notes(void); vka_driver_notes();   // what driver_open did before the log was open (the Turnip UBWC hint)
     if (!V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");

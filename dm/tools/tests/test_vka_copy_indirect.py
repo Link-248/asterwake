@@ -82,6 +82,16 @@ static int vka_mesh_on(void) { return 1; }
 static int vka_rp_on(void) { return inside; }
 static void vka_rp_end(void) { inside=0; }
 static void vka_barrier(int cb) {}
+#define vka_bar_mem2(...) ((void)0)
+#ifndef VULKAN_CORE_H_
+enum {
+    VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT = 1, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT = 2,
+    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT = 4, VK_PIPELINE_STAGE_2_COPY_BIT = 8,
+    VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT = 16,
+    VK_ACCESS_2_SHADER_WRITE_BIT = 1, VK_ACCESS_2_TRANSFER_WRITE_BIT = 2,
+    VK_ACCESS_2_TRANSFER_READ_BIT = 4, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT = 8
+};
+#endif
 static int qdx_init_pipe(void) { return 1; }
 static void qdx_phase_barrier(int cb, int phase) {}
 static void vka_dyn_invalidate(void) {}
@@ -353,6 +363,17 @@ static struct { typeof(regions) *regions; typeof(move) *move; } vk = {regions, m
 #define vka_img_written(...) (++writes)
 #define vka_block_store(cb,im,lv,base,num,...) (assert((base)==5 && (num)==129),++stores)
 #define vka_barrier(...) (++barriers)
+static int g_cb;
+#define vka_bar_transfer_to_transfer(...) (++barriers)
+#define vka_bar_compute_to_transfer(...) (++barriers)
+#define vka_bar_compute_to_all(...) (++barriers)
+#define vka_bar_transfer_to_all(...) (++barriers)
+#define xfer_buf_read(...) ((void)0)
+#define xfer_buf_write(...) ((void)0)
+#define xfer_img_read(...) ((void)0)
+#define xfer_img_write(...) ((void)0)
+#define xfer_op_begin() ((void)0)
+#define xfer_op_end() ((void)0)
 #define VLOG(...) ((void)0)
 #define VRED(...) (++errors)
 #define VRED_ONCE(...) ((void)0)
@@ -556,9 +577,20 @@ static uint64_t vka_rp_fence(void) { return fence; }
 #define vka_mem_type(...) 0u
 #define vka_imem_bind(...) 0
 #define vka_img_barrier(...) ((void)0)
+#define vka_img_bar2(...) ((void)0)
+static int g_cb;
 #define vka_after(f, fn, arg) do { assert((f) == ((image_info *)(arg)->img)->last_use); retired++; fn(arg); } while (0)
 #define vka_retire vka_after
 #define vka_barrier(cb) (++barriers)
+#define vka_bar_transfer_to_transfer(...) (++barriers)
+#define vka_bar_transfer_to_all(...) (++barriers)
+#define vka_bar_pass_end(...) (++barriers)
+#define vka_xfer_flush(...) (++barriers)
+#define VKA_CONSUME_ALL 7
+#define xfer_img_read(...) ((void)0)
+#define xfer_img_write(...) ((void)0)
+#define xfer_op_begin() ((void)0)
+#define xfer_op_end() ((void)0)
 #define vka_tex_get(t, cb) (&images[(t) == &dst_tex])
 #define vka_tex_own(...) ((void)0)
 #define vka_tex_soft_copy(...) ((void)0)
