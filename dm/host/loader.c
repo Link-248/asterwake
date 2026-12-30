@@ -302,6 +302,8 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "OOT_PATCHES")) m->oot_patches = v == 1;
         else if (!strcmp(key, "UE_MALLOC_VT")) m->ue_malloc_vt = v;
         else if (!strcmp(key, "UE_MALLOC_SLOT")) m->ue_malloc_slot = (unsigned)v;
+        else if (!strcmp(key, "UE_MALLOC_PTR")) m->ue_malloc_ptr = v;
+        else if (!strcmp(key, "UE_MALLOC_FIXED")) m->ue_malloc_fixed = v;
         else if (!strcmp(key, "FPS_TARGET_PTR")) m->fps_target_ptr = v;
         else if (!strcmp(key, "FPS_TARGET_FIELD")) m->fps_target_field = (uint32_t)v;
         else if (!strcmp(key, "STEP_MAX")) m->step_max = (uint32_t)v;

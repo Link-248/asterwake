@@ -100,10 +100,15 @@ static void m_Nothing(void *self) { (void)self; }   // Trim (its bool argument i
 static void *g_vtable[2 + NSLOT];
 static void **const g_vt = g_vtable + 2;   // the object's vptr points to the first function slot
 static const char *g_what;
+static void **g_ptr_slot;     // static FMallocBinned3* global written by the cut constructor (UE_MALLOC_PTR), if any
+static void ***g_fixed_slot;  // GFixedMallocLocationPtr written with &UE_MALLOC_PTR (UE_MALLOC_FIXED), if any
 
 // Observation gate OBS_UE_MALLOC, on the cut constructor call: the object in the register the gate number's upper bits name (x0), before anything calls it
 static void obj_made(uint64_t *regs, int param) {
-    *(void **)(uintptr_t)regs[param] = g_vt;
+    void *obj = (void *)(uintptr_t)regs[param];
+    *(void **)obj = g_vt;
+    if (g_ptr_slot) __atomic_store_n(g_ptr_slot, obj, __ATOMIC_RELEASE);
+    if (g_fixed_slot) __atomic_store_n(g_fixed_slot, g_ptr_slot, __ATOMIC_RELEASE);
     static int once; if (!once++) LOGQ(mem, "%s: Unreal's allocator (FMallocBinned3 at %#llx) runs on a host malloc zone", g_what, (unsigned long long)regs[param]);
 }
 
@@ -170,9 +175,21 @@ void dm_ue_malloc_install(void) {
             if (vt % sizeof g_vt[0] || vt < 2 * sizeof g_vt[0] || vt < m->data_off || vt > end || end - vt < k_lay[L].nslot * sizeof g_vt[0]) {
                 LOG("[RED] main: incomplete FMallocBinned3 vtable in the module image"); return;
             }
+            uint64_t rw_end = m->key_page_off < m->size ? m->key_page_off : m->size;
+            if (m->ue_malloc_fixed && !m->ue_malloc_ptr) {
+                LOG("[RED] main: UE_MALLOC_FIXED %#llx without UE_MALLOC_PTR", (unsigned long long)m->ue_malloc_fixed); return;
+            }
+            if (m->ue_malloc_ptr && (m->ue_malloc_ptr % sizeof g_vt[0] || m->ue_malloc_ptr < m->data_off || m->ue_malloc_ptr > rw_end || rw_end - m->ue_malloc_ptr < sizeof g_vt[0])) {
+                LOG("[RED] main: UE_MALLOC_PTR %#llx is outside writable data/bss", (unsigned long long)m->ue_malloc_ptr); return;
+            }
+            if (m->ue_malloc_fixed && (m->ue_malloc_fixed % sizeof g_vt[0] || m->ue_malloc_fixed < m->data_off || m->ue_malloc_fixed > rw_end || rw_end - m->ue_malloc_fixed < sizeof g_vt[0])) {
+                LOG("[RED] main: UE_MALLOC_FIXED %#llx is outside writable data/bss", (unsigned long long)m->ue_malloc_fixed); return;
+            }
             if (!gate_obs_present(OBS_UE_MALLOC)) { LOG("[RED] main: the fixups name Unreal's FMallocBinned3 but main has no allocator gate: the allocator would have no vtable"); return; }
             static char what[64]; snprintf(what, sizeof what, "main %.8s", m->build_id);
             fill(b + m->ue_malloc_vt, L, what);
+            g_ptr_slot = m->ue_malloc_ptr ? (void **)(b + m->ue_malloc_ptr) : NULL;
+            g_fixed_slot = m->ue_malloc_fixed ? (void ***)(b + m->ue_malloc_fixed) : NULL;
             gate_obs_set(OBS_UE_MALLOC, obj_made);
             return;
         }

@@ -319,6 +319,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** `test_ue_malloc` (`t_uemalloc`).
 - **Found on:** Professor Layton and the New World of Steam (Unreal Engine 5.5 or 5.6, SDK 21.4.2), from a player's report; not run here.
 
+### Unreal 5.6's fixed malloc pointer stays null after the constructor cut
+
+- **Symptom:** `CRASH sig=11 addr=0` right after `nnMain` in `GameThread` (e.g., `ldr x8, [x0]` at `main+0x149088` with `lr=main+0x1490dc`, right after `FMemory::Free(FMemory::Malloc(0, 0))` returns), on an Unreal Engine 5.6 title whose `FMallocBinned3` constructor was cut.
+- **Cause:** Unreal builds compiled with a fixed `FMallocBinned3` global pointer write `this` into a static `FMallocBinned3*` global (and optionally its address into `GFixedMallocLocationPtr`) at the end of `FMallocBinned3::FMallocBinned3()`. Because the rewriter replaces the constructor call with `nop` and `OBS_UE_MALLOC` only installed the host vtable on the object (`hle_uemalloc.c`), that global remained null. While `FMemory::Malloc` fell back to `GMalloc`, callers such as `FMemStackBase` load the fixed global directly, run a dummy `FMemory::Malloc(0, 0)`/`Free` expecting construction to populate it, and then dereference the still-null pointer.
+- **Fix:** `ue_malloc.py` scans the matched `FMallocBinned3` constructor for a unique store of `this` into a writable global (`UE_MALLOC_PTR`) and an optional store of its address into `GFixedMallocLocationPtr` (`UE_MALLOC_FIXED`), writing both into `fixups.tsv`; `loader.c` loads them and `hle_uemalloc.c` validates their bounds and populates both at `OBS_UE_MALLOC` with release semantics.
+- **Check:** `dm/tools/tests/test_ue_malloc.py` (`t_uemalloc`, ASan/UBSan); Android test app (`dev.nxnative.android`) on AYN Thor (Adreno 740) with both Turnip (`c5ef4bd`, 1,560+ frames into 3D gameplay, 29.7 fps, 0 `[RED]`) and Qualcomm system driver (`69e13475cb`, 900+ frames, 29.7 fps, 0 `[RED]`).
+- **Found on:** Dragon Quest Heroes: Torneko's Mystery Dungeon -Classic HD- (`010040B0270A2000`, Unreal Engine 5.6, SDK 20.5.15; no profile in the repository yet): constructor `main+0xab5c0` cut at `main+0x15150`, fixed pointer `main+0x4e64670`, `GFixedMallocLocationPtr` `main+0x4e8c2a8`.
+
 ### Thread stacks from the host's Unreal heap
 
 - **Symptom:** an abort right at `nnMain`, under `nn::os::CreateThread` → `ThreadManagerImplByHorizon::MapAliasStack` → `StackGuardManager::MapAtRandomAddress`; with the log line, `[RED] MapMemory refused (0xd401): <stack region> <- <address outside the guest block>`.

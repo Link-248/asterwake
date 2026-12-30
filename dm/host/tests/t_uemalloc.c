@@ -6,8 +6,9 @@ static module_t main_module;
 module_t *g_mod = &main_module;
 int g_nmod = 1;
 static int installed;
+static void (*obs_cb)(uint64_t *, int);
 int gate_obs_present(int id) { return id == OBS_UE_MALLOC; }
-void gate_obs_set(int id, void (*fn)(uint64_t *, int)) { assert(id == OBS_UE_MALLOC && fn); installed++; }
+void gate_obs_set(int id, void (*fn)(uint64_t *, int)) { assert(id == OBS_UE_MALLOC && fn); obs_cb = fn; installed++; }
 int dm_guest_as_contains(uintptr_t a) { return 0; }
 int dm_map_source_overlap(uint64_t a, uint64_t n, uint64_t *start, uint64_t *size) { return 0; }
 
@@ -45,6 +46,51 @@ int main(void) {
             assert(installed == 1);
         }
     }
+    // Fixed-location globals in BSS (past file_image_len, before key_page_off): validated and populated at OBS_UE_MALLOC.
+    uint64_t vt_end = 48 + 32 * sizeof words[0];
+    uint64_t ptr_off = 50 * sizeof words[0], fixed_off = 51 * sizeof words[0], key_off = 56 * sizeof words[0];
+    main_module = (module_t){
+        .name = "main", .base = (uint8_t *)words, .size = sizeof words,
+        .data_off = 32, .patch_off = -0x4000, .file_image_len = vt_end, .key_page_off = key_off,
+        .ue_malloc_vt = 48, .ue_malloc_slot = 26,
+    };
+    const struct { uint64_t ptr, fixed; } bad[] = {
+        { 0, fixed_off },               // fixed without ptr
+        { 24, 0 },                      // ptr below data_off
+        { ptr_off + 4, 0 },             // ptr unaligned
+        { key_off - 4, 0 },             // ptr crosses key_page_off
+        { key_off, 0 },                 // ptr at key_page_off
+        { ptr_off, 24 },                // fixed below data_off
+        { ptr_off, fixed_off + 4 },     // fixed unaligned
+        { ptr_off, key_off },           // fixed at key_page_off
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        main_module.ue_malloc_ptr = bad[i].ptr;
+        main_module.ue_malloc_fixed = bad[i].fixed;
+        installed = 0;
+        dm_ue_malloc_install();
+        assert(!installed);
+    }
+    main_module.ue_malloc_ptr = ptr_off;
+    main_module.ue_malloc_fixed = fixed_off;
+    installed = 0; obs_cb = NULL;
+    dm_ue_malloc_install();
+    assert(installed == 1 && obs_cb != NULL);
+    void *obj[2] = {0};
+    uint64_t regs[32] = { (uint64_t)(uintptr_t)obj };
+    obs_cb(regs, 0);
+    assert(obj[0] == (void *)g_vt);
+    assert(words[50] == (uint64_t)(uintptr_t)obj);
+    assert(words[51] == (uint64_t)(uintptr_t)&words[50]);
+    // Subsequent install without fixed pointers must clear the slots and leave previous addresses untouched.
+    words[50] = 0x1111; words[51] = 0x2222;
+    main_module.ue_malloc_ptr = 0; main_module.ue_malloc_fixed = 0;
+    installed = 0;
+    dm_ue_malloc_install();
+    assert(installed == 1);
+    obs_cb(regs, 0);
+    assert(words[50] == 0x1111 && words[51] == 0x2222);
+
     // With it, the host's: memory of the asked alignment (0 = the default) that its own free takes back
     h_ue_SetTlsAllocator(game_alloc, game_free);
     assert(sdk_alloc != game_alloc && sdk_free != game_free);
