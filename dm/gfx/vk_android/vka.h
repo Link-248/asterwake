@@ -49,7 +49,7 @@
     X(vkCmdSetDepthTestEnable) X(vkCmdSetDepthWriteEnable) X(vkCmdSetDepthCompareOp) X(vkCmdSetDepthBoundsTestEnable) X(vkCmdSetDepthBounds) X(vkCmdSetStencilTestEnable) X(vkCmdSetStencilOp) \
     X(vkCmdSetStencilCompareMask) X(vkCmdSetStencilWriteMask) X(vkCmdSetStencilReference) X(vkCmdSetDepthBias) X(vkCmdSetDepthBiasEnable) \
     X(vkCmdSetRasterizerDiscardEnable) X(vkCmdSetPrimitiveRestartEnable) X(vkCmdSetBlendConstants) X(vkCmdSetLineWidth) X(vkCmdSetSampleMaskEXT) X(vkCmdSetFragmentShadingRateKHR) \
-    X(vkCmdPushDescriptorSetKHR) X(vkCmdSetVertexInputEXT) X(vkCmdPushConstants) X(vkCmdDrawMeshTasksEXT) X(vkCmdDrawMeshTasksIndirectEXT) \
+    X(vkCmdPushDescriptorSetKHR) X(vkCreateDescriptorUpdateTemplate) X(vkDestroyDescriptorUpdateTemplate) X(vkCmdPushDescriptorSetWithTemplateKHR) X(vkCmdSetVertexInputEXT) X(vkCmdPushConstants) X(vkCmdDrawMeshTasksEXT) X(vkCmdDrawMeshTasksIndirectEXT) \
     X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdBeginQuery) X(vkCmdEndQuery) \
     X(vkCreateAccelerationStructureKHR) X(vkDestroyAccelerationStructureKHR) X(vkGetAccelerationStructureBuildSizesKHR) X(vkGetAccelerationStructureDeviceAddressKHR) X(vkCmdBuildAccelerationStructuresKHR)
 #define VKA_DECL(f) PFN_##f f;
@@ -700,6 +700,20 @@ int vka_tex_id_class_rec(int id);                   // the same, memoized for th
 VkSampler vka_samp_id_rec(int id);
 VkSampler vka_samp_id(int id);                      // sampler ID id; VK_NULL_HANDLE = not registered
 VkSampler vka_samp_default(void);                   // the sampler an unbound sampler slot reads with (nearest, clamp to edge)
+// Single-probe texture/sampler fast lookup for the fused draw binding pass (vka_bind_fast.inc)
+enum { VKA_TF_INPASS_MASK = 3, VKA_TF_PENDING = 4, VKA_TF_VIEW_READY = 8, VKA_TF_SAMP_READY = 16 };
+typedef struct {
+    vka_img *im;
+    VkImageView view;
+    VkSampler sampler;
+    VkFormat fmt;
+    uint32_t tver, tgen, epoch, sver;
+    uint8_t bucket, cls, is_buf, flags;
+} vka_tex_fast;
+int vka_tex_fast_probe(int tid, int sid, uint8_t dim, int storage, int filter, int want_samp, vka_tex_fast *out);
+int vka_tex_fast_use(int tid, int sid, const vka_tex_fast *f);
+uint32_t vka_tex_fb_gen(void);
+uint32_t vka_tex_tgen(void);
 
 // ---------- Shaders (vka_shader.c) ----------
 // The game's Vulkan shader library, <pack>/shaders/v-<DMSH_VK_CHAIN>/dmsh_vk.lib (DM_VK_SHLIB overrides the path), loaded at the first program the replay resolves.
@@ -891,8 +905,10 @@ enum { TYPED_ASK, TYPED_PASS, TYPED_PLAY };
 int vka_pass_typed(int who);
 #define vka_vin_plain(k) do { if (V.vin_raw) (k)->vin_u = (k)->vin_s = (k)->vin_u & (k)->vin_s; \
                               if (V.tex_raw) { memset((k)->tex_u, 0, sizeof (k)->tex_u); memset((k)->tex_s, 0, sizeof (k)->tex_s); } } while (0)
-typedef struct { VkPipelineLayout layout; VkDescriptorSetLayout set0; int push; uint32_t ndesc; uint64_t id; } vka_layout;   // id: its bindings as a hash, the same in every run
+struct vka_desctpl;
+typedef struct { VkPipelineLayout layout; VkDescriptorSetLayout set0; int push; uint32_t ndesc; uint64_t id; const struct vka_desctpl *tpl; } vka_layout;   // id: its bindings as a hash, the same in every run; tpl: optional push-descriptor update template
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out);   // the set-0 layout of these stages' records with the pools' set 1
+void vka_pso_rec_thread(void);   // marks the recording thread for lock-free L2 PSO/layout caches (vka_pso_cache.inc)
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k);
 extern _Thread_local int vka_pso_wait;   // after vka_gfx_pipeline / vka_cs_pipeline_frame returned NULL: 1 when the pipeline is still being made in the background (the draw waits, no failure), 0 when it was refused
 int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay, uint64_t umask);   // umask: its version with those images and textures as uints; 1 made, 0 none to make, -1 failed
@@ -1024,6 +1040,7 @@ void vka_enc_sync(void);                    // every deferred call made (a direc
 int vka_enc_on(void);
 int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n);   // fn on the encoder thread in order (1), or 0: encoder off
 void vka_enc_switch(VkCommandBuffer cb);    // recording goes on in cb (queued reset / begin)
+void vka_enc_push_desc_tpl(VkCommandBuffer cb, VkDescriptorUpdateTemplate tpl, VkPipelineLayout layout, uint32_t set, const void *data, uint32_t size);   // flat template push through the encoder ring (one memcpy, zero pointer fixups)
 void vka_enc_stats(char *b, size_t n, double frames);   // the replay statistics' line (empty when unused)
 int vka_nan_split(vka_img *const *ims, int n);
 int vka_nan_probe(uint64_t fs);
@@ -1051,6 +1068,8 @@ int vka_tex_counter_read(uint64_t addr, uint64_t since, uint64_t done, uint64_t 
 void vka_tex_gw_update(uint64_t dst, uint64_t n, const void *data);
 void vka_tex_gw_apply(VkCommandBuffer cb);   // before a draw, dispatch or texture copy: images over buffer copies and fills recorded since get their content
 void vka_tex_gw_opaque(uint64_t dst, uint64_t n);   // bytes the host does not know at recording (shader stores, texture → buffer copies)
+void vka_tex_gw_opaque_batch(const vka_range *ranges, uint32_t count);   // batched opaque writes: single lock on g_tmu + vka_tbuf_wrote_batch
+void vka_tbuf_wrote_batch(const vka_range *ranges, uint32_t count);      // batched buffer-texture dirty check under a single vka_tbuf g_mu lock
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out);   // [addr, addr + n) as the GPU sees it now (guest RAM + pending gw_t writes); out NULL = only whether known (no opaque write)
 int vka_tex_storage_pointer(uint64_t addr, void *out);   // 64-bit pointer in a uniform buffer, including pending transfers, 0 if unknown
 #if defined(DM_VK_GEOM_TRIAL) && DM_VK_GEOM_TRIAL

@@ -34,7 +34,7 @@
     X(vkCmdPushDescriptorSetKHR) X(vkCmdSetVertexInputEXT) X(vkCmdPushConstants) X(vkCmdDrawMeshTasksEXT) X(vkCmdDrawMeshTasksIndirectEXT) \
     X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdBeginQuery) X(vkCmdEndQuery)
 #define ENC_ID(f) E_##f,
-enum { E_WRAP = 0, E_CALL, ENC_FNS(ENC_ID) E_N };
+enum { E_WRAP = 0, E_CALL, E_vkCmdPushDescriptorSetWithTemplateKHR, ENC_FNS(ENC_ID) E_N };
 #define ENC_REAL(f) PFN_##f f;
 static struct { ENC_FNS(ENC_REAL) } R;   // the driver's entry points
 
@@ -149,6 +149,7 @@ typedef struct { CB_FIELD uint32_t first, n; const void *p; } r_vps;   // viewpo
 typedef struct { CB_FIELD uint32_t n; VkSampleLocationEXT p[8]; } r_sloc;
 typedef struct { CB_FIELD uint32_t v[5]; float f[4]; } r_val;               // the one-value states
 typedef struct { CB_FIELD VkPipelineBindPoint bp; VkPipelineLayout l; uint32_t set, n; const VkWriteDescriptorSet *w; } r_push;
+typedef struct { CB_FIELD VkDescriptorUpdateTemplate tpl; VkPipelineLayout l; uint32_t set, size; } r_pushtpl;
 typedef struct { CB_FIELD uint32_t nb, na; const VkVertexInputBindingDescription2EXT *b; const VkVertexInputAttributeDescription2EXT *a; } r_vin;
 typedef struct { CB_FIELD VkPipelineLayout l; VkShaderStageFlags st; uint32_t o, n; const void *p; } r_pc;
 typedef struct { CB_FIELD VkQueryPool pool; uint32_t q; VkQueryControlFlags flags; } r_qry;
@@ -445,6 +446,7 @@ static void run(const hdr *h) {
     case E_vkCmdSetFragmentShadingRateKHR: { C(r_val); VkExtent2D e = {r->v[0], r->v[1]}; const VkFragmentShadingRateCombinerOpKHR op[2] = {r->v[2] & 255, r->v[2] >> 8}; R.vkCmdSetFragmentShadingRateKHR(r->cb, &e, op); break; }
     case E_vkCmdSetLineWidth: { C(r_val); R.vkCmdSetLineWidth(r->cb, r->f[0]); break; }
     case E_vkCmdPushDescriptorSetKHR: { C(r_push); R.vkCmdPushDescriptorSetKHR(r->cb, r->bp, r->l, r->set, r->n, r->w); break; }
+    case E_vkCmdPushDescriptorSetWithTemplateKHR: { C(r_pushtpl); vk.vkCmdPushDescriptorSetWithTemplateKHR(r->cb, r->tpl, r->l, r->set, (const uint8_t *)r + A8(sizeof *r)); break; }
     case E_vkCmdSetVertexInputEXT: { C(r_vin); R.vkCmdSetVertexInputEXT(r->cb, r->nb, r->b, r->na, r->a); break; }
     case E_vkCmdPushConstants: { C(r_pc); R.vkCmdPushConstants(r->cb, r->l, r->st, r->o, r->n, r->p); break; }
     case E_vkCmdBeginQuery: { C(r_qry); R.vkCmdBeginQuery(r->cb, r->pool, r->q, r->flags); break; }
@@ -470,7 +472,7 @@ int vka_enc_tid(void) { return atomic_load_explicit(&g_enc_tid, memory_order_rel
 // pipelines"); the report said only an address in the driver
 static const hdr *_Atomic g_cur;   // the record the encoder thread is making (with g_running)
 #define ENC_NAME(f) #f,
-static const char *const g_enc_name[E_N] = {"wrap", "call", ENC_FNS(ENC_NAME)};
+static const char *const g_enc_name[E_N] = {"wrap", "call", "vkCmdPushDescriptorSetWithTemplateKHR", ENC_FNS(ENC_NAME)};
 static void crash_note(void *addr) {
     (void)addr;
     int tid = atomic_load_explicit(&g_enc_tid, memory_order_relaxed);
@@ -584,6 +586,14 @@ int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n) {
 }
 // The replay thread goes on in another command buffer (a part of the submission, vka_exec.c chunk) whose reset and begin it queued with vka_enc_call
 void vka_enc_switch(VkCommandBuffer cb) { atomic_store(&g_ecb, cb); flush_pub(); }   // (the part's submit handed over at once)
+// Push descriptors via a VkDescriptorUpdateTemplate: one flat memcpy of the packed descriptor blob, zero pointer fixups.
+void vka_enc_push_desc_tpl(VkCommandBuffer cb, VkDescriptorUpdateTemplate tpl, VkPipelineLayout l, uint32_t set, const void *data, uint32_t size) {
+    if (!mine(cb)) { if (!vka_hung() && vk.vkCmdPushDescriptorSetWithTemplateKHR) vk.vkCmdPushDescriptorSetWithTemplateKHR(cb, tpl, l, set, data); return; }
+    BEGIN(r_pushtpl, E_vkCmdPushDescriptorSetWithTemplateKHR, A8(size));
+    r->tpl = tpl; r->l = l; r->set = set; r->size = size;
+    cpy(&at, data, size);
+    END();
+}
 // The pace line's view of the encoder: per frame, the time of each kind of call (from the timed sample) and their counts, since the last reading
 void vka_enc_pace(char *b, size_t n, double frames) {
     static uint64_t ln[E_N], lt[E_N], ltn[E_N];
@@ -594,7 +604,7 @@ void vka_enc_pace(char *b, size_t n, double frames) {
     for (int i = 0; i < E_N; i++) {
         uint64_t kn = __atomic_load_n(&g_kn[i], __ATOMIC_RELAXED), kt = __atomic_load_n(&g_kt[i], __ATOMIC_RELAXED), ktn = __atomic_load_n(&g_ktn[i], __ATOMIC_RELAXED);
         uint64_t dn = kn - ln[i], dt = kt - lt[i], dtn = ktn - ltn[i]; ln[i] = kn; lt[i] = kt; ltn[i] = ktn;
-        int g = i == E_vkCmdPushDescriptorSetKHR ? G_PUSH : i == E_vkCmdDraw || i == E_vkCmdDrawIndexed || i == E_vkCmdDrawIndirect || i == E_vkCmdDrawIndexedIndirect || i == E_vkCmdDrawIndirectCount || i == E_vkCmdDrawIndexedIndirectCount || i == E_vkCmdDrawMeshTasksEXT ? G_DRAW
+        int g = i == E_vkCmdPushDescriptorSetKHR || i == E_vkCmdPushDescriptorSetWithTemplateKHR ? G_PUSH : i == E_vkCmdDraw || i == E_vkCmdDrawIndexed || i == E_vkCmdDrawIndirect || i == E_vkCmdDrawIndexedIndirect || i == E_vkCmdDrawIndirectCount || i == E_vkCmdDrawIndexedIndirectCount || i == E_vkCmdDrawMeshTasksEXT ? G_DRAW
               : i == E_vkCmdBindPipeline ? G_PIPE : i == E_vkCmdBindVertexBuffers2 || i == E_vkCmdBindIndexBuffer || i == E_vkCmdSetVertexInputEXT ? G_VTX
               : i == E_vkCmdBindDescriptorSets || i == E_vkCmdPushConstants ? G_SETS
               : i == E_vkCmdBeginRendering || i == E_vkCmdEndRendering || i == E_vkCmdBeginRenderPass || i == E_vkCmdEndRenderPass || i == E_vkCmdClearAttachments ? G_PASS

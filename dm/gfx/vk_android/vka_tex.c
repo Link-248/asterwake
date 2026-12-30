@@ -6051,11 +6051,13 @@ static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSw
 // each drawn from the one above through a view of the whole chain; sampling the attached level is a feedback loop Vulkan leaves undefined (on Adreno: NaN texels, which bloom
 // spread into white blotches and black speckles over the whole level)
 static VkImage g_fb_im[9]; static uint32_t g_fb_lv[9]; static int g_nfb;
+static uint32_t g_fb_gen;
 static uint64_t g_fb_bits;
 static inline uint64_t fb_bit(VkImage img) {
     return UINT64_C(1) << (((uint64_t)(uintptr_t)img * UINT64_C(0x9e3779b97f4a7c15)) >> 58);
 }
 void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) {
+    g_fb_gen++;
     g_nfb = n > 9 ? 9 : n;
     for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]->img; g_fb_lv[i] = levels[i]; }
     if (V.replay_hot && g_nfb > 1) {
@@ -6063,6 +6065,7 @@ void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) {
         for (int i = 0; i < g_nfb; i++) g_fb_bits |= fb_bit(g_fb_im[i]);
     }
 }
+uint32_t vka_tex_fb_gen(void) { return g_fb_gen; }
 static VkImageAspectFlags view_aspect(const treg_ent *e, const vka_img *im) {   // what texture e's view reads: colour, depth, or stencil under DEPTH_STENCIL_MODE_STENCIL
     return im->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : (im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) && (e->t.stencil || (e->has_v && e->v.set_dsmode && e->v.dsmode)) ? VK_IMAGE_ASPECT_STENCIL_BIT :
            im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_STENCIL_BIT;
@@ -7003,7 +7006,7 @@ int vka_tex_id_in_pass(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-typedef struct { int id; uint8_t dim, bucket; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; uint32_t epoch; } vmemo;
+typedef struct { int id; uint8_t dim, bucket, cls; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; uint32_t epoch; } vmemo;
 static vmemo g_vm[8192]; static struct { int id; uint32_t ver; VkSampler s; } g_sm[2048];
 static inline vmemo *vm_slot(int id, uint8_t dim) {
     if (V.replay_hot) return &g_vm[((unsigned)id * 2654435761u ^ (unsigned)dim * 40503u) & 8191];
@@ -7040,6 +7043,7 @@ static VkImageView id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int stor
         m->id = id; m->dim = dim; m->ver = ver; m->gen = gen;
         m->im = im; m->v = v; m->fmt = actual ? *actual : VK_FORMAT_UNDEFINED;
         m->bucket = stamp.bucket; m->epoch = stamp.value;
+        m->cls = (uint8_t)vka_tex_id_class_rec(id);
     }
     return v;
 }
@@ -7183,6 +7187,131 @@ int vka_slot_img_samp(int at, int tid, int sid, uint8_t dim, int filter, uint64_
     return got;
 }
 void vka_slot_stats(uint64_t *hit, uint64_t *miss) { *hit = g_slot_hit; *miss = g_slot_miss; g_slot_hit = g_slot_miss = 0; }
+uint32_t vka_tex_tgen(void) { return atomic_load_explicit(&g_tgen, memory_order_acquire); }
+// Single-probe lookup for the fused draw binding pass (vka_bind_fast.inc):
+// probes g_tisbuf, g_tver, g_tgen, g_vm, g_map_epochs, in_fb, and g_sver/g_sm ONCE per binding
+// to answer readiness, pass-attachment hazard, numeric class, and view/sampler handles together.
+int vka_tex_fast_probe(int tid, int sid, uint8_t dim, int storage, int filter, int want_samp, vka_tex_fast *out) {
+    memset(out, 0, sizeof *out);
+    if (tid <= 0) return 0;
+    int is_buf = vka_tex_id_is_buffer(tid);
+    out->is_buf = (uint8_t)(is_buf != 0);
+    if (!storage && !is_buf && tid < (1 << 20) && g_tver && VKA_ENV("DM_VK_TEX_MEMO", 1)) {
+        vmemo *m = vm_slot(tid, dim);
+        uint32_t tver = atomic_load_explicit(&g_tver[tid], memory_order_acquire);
+        uint32_t tgen = atomic_load_explicit(&g_tgen, memory_order_acquire);
+        if (m->id == tid && m->dim == dim && m->ver == tver && m->gen == tgen && m->im
+            && vksm_stamp_valid(g_map_epochs, (vksm_stamp){m->bucket, m->epoch})) {
+            out->cls = m->cls;
+            int fb = g_nfb && in_fb(m->im) ? (m->im->f.kind >= 3 ? 2 : 1) : 0;
+            uint8_t flags = (uint8_t)fb;
+            if (!fb) {
+                if (!filter || m->fmt != VK_FORMAT_UNDEFINED) {
+                    out->im = m->im;
+                    out->view = m->v;
+                    out->fmt = m->fmt;
+                    out->tver = tver;
+                    out->tgen = tgen;
+                    out->bucket = m->bucket;
+                    out->epoch = m->epoch;
+                    flags |= VKA_TF_VIEW_READY;
+                    if (want_samp) {
+                        if (!sid) {
+                            out->sampler = vka_samp_default();
+                            if (out->sampler) flags |= VKA_TF_SAMP_READY;
+                        } else if (!filter && sid > 0 && sid < 4096 * 4 && g_sver) {
+                            uint32_t sver = atomic_load_explicit(&g_sver[sid], memory_order_acquire);
+                            typeof(g_sm[0]) *sm = &g_sm[sid & (V.replay_hot ? 2047 : 511)];
+                            if (sm->id == sid && sm->ver == sver && sm->s) {
+                                out->sampler = sm->s;
+                                out->sver = sver;
+                                flags |= VKA_TF_SAMP_READY;
+                            }
+                        } else if (filter && sid > 0 && sid < SAMP_IDS && g_sver && m->fmt != VK_FORMAT_UNDEFINED) {
+                            uint32_t sver = atomic_load_explicit(&g_sver[sid], memory_order_acquire);
+                            VkSampler sp = vka_samp_view_rec(sid, &m->fmt, 1);
+                            if (sp) {
+                                out->sampler = sp;
+                                out->sver = sver;
+                                flags |= VKA_TF_SAMP_READY;
+                            }
+                        }
+                    }
+                }
+            } else if (tex_id_pending(tid, dim, 1)) {
+                flags |= VKA_TF_PENDING;
+            }
+            out->flags = flags;
+            return (flags & VKA_TF_VIEW_READY) != 0;
+        }
+    }
+    out->cls = (uint8_t)vka_tex_id_class_rec(tid);
+    uint8_t flags = 0;
+    if (!storage) {
+        if (g_nfb) flags |= (uint8_t)(vka_tex_id_in_pass_rec(tid, dim) & VKA_TF_INPASS_MASK);
+        if (vka_tex_id_pending_rec(tid, dim, 1)) flags |= VKA_TF_PENDING;
+    } else {
+        if (vka_tex_id_pending_rec(tid, dim, 0) || vka_tex_id_storage_pending(tid)) flags |= VKA_TF_PENDING;
+    }
+    out->flags = flags;
+    return 0;
+}
+int vka_tex_fast_use(int tid, int sid, const vka_tex_fast *f) {
+    if (!(f->flags & VKA_TF_VIEW_READY) || !f->im || !g_tver || tid <= 0 || tid >= (1 << 20)) return 0;
+    if (atomic_load_explicit(&g_tver[tid], memory_order_acquire) != f->tver) return 0;
+    if (atomic_load_explicit(&g_tgen, memory_order_acquire) != f->tgen) return 0;
+    if (!vksm_stamp_valid(g_map_epochs, (vksm_stamp){f->bucket, f->epoch})) return 0;
+    if (in_fb(f->im)) return 0;
+    if (sid > 0 && (f->flags & VKA_TF_SAMP_READY)) {
+        if (!g_sver || atomic_load_explicit(&g_sver[sid], memory_order_acquire) != f->sver) return 0;
+    }
+    f->im->last_frame = vka_frame();
+    img_used(f->im);
+    gpu_read(f->im, f->im->last_frame, 0);
+    if (vka_grid_enabled) grid_bound(f->im);
+    return 1;
+}
+// Batched opaque GPU write tracking for all writable SSBOs in a draw or dispatch:
+// deduplicates identical ranges in the batch and acquires vka_tbuf:g_mu and vka_tex:g_tmu at most once.
+void vka_tex_gw_opaque_batch(const vka_range *ranges, uint32_t count) {
+    if (!count) return;
+    if (count == 1) { vka_tex_gw_opaque(ranges[0].addr, ranges[0].size); return; }
+    vka_range uniq[64];
+    uint32_t nu = 0;
+    for (uint32_t r = 0; r < count; r++) {
+        uint64_t dst = ranges[r].addr, n = ranges[r].size;
+        if (!n) continue;
+        int dup = 0;
+        for (uint32_t j = 0; j < nu; j++) if (uniq[j].addr == dst && uniq[j].size == n) { dup = 1; break; }
+        if (dup) continue;
+        vka_staging_gpu(dst, n);
+        vka_late_gpu(dst, n);
+        if (nu < 64) uniq[nu++] = (vka_range){dst, n};
+        else { vka_tex_gw_opaque(dst, n); }
+    }
+    if (!nu) return;
+    vka_tbuf_wrote_batch(uniq, nu);
+    pthread_mutex_lock(&g_tmu);
+    if (V.ub_join || V.ub_shadows) atomic_fetch_add_explicit(&g_ub_write_epoch, 1, memory_order_release);
+    for (uint32_t r = 0; r < nu; r++) {
+        uint64_t dst = uniq[r].addr, n = uniq[r].size;
+        int merged = 0;
+        for (int i = g_ngw - 1; i >= 0 && i >= g_ngw - 16 && !g_gw[i].fence; i--) {
+            if (g_gw[i].kind == GW_COPY) break;
+            if (g_gw[i].kind != GW_OPAQUE || g_gw[i].lo != dst || g_gw[i].hi != dst + n) continue;
+            gw_t w = g_gw[i];
+            memmove(&g_gw[i], &g_gw[i + 1], (size_t)(g_ngw - 1 - i) * sizeof *g_gw);
+            w.seq = g_gwseq++;
+            g_gw[g_ngw - 1] = w;
+            merged = 1;
+            break;
+        }
+        if (merged) continue;
+        if (g_ngw == g_gwcap) { g_gwcap = g_gwcap ? 2 * g_gwcap : 256; g_gw = realloc(g_gw, (size_t)g_gwcap * sizeof *g_gw); }
+        g_gw[g_ngw++] = (gw_t){dst, dst + n, 0, g_gwseq++, 0, GW_OPAQUE, 0, NULL};
+    }
+    pthread_mutex_unlock(&g_tmu);
+}
 // The Vulkan format texture ID id is viewed in (its texture view's, else its own), UNDEFINED for none. Not its image's: textures of one memory and shape share an image made in
 // the first one's format, so an image's own format can be another texture's (Ocarina of Time's RGB9E5 upscaler input lives in a B10G11R11 image; vka_draw.c NDSR)
 VkFormat vka_tex_id_vkfmt(int id) {

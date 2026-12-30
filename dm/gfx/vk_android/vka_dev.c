@@ -633,6 +633,9 @@ static int init_once(void) {
     V.subgroup_size = p11.subgroupSize; V.subgroup_min = p13.minSubgroupSize ? p13.minSubgroupSize : p11.subgroupSize; V.subgroup_max = p13.maxSubgroupSize ? p13.maxSubgroupSize : p11.subgroupSize;
     if (!vk.vkCmdPushDescriptorSetKHR) vk.vkCmdPushDescriptorSetKHR = (PFN_vkCmdPushDescriptorSetKHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdPushDescriptorSet");   // core in 1.4
     if (!vk.vkCmdPushDescriptorSetKHR) V.push_desc = 0, V.max_push = 0;
+    if (!vk.vkCreateDescriptorUpdateTemplate) vk.vkCreateDescriptorUpdateTemplate = (PFN_vkCreateDescriptorUpdateTemplate)vk.vkGetDeviceProcAddr(V.dev, "vkCreateDescriptorUpdateTemplateKHR");
+    if (!vk.vkDestroyDescriptorUpdateTemplate) vk.vkDestroyDescriptorUpdateTemplate = (PFN_vkDestroyDescriptorUpdateTemplate)vk.vkGetDeviceProcAddr(V.dev, "vkDestroyDescriptorUpdateTemplateKHR");
+    if (!vk.vkCmdPushDescriptorSetWithTemplateKHR) vk.vkCmdPushDescriptorSetWithTemplateKHR = (PFN_vkCmdPushDescriptorSetWithTemplateKHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdPushDescriptorSetWithTemplate");   // core in 1.4
     if (!vk.vkCmdSetVertexInputEXT) V.vin_dyn = 0;
     { uint32_t dv = V.props.driverVersion; V.qcom_old = V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && (dv >> 22) == 512 && (dv >> 12 & 0x3ff) < 800; }
     // VK_EXT_vertex_input_dynamic_state on Qualcomm's own driver before 512.800: the Adreno 740's 512.676.53 (AYN Thor) draws Fire Emblem Fortune's Weave's skinned

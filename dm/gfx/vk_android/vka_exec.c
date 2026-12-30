@@ -27,15 +27,19 @@
 #include <string.h>
 #include "vka_share.h"
 #include "vka_tstick.h"
+#include <sys/resource.h>
+#include <errno.h>
 
 typedef struct { uint64_t serial; p_set_rt rt; int has_rt; p_scissor sc; int has_sc; int64_t copy_stride, copy_img_stride; int rc_skip, rc_eval, rc_gpu, rc_cat, cs_skip, copy_skip; uint32_t rc_slot, rc_inv; vka_dstate d; vka_tf_queue tf;
     uint32_t graphics_scg, priority_report[2];
     nvn_marker_id marker[2];
 } qstate;   // what a queue keeps between submissions (d: the draw state, vka_draw.c; rc_gpu .. rc_inv: Render conditions on the GPU)
-static qstate S;
-vka_tf_queue *vka_tf_current(void) { return &S.tf; }
 enum { NQS = 8 };
-static qstate g_qs[NQS]; static int g_nqs;
+// Pointer-switched queue state slots: eliminates ~76 KiB of qstate struct value copies per queue switch.
+static qstate g_qs[NQS], g_qs_scratch;
+static qstate *g_qs_cur = &g_qs_scratch;
+#define S (*g_qs_cur)
+vka_tf_queue *vka_tf_current(void) { return &S.tf; }
 enum { NSLOT = VKA_NSLOT };
 _Static_assert(NSLOT < 64, "rc_sub_done takes a submission 64 back as done");
 enum { NCHUNK = 32 };
@@ -218,15 +222,29 @@ void mtl_sub_index(const uint64_t *h, int n) { (void)h; (void)n; }
 void mtl_exec_rest(const uint64_t *handles, int n) { (void)handles; (void)n; }
 
 void vka_rp_queue_activate(uint64_t serial) {
-    if (S.serial == serial) return;
-    int i = 0; while (i < g_nqs && g_qs[i].serial != S.serial) i++;
-    if (S.serial) { if (i == g_nqs && g_nqs < NQS) g_nqs++; if (i < NQS) g_qs[i] = S; }
-    for (i = 0; i < g_nqs; i++) if (g_qs[i].serial == serial) { S = g_qs[i]; return; }
-    memset(&S, 0, sizeof S); S.serial = serial;
+    if (g_qs_cur->serial == serial) return;
+    if (serial) {
+        int free_slot = -1;
+        for (int i = 0; i < NQS; i++) {
+            if (g_qs[i].serial == serial) { g_qs_cur = &g_qs[i]; return; }
+            if (!g_qs[i].serial && free_slot < 0) free_slot = i;
+        }
+        g_qs_cur = free_slot >= 0 ? &g_qs[free_slot] : &g_qs_scratch;
+    } else {
+        g_qs_cur = &g_qs_scratch;
+    }
+    memset(g_qs_cur, 0, sizeof *g_qs_cur);
+    g_qs_cur->serial = serial;
 }
 void vka_rp_queue_forget(uint64_t serial) {
-    for (int i = 0; i < g_nqs; i++) if (g_qs[i].serial == serial) { g_qs[i] = g_qs[--g_nqs]; break; }
-    if (S.serial == serial) memset(&S, 0, sizeof S);
+    if (serial) {
+        for (int i = 0; i < NQS; i++) if (g_qs[i].serial == serial) {
+            memset(&g_qs[i], 0, sizeof g_qs[i]);
+            if (g_qs_cur == &g_qs[i]) { g_qs_cur = &g_qs_scratch; memset(g_qs_cur, 0, sizeof *g_qs_cur); }
+            return;
+        }
+    }
+    if (g_qs_cur->serial == serial) memset(g_qs_cur, 0, sizeof *g_qs_cur);
 }
 // A finalized program leaves the bindings of every queue (upstream nxnative 1440a736, there for Metal): NVN reads a program only when it is bound, so a game may finalize one that a
 // queue still has bound and reuse its memory. Fire Emblem Fortune's Weave does this when its title screen hands over to the opening demo; a binding left in place made the next draw
@@ -240,7 +258,7 @@ static int prog_unbind(vka_dstate *d, const prog_t *p) {
 }
 void vka_rp_prog_forget(const prog_t *p) {
     int active = prog_unbind(&S.d, p) > 0, inactive = 0;
-    for (int i = 0; i < g_nqs; i++) if (g_qs[i].serial != S.serial && prog_unbind(&g_qs[i].d, p)) inactive++;
+    for (int i = 0; i < NQS; i++) if (g_qs[i].serial && &g_qs[i] != g_qs_cur && prog_unbind(&g_qs[i].d, p)) inactive++;
     if (active || inactive) { static unsigned n; if (!n++ || !(n & (n - 1))) VLOGQ(shader, "finalized program %p dropped from queue bindings (active queue %d, inactive queues %d; %u times so far)", (const void *)p, active, inactive, n); }
 }
 
@@ -1077,8 +1095,7 @@ int vka_rec_tid(void) { return atomic_load_explicit(&g_rec_tid, memory_order_rel
 // The recording thread's priority (DM_VK_REPLAY_NICE, live from the next submission; default -8, the encoder's and the completion thread's; 0 = as the thread was made, as
 // before: the priority of the game thread that started it, -4 for a guest thread on Android; the log line says which it was). The replay worker records the frame the game waits for, beside the game's own busy threads at the same priority: a core
 // they share went to them about as often as to the replay (Donkey Kong Bananza's level: the replay's recording took 40-45 ms of wall time a frame for 29-35 ms of CPU)
-#include <sys/resource.h>
-#include <errno.h>
+// (sys/resource.h and errno.h included at top of file before #define S)
 static void replay_nice(void) {
     static int tid, orig, cur = 1000;
     int t = gettid(); if (t != tid) { tid = t; errno = 0; int p = getpriority(PRIO_PROCESS, 0); orig = errno ? 0 : p; cur = 1000; }   // (a new recording thread: its own priority first)

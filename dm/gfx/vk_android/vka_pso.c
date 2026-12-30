@@ -32,6 +32,8 @@
 #include <time.h>
 #include <malloc.h>
 #include <dirent.h>
+#include "vka_desctpl.inc"
+#include "vka_pso_cache.inc"
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 // Suspend (mtl_drain, the app going to the background): the prewarm and optimizer threads stop between pipelines until the game submits again (vka_pso_pause(0) at the next
@@ -80,6 +82,7 @@ static uint64_t g_nlayouts;
 
 // The layout of a set of shaders, remembered by the shaders themselves: building the bindings key (3 KB) and hashing it was a third of the replay's CPU time at 5,500 draws a frame
 typedef struct { vka_shader *sh[VKA_NSTAGE]; uint64_t compute; } skey;   // compute: 1, or 2 x the padding asked for (layout_pad)
+_Static_assert(sizeof(skey) == VKA_L2_LAY_KEY_BYTES, "skey size matches L2 layout cache");
 static kmap g_lshort = {.klen = sizeof(skey)};
 static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out, int keep_fail);   // keep_fail 0 (work before play): a layout that cannot be made is not remembered, so a later draw tries it again
 static int layout_pad(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out);   // pad: the pixel shader's bindings start there, whoever its partner is (0: as these stages need)
@@ -88,10 +91,13 @@ static int layout_pad(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pa
     skey sk; memset(&sk, 0, sizeof sk);
     for (int st = 0; st < VKA_NSTAGE; st++) if ((st == 5) == (compute != 0)) sk.sh[st] = sh[st];
     sk.compute = (uint64_t)(compute != 0) | (uint64_t)pad << 1;
+    int rec = vka_pso_is_rec();
+    uint64_t lh = 0;
+    if (__builtin_expect(rec && vka_l2_lay_lookup(&sk, &lh, out), 1)) return out->layout != VK_NULL_HANDLE;
     uint64_t h = fnv(&sk, sizeof sk, 1469598103934665603ull);
     pthread_mutex_lock(&g_mu);
     vka_layout *L = km_get(&g_lshort, &sk, h);
-    if (L) { *out = *L; pthread_mutex_unlock(&g_mu); return out->layout != VK_NULL_HANDLE; }
+    if (L) { *out = *L; pthread_mutex_unlock(&g_mu); if (rec) vka_l2_lay_insert(&sk, lh, out); return out->layout != VK_NULL_HANDLE; }
     pthread_mutex_unlock(&g_mu);
     memset(out, 0, sizeof *out);
     int ok = layout_slow(sh, compute, pad, out, 1);
@@ -99,6 +105,7 @@ static int layout_pad(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pa
     pthread_mutex_lock(&g_mu);
     if (!km_get(&g_lshort, &sk, h)) km_put(&g_lshort, &sk, h, L); else free(L);
     pthread_mutex_unlock(&g_mu);
+    if (rec) vka_l2_lay_insert(&sk, lh, out);
     return ok;
 }
 // The hold compiler shares binding construction, never the game's cached handles.
@@ -174,12 +181,14 @@ static int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t p
         if (k.pc || sh[7]) return 0;
         k.pc = VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
     }
+    int has_pad = 0;
     if (!compute) {   // (not counted as descriptors: none is written, and Turnip takes push sets of any size)
         uint32_t used = 0, start = pad ? pad : vs_units(sh);
         for (uint32_t i = 0; i < k.n; i++) if (k.b[i].binding < VKA_PAD_BINDING) used += vka_pad_size(k.b[i].desc, V.ssbo_units) * k.b[i].count;
         if (start > used) {
             if (k.n == MAXB) return 0;
             k.b[k.n++] = (typeof(k.b[0])){.binding = VKA_PAD_BINDING, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .count = (uint16_t)(start - used), .stages = VK_SHADER_STAGE_FRAGMENT_BIT};
+            has_pad = 1;
         }
     }
     // Sorted by binding, so the same set of records gives the same key whatever the order of stages
@@ -217,6 +226,18 @@ static int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t p
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("pipeline layout of %u bindings (%u descriptors): %d", k.n, ndesc, r); L->layout = VK_NULL_HANDLE; }
     if (target) return !r;
     if (r && !keep_fail) { if (L->set0) vk.vkDestroyDescriptorSetLayout(V.dev, L->set0, NULL); free(L); pthread_mutex_unlock(&g_mu); return 0; }
+    if (!r && L->push && L->layout && L->ndesc > 0 && L->ndesc <= V.max_push
+        && vk.vkCreateDescriptorUpdateTemplate && vk.vkCmdPushDescriptorSetWithTemplateKHR) {
+        vka_tpl_bind tb[MAXB];
+        for (uint32_t i = 0; i < k.n; i++) tb[i] = (vka_tpl_bind){k.b[i].binding, k.b[i].count, k.b[i].desc};
+        VkResult tr = VK_SUCCESS;
+        L->tpl = vka_desctpl_create(V.dev, vk.vkCreateDescriptorUpdateTemplate, L->layout, tb, k.n,
+                                    has_pad ? VKA_PAD_BINDING : -1, compute, &tr);
+        if (!L->tpl && tr != VK_SUCCESS) {
+            static _Atomic int tn;
+            if (atomic_fetch_add(&tn, 1) < 4) VLOG("push descriptor template (%u bindings, %u descriptors): %d; using vkCmdPushDescriptorSetKHR", k.n, ndesc, tr);
+        }
+    }
     km_put(&g_layouts, &k, h, L); g_nlayouts++;
     *out = *L;
     pthread_mutex_unlock(&g_mu);
@@ -1968,6 +1989,7 @@ static void *opt_main(void *a) {
         g_opt_waiting--;
         pthread_mutex_unlock(&g_mu);
         pstate_free(P); free(j);
+        if (p) vka_pso_gen_bump();
     }
     return NULL;
 }
@@ -3717,6 +3739,7 @@ static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader 
         if (p) {
             pw_note(VKA_PW_GFX, sh, k, (uint32_t)(len - offsetof(gkey_full, k)), now_ns() - t_make); pw_explain(VKA_PW_GFX, sh, k, (uint32_t)(len - offsetof(gkey_full, k)), (now_ns() - t_make) / 1e6, 0, " on the frame path", "");
             pthread_mutex_lock(&g_mu); __atomic_store_n(&g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&g->busy, 0, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_busy_cv); pthread_mutex_unlock(&g_mu);
+            vka_pso_gen_bump();
             *made = 1;
             return g;
         }
@@ -3794,6 +3817,7 @@ static void gfx_build(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], con
     __atomic_store_n(&g->linked, (uint8_t)linked, __ATOMIC_RELEASE); __atomic_store_n(&g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&g->busy, 0, __ATOMIC_RELEASE);
     pthread_cond_broadcast(&g_busy_cv);
     pthread_mutex_unlock(&g_mu);
+    vka_pso_gen_bump();
     if (linked && !bg) atomic_store(&g_opt_burst, now_ns());
     if (linked) opt_queue(g, sh, lay, k);
 }
@@ -3848,6 +3872,40 @@ VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *
     size_t len = k->vin_static ? sizeof fk : offsetof(gkey_full, k.va);
     memset(&fk, 0, len);   // (the rest stays zero: vin_static is the device's, the same for every key)
     memcpy(fk.sh, sh, sizeof fk.sh); fk.layout = lay->layout; memcpy(&fk.k, k, len - offsetof(gkey_full, k));
+#ifdef VKA_PSO_CACHE_INC
+    _Static_assert(offsetof(gkey_full, k.va) <= VKA_L2_GFX_SHORT_MAX, "gkey_full short key fits L2");
+    if (__builtin_expect(vka_pso_is_rec(), 1)) {
+        uint64_t lh = 0;
+        vka_l2_gfx_ent *e = vka_l2_gfx_lookup(&fk, len, &lh);
+        uint32_t cur_gen = vka_pso_gen_load();
+        if (__builtin_expect(e != NULL, 1)) {
+            if (__builtin_expect(e->finalized && e->gen == cur_gen, 1)) { vka_pso_wait = 0; return e->p; }
+            gval *g = (gval *)e->g;
+            if (!__atomic_load_n(&g->busy, __ATOMIC_ACQUIRE)) {
+                uint8_t linked = __atomic_load_n(&g->linked, __ATOMIC_ACQUIRE);
+                VkPipeline p = __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);
+                e->p = p; e->gen = cur_gen;
+                if (!linked) { e->finalized = 1; vka_pso_wait = 0; return p; }
+                e->finalized = 0;
+                return gval_use(g);
+            }
+            if (vka_pso_defer >= 0 && (vka_pso_redrawn || vka_pso_defer)
+                && (!atomic_load_explicit(&g_lb_n, memory_order_relaxed) || late_draw(sh, k))) return gval_use(g);
+        }
+        int made;
+        gval *g = gfx_obtain(&fk, fnv(&fk, len, 1469598103934665603ull), len, sh, lay, k, 0, &made);
+        if (g) {
+            uint32_t post_gen = vka_pso_gen_load();
+            uint8_t busy = __atomic_load_n(&g->busy, __ATOMIC_ACQUIRE);
+            uint8_t linked = busy ? 1 : __atomic_load_n(&g->linked, __ATOMIC_ACQUIRE);
+            VkPipeline p = busy ? VK_NULL_HANDLE : __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);
+            uint8_t fin = (!busy && !linked) ? 1 : 0;
+            vka_l2_gfx_insert(&fk, len, lh, g, p, post_gen, fin);
+            if (fin) { vka_pso_wait = 0; return p; }
+        }
+        return gval_use(g);
+    }
+#endif
     // Identical pipeline keys can span different targets. A busy hit in a pass the game keeps must take gfx_obtain's wait path.
     // The blend worker also needs the current draw's permission to come late. A finished hit needs neither check.
     if (last_g && !memcmp(&fk, &last, len)
@@ -3910,6 +3968,7 @@ void vka_compute_report_log(void) {
 
 // ---------- Compute pipelines ----------
 typedef struct { vka_shader *cs; VkPipelineLayout layout; uint64_t umask, smask; } ckey;   // masks: storage images retyped for integer textures (vka_shader_img_module)
+_Static_assert(sizeof(ckey) == VKA_L2_CS_KEY_BYTES, "ckey size matches L2 compute cache");
 static kmap g_cs = {.klen = sizeof(ckey)};
 // Recorded prewarm can already have built this exact library pipeline. A shader
 // stamp alone would also match a retyped image pipeline or a failed build.
@@ -4071,6 +4130,21 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(cs->key)) return VK_NULL_HANDLE;
     if (!frame && (umask | smask) && !vka_shader_img_ok(cs, umask, smask)) return VK_NULL_HANDLE;   // cs_pipe checks before choosing the frame's pipeline
     ckey k; memset(&k, 0, sizeof k); k.cs = cs; k.layout = lay->layout; k.umask = umask; k.smask = smask;
+    int rec = !prewarm && vka_pso_is_rec();
+    uint64_t lh = 0;
+    if (__builtin_expect(rec, 1)) {
+        vka_l2_cs_ent *ce = vka_l2_cs_lookup(&k, &lh);
+        if (__builtin_expect(ce != NULL, 1)) {
+            uint32_t cur_gen = vka_pso_gen_load();
+            if (__builtin_expect(ce->gen == cur_gen, 1)) return ce->p;
+            gval *cg = (gval *)ce->g;
+            if (!__atomic_load_n(&cg->busy, __ATOMIC_ACQUIRE)) {
+                ce->p = __atomic_load_n(&cg->p, __ATOMIC_ACQUIRE);
+                ce->gen = cur_gen;
+                return ce->p;
+            }
+        }
+    }
     uint64_t h = fnv(&k, sizeof k, 1469598103934665603ull);
     int async = frame && !prewarm && cs_async_on(), wms = async ? VKA_ENV("DM_VK_CS_WAIT_MS", 5000) : 0;
     csw_budget wait = {.limit = wms > 0 ? (uint64_t)wms * 1000000 : 0};
@@ -4096,7 +4170,9 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
             return VK_NULL_HANDLE;
         }
         if (g->busy) busy_wait(g);
-        VkPipeline p = g->p; pthread_mutex_unlock(&g_mu); return p;
+        VkPipeline p = g->p; pthread_mutex_unlock(&g_mu);
+        if (rec) vka_l2_cs_insert(&k, lh, g, p, vka_pso_gen_load());
+        return p;
     }
     g = calloc(1, sizeof *g); g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; g->pw_hash = prewarm ? g_pw_build_hash : 0; km_put(&g_cs, &k, h, g);
     pthread_mutex_unlock(&g_mu);
@@ -4110,20 +4186,23 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
             VkPipeline p = probe.p; uint64_t dns = now_ns() - t0;
             pthread_mutex_lock(&g_mu);
             g_create_ns += dns;
-            if (p) { g_ncs++; g_made++; g_frame_made++; g_probe_hit++; g_create_ms += dns / 1e6; g->p = p; g->busy = 0; pthread_cond_broadcast(&g_busy_cv); }
+            if (p) { g_ncs++; g_made++; g_frame_made++; g_probe_hit++; g_create_ms += dns / 1e6; __atomic_store_n(&g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&g->busy, 0, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_busy_cv); }
             else { g_probe_miss++; g_probe_miss_ns += dns; }
             pthread_mutex_unlock(&g_mu);
+            if (p) vka_pso_gen_bump();
             if (p) cs_measure(CS_FRAME, probe.fb, probe.result, dns, (umask | smask) != 0);
-            if (p) { pw_note_cs(cs, umask, smask, dns); return p; }
+            if (p) { pw_note_cs(cs, umask, smask, dns); if (rec) vka_l2_cs_insert(&k, lh, g, p, vka_pso_gen_load()); return p; }
         }
         if (wms <= 0 || !csw_start(g, cs, lay, umask, smask)) cs_queue(g, cs, lay, umask, smask);
         pthread_mutex_lock(&g_mu); int done = csw_wait(g, cs->key, &wait); VkPipeline p = g->p; pthread_mutex_unlock(&g_mu);
-        if (done) return p;   // (NULL: refused, cs_build logged it)
+        if (done) { if (rec) vka_l2_cs_insert(&k, lh, g, p, vka_pso_gen_load()); return p; }   // (NULL: refused, cs_build logged it)
         atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed); vka_pso_wait = 1;
         return VK_NULL_HANDLE;
     }
     cs_build(g, cs, lay, umask, smask, prewarm, 0);
-    return __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);
+    VkPipeline p = __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);
+    if (rec) vka_l2_cs_insert(&k, lh, g, p, vka_pso_gen_load());
+    return p;
 }
 // gfx_cached's compute form: 1 the key has its entry or is never made (*made: this call made it), 0 the driver's cache lacks it
 static int cs_cached(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int *made) {
@@ -4175,6 +4254,7 @@ static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t um
     { uint64_t dns = now_ns() - t0; g_create_ms += dns / 1e6; if (!prewarm && !async) g_create_ns += dns; }
     __atomic_store_n(&g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&g->busy, 0, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_busy_cv);
     pthread_mutex_unlock(&g_mu);
+    vka_pso_gen_bump();
     if (r && !over) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VRED("compute pipeline %016llx: %d; its dispatches are skipped", (unsigned long long)cs->key, r); }
     { double ms_ = (now_ns() - t0) / 1e6;
       static _Atomic int slow[CS_PATHS];
@@ -4190,11 +4270,27 @@ static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t um
 VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay) { int made; return cs_obtain(cs, lay, 0, &made, 0, 0, 0); }
 VkPipeline vka_cs_pipeline_spare(vka_shader *cs, const vka_layout *lay) {
     ckey k; memset(&k, 0, sizeof k); k.cs = cs; k.layout = lay->layout;
+    int rec = vka_pso_is_rec();
+    uint64_t lh = 0;
+    if (__builtin_expect(rec, 1)) {
+        vka_l2_cs_ent *ce = vka_l2_cs_lookup(&k, &lh);
+        if (__builtin_expect(ce != NULL, 1)) {
+            uint32_t cur_gen = vka_pso_gen_load();
+            if (__builtin_expect(ce->gen == cur_gen, 1)) return ce->p;
+            gval *cg = (gval *)ce->g;
+            if (!__atomic_load_n(&cg->busy, __ATOMIC_ACQUIRE)) {
+                ce->p = __atomic_load_n(&cg->p, __ATOMIC_ACQUIRE);
+                ce->gen = cur_gen;
+                return ce->p;
+            }
+        }
+    }
     uint64_t h = fnv(&k, sizeof k, 1469598103934665603ull);
     for (int again = 0;; again = 1) {
         pthread_mutex_lock(&g_mu);
         gval *g = km_get(&g_cs, &k, h);
-        VkPipeline p = g && !g->busy ? g->p : VK_NULL_HANDLE; if (p) pw_used(g);
+        int done = g && !g->busy;
+        VkPipeline p = done ? g->p : VK_NULL_HANDLE; if (p) pw_used(g);
         if (!g && again && (g = calloc(1, sizeof *g))) {   // not in the driver's cache: asked for once
             g->busy = cs_async_on() && !cs_shared_over(cs); km_put(&g_cs, &k, h, g);
             int queue = g->busy; pthread_mutex_unlock(&g_mu);
@@ -4202,6 +4298,7 @@ VkPipeline vka_cs_pipeline_spare(vka_shader *cs, const vka_layout *lay) {
             return VK_NULL_HANDLE;
         }
         pthread_mutex_unlock(&g_mu);
+        if (done && rec) vka_l2_cs_insert(&k, lh, g, p, vka_pso_gen_load());
         if (g || again) return p;
         int made; uint64_t t0 = now_ns();
         if (V.cache_ctl && cs_cached(cs, lay, 0, 0, &made) && made) pw_note_cs(cs, 0, 0, now_ns() - t0);   // (recorded as a dispatch's, so the next start makes it in its hold)

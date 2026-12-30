@@ -40,22 +40,22 @@ int vka_direct_pools = 1;
 int vka_samp_raw = 1;
 
 // A zero-base stage of local binds already has both IDs in its upper word. Recorded-only
-// playback uses the lower word. A rotated pool needs two full host IDs, one per 32-bit half.
+// playback uses the lower word. A rotated pool resolves each touched slot on demand (no 36 KiB
+// staging buffer or 416-handle full-stage scan).
 enum direct_layout { RECORDED, LOCAL, RESOLVED };
-static inline int texture_id(uint64_t h, enum direct_layout layout) {
-    return layout == RESOLVED ? (int)(uint32_t)h : (int)((h >> (layout == LOCAL ? 32 : 0)) & 0xfffff);
-}
-static inline int sampler_id(uint64_t h, enum direct_layout layout) {
-    return layout == RESOLVED ? (int)(h >> 32) : (int)((h >> (layout == LOCAL ? 52 : 20)) & 0xfff);
-}
-
-static void resolve_handles(const vka_bstate *s, const uint64_t *src, uint64_t *dst, int n) {
-    for (int i = 0; i < n; i++) {
-        uint32_t local = src[i] >> 32, recorded = (uint32_t)src[i];
-        unsigned tid = local ? ubo_tex_id(s, local) : recorded & 0xfffff;
-        unsigned sid = local ? ubo_samp_id(s, local) : recorded >> 20;
-        dst[i] = (uint64_t)sid << 32 | tid;
+static inline int texture_id(const vka_bstate *s, uint64_t h, enum direct_layout layout) {
+    if (layout == RESOLVED) {
+        uint32_t local = (uint32_t)(h >> 32);
+        return local ? ubo_tex_id(s, local) : (int)((uint32_t)h & 0xfffffu);
     }
+    return (int)((h >> (layout == LOCAL ? 32 : 0)) & 0xfffffu);
+}
+static inline int sampler_id(const vka_bstate *s, uint64_t h, enum direct_layout layout) {
+    if (layout == RESOLVED) {
+        uint32_t local = (uint32_t)(h >> 32);
+        return local ? ubo_samp_id(s, local) : (int)((uint32_t)h >> 20);
+    }
+    return (int)((h >> (layout == LOCAL ? 52 : 20)) & 0xfffu);
 }
 
 // A slot in a saved command list can predate local handle recording. Its packed ID already
@@ -66,12 +66,12 @@ static unsigned local_sampler(const vka_bstate *s, uint64_t h) {
     return sid ? (sid - (unsigned)s->samp_base) & 0xfff : 0;
 }
 
-static inline __attribute__((always_inline)) int samp_of(const vka_bstate *s, const vka_bstate *ids, enum direct_layout layout,
+static inline __attribute__((always_inline)) int samp_of(const vka_bstate *s, enum direct_layout layout,
         int st, const dmsh_vk_bind *b, unsigned k, int standalone, unsigned *raw_sampler, vka_read_fn rd, void *ctx) {
     int reg = standalone ? b->reg : b->sreg;
     switch (standalone ? b->kind : b->skind) {
-    case DMSH_VK_KIND_SAMP_TEX: return (unsigned)reg < VKA_NTEX ? sampler_id(ids->tex[st][reg], layout) : 0;
-    case DMSH_VK_KIND_SAMP: return (unsigned)reg < 128 ? sampler_id(ids->samp[st][reg], layout) : 0;
+    case DMSH_VK_KIND_SAMP_TEX: return (unsigned)reg < VKA_NTEX ? sampler_id(s, s->tex[st][reg], layout) : 0;
+    case DMSH_VK_KIND_SAMP: return (unsigned)reg < 128 ? sampler_id(s, s->samp[st][reg], layout) : 0;
     case DMSH_VK_KIND_SAMP_ID: return reg > 0 ? reg : 0;
     case DMSH_VK_KIND_SAMP_UBO: {
         unsigned off = standalone ? b->off : b->soff;
@@ -86,12 +86,13 @@ static inline __attribute__((always_inline)) int samp_of(const vka_bstate *s, co
         return ubo_samp_id(s, (uint32_t)ubo_word(s, st, reg, off + ubo_elem(b, k), 4, rd, ctx)); }
     case DMSH_VK_KIND_SAMP_C2A: {
         unsigned off = b->off + 8u * k;
-        uint64_t tw = vka_c2_handle(ids, st, off);
-        if (b->soff == 0xffff) return sampler_id(tw, layout);
-        uint64_t sw = vka_c2_handle(ids, st, b->soff);
-        if (layout != RESOLVED || !sw || !tw) return sampler_id(tw | sw, layout);
-        tw = vka_c2_handle(s, st, off); sw = vka_c2_handle(s, st, b->soff);
-        if (!((tw | sw) >> 32)) return sampler_id(tw | sw, RECORDED);
+        uint64_t tw = vka_c2_handle(s, st, off);
+        if (b->soff == 0xffff) return sampler_id(s, tw, layout);
+        uint64_t sw = vka_c2_handle(s, st, b->soff);
+        if (layout != RESOLVED) return sampler_id(s, tw | sw, layout);
+        if (!sw) return sampler_id(s, tw, RESOLVED);
+        if (!tw) return sampler_id(s, sw, RESOLVED);
+        if (!((tw | sw) >> 32)) return sampler_id(s, tw | sw, RECORDED);
         unsigned id = local_sampler(s, tw) | local_sampler(s, sw);
         return id ? (int)id + s->samp_base : 0; }
     default: return 0;
@@ -103,7 +104,7 @@ static int refuse(char *why, size_t n, const char *fmt, ...) {
     return VKA_WALK_REFUSE;
 }
 
-static inline __attribute__((always_inline)) int walk(const vka_bstate *s, const vka_bstate *ids, enum direct_layout layout, int st, const dmsh_vk_entry *e, const dmsh_vk_bind *bs, uint32_t ssbo_align, uint64_t dev_align, vka_read_fn rd, void *ctx,
+static inline __attribute__((always_inline)) int walk(const vka_bstate *s, enum direct_layout layout, int st, const dmsh_vk_entry *e, const dmsh_vk_bind *bs, uint32_t ssbo_align, uint64_t dev_align, vka_read_fn rd, void *ctx,
              vka_res *out, int max, int *uses_pool, char *why, size_t whyn) {
     int n = 0;
     for (unsigned i = 0; i < e->bind_count; i++) {
@@ -140,9 +141,9 @@ static inline __attribute__((always_inline)) int walk(const vka_bstate *s, const
                 uint32_t sword = two ? (uint32_t)ubo_word(s, st, b->sreg, b->soff, 4, rd, ctx) : 0;
                 if (two && !(word & 0xfffff) && (sword & 0xfffff)) { uint32_t w = word; word = sword; sword = w; }
                 int tid = b->kind == DMSH_VK_KIND_TEX_UBO ? ubo_tex_id(s, word)
-                        : b->kind == DMSH_VK_KIND_TEX_C2A ? texture_id(vka_c2_handle(ids, st, b->off + 8u * k), layout)
-                        : noslot ? 0 : texture_id(vka_tex_slot(ids, st, (unsigned)reg), layout);
-                int sid = two ? ubo_samp_id(s, sword) : b->skind ? samp_of(s, ids, layout, st, b, k, 0, &raw_sampler, rd, ctx) : 0;
+                        : b->kind == DMSH_VK_KIND_TEX_C2A ? texture_id(s, vka_c2_handle(s, st, b->off + 8u * k), layout)
+                        : noslot ? 0 : texture_id(s, vka_tex_slot(s, st, (unsigned)reg), layout);
+                int sid = two ? ubo_samp_id(s, sword) : b->skind ? samp_of(s, layout, st, b, k, 0, &raw_sampler, rd, ctx) : 0;
                 if ((word >> 20) && b->skind == DMSH_VK_KIND_SAMP) {
                     // SeparateSamplerHandle ORs the two guest words (TextureHandle.ReadPackedId).
                     // The separate sampler already carries its host pool base. Combine local IDs first.
@@ -152,7 +153,7 @@ static inline __attribute__((always_inline)) int walk(const vka_bstate *s, const
                 if (tid) { r.what = VKA_R_TEX; r.tid = tid; r.sid = sid; }
                 break; }
             case DMSH_VK_KIND_IMG: {
-                int tid = noslot || reg >= 32 ? 0 : texture_id(ids->img[st][reg], layout);
+                int tid = noslot || reg >= 32 ? 0 : texture_id(s, s->img[st][reg], layout);
                 if (tid) { r.what = VKA_R_IMG; r.tid = tid; }
                 break; }
             case DMSH_VK_KIND_IMG_UBO: {   // the image handle the game keeps in its uniform buffer (Unreal Engine 5 on the Switch 2: c[3]), read at bind time as tex_ubo's
@@ -160,7 +161,7 @@ static inline __attribute__((always_inline)) int walk(const vka_bstate *s, const
                 if (tid) { r.what = VKA_R_IMG; r.tid = tid; }
                 break; }
             case DMSH_VK_KIND_SAMP: case DMSH_VK_KIND_SAMP_TEX: case DMSH_VK_KIND_SAMP_ID: case DMSH_VK_KIND_SAMP_UBO: case DMSH_VK_KIND_SAMP_C2A: {
-                int sid = noslot && b->kind != DMSH_VK_KIND_SAMP_C2A ? 0 : samp_of(s, ids, layout, st, b, k, 1, &raw_sampler, rd, ctx);
+                int sid = noslot && b->kind != DMSH_VK_KIND_SAMP_C2A ? 0 : samp_of(s, layout, st, b, k, 1, &raw_sampler, rd, ctx);
                 if (sid) { r.what = VKA_R_TEX; r.sid = sid; }
                 break; }
             case DMSH_VK_KIND_GMEM_MAP: r.what = VKA_R_GMEM_MAP; break;
@@ -181,47 +182,29 @@ static inline __attribute__((always_inline)) int walk(const vka_bstate *s, const
     return n;
 }
 
-static void resolve_stage(const vka_bstate *s, int st, vka_bstate *ids) {
-    resolve_handles(s, s->tex[st], ids->tex[st], VKA_NTEX);
-    resolve_handles(s, s->samp[st], ids->samp[st], 128);
-    resolve_handles(s, s->img[st], ids->img[st], 32);
-}
-
-// Queue switches and saved prepasses copy state by value. Stage stamps identify those copies
-// as well as binds, so a cached row can only be used with the handles and bases that made it.
-static vka_bstate resolved;
-static struct { uint64_t stamp; int tex_base, samp_base; } cached[VKA_NSTAGE];
-
+// On-demand handle resolution eliminates the 36 KiB shadow bstate and full-stage resolve scan;
+// keep vka_update_direct as a no-op symbol for callers.
 void vka_update_direct(const vka_bstate *s, int st, uint64_t before, uint64_t after, int kind, int first, int count) {
-    if (!before || cached[st].stamp != before || cached[st].tex_base != s->tex_base || cached[st].samp_base != s->samp_base) return;
-    const uint64_t *src = kind == DMSH_VK_KIND_TEX ? s->tex[st] : kind == DMSH_VK_KIND_SAMP ? s->samp[st] : s->img[st];
-    uint64_t *dst = kind == DMSH_VK_KIND_TEX ? resolved.tex[st] : kind == DMSH_VK_KIND_SAMP ? resolved.samp[st] : resolved.img[st];
-    resolve_handles(s, src + first, dst + first, count);
-    cached[st].stamp = after;
+    (void)s; (void)st; (void)before; (void)after; (void)kind; (void)first; (void)count;
 }
 
 int vka_walk_stage(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_bind *bs, uint32_t ssbo_align, uint64_t dev_align, vka_read_fn rd, void *ctx,
                    vka_res *out, int max, int *uses_pool, char *why, size_t whyn, uint64_t stamp, int all_local) {
+    (void)stamp;
     if ((unsigned)st >= VKA_NSTAGE) return refuse(why, whyn, "NVN stage %d", st);
     if (!vka_direct_pools)
-        return walk(s, s, RECORDED, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
+        return walk(s, RECORDED, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
     if (all_local && !(s->tex_base | s->samp_base))
-        return walk(s, s, LOCAL, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
-    if (!stamp || cached[st].stamp != stamp || cached[st].tex_base != s->tex_base || cached[st].samp_base != s->samp_base) {
-        resolve_stage(s, st, &resolved);
-        cached[st] = (__typeof__(cached[st])){stamp, s->tex_base, s->samp_base};
-    }
-    return walk(s, &resolved, RESOLVED, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
+        return walk(s, LOCAL, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
+    return walk(s, RESOLVED, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
 }
 
 int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_bind *bs, uint32_t ssbo_align, uint64_t dev_align, vka_read_fn rd, void *ctx,
              vka_res *out, int max, int *uses_pool, char *why, size_t whyn) {
     if ((unsigned)st >= VKA_NSTAGE) return refuse(why, whyn, "NVN stage %d", st);
     if (!vka_direct_pools)
-        return walk(s, s, RECORDED, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
-    vka_bstate ids;
-    resolve_stage(s, st, &ids);
-    return walk(s, &ids, RESOLVED, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
+        return walk(s, RECORDED, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
+    return walk(s, RESOLVED, st, e, bs, ssbo_align, dev_align, rd, ctx, out, max, uses_pool, why, whyn);
 }
 
 static uint32_t driver_handle(const vka_bstate *s, uint64_t h, int pool, enum direct_layout layout) {

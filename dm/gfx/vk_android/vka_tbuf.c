@@ -136,6 +136,18 @@ void vka_tbuf_wrote(uint64_t addr, uint64_t n) {
     for (int i = 0, k = g_ni; i < k; i++) if (addr < g_ir[i].hi && g_ir[i].lo < addr + n) g_i[i].dirty = 1;
     pthread_mutex_unlock(&g_mu);
 }
+void vka_tbuf_wrote_batch(const vka_range *ranges, uint32_t count) {
+    if (!count || !atomic_load_explicit(&g_ni, memory_order_relaxed)) return;
+    pthread_mutex_lock(&g_mu);
+    int k = g_ni;
+    for (uint32_t r = 0; r < count; r++) {
+        uint64_t addr = ranges[r].addr, sz = ranges[r].size;
+        if (!sz) continue;
+        uint64_t hi = addr + sz;
+        for (int i = 0; i < k; i++) if (addr < g_ir[i].hi && g_ir[i].lo < hi) g_i[i].dirty = 1;
+    }
+    pthread_mutex_unlock(&g_mu);
+}
 static void img_free(timg *x) {
     if (x->v) vk.vkDestroyImageView(V.dev, x->v, NULL);
     if (x->img) vk.vkDestroyImage(V.dev, x->img, NULL);
