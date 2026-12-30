@@ -966,6 +966,7 @@ static void *rec(NVNcommandBuffer *c, uint32_t op, size_t size) {
     memset(&cmd, 0xa5, sizeof cmd);
     return &cmd;
 }
+#define rec_raw rec
 """ + record + r"""
 static void check(int enabled, int sign, const void *values) {
     g_integer_clears = enabled;
@@ -1944,6 +1945,7 @@ static p_bind_handles recorded;
 static struct { int tex_base, samp_base; } pools = {TEX_IDS, SAMP_IDS};
 #define CB(c) (&pools)
 #define RECN(...) (&recorded)
+#define RECN_RAW RECN
 #define LOG(...) ((void)0)
 """
         code += hle[start:hle.index("\n}", start) + 2]

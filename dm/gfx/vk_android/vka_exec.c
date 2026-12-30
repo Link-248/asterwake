@@ -1989,9 +1989,9 @@ static inline void chunk_check(void) {
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
     if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end(); chunk(); return; }
-    // DM_VK_CHUNK_FIRST=n (live, default 0 = as every part): the submission's first part needs n draws and dispatches, not DM_VK_CHUNK_IDLE's draws: nothing of the submission is handed over
+    // DM_VK_CHUNK_FIRST=n (live, default 1; 0 = as every part): the submission's first part needs n draws and dispatches, not DM_VK_CHUNK_IDLE's draws: nothing of the submission is handed over
     // yet, so all of its recording is the GPU's wait (Kirby Air Riders, 2026-12-25: idle for 7 ms of a 41 ms frame, with a frame's jobs recorded before its first draws)
-    int idle = VKA_ENV("DM_VK_CHUNK_IDLE", 96), first = g_nx || idle <= 0 ? 0 : VKA_ENV("DM_VK_CHUNK_FIRST", 0);
+    int idle = VKA_ENV("DM_VK_CHUNK_IDLE", 96), first = g_nx || idle <= 0 ? 0 : VKA_ENV("DM_VK_CHUNK_FIRST", 1);
     if (vkchunk_ask(first > 0 ? first : idle, in + (first > 0 ? vka_n_jobs - g_chunk_j0 : 0), g_nx, NCHUNK) && vka_rp_split_ok(&S.rt, S.has_rt) && chunk_gpu_idle()) { vka_rp_end(); chunk(); return; }
     int cp = VKA_ENV("DM_VK_CHUNK_PASS", 600);
     if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {

@@ -23,17 +23,24 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 # Source paths in the libraries (__FILE__ in log lines, debug info) relative to the repository, not the build machine's folders
 add_compile_options(-ffile-prefix-map=${ROOT}/=)
+# ThinLTO + ARM64 baseline-safe codegen: -moutline-atomics uses LSE single-instruction atomics on ARMv8.1+ phones while falling back cleanly to LL/SC on ARMv8.0;
+# -fno-omit-frame-pointer -momit-leaf-frame-pointer keeps x29 unwind chains intact for dm_backtrace (crash.c) while keeping leaf functions lean.
+option(NX_LTO "Build Android native targets with ThinLTO" ON)
+set(NX_LTO_COMPILE $<$<BOOL:${NX_LTO}>:-flto=thin>)
+set(NX_LTO_LINK $<$<BOOL:${NX_LTO}>:-flto=thin;-Wl,--thinlto-jobs=all;-Wl,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache>)
 set(SCAN_SOURCE ${ROOT}/dm/tools/rewrite_scan.c)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SCAN_SOURCE}")
 file(SHA256 "${SCAN_SOURCE}" SCAN_SHA256)
 add_library(rewrite_scan SHARED ${SCAN_SOURCE})
 target_compile_definitions(rewrite_scan PRIVATE REWRITE_SOURCE_SHA256="${SCAN_SHA256}")
-target_compile_options(rewrite_scan PRIVATE -O3 -Wall -Wextra)
+target_compile_options(rewrite_scan PRIVATE -O3 -moutline-atomics -Wall -Wextra ${NX_LTO_COMPILE})
+target_link_options(rewrite_scan PRIVATE ${NX_LTO_LINK})
 # The translator of 32-bit games' code (dm/tools/arm32_module.py loads it)
 add_library(nxarm32 SHARED ${ROOT}/dm/tools/arm32_xlate.c)
 target_compile_definitions(nxarm32 PRIVATE ARM32_LIBRARY)
 target_include_directories(nxarm32 PRIVATE ${ROOT}/dm/host)
-target_compile_options(nxarm32 PRIVATE -O2 -Wall -Wno-unused-function)
+target_compile_options(nxarm32 PRIVATE -O3 -fno-strict-aliasing -moutline-atomics -Wall -Wno-unused-function ${NX_LTO_COMPILE})
+target_link_options(nxarm32 PRIVATE ${NX_LTO_LINK})
 
 set(HOST ${ROOT}/dm/host)
 set(GFX ${ROOT}/dm/gfx)
@@ -116,20 +123,29 @@ if(NX_LSFG)
     file(GLOB HEXAGON_C CONFIGURE_DEPENDS "${NX_HEXAGON_HOST}/lsfg_npu_*.c")
     add_library(nxhexagon STATIC ${HEXAGON_C})
     target_include_directories(nxhexagon PUBLIC "${NX_HEXAGON_HOST}")
-    target_compile_options(nxhexagon PRIVATE -O2 -ffp-contract=off -fvisibility=hidden)
+    target_compile_options(nxhexagon PRIVATE -O2 -ffp-contract=off -moutline-atomics -fvisibility=hidden ${NX_LTO_COMPILE})
     target_compile_definitions(nxhexagon PRIVATE _GNU_SOURCE)
   endif()
 endif()
+
+# Hot compute/graphics/audio/texture translation units compiled at -O3 (still inheriting -fno-strict-aliasing and frame-pointer rules from nxhost).
+file(GLOB HOT_O3_C CONFIGURE_DEPENDS
+  ${GFX}/vk_android/*.c
+  ${GFX}/vk_android/lsfg/*.c
+  ${GFX}/vk_android/fsr4npu/*.c
+  ${GFX}/tex/*.c)
+list(APPEND HOT_O3_C ${GFX}/nvn/nvn_dirty.c ${GFX}/nvn/nvn_tex.c ${HOST}/hle_audren.c ${HOST}/hle_audren_svc.c ${HOST}/audio_sync.c)
+set_source_files_properties(${HOT_O3_C} PROPERTIES COMPILE_OPTIONS "-O3;-fvectorize;-funroll-loops")
 
 # libvpx (VP8 / VP9 movies), as the Makefile builds it: its arm64 configuration is plain NEON C
 file(GLOB_RECURSE VPX_C CONFIGURE_DEPENDS ${TP}/libvpx/*.c)
 add_library(vpx STATIC ${VPX_C})
 target_include_directories(vpx PRIVATE ${TP}/libvpx ${TP}/libvpx/config)
-target_compile_options(vpx PRIVATE -O2 -w)
+target_compile_options(vpx PRIVATE -O3 -w)
 
 # zstd's decompressor (one file, dm/third_party/zstd): the Vulkan replay's shader library stores its SPIR-V modules as zstd frames (vka_shlib.c)
 add_library(zstddec STATIC ${TP}/zstd/zstddeclib.c)
-target_compile_options(zstddec PRIVATE -O2 -w -fvisibility=hidden)
+target_compile_options(zstddec PRIVATE -O3 -w -moutline-atomics -fvisibility=hidden ${NX_LTO_COMPILE})
 
 # The pinned, header-only NX reader is shared by the launcher picker and each game host.
 include(FetchContent)
@@ -144,7 +160,8 @@ endif()
 add_library(nxarchive SHARED ${HOST}/nx_image.cpp)
 target_compile_features(nxarchive PRIVATE cxx_std_17)
 target_compile_definitions(nxarchive PRIVATE DM_NXFORMAT)
-target_compile_options(nxarchive PRIVATE -O2 -Wall -Wextra -fvisibility=hidden)
+target_compile_options(nxarchive PRIVATE -O2 -moutline-atomics -Wall -Wextra -fvisibility=hidden ${NX_LTO_COMPILE})
+target_link_options(nxarchive PRIVATE ${NX_LTO_LINK})
 target_include_directories(nxarchive PRIVATE ${nxformat_SOURCE_DIR}/reader ${TP}/zstd-zbic/lib)
 target_link_libraries(nxarchive PRIVATE zstddec)
 
@@ -185,6 +202,8 @@ set_target_properties(nxformat PROPERTIES
 )
 add_library(nxconvert_jni SHARED "${CMAKE_CURRENT_SOURCE_DIR}/nxconvert_jni.c")
 add_dependencies(nxconvert_jni nxformat_build)
+target_compile_options(nxconvert_jni PRIVATE -O2 -moutline-atomics -Wall -Wextra -fvisibility=hidden ${NX_LTO_COMPILE})
+target_link_options(nxconvert_jni PRIVATE ${NX_LTO_LINK})
 target_link_libraries(nxconvert_jni PRIVATE nxformat log)
 
 # dav1d (AV1 movies, dm/third_party/dav1d): C sources and per-bit-depth wrappers
@@ -197,7 +216,7 @@ file(GLOB DAV1D_S CONFIGURE_DEPENDS ${TP}/dav1d/src/arm/64/*.S)
 list(FILTER DAV1D_S EXCLUDE REGEX "(_tmpl|/util)\\.S$")
 add_library(dav1d STATIC ${DAV1D_C} ${DAV1D_S})
 target_include_directories(dav1d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/dav1d_config ${TP}/dav1d ${TP}/dav1d/include ${TP}/dav1d/config)
-target_compile_options(dav1d PRIVATE -O2 -w -fvisibility=hidden)
+target_compile_options(dav1d PRIVATE $<$<COMPILE_LANGUAGE:C>:-O3> -w -fvisibility=hidden)
 target_compile_definitions(dav1d PRIVATE _GNU_SOURCE)
 
 # A named host compiles its title profile. The generic host loads the selected pack at runtime. The game profile header, as dm/host/Makefile makes it (game.py header), goes into gen/<game>
@@ -270,13 +289,12 @@ function(nxhost_add tgt game)
   # On in every build tested on devices since Dev 671 (until Dev 730 only the private build script set them): vertex and index ranges with holes and geometry in sparse
   # buffers, the release library's debug calls, an interrupted heavy compute compile tried once more, and those compiles saved every 120 s
   target_compile_definitions(${tgt} PRIVATE DM_VK_GEOM_TRIAL=1 DM_VK_SPARSE_GEOMETRY=1 DM_RELEASE_DIAGNOSTICS_TRIAL=1 DM_VK_HC_CHUNK_SEC=120 DM_VK_HC_RETRY=1)
-  # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
-  # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
-  target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
-  # The replay's draw path runs per draw (thousands a frame): -O2 there (the rest stays at the Mac host's -O1, a later option wins)
-  file(GLOB VKA_C ${GFX}/vk_android/*.c)
-  set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
-  target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
+  # Host and NVN C/C++ build at -O2 with -fno-strict-aliasing (guest pointer casting / packed NVN state structs) and ThinLTO; hot replay/audio/deswizzle/dirty sources
+  # override to -O3 above. Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself.
+  # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits).
+  target_compile_options(${tgt} PRIVATE -g
+    $<$<COMPILE_LANGUAGE:C,CXX>:-O2;-Wall;-Wno-unused-function;-Wno-format;-fvisibility=hidden;-fno-strict-aliasing;-moutline-atomics;-fno-omit-frame-pointer;-momit-leaf-frame-pointer;${NX_LTO_COMPILE}>)
+  target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map ${NX_LTO_LINK})
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   target_link_libraries(${tgt} PRIVATE aw_companion vpx dav1d zstddec nxarchive aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
 endfunction()
@@ -322,8 +340,12 @@ target_link_libraries(main_hook PRIVATE hook_impl)
 # build it (the APK does not carry it): cmake --build <build> --target nxreplay
 if(NOT NX_GAMES)
   add_executable(nxreplay EXCLUDE_FROM_ALL nxreplay.c)
+  target_compile_options(nxreplay PRIVATE -O2 -moutline-atomics ${NX_LTO_COMPILE})
+  target_link_options(nxreplay PRIVATE ${NX_LTO_LINK})
   target_link_libraries(nxreplay PRIVATE nxhost)
   # nxoodle: the game's own Oodle decoder on the phone for a PC packer (DM_OODLE_SERVE tool mode, nxoodle.c); not in the APK either: --target nxoodle
   add_executable(nxoodle EXCLUDE_FROM_ALL nxoodle.c)
+  target_compile_options(nxoodle PRIVATE -O2 -moutline-atomics ${NX_LTO_COMPILE})
+  target_link_options(nxoodle PRIVATE ${NX_LTO_LINK})
   target_link_libraries(nxoodle PRIVATE nxhost)
 endif()

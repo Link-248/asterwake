@@ -566,8 +566,11 @@ static const char *const g_shk_name[SHK_N] = {"the pool's address", "a buffer ob
                                               "a storage buffer", "indirect arguments", "a copy", "a uniform update", "a buffer clear", "a report", "transform feedback", "conditional render"};
 typedef struct { const pool_t *p; uint64_t gen, size, nuse, buse; uint32_t flags, kinds, data; } shp_info;   // kinds: the kinds of use seen (bits); data: a data use placed it (gate 0)
 static _Atomic uint64_t g_shp_lo[SHP_MAX], g_shp_hi[SHP_MAX];   // sorted by lo
+static _Atomic uint32_t g_shp_kinds[SHP_MAX];                    // mirror of g_shp[i].kinds (bit 31: placed for data use)
+enum { SHP_DATA_BIT = 1u << 31 };
 static shp_info g_shp[SHP_MAX];                                  // (under g_shp_mu)
 static _Atomic int g_shp_n; static _Atomic uint32_t g_shp_seq; static pthread_mutex_t g_shp_mu = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic uint64_t g_shp_min_lo = UINT64_MAX, g_shp_max_hi;   // monotonic bounds for lock-free rejection in shp_bind
 static uint64_t g_shk_n[SHK_N], g_shk_b[SHK_N]; static int g_shp_over;   // (under g_shp_mu)
 static int g_shp_place = -1, g_shp_log;   // DM_VK_PLACE_SHADER_POOLS, DM_VK_SHPOOL_LOG
 static _Atomic int g_shp_data;            // the game keeps data in shader-code pools (shp_mixed)
@@ -594,7 +597,8 @@ static void shp_wend(void) { atomic_store_explicit(&g_shp_seq, atomic_load_expli
 static void shp_remove(int i) {   // caller holds g_shp_mu, inside shp_wbegin / shp_wend
     int n = atomic_load_explicit(&g_shp_n, memory_order_relaxed);
     for (int k = i; k + 1 < n; k++) { atomic_store_explicit(&g_shp_lo[k], atomic_load_explicit(&g_shp_lo[k + 1], memory_order_relaxed), memory_order_relaxed);
-        atomic_store_explicit(&g_shp_hi[k], atomic_load_explicit(&g_shp_hi[k + 1], memory_order_relaxed), memory_order_relaxed); g_shp[k] = g_shp[k + 1]; }
+        atomic_store_explicit(&g_shp_hi[k], atomic_load_explicit(&g_shp_hi[k + 1], memory_order_relaxed), memory_order_relaxed);
+        atomic_store_explicit(&g_shp_kinds[k], atomic_load_explicit(&g_shp_kinds[k + 1], memory_order_relaxed), memory_order_relaxed); g_shp[k] = g_shp[k + 1]; }
     atomic_store_explicit(&g_shp_n, n - 1, memory_order_relaxed);
 }
 static void shp_add(const pool_t *o, uint64_t gen) {   // nvnMemoryPoolInitialize: a pool with storage and SHADER_CODE
@@ -604,17 +608,21 @@ static void shp_add(const pool_t *o, uint64_t gen) {   // nvnMemoryPoolInitializ
     if (n == SHP_MAX) { shp_wend(); int first = !g_shp_over++; pthread_mutex_unlock(&g_shp_mu);
         if (first) LOG("[RED] [nvn] shader-code pools: more than %d live: pool %p+%#llx and later ones are placed as before (not in the table)", SHP_MAX, (const void *)o->mem, (unsigned long long)o->size);
         return; }
-    uint64_t lo = (uint64_t)(uintptr_t)o->mem; int i = shp_lower(lo, n);
+    uint64_t lo = (uint64_t)(uintptr_t)o->mem, hi = lo + o->size; int i = shp_lower(lo, n);
     // (shp_find needs pools that do not overlap: one over a pool in the table stays out of it and is placed as before)
-    if ((i > 0 && atomic_load_explicit(&g_shp_hi[i - 1], memory_order_relaxed) > lo) || (i < n && atomic_load_explicit(&g_shp_lo[i], memory_order_relaxed) < lo + o->size)) {
+    if ((i > 0 && atomic_load_explicit(&g_shp_hi[i - 1], memory_order_relaxed) > lo) || (i < n && atomic_load_explicit(&g_shp_lo[i], memory_order_relaxed) < hi)) {
         shp_wend(); static int told; int first = !told++; pthread_mutex_unlock(&g_shp_mu);
         if (first) LOGQ(nvn, "[nvn] shader-code pools: pool %p+%#llx overlaps one in the table: it and later such pools are placed as before (not in the table)", (const void *)o->mem, (unsigned long long)o->size);
         return; }
     for (int k = n; k > i; k--) { atomic_store_explicit(&g_shp_lo[k], atomic_load_explicit(&g_shp_lo[k - 1], memory_order_relaxed), memory_order_relaxed);
-        atomic_store_explicit(&g_shp_hi[k], atomic_load_explicit(&g_shp_hi[k - 1], memory_order_relaxed), memory_order_relaxed); g_shp[k] = g_shp[k - 1]; }
-    atomic_store_explicit(&g_shp_lo[i], lo, memory_order_relaxed); atomic_store_explicit(&g_shp_hi[i], lo + o->size, memory_order_relaxed);
+        atomic_store_explicit(&g_shp_hi[k], atomic_load_explicit(&g_shp_hi[k - 1], memory_order_relaxed), memory_order_relaxed);
+        atomic_store_explicit(&g_shp_kinds[k], atomic_load_explicit(&g_shp_kinds[k - 1], memory_order_relaxed), memory_order_relaxed); g_shp[k] = g_shp[k - 1]; }
+    atomic_store_explicit(&g_shp_lo[i], lo, memory_order_relaxed); atomic_store_explicit(&g_shp_hi[i], hi, memory_order_relaxed);
+    atomic_store_explicit(&g_shp_kinds[i], 0, memory_order_relaxed);
     g_shp[i] = (shp_info){o, gen, o->size, 0, 0, (uint32_t)o->flags, 0, 0};
     atomic_store_explicit(&g_shp_n, n + 1, memory_order_relaxed);
+    if (lo < atomic_load_explicit(&g_shp_min_lo, memory_order_relaxed)) atomic_store_explicit(&g_shp_min_lo, lo, memory_order_release);
+    if (hi > atomic_load_explicit(&g_shp_max_hi, memory_order_relaxed)) atomic_store_explicit(&g_shp_max_hi, hi, memory_order_release);
     shp_wend(); pthread_mutex_unlock(&g_shp_mu);
 }
 static void shp_del(const pool_t *o) {   // nvnMemoryPoolFinalize
@@ -625,21 +633,22 @@ static void shp_del(const pool_t *o) {   // nvnMemoryPoolFinalize
     pthread_mutex_unlock(&g_shp_mu);
 }
 // The shader-code pool over [a, a+n) (n 0: one byte), its range in *lo, *hi: 1 = one. Without a lock: the sequence count says whether a writer changed the table meanwhile
-static int shp_find(uint64_t a, uint64_t n, uint64_t *lo, uint64_t *hi) {
+static int shp_find(uint64_t a, uint64_t n, uint64_t *lo, uint64_t *hi, uint32_t *pkinds) {
     uint64_t e = a + (n ? n : 1); if (e < a) e = UINT64_MAX;
     for (;;) {
         uint32_t s = atomic_load_explicit(&g_shp_seq, memory_order_acquire);
         if (s & 1) { sched_yield(); continue; }
-        int c = atomic_load_explicit(&g_shp_n, memory_order_relaxed), i = shp_lower(e, c) - 1, hit = 0; uint64_t l = 0, h = 0;   // the last pool starting before e (pools do not overlap)
-        if (i >= 0) { l = atomic_load_explicit(&g_shp_lo[i], memory_order_relaxed); h = atomic_load_explicit(&g_shp_hi[i], memory_order_relaxed); hit = h > a; }
+        int c = atomic_load_explicit(&g_shp_n, memory_order_relaxed), i = shp_lower(e, c) - 1, hit = 0; uint64_t l = 0, h = 0; uint32_t ks = 0;   // the last pool starting before e (pools do not overlap)
+        if (i >= 0) { l = atomic_load_explicit(&g_shp_lo[i], memory_order_relaxed); h = atomic_load_explicit(&g_shp_hi[i], memory_order_relaxed); hit = h > a;
+            if (hit && pkinds) ks = atomic_load_explicit(&g_shp_kinds[i], memory_order_acquire); }
         atomic_thread_fence(memory_order_acquire);
-        if (atomic_load_explicit(&g_shp_seq, memory_order_relaxed) == s) { if (hit) { *lo = l; *hi = h; } return hit; }
+        if (atomic_load_explicit(&g_shp_seq, memory_order_relaxed) == s) { if (hit) { *lo = l; *hi = h; if (pkinds) *pkinds = ks; } return hit; }
     }
 }
 // Whether [a, a+n) lies in one live shader-code pool (the host reads program code there on the CPU: keys_hash, vka_shader.c shdump)
 int nvn_shader_code_readable(uint64_t a, uint64_t n) {
     uint64_t lo, hi;
-    return n && atomic_load_explicit(&g_shp_n, memory_order_relaxed) && shp_find(a, n, &lo, &hi) && a >= lo && a + n <= hi && !dm_guest_unmapped((uintptr_t)a, n);
+    return n && atomic_load_explicit(&g_shp_n, memory_order_relaxed) && shp_find(a, n, &lo, &hi, NULL) && a >= lo && a + n <= hi && !dm_guest_unmapped((uintptr_t)a, n);
 }
 static const uint32_t SHP_COMMANDS = ~(1u << SHK_ADDR | 1u << SHK_BUFOBJ | 1u << SHK_TEX);
 // First command in a pool. Caller holds g_shp_mu through the sweep so no pool is finalized or its address taken meanwhile. Set the flag last.
@@ -660,16 +669,23 @@ static void shp_mixed(int live) {
 // range from *plo, *pn bytes, placed for it under DM_VK_PLACE_SHADER_POOLS=0; as before under 1)
 static int shp_use(int k, uint64_t a, uint64_t n, uint64_t *plo, uint64_t *pn) {
     if (!a || !atomic_load_explicit(&g_shp_n, memory_order_relaxed)) return 0;
-    uint64_t lo, hi; if (!shp_find(a, n, &lo, &hi)) return 0;
+    uint64_t lo, hi; uint32_t ks = 0; if (!shp_find(a, n, &lo, &hi, &ks)) return 0;
     if (a < lo) { n = n ? n - (lo - a) : 0; a = lo; }   // (a range from before the pool: its part in the pool)
     uint64_t len = n && a + n <= hi ? n : hi - a;
-    int data = k != SHK_ADDR && k != SHK_BUFOBJ, first = 0; shp_info inf = {0};
+    int data = k != SHK_ADDR && k != SHK_BUFOBJ;
+    // Lock-free fast path when logging is off and this pool already recorded this kind (and data flag if needed).
+    if (!g_shp_log && (ks & (1u << k)) && (!data || g_shp_place || (ks & SHP_DATA_BIT))) {
+        if (plo) { *plo = a; *pn = len; }
+        return data ? 2 : 1;
+    }
+    int first = 0; shp_info inf = {0};
     pthread_mutex_lock(&g_shp_mu);
     int c = atomic_load_explicit(&g_shp_n, memory_order_relaxed), i = shp_lower(lo, c);
     if (i < c && atomic_load_explicit(&g_shp_lo[i], memory_order_relaxed) == lo) {
         shp_info *s = &g_shp[i]; uint32_t kinds = s->kinds;
         s->nuse++; s->buse += len; first = !(kinds >> k & 1); s->kinds |= 1u << k; if (data && !g_shp_place) s->data = 1; inf = *s;
-        if (!g_shp_place && !(kinds & SHP_COMMANDS) && (s->kinds & SHP_COMMANDS) && !atomic_load(&g_shp_data)) shp_mixed(c); }
+        if (!g_shp_place && !(kinds & SHP_COMMANDS) && (s->kinds & SHP_COMMANDS) && !atomic_load(&g_shp_data)) shp_mixed(c);
+        atomic_store_explicit(&g_shp_kinds[i], s->kinds | (s->data ? SHP_DATA_BIT : 0), memory_order_release); }
     g_shk_n[k]++; g_shk_b[k] += len;
     pthread_mutex_unlock(&g_shp_mu);
     if (first && g_shp_log) LOG("[nvn] shader-code pool %#llx+%.1f MiB (flags %#x, Initialize %llu): first %s at %#llx+%#llx: %s", (unsigned long long)lo, inf.size / 1048576.0, inf.flags,
@@ -698,7 +714,9 @@ static void sparse_buffer_address(uint64_t, uint64_t);
 #endif
 static inline void shp_bind(int k, uint64_t a, uint64_t n) {
     if (!a) return;
-    if (__builtin_expect(atomic_load_explicit(&g_shp_n, memory_order_relaxed) != 0, 0)) shp_bind_slow(k, a, n);
+    uint64_t slo = atomic_load_explicit(&g_shp_min_lo, memory_order_relaxed);
+    uint64_t shi = atomic_load_explicit(&g_shp_max_hi, memory_order_relaxed);
+    if (__builtin_expect(a < shi && (a >= slo || (n && n > slo - a)), 0)) shp_bind_slow(k, a, n);
 #ifdef __ANDROID__
     if ((k == SHK_SSBO || k == SHK_IND || ((k == SHK_COPY || k == SHK_CLEAR || k == SHK_UPDATE || k == SHK_IBUF || k == SHK_UBO) && n)) &&
         a >= atomic_load_explicit(&g_vp_lo, memory_order_relaxed) && a < atomic_load_explicit(&g_vp_hi, memory_order_relaxed))
@@ -2682,10 +2700,29 @@ static void *rec(NVNcommandBuffer *c, uint32_t op, size_t payload) {
     memset(p + 8, 0, sz - 8);
     return p + 8;
 }
+// Fast path for commands that initialize every byte of their payload; zeroes only the 0..7 trailing alignment bytes (folded out when payload is a multiple of 8).
+static inline void *rec_raw(NVNcommandBuffer *c, uint32_t op, size_t payload) {
+    size_t aligned = (payload + 7) & ~(size_t)7;
+    uint32_t sz = (uint32_t)(8 + aligned);
+    uint8_t *p = cmd_alloc(CB(c), sz); put_hdr(p, op, sz);
+    size_t tail = aligned - payload;
+    if (tail) memset(p + 8 + payload, 0, tail);
+    return p + 8;
+}
 #define REC(c, OP, T) ((T *)rec((c), (OP), sizeof(T)))
+#define REC_RAW(c, OP, T) ((T *)rec_raw((c), (OP), sizeof(T)))
 // Binding records with arrays are allocated by the actual count: prefix fields + n elements (the replay side reads only the first n). Previously they were recorded at fixed length for the maximum count (bind vertex buffers 272 bytes, bind textures / samplers 280 bytes,
 // while there are usually only 1–2 in practice), and the empty tail took 40–50% of the command bytes per frame; the advanced stats page of the level 88 sorceress recorded 12.5 MB per frame, using up the game's own command memory pool (about 105 segments x 128 KB per frame)
 #define RECN(c, OP, T, ARR, N) ((T *)rec((c), (OP), offsetof(T, ARR) + sizeof(((T *)0)->ARR[0]) * (size_t)(N)))
+#define RECN_RAW(c, OP, T, ARR, N) ((T *)rec_raw((c), (OP), offsetof(T, ARR) + sizeof(((T *)0)->ARR[0]) * (size_t)(N)))
+_Static_assert(sizeof(p_draw_small) == 16 && offsetof(p_draw, base_instance) == 16 && offsetof(p_draw, ind) == 24 && sizeof(p_draw) == 48, "p_draw layout");
+_Static_assert(sizeof(p_draw_idx_small) == 16 && offsetof(p_draw_idx, ind) == 32 && sizeof(p_draw_idx) == 56, "p_draw_idx layout");
+_Static_assert(sizeof(p_bind_ubo_small) == 16 && sizeof(p_bind_buf) == 24 && sizeof(p_bind_vbuf1) == 16 && sizeof(p_bind_tex1) == 24, "compact bind layout");
+_Static_assert(offsetof(p_bind_vattr, st) == 8 && offsetof(p_bind_vstream, st) == 8 && offsetof(p_bind_vbuf, r) == 8 && offsetof(p_bind_handles, h) == 24 && offsetof(p_deferred_ranges, range) == 16, "array bind layout");
+_Static_assert(offsetof(p_bind_program, stages) == 8 && sizeof(p_bind_program) == 16 && offsetof(p_dispatch, z) == 8 && offsetof(p_dispatch, caller) == 16 && sizeof(p_dispatch) == 32, "program/dispatch layout");
+_Static_assert(sizeof(p_clear_color) == 24 && sizeof(p_clear_ds) == 16 && sizeof(p_scissor) == 16 && sizeof(p_depth_range) == 8 && sizeof(p_stencil) == 20 && sizeof(p_poly_offset) == 12 && sizeof(p_blend_color) == 16, "state record layout");
+_Static_assert(sizeof(p_draw_tex) == 40 && offsetof(p_copy_stride, image) == 8 && sizeof(p_copy_stride) == 16 && sizeof(p_push_const) == 8, "aux record layout");
+_Static_assert(sizeof(p_wait_event) == 16 && sizeof(p_wait_sync) == 8 && sizeof(p_clear_buf) == 24 && sizeof(p_render_cond) == 16 && sizeof(p_depth_clamp) == 4 && sizeof(p_depth_bounds) == 12 && sizeof(p_alpha_ref) == 4 && sizeof(p_prim_restart) == 8 && sizeof(p_patch_size) == 4 && sizeof(p_tess_inner) == 8 && sizeof(p_tess_outer) == 16 && sizeof(p_rast_discard) == 4 && sizeof(p_tf_bind) == 24 && sizeof(p_tf_state) == 16 && sizeof(p_set_pool) == 8 && offsetof(p_vp_array, v) == 16, "misc record layout");
 // Draws carry the indirect / multi-draw fields (ind onwards) only when they use them: a plain indexed draw record is 0x28 bytes instead of 0x40 (nvn_obj.h draw_rec)
 // Consecutive multi-draw records share one count and one span. Place both at the first record.
 static inline void bind_indirect(uint64_t ind, uint64_t cnt, int i, int n, int stride, int size) {
@@ -2698,8 +2735,12 @@ static inline void bind_indirect(uint64_t ind, uint64_t cnt, int i, int n, int s
 }
 static void rec_draw(NVNcommandBuffer *c, p_draw d) {
     bind_indirect(d.ind, d.mdi_cnt, d.mdi_i, d.mdi_n, d.mdi_stride, 16);
-    p_draw_small s; size_t n = draw_small(&d, &s); if (n) { memcpy(rec(c, OP_DRAW, n), &s, n); return; }
-    n = d.ind || d.mdi_cnt ? sizeof d : offsetof(p_draw, ind); memcpy(rec(c, OP_DRAW, n), &d, n);
+    p_draw_small s; size_t n = draw_small(&d, &s); if (n) { memcpy(rec_raw(c, OP_DRAW, n), &s, n); return; }
+    int has_ind = d.ind || d.mdi_cnt;
+    p_draw *r = rec_raw(c, OP_DRAW, has_ind ? sizeof d : offsetof(p_draw, ind));
+    r->prim = d.prim; r->first = d.first; r->count = d.count; r->instances = d.instances; r->base_instance = d.base_instance;
+    memset((uint8_t *)r + 20, 0, 4);   // padding before ind
+    if (has_ind) { r->ind = d.ind; r->mdi_cnt = d.mdi_cnt; r->mdi_i = d.mdi_i; r->mdi_n = d.mdi_n; r->mdi_stride = d.mdi_stride; }
 }
 #if defined(__ANDROID__) && defined(DM_VK_GEOM_TRIAL) && DM_VK_GEOM_TRIAL
 static void sparse_index_need(uint64_t);
@@ -2713,13 +2754,13 @@ static void rec_draw_idx(NVNcommandBuffer *c, p_draw_idx d) {
     if (d.ind && !d.mdi_i && (unsigned)d.itype <= 2) sparse_index_need(d.ibuf);
 #endif
     shp_bind(SHK_IBUF, d.ibuf, d.ind || d.count <= 0 ? 0 : (uint64_t)d.count << (d.itype == 0 ? 0 : d.itype == 1 ? 1 : 2));
-    p_draw_idx_small s; if (draw_idx_small(&d, &s)) { memcpy(rec(c, OP_DRAW_IDX, sizeof s), &s, sizeof s); return; }
+    p_draw_idx_small s; if (draw_idx_small(&d, &s)) { memcpy(rec_raw(c, OP_DRAW_IDX, sizeof s), &s, sizeof s); return; }
     size_t n = offsetof(p_draw_idx, ind);
     if (d.ind || d.mdi_cnt) {
         bind_indirect(d.ind, d.mdi_cnt, d.mdi_i, d.mdi_n, d.mdi_stride, 20);
         n = sizeof d;
     }
-    memcpy(rec(c, OP_DRAW_IDX, n), &d, n);
+    memcpy(rec_raw(c, OP_DRAW_IDX, n), &d, n);
 }
 #if defined(__ANDROID__)
 // NVN2 mesh draw: count task workgroups (or mesh workgroups when the program has no task shader) from first, with the bound program's task and mesh shaders. A draw like the
@@ -2780,13 +2821,13 @@ NVN(nvnCommandBufferSetRenderTargets, void, NVNcommandBuffer *c, int n, const NV
     r->depth = tex_snap(r, SNAP_OFF(p_set_rt), n, dt, (uint64_t)__builtin_return_address(0)); copy_view(&r->dview, &r->has_dview, dv);
 }
 NVN(nvnCommandBufferClearColor, void, NVNcommandBuffer *c, int index, const float *rgba, int mask) {
-    p_clear_color *r = REC(c, OP_CLEAR_COLOR, p_clear_color); r->index = index; r->mask = mask; memcpy(r->rgba, rgba, 16);
+    p_clear_color *r = REC_RAW(c, OP_CLEAR_COLOR, p_clear_color); r->index = index; r->mask = mask; memcpy(r->rgba, rgba, 16);
 }
 // Keep integer IDs and sentinels exact without growing the command stream.
 static void clear_integer(NVNcommandBuffer *c, int index, const void *rgba, int mask, int sint) {
 #ifdef __ANDROID__
     if (atomic_load_explicit(&g_integer_clears, memory_order_relaxed)) {
-        p_clear_color *r = rec(c, sint ? OP_CLEAR_COLOR_I : OP_CLEAR_COLOR_UI, sizeof *r);
+        p_clear_color *r = rec_raw(c, sint ? OP_CLEAR_COLOR_I : OP_CLEAR_COLOR_UI, sizeof *r);
         r->index = index; r->mask = mask;
         memcpy(r->rgba, rgba, sizeof r->rgba);
         return;
@@ -2794,7 +2835,7 @@ static void clear_integer(NVNcommandBuffer *c, int index, const void *rgba, int 
 #endif
     float f[4];
     for (int i = 0; i < 4; i++) f[i] = sint ? (float)((const int *)rgba)[i] : (float)((const uint32_t *)rgba)[i];
-    p_clear_color *r = rec(c, OP_CLEAR_COLOR, sizeof *r);
+    p_clear_color *r = rec_raw(c, OP_CLEAR_COLOR, sizeof *r);
     r->index = index; r->mask = mask; memcpy(r->rgba, f, sizeof f);
 }
 NVN(nvnCommandBufferClearColori, void, NVNcommandBuffer *c, int index, const int *rgba, int mask) {
@@ -2804,7 +2845,7 @@ NVN(nvnCommandBufferClearColorui, void, NVNcommandBuffer *c, int index, const ui
     clear_integer(c, index, rgba, mask, 0);
 }
 NVN(nvnCommandBufferClearDepthStencil, void, NVNcommandBuffer *c, float depth, uint32_t dmask, int stencil, int smask) {
-    p_clear_ds *r = REC(c, OP_CLEAR_DS, p_clear_ds); *r = (p_clear_ds){depth, (int)B(dmask), stencil, smask};
+    p_clear_ds *r = REC_RAW(c, OP_CLEAR_DS, p_clear_ds); *r = (p_clear_ds){depth, (int)B(dmask), stencil, smask};
 }
 NVN(nvnCommandBufferSetViewports, void, NVNcommandBuffer *c, int first, int n, const float *v) {
     if ((unsigned)first > 16 || (unsigned)n > 16u - (unsigned)first) { LOG("[RED] SetViewports first=%d n=%d", first, n); return; }
@@ -2812,17 +2853,18 @@ NVN(nvnCommandBufferSetViewports, void, NVNcommandBuffer *c, int first, int n, c
     for (int i = 0; i < n; i++) memcpy(r->v[i], v + 4 * i, 16);
     r->origin = (int32_t)((dev_t_ *)CB(c)->dev)->origin + 1;   // the window origin the viewport was set for, not the device's when the queue replays it
 }
-NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, int h) { *REC(c, OP_SCISSOR, p_scissor) = (p_scissor){x, y, w, h}; }
-NVN(nvnCommandBufferSetDepthRange, void, NVNcommandBuffer *c, float n, float f) { *REC(c, OP_DEPTH_RANGE, p_depth_range) = (p_depth_range){n, f}; }
+NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, int h) { *REC_RAW(c, OP_SCISSOR, p_scissor) = (p_scissor){x, y, w, h}; }
+NVN(nvnCommandBufferSetDepthRange, void, NVNcommandBuffer *c, float n, float f) { *REC_RAW(c, OP_DEPTH_RANGE, p_depth_range) = (p_depth_range){n, f}; }
 __attribute__((weak)) void mtl_prog_bound(const prog_t *p) { (void)p; }
 NVN(nvnCommandBufferBindProgram, void, NVNcommandBuffer *c, const NVNprogram *p, int stages) {
     enum { COMPUTE_TASK_MESH = 0xe0 };   // (the stage bits, as vka_draw.c reads them)
     if (p && stages & COMPUTE_TASK_MESH) mtl_prog_bound((const prog_t *)p);
-    *REC(c, OP_BIND_PROGRAM, p_bind_program) = (p_bind_program){prog_copy_get((const prog_t *)p), stages};   // a copy: the game may finalize p before the replay reads the record
+    p_bind_program *r = rec_raw(c, OP_BIND_PROGRAM, offsetof(p_bind_program, stages) + sizeof r->stages);
+    r->prog = prog_copy_get((const prog_t *)p); r->stages = stages;   // a copy: the game may finalize p before the replay reads the record
 }
 // Only reserve the state's own bytes (nvn_obj.h p_bind_state).
 static uint8_t *new_bind_state(NVNcommandBuffer *c, int kind, size_t n) {
-    p_bind_state *r = rec(c, OP_BIND_STATE, offsetof(p_bind_state, bytes) + n);
+    p_bind_state *r = rec_raw(c, OP_BIND_STATE, offsetof(p_bind_state, bytes) + n);
     r->kind = kind;
     return r->bytes;
 }
@@ -2861,17 +2903,17 @@ NVN(nvnCommandBufferBindDepthStencilState, void, NVNcommandBuffer *c, const NVNd
 NVN(nvnCommandBufferBindVertexAttribState, void, NVNcommandBuffer *c, int n, const NVNvertexAttribState *st) {
     // NVN2 has 32 attributes (the X1 16): Fast Fusion binds all 32 with every state; dropping the bind left its draws with no vertex formats (a black frame on Vulkan)
     if (n < 0 || n > 32) { LOG("[RED] BindVertexAttribState n=%d", n); return; }
-    p_bind_vattr *r = RECN(c, OP_BIND_VATTR, p_bind_vattr, st, n); r->first = 0; r->n = n; memcpy(r->st, st, 4 * n);
+    p_bind_vattr *r = RECN_RAW(c, OP_BIND_VATTR, p_bind_vattr, st, n); r->first = 0; r->n = n; memcpy(r->st, st, 4 * n);
 }
 NVN(nvnCommandBufferBindVertexStreamState, void, NVNcommandBuffer *c, int n, const NVNvertexStreamState *st) {
     if (n < 0 || n > 16) { LOG("[RED] BindVertexStreamState n=%d", n); return; }
     const vs_st *v = (const vs_st *)st; int small = 1; for (int i = 0; i < n; i++) if (v[i].stride > UINT16_MAX || v[i].divisor > UINT16_MAX) small = 0;
     if (small) {
-        p_bind_vstream *s = rec(c, OP_BIND_VSTREAM, offsetof(p_bind_vstream, st) + 4 * (size_t)n); s->first = BIND_VSTREAM_SMALL; s->n = n;
+        p_bind_vstream *s = rec_raw(c, OP_BIND_VSTREAM, offsetof(p_bind_vstream, st) + 4 * (size_t)n); s->first = BIND_VSTREAM_SMALL; s->n = n;
         uint16_t *e = (uint16_t *)s->st; for (int i = 0; i < n; i++) { e[2 * i] = (uint16_t)v[i].stride; e[2 * i + 1] = (uint16_t)v[i].divisor; }
         return;
     }
-    p_bind_vstream *r = RECN(c, OP_BIND_VSTREAM, p_bind_vstream, st, n); r->first = 0; r->n = n; memcpy(r->st, st, 8 * n);
+    p_bind_vstream *r = RECN_RAW(c, OP_BIND_VSTREAM, p_bind_vstream, st, n); r->first = 0; r->n = n; memcpy(r->st, st, 8 * n);
 }
 NVN(nvnCommandBufferBindVertexBuffers, void, NVNcommandBuffer *c, int first, int n, const NVNbufferRange *rg) {
     // NVN has 16 streams. Mario Tennis Fever clears 32 before each model (first = 16 to 31 with a null range, thousands of times a run): nothing can read those, so only a real range past the limit is wrong
@@ -2895,24 +2937,24 @@ NVN(nvnCommandBufferBindVertexBuffers, void, NVNcommandBuffer *c, int first, int
     }
 #endif
     if (n == 1 && (unsigned)first < 16 && rg[0].size <= UINT32_MAX) {
-        *REC(c, OP_BIND_VBUF1, p_bind_vbuf1) = (p_bind_vbuf1){(uint32_t)first, (uint32_t)rg[0].size, rg[0].address}; return;
+        *REC_RAW(c, OP_BIND_VBUF1, p_bind_vbuf1) = (p_bind_vbuf1){(uint32_t)first, (uint32_t)rg[0].size, rg[0].address}; return;
     }
-    p_bind_vbuf *r = RECN(c, OP_BIND_VBUF, p_bind_vbuf, r, n); r->first = first; r->n = n; memcpy(r->r, rg, sizeof *rg * n);
+    p_bind_vbuf *r = RECN_RAW(c, OP_BIND_VBUF, p_bind_vbuf, r, n); r->first = first; r->n = n; memcpy(r->r, rg, sizeof *rg * n);
 }
 NVN(nvnCommandBufferBindUniformBuffer, void, NVNcommandBuffer *c, NVNshaderStage st, int i, NVNbufferAddress a, size_t n) {
     shp_bind(SHK_UBO, a, n);
     if ((unsigned)st < 6 && (unsigned)i < 16 && n <= UINT32_MAX) {
-        *REC(c, OP_BIND_UBO_SMALL, p_bind_ubo_small) = (p_bind_ubo_small){(uint16_t)st, (uint16_t)i, (uint32_t)n, a}; return;
+        *REC_RAW(c, OP_BIND_UBO_SMALL, p_bind_ubo_small) = (p_bind_ubo_small){(uint16_t)st, (uint16_t)i, (uint32_t)n, a}; return;
     }
-    *REC(c, OP_BIND_UBO, p_bind_buf) = (p_bind_buf){st, i, a, n};
+    *REC_RAW(c, OP_BIND_UBO, p_bind_buf) = (p_bind_buf){st, i, a, n};
 }
 NVN(nvnCommandBufferBindUniformBuffers, void, NVNcommandBuffer *c, NVNshaderStage st, int first, int n, const NVNbufferRange *rg) {
     for (int i = 0; i < n; i++) h_nvnCommandBufferBindUniformBuffer(c, st, first + i, rg[i].address, rg[i].size);
 }
 static void rec_ssbo(NVNcommandBuffer *c, int st, int i, uint64_t a, uint64_t n) {
     if ((unsigned)st > 7) return;   // no such stage: the replay binds nothing there, and its bits would read as a short record's mark
-    if ((unsigned)st < 6 && (unsigned)i < 16 && n <= UINT32_MAX) *(p_bind_ubo_small *)rec(c, OP_BIND_SSBO, sizeof(p_bind_ubo_small)) = (p_bind_ubo_small){(uint16_t)(st | BIND_SSBO_SMALL), (uint16_t)i, (uint32_t)n, a};
-    else *REC(c, OP_BIND_SSBO, p_bind_buf) = (p_bind_buf){st, i, a, n};
+    if ((unsigned)st < 6 && (unsigned)i < 16 && n <= UINT32_MAX) *(p_bind_ubo_small *)rec_raw(c, OP_BIND_SSBO, sizeof(p_bind_ubo_small)) = (p_bind_ubo_small){(uint16_t)(st | BIND_SSBO_SMALL), (uint16_t)i, (uint32_t)n, a};
+    else *REC_RAW(c, OP_BIND_SSBO, p_bind_buf) = (p_bind_buf){st, i, a, n};
 }
 static void ssbo_slot_check(int st, int i) {   // the replay keeps 16 storage buffer slots a stage (NVN's limit); a higher one is not bound
     if (i >= 16) { static int n; if (n++ < 8) LOG("[RED] storage buffer bound at slot %d of stage %d: the host keeps 16 a stage, the bind is dropped", i, st); }
@@ -2927,7 +2969,7 @@ NVN(nvnCommandBufferBindStorageBuffers, void, NVNcommandBuffer *c, NVNshaderStag
 #ifdef __ANDROID__
 static void record_deferred_ranges(NVNcommandBuffer *c, NVNshaderStage st, int first, int n, const NVNbufferRange *src, int storage) {
     if (!src || (unsigned)st >= VKA_NSTAGE || n <= 0 || n > 16 || first < 0 || first > 16 - n) return;
-    p_deferred_ranges *r = RECN(c, OP_BIND_RANGES, p_deferred_ranges, range, n);
+    p_deferred_ranges *r = RECN_RAW(c, OP_BIND_RANGES, p_deferred_ranges, range, n);
     r->stage = st; r->first = first; r->n = n; r->storage = storage;
     r->src = (uintptr_t)src;
     memset(r->range, 0, n * sizeof r->range[0]);
@@ -2942,7 +2984,7 @@ NVN_NOPROTO(nvnCommandBufferBindStorageBuffersDeferred, void, NVNcommandBuffer *
 static p_bind_handles *bind_handles(NVNcommandBuffer *c, int op, int st, int first, int n, const uint64_t *h) {
     if (n < 0 || n > 128) { LOG("[RED] bind handle count %d", n); return NULL; }
     for (; n > 32; first += 32, h += 32, n -= 32) bind_handles(c, op, st, first, 32, h);   // (a record holds 32)
-    p_bind_handles *r = RECN(c, op, p_bind_handles, h, n); r->stage = st; r->first = first; r->n = n; r->defer = 0; r->src = 0;
+    p_bind_handles *r = RECN_RAW(c, op, p_bind_handles, h, n); r->stage = st; r->first = first; r->n = n; r->defer = 0; r->src = 0;
     // The driver writes each handle into the c2 table as a 32-bit word (texture ID in bits 0-19, sampler ID in bits 20-31), so the GPU never sees the upper half of the 64-bit handle.
     // EA SPORTS FC 27 binds separate textures with bit 32 set (0x1000001d1): read whole, its sampler ID was 4096, beyond any pool, where the GPU reads sampler 0
     int tb = CB(c)->tex_base, sb = CB(c)->samp_base;
@@ -2976,7 +3018,7 @@ static void record_deferred_handles(NVNcommandBuffer *c, int op, int stage, int 
     stage |= VKA_LOCAL_STAGE;
     for (int i = 0; i < n; i += 32) {
         int count = n - i < 32 ? n - i : 32;
-        p_bind_handles *r = RECN(c, op, p_bind_handles, h, count);
+        p_bind_handles *r = RECN_RAW(c, op, p_bind_handles, h, count);
         r->stage = stage; r->first = first + i; r->n = count; r->defer = 1;
         r->src = (uintptr_t)src + i * sizeof r->h[0];
         memset(r->h, 0, count * sizeof r->h[0]);
@@ -3007,11 +3049,11 @@ NVN(nvnCommandBufferBindSeparateSamplers, void, NVNcommandBuffer *c, NVNshaderSt
 NVN(nvnCommandBufferBindSeparateSampler, void, NVNcommandBuffer *c, NVNshaderStage st, int i, NVNseparateSamplerHandle h) {
     bind_handles(c, OP_BIND_SAMP, st, i, 1, &h.value);
 }
-NVN(nvnCommandBufferSetStencilValueMask, void, NVNcommandBuffer *c, NVNface f, int m) { *REC(c, OP_STENCIL, p_stencil) = (p_stencil){f, m, 0, 0, 0}; }
-NVN(nvnCommandBufferSetStencilMask, void, NVNcommandBuffer *c, NVNface f, int m) { *REC(c, OP_STENCIL, p_stencil) = (p_stencil){f, 0, m, 0, 1}; }
-NVN(nvnCommandBufferSetStencilRef, void, NVNcommandBuffer *c, NVNface f, int v) { *REC(c, OP_STENCIL, p_stencil) = (p_stencil){f, 0, 0, v, 2}; }
+NVN(nvnCommandBufferSetStencilValueMask, void, NVNcommandBuffer *c, NVNface f, int m) { *REC_RAW(c, OP_STENCIL, p_stencil) = (p_stencil){f, m, 0, 0, 0}; }
+NVN(nvnCommandBufferSetStencilMask, void, NVNcommandBuffer *c, NVNface f, int m) { *REC_RAW(c, OP_STENCIL, p_stencil) = (p_stencil){f, 0, m, 0, 1}; }
+NVN(nvnCommandBufferSetStencilRef, void, NVNcommandBuffer *c, NVNface f, int v) { *REC_RAW(c, OP_STENCIL, p_stencil) = (p_stencil){f, 0, 0, v, 2}; }
 NVN(nvnCommandBufferSetPolygonOffsetClamp, void, NVNcommandBuffer *c, float fa, float un, float cl) {
-    *REC(c, OP_POLY_OFFSET, p_poly_offset) = (p_poly_offset){fa, un, cl};
+    *REC_RAW(c, OP_POLY_OFFSET, p_poly_offset) = (p_poly_offset){fa, un, cl};
 }
 NVN(nvnCommandBufferDrawArrays, void, NVNcommandBuffer *c, NVNdrawPrimitive pr, int first, int n) { rec_draw(c, (p_draw){pr, first, n, 1, 0, 0}); }
 // Indirect: the {count, instances, first, base instance} record at ind is usually written by the GPU earlier in the frame (Hyrule Warriors: Age of Calamity's first battle), so the replay
@@ -3024,19 +3066,21 @@ NVN(nvnCommandBufferDrawElementsInstanced, void, NVNcommandBuffer *c, NVNdrawPri
 }
 NVN(nvnCommandBufferDispatchCompute, void, NVNcommandBuffer *c, int x, int y, int z) {
     // The thunk is a tail jump (br), so the return address here is the call site in the game
-    *REC(c, OP_DISPATCH, p_dispatch) = (p_dispatch){x, y, z, (uint64_t)__builtin_return_address(0)};
+    p_dispatch *r = REC_RAW(c, OP_DISPATCH, p_dispatch);
+    r->x = x; r->y = y; r->z = z; memset((uint8_t *)r + 12, 0, 4); r->caller = (uint64_t)__builtin_return_address(0); r->ind = 0;
 }
 // Indirect: the three group counts at ind are read by the GPU when the dispatch runs (nvn_mtl.m dispatch)
 NVN(nvnCommandBufferDispatchComputeIndirect, void, NVNcommandBuffer *c, NVNbufferAddress ind) {
     shp_bind(SHK_IND, ind, 12);
-    *REC(c, OP_DISPATCH, p_dispatch) = (p_dispatch){0, 0, 0, (uint64_t)__builtin_return_address(0), ind};
+    p_dispatch *r = REC_RAW(c, OP_DISPATCH, p_dispatch);
+    r->x = 0; r->y = 0; r->z = 0; memset((uint8_t *)r + 12, 0, 4); r->caller = (uint64_t)__builtin_return_address(0); r->ind = ind;
 }
 NVN(nvnCommandBufferResolveDepthBuffer, void, NVNcommandBuffer *c) {
-    rec(c, OP_RESOLVE_DEPTH, 0);
+    rec_raw(c, OP_RESOLVE_DEPTH, 0);
 }
-NVN(nvnCommandBufferBarrier, void, NVNcommandBuffer *c, int bits) { *(int32_t *)rec(c, OP_BARRIER, 8) = bits; }
-NVN(nvnCommandBufferSetTexturePool, void, NVNcommandBuffer *c, const NVNtexturePool *p) { REC(c, OP_SET_TEX_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->tex_base = dpool_base(&g_tpt, p); }
-NVN(nvnCommandBufferSetSamplerPool, void, NVNcommandBuffer *c, const NVNsamplerPool *p) { REC(c, OP_SET_SAMP_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->samp_base = dpool_base(&g_spt, p); }
+NVN(nvnCommandBufferBarrier, void, NVNcommandBuffer *c, int bits) { uint64_t v = (uint32_t)bits; memcpy(rec_raw(c, OP_BARRIER, 8), &v, 8); }
+NVN(nvnCommandBufferSetTexturePool, void, NVNcommandBuffer *c, const NVNtexturePool *p) { REC_RAW(c, OP_SET_TEX_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->tex_base = dpool_base(&g_tpt, p); }
+NVN(nvnCommandBufferSetSamplerPool, void, NVNcommandBuffer *c, const NVNsamplerPool *p) { REC_RAW(c, OP_SET_SAMP_POOL, p_set_pool)->pool = (const dpool_t *)p; CB(c)->samp_base = dpool_base(&g_spt, p); }
 
 // CPU staging uploads (profile key tex_copy_staging): NVN reads a copy's source when the GPU runs it, but a game may put the source block back on its free list as soon as the call
 // returns. Catherine: Full Body's resource loader does (1.0.1a, the upload helper's call at main+0x32bd74): the next texture's bytes replaced a queued upload's before the replay
@@ -3141,13 +3185,13 @@ NVN(nvnCommandBufferDrawTexture, void, NVNcommandBuffer *c, NVNtextureHandle h, 
     uint64_t tid = (uint32_t)h & 0xfffff, sid = (uint32_t)h >> 20;
     if (tid) tid += (uint64_t)CB(c)->tex_base;
     if (sid) sid += (uint64_t)CB(c)->samp_base;
-    *REC(c, OP_DRAW_TEX, p_draw_tex) = (p_draw_tex){tid | sid << 20, *d, *s};
+    *REC_RAW(c, OP_DRAW_TEX, p_draw_tex) = (p_draw_tex){tid | sid << 20, *d, *s};
 }
-NVN(nvnCommandBufferSetCopyRowStride, void, NVNcommandBuffer *c, ptrdiff_t st) { p_copy_stride *o = REC(c, OP_COPY_STRIDE, p_copy_stride); o->stride = st; o->image = 0; CB(c)->copy_row = st; }
-NVN(nvnCommandBufferSetCopyImageStride, void, NVNcommandBuffer *c, ptrdiff_t st) { p_copy_stride *o = REC(c, OP_COPY_STRIDE, p_copy_stride); o->stride = st; o->image = 1; CB(c)->copy_img = st; }   // Link's Awakening
+NVN(nvnCommandBufferSetCopyRowStride, void, NVNcommandBuffer *c, ptrdiff_t st) { p_copy_stride *o = rec_raw(c, OP_COPY_STRIDE, offsetof(p_copy_stride, image) + sizeof o->image); o->stride = st; o->image = 0; CB(c)->copy_row = st; }
+NVN(nvnCommandBufferSetCopyImageStride, void, NVNcommandBuffer *c, ptrdiff_t st) { p_copy_stride *o = rec_raw(c, OP_COPY_STRIDE, offsetof(p_copy_stride, image) + sizeof o->image); o->stride = st; o->image = 1; CB(c)->copy_img = st; }   // Link's Awakening
 NVN(nvnCommandBufferGetCopyRowStride, ptrdiff_t, const NVNcommandBuffer *c) { return ((const cmd_t *)c)->copy_row; }
 NVN(nvnCommandBufferGetCopyImageStride, ptrdiff_t, const NVNcommandBuffer *c) { return ((const cmd_t *)c)->copy_img; }
-NVN(nvnCommandBufferSetBlendColor, void, NVNcommandBuffer *c, const float *v) { memcpy(REC(c, OP_BLEND_COLOR, p_blend_color)->rgba, v, 16); }
+NVN(nvnCommandBufferSetBlendColor, void, NVNcommandBuffer *c, const float *v) { memcpy(REC_RAW(c, OP_BLEND_COLOR, p_blend_color)->rgba, v, 16); }
 
 // ---------- State objects: packed in place (nvn_obj.h) ----------
 #define ST(T, x) ((T *)(x))
@@ -5087,14 +5131,14 @@ NVN_NOPROTO(nvnSetExternalDebuggerEnabledNVX, void, NVNboolean enable) { (void)e
 // Transform feedback (vertex outputs captured into buffers): Pokémon Legends: Z-A skins its characters this way. A vertex-only program writes skinned positions and packed normals / tangents
 // under rasterizer discard, and the character draws read those buffers as vertex streams. Recorded here and run at replay by the shader's main0_tf entry point, a vertex function that stores the
 // captured outputs into the bound buffers (dmsh_build.py vs_tf, the layout from the program's control section; nvn_mtl.m tf_* for the replay)
-NVN(nvnCommandBufferBindTransformFeedbackBuffer, void, NVNcommandBuffer *c, int i, NVNbufferAddress a, size_t n) { shp_bind(SHK_XFB, a, n); *REC(c, OP_TF_BIND, p_tf_bind) = (p_tf_bind){i, 0, a, n}; }
+NVN(nvnCommandBufferBindTransformFeedbackBuffer, void, NVNcommandBuffer *c, int i, NVNbufferAddress a, size_t n) { shp_bind(SHK_XFB, a, n); *REC_RAW(c, OP_TF_BIND, p_tf_bind) = (p_tf_bind){i, 0, a, n}; }
 NVN(nvnCommandBufferBindTransformFeedbackBuffers, void, NVNcommandBuffer *c, int first, int n, const NVNbufferRange *r) {
-    for (int i = 0; i < n; i++) { shp_bind(SHK_XFB, r[i].address, r[i].size); *REC(c, OP_TF_BIND, p_tf_bind) = (p_tf_bind){first + i, 0, r[i].address, r[i].size}; }
+    for (int i = 0; i < n; i++) { shp_bind(SHK_XFB, r[i].address, r[i].size); *REC_RAW(c, OP_TF_BIND, p_tf_bind) = (p_tf_bind){first + i, 0, r[i].address, r[i].size}; }
 }
-NVN(nvnCommandBufferBeginTransformFeedback, void, NVNcommandBuffer *c, NVNbufferAddress a) { shp_bind(SHK_XFB, a, 0); *REC(c, OP_TF_STATE, p_tf_state) = (p_tf_state){0, 0, a}; }
-NVN(nvnCommandBufferEndTransformFeedback, void, NVNcommandBuffer *c, NVNbufferAddress a) { shp_bind(SHK_XFB, a, 0); *REC(c, OP_TF_STATE, p_tf_state) = (p_tf_state){1, 0, a}; }
-NVN(nvnCommandBufferPauseTransformFeedback, void, NVNcommandBuffer *c, NVNbufferAddress a) { shp_bind(SHK_XFB, a, 0); *REC(c, OP_TF_STATE, p_tf_state) = (p_tf_state){2, 0, a}; }
-NVN(nvnCommandBufferResumeTransformFeedback, void, NVNcommandBuffer *c, NVNbufferAddress a) { shp_bind(SHK_XFB, a, 0); *REC(c, OP_TF_STATE, p_tf_state) = (p_tf_state){3, 0, a}; }
+NVN(nvnCommandBufferBeginTransformFeedback, void, NVNcommandBuffer *c, NVNbufferAddress a) { shp_bind(SHK_XFB, a, 0); *REC_RAW(c, OP_TF_STATE, p_tf_state) = (p_tf_state){0, 0, a}; }
+NVN(nvnCommandBufferEndTransformFeedback, void, NVNcommandBuffer *c, NVNbufferAddress a) { shp_bind(SHK_XFB, a, 0); *REC_RAW(c, OP_TF_STATE, p_tf_state) = (p_tf_state){1, 0, a}; }
+NVN(nvnCommandBufferPauseTransformFeedback, void, NVNcommandBuffer *c, NVNbufferAddress a) { shp_bind(SHK_XFB, a, 0); *REC_RAW(c, OP_TF_STATE, p_tf_state) = (p_tf_state){2, 0, a}; }
+NVN(nvnCommandBufferResumeTransformFeedback, void, NVNcommandBuffer *c, NVNbufferAddress a) { shp_bind(SHK_XFB, a, 0); *REC_RAW(c, OP_TF_STATE, p_tf_state) = (p_tf_state){3, 0, a}; }
 NVN(nvnCommandBufferDrawTransformFeedback, void, NVNcommandBuffer *c, NVNdrawPrimitive m, NVNbufferAddress a) {
     shp_bind(SHK_XFB, a, 0);
     *REC(c, OP_DRAW, p_draw) = (p_draw){.prim=m,.instances=1,.ind=a+16};
@@ -5665,7 +5709,7 @@ static void push_const(NVNcommandBuffer *c, int compute, uint64_t block, uint64_
     if (!nvn_push_range(compute, block, off, n) || !data) { static int k; if (k++ < 8) LOG("[RED] invalid push constants block %llu at %#llx + %#llx", (unsigned long long)block, (unsigned long long)off, (unsigned long long)n); return; }
     if (!n) return;
     off += block * DMSH_PUSH_SIZE;
-    p_push_const *r = RECN(c, OP_PUSH_CONST, p_push_const, data, n); r->compute = (uint16_t)compute; r->offset = (uint16_t)off; r->size = (uint32_t)n; memcpy(r->data, data, n);
+    p_push_const *r = RECN_RAW(c, OP_PUSH_CONST, p_push_const, data, n); r->compute = (uint16_t)compute; r->offset = (uint16_t)off; r->size = (uint32_t)n; memcpy(r->data, data, n);
 }
 NVN_NOPROTO(nvnCommandBufferPushGraphicsConstants, void, NVNcommandBuffer *c, uint64_t w, uint64_t off, uint64_t n, const void *data) { push_const(c, 0, w, off, n, data); }
 NVN_NOPROTO(nvnCommandBufferPushComputeConstants, void, NVNcommandBuffer *c, uint64_t w, uint64_t off, uint64_t n, const void *data) { push_const(c, 1, w, off, n, data); }
@@ -5677,7 +5721,7 @@ static void push_deferred(NVNcommandBuffer *c, int cs, int block, size_t off, si
         return;
     }
     uint64_t src = (uintptr_t)data;
-    p_push_const *r = RECN(c, OP_PUSH_CONST, p_push_const, data, sizeof src);
+    p_push_const *r = RECN_RAW(c, OP_PUSH_CONST, p_push_const, data, sizeof src);
     r->compute = (uint16_t)cs;
     r->offset = (uint16_t)(block * DMSH_PUSH_SIZE + off);
     r->size = (uint32_t)n | NVN_PUSH_DEFERRED;
@@ -5805,9 +5849,9 @@ NVN(nvnCommandBufferCallCommands, void, NVNcommandBuffer *c, int n, const NVNcom
 NVN(nvnCommandBufferBindTexture, void, NVNcommandBuffer *c, NVNshaderStage st, int i, NVNtextureHandle h) {
     if ((unsigned)st > 7) return;   // no such stage (rec_ssbo)
     int32_t tb = CB(c)->tex_base, sb = CB(c)->samp_base;
-    if (tb || sb) { *REC(c, OP_BIND_TEX1, p_bind_tex1) = (p_bind_tex1){st, i, (uint64_t)h, tb, sb}; return; }
-    if (g_nvn2_calls && (unsigned)i < 0x8000) { p_bind_tex1 *s = rec(c, OP_BIND_TEX1, offsetof(p_bind_tex1, h)); s->stage = st | BIND_TEX1_NOBASE | BIND_TEX1_NVN2 | i << 16; s->slot = (int32_t)(uint32_t)h; return; }
-    p_bind_tex1 *r = rec(c, OP_BIND_TEX1, offsetof(p_bind_tex1, tbase)); r->stage = st | BIND_TEX1_NOBASE; r->slot = i; r->h = (uint64_t)h;   // no bases: the record ends after h
+    if (tb || sb) { *REC_RAW(c, OP_BIND_TEX1, p_bind_tex1) = (p_bind_tex1){st, i, (uint64_t)h, tb, sb}; return; }
+    if (g_nvn2_calls && (unsigned)i < 0x8000) { p_bind_tex1 *s = rec_raw(c, OP_BIND_TEX1, offsetof(p_bind_tex1, h)); s->stage = st | BIND_TEX1_NOBASE | BIND_TEX1_NVN2 | i << 16; s->slot = (int32_t)(uint32_t)h; return; }
+    p_bind_tex1 *r = rec_raw(c, OP_BIND_TEX1, offsetof(p_bind_tex1, tbase)); r->stage = st | BIND_TEX1_NOBASE; r->slot = i; r->h = (uint64_t)h;   // no bases: the record ends after h
 }
 _Static_assert(offsetof(p_bind_tex1, h) == 8, "a single texture bind keeps its handle 16 bytes into the record (8 of header)");
 NVN(nvnCommandBufferBindTextures, void, NVNcommandBuffer *c, NVNshaderStage st, int first, int n, const NVNtextureHandle *h) { bind_handles(c, OP_BIND_TEX, st, first, n, (const uint64_t *)h); }
@@ -6254,14 +6298,14 @@ NVN(nvnCommandBufferSetScissors, void, NVNcommandBuffer *c, int first, int n, co
     if ((unsigned)first > 16 || (unsigned)n > 16u - (unsigned)first) { LOG("[RED] SetScissors first=%d n=%d", first, n); return; }
     if (first == 0 && n >= 1) h_nvnCommandBufferSetScissor(c, r[0], r[1], r[2], r[3]);
     int s = first == 0; if (n <= s) return;
-    p_vp_array *a = RECN(c, OP_VP_ARRAY, p_vp_array, v, n - s); a->first = first + s; a->n = n - s; a->depth = 0; a->pad = 0;
+    p_vp_array *a = RECN_RAW(c, OP_VP_ARRAY, p_vp_array, v, n - s); a->first = first + s; a->n = n - s; a->depth = 0; a->pad = 0;
     for (int i = s; i < n; i++) memcpy(&a->v[i - s].sc, r + 4 * i, 16);
 }
 NVN(nvnCommandBufferSetDepthRanges, void, NVNcommandBuffer *c, int first, int n, const float *r) {
     if ((unsigned)first > 16 || (unsigned)n > 16u - (unsigned)first) { LOG("[RED] SetDepthRanges first=%d n=%d", first, n); return; }
     if (first == 0 && n >= 1) h_nvnCommandBufferSetDepthRange(c, r[0], r[1]);
     int s = first == 0; if (n <= s) return;
-    p_vp_array *a = RECN(c, OP_VP_ARRAY, p_vp_array, v, n - s); a->first = first + s; a->n = n - s; a->depth = 1; a->pad = 0;
+    p_vp_array *a = RECN_RAW(c, OP_VP_ARRAY, p_vp_array, v, n - s); a->first = first + s; a->n = n - s; a->depth = 1; a->pad = 0;
     for (int i = s; i < n; i++) a->v[i - s].sc = (p_scissor){0}, a->v[i - s].dr = (p_depth_range){r[2 * i], r[2 * i + 1]};
 }
 
@@ -6269,9 +6313,9 @@ NVN(nvnCommandBufferSetDepthRanges, void, NVNcommandBuffer *c, int first, int n,
 // Android replay parks the waiting queue's work until the producer on another queue has been replayed (vk_android/vka_qsched.h); the Metal replay passes them at once.
 // Before 2026-11-09 both were empty implementations: Ocarina of Time's ambient-cache pass (queue 5) waits for its SH lighting producer (queue 1), which it submits later
 NVN(nvnCommandBufferWaitEvent, void, NVNcommandBuffer *c, const NVNevent *e, NVNeventWaitMode m, uint32_t v) {
-    *REC(c, OP_WAIT_EVENT, p_wait_event) = (p_wait_event){((const ev_t *)e)->val, (uint32_t)m, v};
+    *REC_RAW(c, OP_WAIT_EVENT, p_wait_event) = (p_wait_event){((const ev_t *)e)->val, (uint32_t)m, v};
 }
-NVN(nvnCommandBufferWaitSync, void, NVNcommandBuffer *c, const NVNsync *s) { *REC(c, OP_WAIT_SYNC, p_wait_sync) = (p_wait_sync){(const sync_t *)s}; }
+NVN(nvnCommandBufferWaitSync, void, NVNcommandBuffer *c, const NVNsync *s) { *REC_RAW(c, OP_WAIT_SYNC, p_wait_sync) = (p_wait_sync){(const sync_t *)s}; }
 // GPU value write: ReportValue = write a 32-bit value to the address when this point is reached (the replay layer's event write, applied on completion)
 NVN(nvnCommandBufferReportValue, void, NVNcommandBuffer *c, uint32_t v, NVNbufferAddress a) {
     shp_bind(SHK_REPORT, a, 4);
@@ -6280,17 +6324,17 @@ NVN(nvnCommandBufferReportValue, void, NVNcommandBuffer *c, uint32_t v, NVNbuffe
     memcpy(p + 8, &val, 8); memcpy(p + 16, &mm, 4); memcpy(p + 20, &v, 4);
 }
 // Clear a buffer to a 32-bit value: one OP_CLEAR_BUF record, filled in order within the submission at replay (fillBuffer when all bytes match, otherwise copied from a pattern buffer)
-NVN(nvnCommandBufferClearBuffer, void, NVNcommandBuffer *c, NVNbufferAddress a, size_t n, uint32_t v) { shp_bind(SHK_CLEAR, a, n); *REC(c, OP_CLEAR_BUF, p_clear_buf) = (p_clear_buf){a, n, v, 0}; }
+NVN(nvnCommandBufferClearBuffer, void, NVNcommandBuffer *c, NVNbufferAddress a, size_t n, uint32_t v) { shp_bind(SHK_CLEAR, a, n); *REC_RAW(c, OP_CLEAR_BUF, p_clear_buf) = (p_clear_buf){a, n, v, 0}; }
 
 // State the replay layer does not have yet: logged once (conditional rendering is treated as "always draw")
 // Render enable (profile render_cond, see OP_RENDER_COND in nvn_mtl.m): recorded and evaluated at replay; without the key everything draws, as before
 NVN(nvnCommandBufferSetRenderEnable, void, NVNcommandBuffer *c, uint32_t en) {
-    if (DM_GAME_RENDER_COND) *REC(c, OP_RENDER_COND, p_render_cond) = (p_render_cond){(en & 0xff) ? 2 : 3, 0, 0};
+    if (DM_GAME_RENDER_COND) *REC_RAW(c, OP_RENDER_COND, p_render_cond) = (p_render_cond){(en & 0xff) ? 2 : 3, 0, 0};
     else if (!(en & 0xff)) ONCE_LOG("[RED] SetRenderEnable(false): the host draws anyway for now");
 }
 NVN(nvnCommandBufferSetRenderEnableConditional, void, NVNcommandBuffer *c, NVNconditionalRenderMode m, NVNbufferAddress a) {
     shp_bind(SHK_COND, a, 0);
-    if (DM_GAME_RENDER_COND) *REC(c, OP_RENDER_COND, p_render_cond) = (p_render_cond){(int)m & 1, 0, a};
+    if (DM_GAME_RENDER_COND) *REC_RAW(c, OP_RENDER_COND, p_render_cond) = (p_render_cond){(int)m & 1, 0, a};
     else ONCE_LOG("[RED] SetRenderEnableConditional: the host draws anyway for now");
 }
 #if defined(__ANDROID__)
@@ -6298,7 +6342,7 @@ NVN(nvnCommandBufferSetRenderEnableConditional, void, NVNcommandBuffer *c, NVNco
 // sdk, SDK 21, read statically: sdk+0x698090, +0x689d70, +0x650d50), with the arguments of SetRenderEnable and SetRenderEnableConditional. The replay decides in vka_exec.c OP_ENGINE_COND
 static void rec_engine_cond(NVNcommandBuffer *c, int engine, int mode, uint64_t a) {
     if (a) shp_bind(SHK_COND, a, 0);
-    *REC(c, OP_ENGINE_COND, p_render_cond) = (p_render_cond){mode, engine, a};
+    *REC_RAW(c, OP_ENGINE_COND, p_render_cond) = (p_render_cond){mode, engine, a};
 }
 NVN_NOPROTO(nvnCommandBufferSetComputeEnable, void, NVNcommandBuffer *c, uint32_t en) { rec_engine_cond(c, NVN_COND_COMPUTE, (en & 0xff) ? 2 : 3, 0); }
 NVN_NOPROTO(nvnCommandBufferSetCopyEnable, void, NVNcommandBuffer *c, uint32_t en) { rec_engine_cond(c, NVN_COND_COPY, (en & 0xff) ? 2 : 3, 0); }
@@ -6306,11 +6350,11 @@ NVN_NOPROTO(nvnCommandBufferSetComputeEnableConditional, void, NVNcommandBuffer 
 NVN_NOPROTO(nvnCommandBufferSetCopyEnableConditional, void, NVNcommandBuffer *c, NVNconditionalRenderMode m, NVNbufferAddress a) { rec_engine_cond(c, NVN_COND_COPY, (int)m & 1, a); }
 #endif
 // Fire Emblem: Three Houses turns depth clamp on for its scenes; ignored, the ground right under its close-up battle cameras was clipped away and the lighting pass painted the sky's fog colour there
-NVN(nvnCommandBufferSetDepthClamp, void, NVNcommandBuffer *c, uint32_t en) { REC(c, OP_DEPTH_CLAMP, p_depth_clamp)->on = (en & 0xff) != 0; }
+NVN(nvnCommandBufferSetDepthClamp, void, NVNcommandBuffer *c, uint32_t en) { REC_RAW(c, OP_DEPTH_CLAMP, p_depth_clamp)->on = (en & 0xff) != 0; }
 // The depth bounds test: a fragment passes when the depth already stored at its sample lies in [lo, hi]. It was a no-op here (g_nops), so a draw meant to touch only a
 // depth range drew everywhere. Breath of the Wild, Tears of the Kingdom and Pokémon Scarlet call it 23 to 67 times a frame, always off with (0, 1) on the routes upstream
 // measured. The Vulkan replay applies it where the device has depthBounds (vka_draw.c)
-NVN(nvnCommandBufferSetDepthBounds, void, NVNcommandBuffer *c, uint32_t en, float lo, float hi) { *REC(c, OP_DEPTH_BOUNDS, p_depth_bounds) = (p_depth_bounds){(en & 0xff) != 0, lo, hi}; }
+NVN(nvnCommandBufferSetDepthBounds, void, NVNcommandBuffer *c, uint32_t en, float lo, float hi) { *REC_RAW(c, OP_DEPTH_BOUNDS, p_depth_bounds) = (p_depth_bounds){(en & 0xff) != 0, lo, hi}; }
 // Absolum (FNA3D's NVN driver) keeps the lower-left window origin and sets viewport 0's swizzle every frame (NEGATIVE_Y: clip y negated, how a GL-heritage renderer flips its picture).
 // Ignored, its whole picture came out upside down. The replay applies it to the viewport (draw in nvn_mtl.m)
 NVN(nvnCommandBufferSetViewportSwizzles, void, NVNcommandBuffer *c, int first, int n, const NVNviewportSwizzle *s) {
@@ -6318,7 +6362,7 @@ NVN(nvnCommandBufferSetViewportSwizzles, void, NVNcommandBuffer *c, int first, i
     p_vp_swizzle *r = REC(c, OP_VP_SWIZZLE, p_vp_swizzle); r->first = first; r->n = n;
     for (int i = 0; i < n; i++) for (int k = 0; k < 4; k++) r->sw[i][k] = (uint8_t)((s[4 * i + k] ^ 2 * k) & 7);
 }
-NVN(nvnCommandBufferSetAlphaRef, void, NVNcommandBuffer *c, float r) { REC(c, OP_ALPHA_REF, p_alpha_ref)->ref = r; }
+NVN(nvnCommandBufferSetAlphaRef, void, NVNcommandBuffer *c, float r) { REC_RAW(c, OP_ALPHA_REF, p_alpha_ref)->ref = r; }
 NVN(nvnCommandBufferSetLineWidth, void, NVNcommandBuffer *c, float w) {
 #ifdef __ANDROID__
     // Always record the first setting, even 1. A list can follow a wide line on any queue.
@@ -6336,7 +6380,7 @@ NVN(nvnCommandBufferSetPointSize, void, NVNcommandBuffer *c, float s) {   // the
     (void)c; if (s != 1.f) ONCE_LOG("[RED] SetPointSize %g: not applied, a shader that writes no point size draws 1-pixel points", s);
 #endif
 }
-NVN(nvnCommandBufferSetPrimitiveRestart, void, NVNcommandBuffer *c, uint32_t en, int idx) { *REC(c, OP_PRIM_RESTART, p_prim_restart) = (p_prim_restart){(en & 0xff) != 0, (uint32_t)idx}; }
+NVN(nvnCommandBufferSetPrimitiveRestart, void, NVNcommandBuffer *c, uint32_t en, int idx) { *REC_RAW(c, OP_PRIM_RESTART, p_prim_restart) = (p_prim_restart){(en & 0xff) != 0, (uint32_t)idx}; }
 #ifdef __ANDROID__
 static uint32_t exclusive_axis(int start, int extent) {
     int64_t lo = start < 0 ? 0 : start, hi = (int64_t)start + extent;
@@ -6364,23 +6408,23 @@ NVN_NOPROTO(nvnCommandBufferSetProvokingVertexMode, void, NVNcommandBuffer *c, u
     bind_state(c, 7, &last, sizeof last);
 }
 #endif
-NVN(nvnCommandBufferSetPatchSize, void, NVNcommandBuffer *c, int size) { REC(c, OP_PATCH_SIZE, p_patch_size)->size = size; }
+NVN(nvnCommandBufferSetPatchSize, void, NVNcommandBuffer *c, int size) { REC_RAW(c, OP_PATCH_SIZE, p_patch_size)->size = size; }
 #ifdef __ANDROID__
 NVN(nvnCommandBufferSetInnerTessellationLevels, void, NVNcommandBuffer *c, const float *levels) {
     if (!levels) return;
     p_tess_inner value;
     memcpy(&value, levels, sizeof value);
-    memcpy(REC(c, OP_TESS_INNER, p_tess_inner), &value, sizeof value);
+    memcpy(REC_RAW(c, OP_TESS_INNER, p_tess_inner), &value, sizeof value);
 }
 NVN(nvnCommandBufferSetOuterTessellationLevels, void, NVNcommandBuffer *c, const float *levels) {
     if (!levels) return;
     p_tess_outer value;
     memcpy(&value, levels, sizeof value);
-    memcpy(REC(c, OP_TESS_OUTER, p_tess_outer), &value, sizeof value);
+    memcpy(REC_RAW(c, OP_TESS_OUTER, p_tess_outer), &value, sizeof value);
 }
 #endif
 // Rasterizer discard: draws run their vertex stage only (with transform feedback, the capture); recorded, and at replay such a draw rasterizes nothing (nvn_mtl.m)
-NVN(nvnCommandBufferSetRasterizerDiscard, void, NVNcommandBuffer *c, uint32_t en) { REC(c, OP_RAST_DISCARD, p_rast_discard)->on = (en & 0xff) != 0; }
+NVN(nvnCommandBufferSetRasterizerDiscard, void, NVNcommandBuffer *c, uint32_t en) { REC_RAW(c, OP_RAST_DISCARD, p_rast_discard)->on = (en & 0xff) != 0; }
 NVN(nvnCommandBufferSetSampleMask, void, NVNcommandBuffer *c, int m) {
 #ifdef __ANDROID__
     // Even an all-ones reset may follow a masked draw in another list.

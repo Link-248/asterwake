@@ -56,6 +56,18 @@ static int vkrp_push(after_rec *a, after_rec *last, uint64_t n) {   // a list of
     if (g_rp_last) g_rp_last->next = a; else g_rp_head = a;
     g_rp_last = last; pthread_cond_signal(&g_rp_cv); pthread_mutex_unlock(&g_rp_mu); return 1;
 }
+// Extract object retirements from *run while the caller holds g_fmu, so they enqueue on vk-free strictly ahead of any concurrent already-done vka_retire.
+static void vkrp_queue(after_rec **run) {
+    if (!*run || !vkrp_to_thread()) return;
+    after_rec *keep = NULL, **ktail = &keep, *obj = NULL, **otail = &obj, *last = NULL; uint64_t n = 0;
+    for (after_rec *a = *run, *next; a; a = next) {
+        next = a->next; a->next = NULL;
+        if (a->object) { *otail = a; otail = &a->next; last = a; n++; }
+        else { *ktail = a; ktail = &a->next; }
+    }
+    if (obj && vkrp_push(obj, last, n)) { *run = keep; return; }
+    if (obj) { *ktail = obj; *run = keep; }
+}
 // The completion thread, a fence just published: the work that waited for it (oldest first). Only objects may go to the thread; the rest runs here, as before
 static void vkrp_run(after_rec *run) {
     static vkrp_stat s; after_rec *obj = NULL, **tail = &obj, *last = NULL; uint64_t n = 0;

@@ -55,7 +55,6 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(t, "DM_VK_HALF_BCAST", 1, NULL);                                                            // vka_shader.c half_bcast_plan
     VKA_AUTO_ADD(t, "DM_VK_MAPS_SUBBLOCK", 1, NULL);                                                         // vka_mem.c snap_read
     VKA_AUTO_ADD(t, "DM_VK_ZCLEAR_DRAW", 1, NULL);                                                           // vka_draw.c zmode
-    VKA_AUTO_ADD(t, "DM_VK_PUSH_DELTA", 1, NULL);                                                            // vka_draw.c
     VKA_AUTO_ADD(t, "DM_VK_UNPLACE_ASYNC", 1, NULL);                                                         // vka_dev.c, vka_mem.c
     VKA_AUTO_ADD(t && in->a8xx, "DM_VK_KGSL_PRIO", 1, "Adreno 8xx");                                        // vka_dev.c vka_kgsl_before
     VKA_AUTO_ADD(q && in->prof_one_lane, "DM_VK_ONE_LANE", 1, "the profile's subgroup_one_lane");            // vka_shader.c one_lane_env

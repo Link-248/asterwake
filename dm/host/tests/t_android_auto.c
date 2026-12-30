@@ -35,10 +35,9 @@ int main(void) {
     CHECK((v = val(r, n, "DM_VK_RAWLOAD")) && !strcmp(v, "1"), "Turnip: raw loads through the entry kept last");
     CHECK((v = val(r, n, "DM_VK_ZSHARE_BIND_MB")) && !strcmp(v, "32"), "Turnip: large images of zeros take no memory");
     CHECK((v = val(r, n, "DM_VK_PRE_LAYOUT")) && !strcmp(v, "1"), "Turnip: one vertex part for every pixel shader");
-    CHECK((v = val(r, n, "DM_VK_PUSH_DELTA")) && !strcmp(v, "1"), "Turnip: only changed descriptors pushed");
     CHECK((v = val(r, n, "DM_VK_UNPLACE_ASYNC")) && !strcmp(v, "1"), "Turnip: pool memory given back by a worker");
     CHECK((v = val(r, n, "DM_VK_CS_PARALLEL")) && !strcmp(v, "1"), "Turnip: several compute pipelines at once");
-    CHECK(n == 18, "Turnip: 18 rules, got %d", n);
+    CHECK(n == 17, "Turnip: 17 rules, got %d", n);
 
     // Qualcomm's driver (512.800 or later), mesh draws through compute, profile with every key
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .mesh_ext = 1, .memu = 1, .vin_dyn_ext = 1, .prof_one_lane = 2, .prof_prepass_cut = 3, .prof_oq_split = 1}, r, 24);

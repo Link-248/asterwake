@@ -23,8 +23,9 @@ static void bs_free(void *top) { if (top) munmap((uint8_t *)top - BS_SIZE - BS_G
 static void bs_init(void) { if (pthread_key_create(&g_bs_key, bs_free)) die("big stack pthread_key_create"); }
 
 // sp inside the guest address block -> the top of this thread's host stack (16-byte aligned); otherwise 0 (no switch)
-uintptr_t dm_bigstack_top(uintptr_t sp);
-uintptr_t dm_bigstack_top(uintptr_t sp) {
+// Referenced from module-level inline assembly here and in vka_guestgl.c: keep alive under ThinLTO + hidden visibility.
+__attribute__((used)) uintptr_t dm_bigstack_top(uintptr_t sp);
+__attribute__((used)) uintptr_t dm_bigstack_top(uintptr_t sp) {
     if (!dm_guest_as_contains(sp)) return 0;
     pthread_once(&g_bs_once, bs_init);
     uint8_t *top = pthread_getspecific(g_bs_key);

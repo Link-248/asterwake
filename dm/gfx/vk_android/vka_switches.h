@@ -79,13 +79,13 @@
     X(DM_VK_BIGIMG_MB,           64.0, live, tex, "", 0, "=<MiB>: logs a large image: line (texture serial, size, format, flags, pool) for each image whose memory is...") \
     X(DM_VK_BIND_LOG,            VKS_AT_USE, live, draw, "", 0, "=<hex key>[,…]: logs the binding records of those compute shaders' dispatches (the first 12 in all): each...") \
     X(DM_VK_BIND_LOG_ALL,        0, live, draw, "", 1, "1/2: with DM_VK_BIND_LOG, every binding of the logged dispatches (2 also dumps their bytes)") \
-    X(DM_VK_BIND_SLOTS,            0, live, tex, "", 0, "1: a draw's textures are kept from the draw before where nothing changed, instead of being looked up again for every binding") \
+    X(DM_VK_BIND_SLOTS,            1, live, tex, "", 0, "1: a draw's textures are kept from the draw before where nothing changed, instead of being looked up again for every binding") \
     X(DM_VK_BISECT,              VKS_AT_USE, live, draw, "", 0, "=<stage>:<mask hex>:<value hex>: drops the draws (NVN stage 0 vertex, 1 pixel, 2 geometry, 3 and 4...") \
     X(DM_VK_CAPTURE,             VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dir>: writes every SPIR-V module the game creates to <dir>/<key>.spv; the NSP script's Vulkan shader...") \
     X(DM_VK_CB_RELEASE,          0, live, mem, "", 0, "=1: an experiment for the memory maps that grow at each area change: the replay's command buffers (submission...") \
     X(DM_VK_CENTROID,            0, restart, shader, "", 0, "1: pixel inputs keep their centroid mark with one sample too") \
     X(DM_VK_CHUNK,               600, live, sync, "", 0, "=<n>: a long submission goes to the queue in parts: after n draws of the part in progress it is ended and...") \
-    X(DM_VK_CHUNK_FIRST,         0, live, sync, "", 0, "=<n>: with DM_VK_CHUNK_IDLE, a submission's first part goes to an idle GPU after n draws and dispatches (0 = off: like the others)") \
+    X(DM_VK_CHUNK_FIRST,         1, live, sync, "", 0, "=<n>: with DM_VK_CHUNK_IDLE, a submission's first part goes to an idle GPU after n draws and dispatches (0 = off: like the others)") \
     X(DM_VK_CHUNK_IDLE,         96, live, sync, "", 0, "=<n>: a part of n draws is submitted at the next pass boundary when the GPU has nothing left to do (0 = off)...") \
     X(DM_VK_CHUNK_PASS,          600, live, sync, "", 0, "=<n>: a part is also ended and submitted inside an open pass after n draws, when the pass can be split there...") \
     X(DM_VK_CLASSIC_RP,          VKS_AT_USE, restart, draw, "", 0, "1: the game's passes as VkRenderPasses begun with imageless framebuffers instead of dynamic rendering,...") \
@@ -107,7 +107,7 @@
     X(DM_VK_D16_ARRAY_UBWC,      0, restart, tex, "", 0, "1: D16 depth arrays that are drawn into and sampled keep their compression on the Adreno 740 with Turnip too") \
     X(DM_VK_DEAD_DRAWS,          1, live, draw, "", 0, "0: draws that change nothing (no colour, depth, stencil or memory write, no query counting) are drawn all the same...") \
     X(DM_VK_DEPTH_BOUNDS,        1, restart, dev, "", 0, "0: ignores NVN's depth bounds (nvnCommandBufferSetDepthBounds), as before they were applied; by default a...") \
-    X(DM_VK_DIRTY_GROUPS,          0, live, mem, "", 0, "1: a check whether the game wrote a texture reads one word for each 64 pages first, not every page's word") \
+    X(DM_VK_DIRTY_GROUPS,          1, live, mem, "", 0, "1: a check whether the game wrote a texture reads one word for each 64 pages first, not every page's word") \
     X(DM_VK_DRV_ROWS,              0, live, draw, "", 0, "1: only the rows of changed handles of a stage's c2 driver segment are written, instead of the whole filled and compared") \
     X(DM_VK_EVENT_SPARSE,          1, live, sync, "", 0, "0: an event or report word in a virtual memory pool is used at its reserved address, as before (faults)") \
     X(DM_VK_IND_WRITER,            1, live, sync, "", 0, "0: arguments of indirect mesh and quad draws copied ahead stay in use after a drawing shader wrote buffers") \
@@ -181,7 +181,7 @@
     X(DM_VK_FOUT_RETYPE,         1, live, draw, "", 0, "=0: a pixel shader's float output into a UINT / SINT attachment is not retyped (vka_spv_fout_retype); that...") \
     X(DM_VK_FRAME_RATE,          1, live, present, "", 0, "0: the window is not given the game's frame rate (ANativeWindow_setFrameRate, held by DM_VK_FRAME_RATE_HOLD);...") \
     X(DM_VK_FRAME_RATE_HOLD,     5000, live, present, "", 0, "=<ms>: the window's frame rate is the highest the game used in that time: up at once, down only after the...") \
-    X(DM_VK_FREE_THREAD,         0, live, sync, "", 0, "1: dead images and their memory are freed on a thread of their own instead of the completion thread") \
+    X(DM_VK_FREE_THREAD,         1, live, sync, "", 0, "1: dead images and their memory are freed on a thread of their own instead of the completion thread") \
     X(DM_VK_FSR,                 0, live, present, "", 0, "1: the picture is scaled up to the window with AMD FidelityFX Super Resolution 1 (EASU, then RCAS sharpening;...") \
     X(DM_VK_FSR3_JX,             1, live, present, "", 0, "=<factor>: multiplies the game's jitter x before FSR 3.1 (sign checks); DM_VK_FSR3_JY, DM_VK_FSR3_MX,...") \
     X(DM_VK_FSR3_JY,             1, live, present, "", 0, "see DM_VK_FSR3_JX") \
@@ -292,7 +292,7 @@
     X(DM_VK_IMG_PSI_SHRINK,      VKS_AT_USE, live, tex, "", 0, "=<percent>: the some avg10 from which the cache gives an eighth of the image bytes that are not its working...") \
     X(DM_VK_IMG_RESERVE_MB,      0, live, tex, "", 0, "0 / =<MiB>: the RAM the texture cache's limit keeps free: 0 a 32nd of MemTotal and at least 512 MiB, an...") \
     X(DM_VK_IMG_RETYPE,          1, live, tex, "", 0, "0: a compute shader's float storage images bound to integer textures (an R32_UINT view of an RGB9E5 target)...") \
-    X(DM_VK_IMG_SAMP_MEMO,       0, restart, tex, "", 0, "Reuse combined sampled image and sampler descriptors during recording.") \
+    X(DM_VK_IMG_SAMP_MEMO,       1, restart, tex, "", 0, "Reuse combined sampled image and sampler descriptors during recording.") \
     X(DM_VK_IMG_SPV,             VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<file>:<binding>[,…]: SPIR-V modules and the set 0 binding of a float storage image in each that...") \
     X(DM_VK_IMG_SUPERSEDE,      -1, live, tex, "", 0, "1 (default with RAM saver): a GPU-written image goes once the GPU drew over its storage after its last use. -1, without RAM saver: only one unused for 1800 frames, while less than a quarter of RAM is available. 0: kept") \
     X(DM_VK_IMG_UPDATE_MS,       0, live, tex, "", 0, "=<ms>: the texture cache limit is measured again once that much time went by, not only every 60 frames") \
@@ -492,7 +492,7 @@
     X(DM_VK_PSO_PREP_MIN_AVAIL_MB, 1024, restart, pso, "", 0, "Stop boot pipeline preparation below this many MiB of available memory. Zero disables the floor.") \
     X(DM_VK_PSO_SLOTS,           VKS_AT_USE, live, pso, "", 0, "=<n>: background pipeline compiles that run at once at most; fewer while MemAvailable is under 2 GiB plus 512...") \
     X(DM_VK_PUSH_DEDUP,          1, live, draw, "", 0, "0: a push descriptor update equal to the last one of its bind point is pushed again instead of skipped") \
-    X(DM_VK_PUSH_DELTA,          V.driver_id == VK_DRIVER_ID_MESA_TURNIP, live, draw, "", 0, "1: push descriptor updates write only the descriptors that changed since the last push of the same set; off...") \
+    X(DM_VK_PUSH_DELTA,          1, live, draw, "", 0, "1: push descriptor updates write only the descriptors that changed since the last push of the same set; 0 pushes all bindings") \
     X(DM_VK_QS_TRACE,            VKS_AT_USE, restart, sync, "", 0, "=<n>: keeps the last n events of the GPU-wait scheduler and the submissions (each submission taken, park,...") \
     X(DM_VK_QUAD_IND,            1, live, sync, "", 0, "0: converts non-indexed indirect QUADS draws (nvnCommandBufferDrawArraysIndirect) on compute before the...") \
     X(DM_VK_RAM_BUDGET_MB,       0, live, mem, "", 0, "=<MiB>: override the RAM saver's process budget at the next texture limit update. 0 uses the level's default.") \
@@ -625,11 +625,11 @@
     X(DM_VK_TU_UBWC_HINT,        1, restart, dev, "", 0, "0: Turnip on an Adreno 740 does not get FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=<1|0> from the system...") \
     X(DM_VK_UBWC,                1, live, tex, "", 0, "0: every colour image is MUTABLE_FORMAT without a format list, as before (any view format; no UBWC...") \
     X(DM_VK_UB_DEFER,            1, live, draw, "", 0, "0: an inline uniform update (OP_UPDATE_UB) ends an open render pass at once, as before; by default it is...") \
-    X(DM_VK_UB_JOIN,             0, restart, draw, "", 0, "Join touching inline uniform writes and stage them together at pass end.") \
+    X(DM_VK_UB_JOIN,             1, restart, draw, "", 0, "Join touching inline uniform writes and stage them together at pass end.") \
     X(DM_VK_LATE_WRITE,          VKS_AT_USE, restart, draw, "", 0, "=<KiB>: compares the first KiB of each buffer a draw reads when recorded and when its GPU work ends, and logs what the CPU...") \
     X(DM_VK_UB_PEEK,             VKS_AT_USE, restart, draw, "", 0, "=<hex key>[,…]: logs the uniform buffers (constant buffers) those shaders' draws and dispatches bind from...") \
     X(DM_VK_UB_PEEK_AT,          VKS_AT_USE, live, draw, "", 0, "=<word>[,<word>…]: with DM_VK_UB_PEEK, the first of the 16 words each line shows (default 0); a list (at most...") \
-    X(DM_VK_UB_SHADOWS,          0, restart, draw, "", 0, "Reuse up to eight uniform buffer shadows until their contents change.") \
+    X(DM_VK_UB_SHADOWS,          1, restart, draw, "", 0, "Reuse up to eight uniform buffer shadows until their contents change.") \
     X(DM_VK_UNPLACE_ASYNC,        V.driver_id == VK_DRIVER_ID_MESA_TURNIP, restart, mem, "", 0, "1: the give-back worker waits for the GPU fence, then returns detached heap/alias pool pages to anonymous memory; also puts the exported alias ahead of a driver's placed maps when it works (vka_dev.c)") \
     X(DM_VK_UNPLACE_REMAP,       0, live, mem, "", 0, "1: giving back a memory pool maps its Vulkan memory again where the driver likes before moving the anonymous...") \
     X(DM_VK_UNPLACE_SPARSE,      0, live, mem, "", 0, "Copy back only populated pages when returning pool memory.") \

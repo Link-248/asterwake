@@ -24,6 +24,8 @@ class LayerBind(unittest.TestCase):
 #define NVN(name, ret, ...) static ret name(__VA_ARGS__)
 #define CB(c) ((cmd_t *)(c))
 #define REC(c, op, type) ((type *)rec(c, op, sizeof(type)))
+#define rec_raw rec
+#define REC_RAW REC
 static int g_nvn2_calls = 1, count;
 static uint32_t ops[3];
 static union { p_bind_buf buf; p_bind_tex1 tex; } records[3];

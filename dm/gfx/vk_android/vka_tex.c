@@ -3351,7 +3351,6 @@ static void img_evict_(vka_img *im, int ids, int reason) {   // ids 0: the calle
     }
     if (ids) redirty_ids(im);
     if (park_drop_locked(im)) return;   // (a parked image: no serial maps it, so vksm_release_image would let nothing go)
-    if (V.descriptor_join) memo_flush();
     vksm_release_image(&g_smap, im, unref_locked);
 }
 static void img_evict_locked(vka_img *im) { img_evict_(im, 1, RC_AGE); }
@@ -4879,7 +4878,7 @@ void vka_tex_drop_pool(const void *pool) {
         }
     }
     // Mip children have serial mappings but no separate entry in g_live.
-    if (V.descriptor_join) memo_flush();
+    if (ndrop) memo_flush();
     size_t serials = vksm_release_pool(&g_smap, pool, unref_locked);
     if (ndrop || serials) {
         for (int id = 1; id < g_ntreg; id++) {
@@ -7010,7 +7009,7 @@ static inline vmemo *vm_slot(int id, uint8_t dim) {
     return &g_vm[((unsigned)id * 7u + dim) & 2047];
 }
 static inline int vm_current(const vmemo *m, int id, uint8_t dim) {
-    return m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire)
+    return id > 0 && id < TEX_IDS && m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire)
         && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && vksm_stamp_valid(g_map_epochs, (vksm_stamp){m->bucket, m->epoch});
 }
 static inline int vm_hit(const vmemo *m, int id, uint8_t dim) { return vm_current(m, id, dim) && !in_fb(m->im); }
@@ -7152,12 +7151,13 @@ static const isamp *img_samp(int tid, int sid, uint8_t dim, int filter, uint64_t
 // What each binding of a stage held at the last draw, by its place in the walk (VKA_SLOT). Most bindings of a draw are the ones of the draw before, and each was looked up
 // again in four tables too large for the cache: pending, in the pass, its format's class, view and sampler. A slot answers them all, and only while everything the tables
 // check still stands: the ID's and the sampler's version, the registry's generation, the mapping's epoch, the pass's attachments. Its image was touched in this frame and
-// fence or the full path does it. Filled only from a combined image and sampler, so its ID is no buffer texture. Recording thread only. DM_VK_BIND_SLOTS=1 (live): on; by default the tables, as before
+// fence or the full path does it. Filled only from a combined image and sampler, so its ID is no buffer texture. Recording thread only. DM_VK_BIND_SLOTS (live, default 1)
 static isamp g_slots[VKA_SLOTS];
 static uint64_t g_slot_hit, g_slot_miss;
 static inline const isamp *slot_of(int at, int tid, uint8_t dim) {
+    if ((unsigned)at >= VKA_SLOTS) return NULL;
     const isamp *s = &g_slots[at];
-    return vm_current(&s->image, tid, dim) && VKA_ENV("DM_VK_BIND_SLOTS", 0) && VKA_ENV("DM_VK_TEX_MEMO", 1) ? s : NULL;
+    return vm_current(&s->image, tid, dim) && VKA_ENV("DM_VK_BIND_SLOTS", 1) && VKA_ENV("DM_VK_TEX_MEMO", 1) ? s : NULL;
 }
 int vka_slot_ready(int at, int tid, uint8_t dim) {   // the image is made and no attachment of the open pass: nothing to prepare. 0: ask the tables
     const isamp *s = slot_of(at, tid, dim);
@@ -7172,11 +7172,13 @@ int vka_slot_img_samp(int at, int tid, int sid, uint8_t dim, int filter, uint64_
     const isamp *s = slot_of(at, tid, dim);
     if (s && *fence == UINT64_MAX) { *frame = vka_frame(); *fence = vka_rp_fence(); }
     if (s && s->sid == sid && s->filter == filter && s->frame == *frame && s->fence == *fence
-        && (!sid || s->sver == atomic_load_explicit(&g_sver[sid], memory_order_acquire)) && !in_fb_image(s->handle)) { g_slot_hit++; got = 2; }
-    else {
+        && (!sid || s->sver == atomic_load_explicit(&g_sver[sid], memory_order_acquire)) && !in_fb_image(s->handle)) {
+        if (vka_grid_enabled) grid_bound(s->image.im);
+        g_slot_hit++; got = 2;
+    } else {
         g_slot_miss++;
         if (!(s = img_samp(tid, sid, dim, filter, frame, fence))) return 0;
-        g_slots[at] = *s; g_slots[at].cls = vka_tex_id_class_rec(tid);
+        if ((unsigned)at < VKA_SLOTS) { g_slots[at] = *s; g_slots[at].cls = vka_tex_id_class_rec(tid); }
     }
     *view = s->image.v;
     *sampler = s->sampler;
