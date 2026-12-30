@@ -1,17 +1,13 @@
-"""patch_nso.py's search for stack frames of an odd size (odd_sp_frames), on hand-assembled words, without game files."""
-import ast
-import re
+"""rewrite_memory.py's search for stack frames of an odd size (odd_sp_frames), on hand-assembled words, without game files."""
 from pathlib import Path
+import sys
 import struct
-from typing import Any
 import unittest
 
 import capstone
 
-tree = ast.parse((Path(__file__).resolve().parents[2] / 'prepare/rewrite/patch_nso.py').read_text())   # the program loads and rewrites an image: compile only the search
-ns: dict[str, Any] = {'struct': struct, 're': re}
-exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('odd_sp_frames', 'sp_adjust')], []), 'patch_nso.py', 'exec'), ns)
-find, sp_adjust = ns['odd_sp_frames'], ns['sp_adjust']
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+from rewrite_memory import odd_sp_frames as find, sp_adjust
 md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM); md.detail = True
 
 def sub_sp(imm): return 0xD10003FF | imm << 10

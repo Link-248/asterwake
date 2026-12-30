@@ -1,15 +1,11 @@
-"""patch_nso.py's search for exclusive loads and stores without ordering (exclusive_order_sites), on words assembled by clang, without game files."""
-import ast
+"""rewrite_memory.py's search for exclusive loads and stores without ordering (exclusive_order_sites), on words assembled by clang, without game files."""
 from pathlib import Path
-import re
+import sys
 import struct
-from typing import Any
 import unittest
 
-tree = ast.parse((Path(__file__).resolve().parents[2] / 'prepare/rewrite/patch_nso.py').read_text())   # the program loads and rewrites an image: compile only the search
-ns: dict[str, Any] = {'struct': struct, 're': re}
-exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'exclusive_order_sites'], []), 'patch_nso.py', 'exec'), ns)
-find = ns['exclusive_order_sites']
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+from rewrite_memory import exclusive_order_sites as find
 
 def img(*w): return b''.join(struct.pack('<I', x) for x in w)
 NOP = 0xD503201F

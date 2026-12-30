@@ -1,9 +1,7 @@
-"""The rewriter's per-build patch files (prepare/rewrite/sdk_patches.py, titles/<id>/patches.py, loaded by prepare/rewrite/patch_nso.py): no build ID is claimed twice, every entry has
+"""The rewriter's per-build patch files (prepare/rewrite/sdk_patches.py, titles/<id>/patches.py, loaded by prepare/rewrite/rewrite_rules.py): no build ID is claimed twice, every entry has
 the form patch_nso.py expects, a game's file names only builds of its own profile's non-sdk modules, sdk_patches.py only sdk modules some profile ships; and the NSP script's
 rewrite step keys its reuse on the patch files of the game's builds only. No game files needed (temporary files only in a temporary folder)."""
-import ast
 import contextlib
-import glob
 import importlib.util
 import io
 import os
@@ -12,8 +10,6 @@ import re
 import shutil
 import sys
 import tempfile
-from types import SimpleNamespace
-from typing import Any
 import runpy
 import unittest
 from unittest import mock
@@ -23,6 +19,10 @@ sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 import game   # noqa: E402
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / 'tools')]
 import docs_patches   # noqa: E402
+from rewrite_image import Rewrite
+from rewrite_rules import load_patches, apply_rules
+from rewrite_stubs import stub_address
+from rewrite_engines import OBS_MTF_SKIP
 
 FILES = [REPO / 'prepare/rewrite/sdk_patches.py'] + sorted((REPO / 'titles').glob('*/patches.py'))
 
@@ -34,12 +34,6 @@ def load(path, n):
 
 MODS = {p: load(p, n) for n, p in enumerate(FILES)}
 HEX = re.compile(r'[0-9a-f]+$')
-
-# Execute the driver's actual file discovery and registry without loading a game image.
-source = REPO / 'prepare/rewrite/patch_nso.py'; tree = ast.parse(source.read_text())
-start = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'SHARED')   # the shared files, then PATCH_FILES
-end = next(i for i, n in enumerate(tree.body[start:], start) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'BUILD_ID')
-REGISTRY_CODE = compile(ast.Module(body=tree.body[start:end], type_ignores=[]), str(source), 'exec')
 
 
 def builds_of(g):   # {build ID: module name} of a profile's build rows and nro_build rows (a profile or its title ID)
@@ -55,13 +49,11 @@ OWN_FAULT = ('01001F5010DFA000', '010038B015560000', '01006BB00C6F0000', '01008D
 
 class GameUpdate(unittest.TestCase):
     """The driver's own code from the patch files to the patched image, on a stand-in image that holds a patch's original bytes where the known build has them"""
-    CODE = compile(ast.Module(body=tree.body[start:next(i for i, n in enumerate(tree.body[start:], start) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'KEYS')],
-                              type_ignores=[]), str(source), 'exec')
-
     def rewrite(self, gid, bid, img, out):
-        ns = dict(__file__=str(source), os=os, glob=glob, importlib=importlib, MOD=SimpleNamespace(build_id=bytes.fromhex(bid)), IMG=img, TEXT_END=len(img), NAME='main', outdir=out,
-                  FAR=True, PATCH_OFF=0, KEY_PAGE_OFF=0)
-        with mock.patch.dict(os.environ, DM_GAME=gid, DM_GAMES_DIR='', DM_PATCH_VARIANT=''), contextlib.redirect_stdout(io.StringIO()) as said: exec(self.CODE, ns)
+        with mock.patch.dict(os.environ, DM_GAME=gid, DM_GAMES_DIR='', DM_PATCH_VARIANT=''), contextlib.redirect_stdout(io.StringIO()) as said:
+            rw = Rewrite('main', out)
+            rw.build_id, rw.img, rw.text_end, rw.far = bid, img, len(img), True
+            apply_rules(rw)
         return said.getvalue()
 
     def test_an_update_loses_the_patch(self):
@@ -85,14 +77,11 @@ class Registry(unittest.TestCase):
     def test_stub_data_address_accepts_interleaved_low_instruction(self):
         import struct
         from nso_asm import ADRP, LDRX
-        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'stub_address')
-        code = compile(ast.Module(body=[fn], type_ignores=[]), str(source), 'exec')
         words = [ADRP(8, 0, 0x123450), ADRP(9, 4, 0x456700), LDRX(8, 8, 0x450 // 8)]
-        env = {'struct': struct, 'ORIG_TEXT': struct.pack('<3I', *words)}
-        exec(code, env)
-        self.assertEqual(env['stub_address'](0, 'test', 8), 0x123450)
-        with self.assertRaisesRegex(AssertionError, 'adrp register'): env['stub_address'](4, 'test', 8)
-        with self.assertRaisesRegex(AssertionError, 'invalid address'): env['stub_address'](0, 'test', 0)
+        text = struct.pack('<3I', *words)
+        self.assertEqual(stub_address(text, 0, 'test', 8), 0x123450)
+        with self.assertRaisesRegex(AssertionError, 'adrp register'): stub_address(text, 4, 'test', 8)
+        with self.assertRaisesRegex(AssertionError, 'invalid address'): stub_address(text, 0, 'test', 0)
 
     def test_no_build_claimed_twice(self):
         for kind in ('CUTS', 'OBS', 'FRAME_STEP', 'STUBS', 'CAPABILITIES'):
@@ -104,7 +93,7 @@ class Registry(unittest.TestCase):
     def test_frame_skip_rows_opt_in(self):   # OBS_MTF_SKIP rows (a game's own draw flag) only in a profile with fps_decouple skip, which patch_nso.py also refuses; the number is dm.h's
         dmh = (REPO / 'runtime/base/dm.h').read_text()
         self.assertRegex(dmh, r'\bOBS_MTF_SKIP = 39\b')
-        self.assertIn("OBS_MTF_SKIP = 39", source.read_text())
+        self.assertEqual(OBS_MTF_SKIP, 39)
         for p, m in MODS.items():
             rows = [oid for gates in getattr(m, 'OBS', {}).values() for _, oid, _, _ in gates if oid & 0xff == 39]
             if rows:
@@ -241,10 +230,8 @@ class ExternalRegistry(unittest.TestCase):
         return p
 
     def registry(self, roots=None):
-        ns: dict[str, Any] = dict(__file__=str(self.tools / 'patch_nso.py'), os=os, glob=glob, importlib=importlib)   # exec adds the registry's tables to these globals
         with mock.patch.dict(os.environ, DM_GAMES_DIR=os.pathsep.join(map(str, roots or [self.external]))):
-            exec(REGISTRY_CODE, ns)
-        return ns['PATCHES'], ns['PATCH_WHERE']
+            return load_patches(self.tools)
 
     def test_external_registered_patches_are_loaded(self):
         bid = '5e' * 16

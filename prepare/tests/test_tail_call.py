@@ -1,22 +1,15 @@
 """Exercise actual AArch64 thunk shapes without any game files."""
-import ast
 from pathlib import Path
-import re
 import struct
 import sys
-from typing import Callable, cast
 import unittest
 
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
-TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 from nso_asm import ADDI, BR, LDP, LDP_POST, LDRX, NOP, STP, STP_PRE, STUR, STRX
+from rewrite_functions import tail_call, tail_call_at_end
 
-tree = ast.parse((TOOLS / 'rewrite/patch_nso.py').read_text())
-scope = {'re': re}
-exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef)
-    and n.name in ('tail_call', 'tail_call_at_end', 'tail_call_padded')], type_ignores=[]), str(TOOLS / 'rewrite/patch_nso.py'), 'exec'), scope)
 
 # Standard frame, null guard to error block, pointer load, argument move,
 # frame restore, tail jump, error call, trap padding.
@@ -57,7 +50,7 @@ class TailCall(unittest.TestCase):
     def check(self, words, j=6):
         ins = decode(words)
         self.assertEqual(len(ins), len(words))
-        return scope['tail_call'](ins, j)
+        return tail_call(ins, j)
 
     def test_framed_thunk_with_error_block(self):
         self.assertTrue(self.check(THUNK))
@@ -68,7 +61,7 @@ class TailCall(unittest.TestCase):
                       [0xf9400812, 0xb4000081, 0xaa0103e0, 0xd61f0240],
                       [0xaa0103f2, 0xd61f0240]):
             ins = decode(words)
-            self.assertEqual(self.check(words, len(words) - 1), scope['tail_call_at_end'](ins, len(ins) - 1))
+            self.assertEqual(self.check(words, len(words) - 1), tail_call_at_end(ins, len(ins) - 1))
         self.assertTrue(self.check([0xf9400812, 0xb4000081, 0xaa0103e0, 0xd61f0240], 3))
 
     def test_clobbers_calls_branches_and_traps_rejected(self):
@@ -89,7 +82,7 @@ class TailCall(unittest.TestCase):
     def test_decoding_gap_is_rejected(self):
         ins = decode(THUNK)
         del ins[4]
-        self.assertFalse(scope['tail_call'](ins, 5))
+        self.assertFalse(tail_call(ins, 5))
 
     def test_unframed_mid_function_pointer_jump_rejected(self):
         self.assertFalse(self.check([0xf9400812, 0xaa0103e0, 0xd61f0240, 0x94000400], 2))
@@ -126,7 +119,7 @@ class TailCall(unittest.TestCase):
                     self.assertFalse(self.check([LDP(18, 17, 0, 16), word, BR(18), padding], 2))
             ins = decode([LDP(18, 17, 0, 16), ADDI(0, 0, 8), BR(18), padding])
             del ins[1]
-            self.assertFalse(cast(Callable[[list, int], bool], scope['tail_call'])(ins, 1))
+            self.assertFalse(tail_call(ins, 1))
         self.assertFalse(self.check([LDP(18, 17, 0, 16), BR(18), 1], 1))
         self.assertFalse(self.check([LDP(18, 17, 0, 16), BR(18), 0x94000400], 1))
 

@@ -1,9 +1,6 @@
 """Synthetic AArch64 exclusive windows, without game binaries."""
-import ast
-from itertools import combinations
 from pathlib import Path
 import os
-import re
 import struct
 import subprocess
 import sys
@@ -15,20 +12,11 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
 import nso_asm
+from rewrite_image import Rewrite
+from rewrite_exclusive import site_window, site_retry_window
 
 md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
 md.detail = True
-scope = dict(vars(nso_asm), re=re, struct=struct, combinations=combinations, md=md,
-             patch=bytearray(), PATCH_BASE=0x10000, KEY_PAGE_OFF=0x8000,
-             KEY_INDEX={'K18': 0}, fix=[])
-names = {'here', 'emit', 'emit_tp', 'emit_key_addr', 'emit_slot_addr', 'dis', 'regset', 'num',
-         'has18', 'regs_in', 'pick', 'subst', 'find_windows', 'window_adrp', 'check_window_branches', 'site_window', 'site_retry_window', 'BX', 'reach_via'}   # BX and reach_via (with REACH, _holes and _hops): the site's branches, through a hop where a b does not reach
-tree = ast.parse((TOOLS / 'rewrite/patch_nso.py').read_text())
-exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names or isinstance(n, ast.Assign) and {getattr(t, 'id', None) for t in ast.walk(n.targets[0])} & {'REACH', '_holes'}],
-                        type_ignores=[]), str(TOOLS / 'rewrite/patch_nso.py'), 'exec'), scope)
-scope['TARGET'] = 'apple'   # emit_tp (this tree's Android target reads the slot base its own way) as on the Mac
-scope['EXCL_LD'] = ('ldxr', 'ldaxr', 'ldxp', 'ldaxp', 'ldxrb', 'ldaxrb', 'ldxrh', 'ldaxrh')
-scope['EXCL_ST'] = ('stxr', 'stlxr', 'stxp', 'stlxp', 'stxrb', 'stlxrb', 'stxrh', 'stlxrh')
 
 
 def decode(words, base=0x1000):
@@ -48,8 +36,8 @@ CLREX = 0xd5033f5f
 
 class ExclusiveWindows(unittest.TestCase):
     def setUp(self):
-        scope['patch'].clear()
-        scope['fix'].clear()
+        self.rw = Rewrite('main', None)
+        self.rw.md, self.rw.patch_base, self.rw.key_page_off = md, 0x10000, 0x8000
 
     def rewrite(self, functions):
         from test_nso_match import image
@@ -105,8 +93,8 @@ class ExclusiveWindows(unittest.TestCase):
     def check_unconditional_branch(self, target):
         words = [LDAXRB, CLREX, nso_asm.B(0x1008, target), STLXRB, cbz(2, 0x1010, 0x1000)]
         seg = decode(words)
-        scope['site_window'](seg)
-        copied = list(md.disasm(bytes(scope['patch']), scope['PATCH_BASE']))
+        site_window(self.rw, seg)
+        copied = list(md.disasm(bytes(self.rw.patch), self.rw.patch_base))
         load = next(x for x in copied if x.mnemonic == 'ldaxrb')
         branch = next(x for x in copied if x.address == load.address + 8)
         self.assertEqual(branch.mnemonic, 'b')
@@ -133,31 +121,31 @@ class ExclusiveWindows(unittest.TestCase):
     def test_external_branch_with_live_reservation_is_rejected(self):
         seg = decode([LDAXRB, nso_asm.B(0x1004, 0x1020), STLXRB])
         with self.assertRaisesRegex(AssertionError, 'branch leaves window with live reservation'):
-            scope['site_window'](seg)
+            site_window(self.rw, seg)
 
     def test_branch_skipping_clrex_is_rejected(self):
         seg = decode([LDAXRB, cbz(18, 0x1004, 0x100c), CLREX,
                       nso_asm.B(0x100c, 0x1020), STLXRB])
         with self.assertRaisesRegex(AssertionError, 'branch leaves window with live reservation'):
-            scope['site_window'](seg)
+            site_window(self.rw, seg)
 
     def test_internal_branch_skipping_store_cannot_fall_out_live(self):
         seg = decode([LDAXRB, nso_asm.B(0x1004, 0x100c), STLXRB,
                       cbz(2, 0x100c, 0x1000)])
         with self.assertRaisesRegex(AssertionError, 'branch leaves window with live reservation'):
-            scope['site_window'](seg)
+            site_window(self.rw, seg)
 
     def test_internal_branch_cannot_leave_conditionally_live(self):
         seg = decode([LDAXRB, nso_asm.B(0x1004, 0x1008),
                       cbz(18, 0x1008, 0x1020), STLXRB])
         with self.assertRaisesRegex(AssertionError, 'branch leaves window with live reservation'):
-            scope['site_window'](seg)
+            site_window(self.rw, seg)
 
     def test_retry_copy_keeps_both_branches_in_copy(self):
         retry = decode([LDAXRB, cbz(18, 0x2004, 0x1010)], 0x2000)
         tail = decode([STLXRB, cbz(2, 0x1014, 0x2000)], 0x1010)
-        scope['site_retry_window']([(retry, 0x2008), (tail, 0x1018)])
-        copied = list(md.disasm(bytes(scope['patch']), scope['PATCH_BASE']))
+        site_retry_window(self.rw, [(retry, 0x2008), (tail, 0x1018)])
+        copied = list(md.disasm(bytes(self.rw.patch), self.rw.patch_base))
         load = next(x for x in copied if x.mnemonic == 'ldaxrb')
         store = next(x for x in copied if x.mnemonic == 'stlxrb')
         branches = [x for x in copied if x.mnemonic == 'cbz']

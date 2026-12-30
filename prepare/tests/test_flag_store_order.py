@@ -1,14 +1,11 @@
-"""patch_nso.py's search for flag stores that need a barrier before a load-acquire (flag_store_sites), on hand-assembled words, without game files."""
-import ast
+"""rewrite_memory.py's search for flag stores that need a barrier before a load-acquire (flag_store_sites), on hand-assembled words, without game files."""
 from pathlib import Path
-import re
+import sys
 import struct
-from typing import Any
 import unittest
 
-tree = ast.parse((Path(__file__).resolve().parents[2] / 'prepare/rewrite/patch_nso.py').read_text())   # the program loads and rewrites an image: compile only this one
-ns: dict[str, Any] = {'struct': struct, 're': re}
-exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'flag_store_sites'], []), 'patch_nso.py', 'exec'), ns)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+from rewrite_memory import flag_store_sites
 
 NOP, DMB_ISH, BL, RET = 0xD503201F, 0xD5033BBF, 0x94000010, 0xD65F03C0
 MOV1, STRB, LDAR, CMP2, BNE = 0x52800029, 0x39083109, 0x88DFFD28, 0x7100091F, 0x540000C1   # mov w9,#1; strb w9,[x8,#0x20c]; ldar w8,[x9]; cmp w8,#2; b.ne
@@ -17,7 +14,7 @@ TRINITY = (0xA9BE7BFD, 0xA9014FF4, 0x910003FD, 0xF940F408, MOV1, STRB, 0x3948350
 
 def hits(*w, ranges=None):
     code = b''.join(struct.pack('<I', x) for x in w)
-    return ns['flag_store_sites'](code, ranges or [(0, len(code))])
+    return flag_store_sites(code, ranges or [(0, len(code))])
 
 class Search(unittest.TestCase):
     def test_trinity_found_every_time(self):

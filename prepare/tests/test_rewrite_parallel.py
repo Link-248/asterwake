@@ -1,5 +1,4 @@
 """Worker configuration and cancellation of the rewriter's actual fork pool, without game files."""
-import ast
 import json
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
 SOURCE = REPO / 'prepare/rewrite/patch_nso.py'
 
 
@@ -28,12 +28,15 @@ def wait_until(test):
 
 
 def pool_helper():
-    """patch_nso is a command-line program: its real pool helper and process signal handler, extracted as the spin tests extract its analysis."""
-    tree = ast.parse(SOURCE.read_text())
-    body: list[ast.stmt] = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'in_parallel'
-            or isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Attribute)
-            and isinstance(n.value.func.value, ast.Name) and n.value.func.value.id == 'signal' and n.value.func.attr == 'signal']
-    return 'import multiprocessing, os, signal, sys, time\nfrom pathlib import Path\nWORKERS = 2\n' + ast.unparse(ast.Module(body=body, type_ignores=[])) + '\n'
+    return f'''import multiprocessing, os, signal, sys, time
+from pathlib import Path
+from functools import partial
+sys.path.insert(0, {str(REPO)!r})
+import prepare
+import rewrite_workers
+rewrite_workers.handle_termination()
+in_parallel = partial(rewrite_workers.in_parallel, workers=2)
+'''
 
 
 class RewriteWorkers(unittest.TestCase):
@@ -45,6 +48,13 @@ class RewriteWorkers(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn('[RED] DM_REWRITE_J must be a positive integer', r.stderr)
                 self.assertNotIn('Traceback', r.stderr)
+
+    def test_spawn_preserves_job_order(self):
+        from rewrite_workers import in_parallel
+        progress = []
+        result = in_parallel(pow, [(3, 2), (2, 3)], 'spin', workers=2, method='spawn', progress=lambda *args: progress.append(args))
+        self.assertEqual(result, [9, 8])
+        self.assertEqual(progress, [('spin', 1, 2), ('spin', 2, 2)])
 
     def test_sigterm_reaps_the_active_pool(self):
         with tempfile.TemporaryDirectory() as tmp:

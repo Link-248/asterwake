@@ -1,5 +1,4 @@
 """Differential tests of the optional native filters using synthetic AArch64."""
-import bisect
 import ctypes
 from contextlib import ExitStack
 import mmap
@@ -25,7 +24,7 @@ import capstone
 import pack_android
 import rewrite_scan
 from test_nso_match import image, RET
-from test_spin_waits import spin_search
+from rewrite_spin import SpinSearch, find_spin_regions
 
 
 @unittest.skipUnless(os.name == 'posix' and shutil.which('cc'), 'native tests need a POSIX C compiler')
@@ -127,18 +126,16 @@ class NativeScan(unittest.TestCase):
     @unittest.skipUnless(sys.maxsize > 2**32, 'needs a 64-bit virtual address space')
     def test_large_nro_back_edges(self):
         with mmap.mmap(-1, 0x80001000) as img:
-            scope = spin_search(img)
-            scope.update(native=rewrite_scan.Scan(ctypes.CDLL(str(self.lib)), img, 1),
-                         bisect=bisect, progress=lambda *_: None)
+            native = rewrite_scan.Scan(ctypes.CDLL(str(self.lib)), img, 1)
             try:
                 for head in (0x100, 0x7ffffffc, 0x80000000):
                     with self.subTest(head=hex(head)):
                         struct.pack_into('<II', img, head, 0xb8bfc008, 0x35ffffe8)  # ldapr w8,[x0]; cbnz w8,head
-                        scope.update(spin_heads=[head], spin_cand={head: [head+4]})
-                        self.assertIsNone(scope['spin_region'](head, [head+4]))
-                        self.assertEqual(scope['find_spin_regions'](), [])
+                        search = SpinSearch(img, [], set(), {head: [head+4]})
+                        self.assertIsNone(search.spin_region(head, [head+4]))
+                        self.assertEqual(find_spin_regions(search, native, 1, lambda *_: None), [])
             finally:
-                del scope['native']  # release the buffer export before closing the mapping
+                del native  # release the buffer export before closing the mapping
 
     def test_interrupt_during_lane_creation(self):
         lib = ctypes.CDLL(str(self.lib))

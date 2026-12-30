@@ -1,21 +1,11 @@
-"""The rewriter's spin wait search (patch_nso.py "Spin waits") on hand-assembled AArch64 loops, without game files."""
-import ast
+"""The rewriter's spin wait search (rewrite_spin.py) on hand-assembled AArch64 loops, without game files."""
 from pathlib import Path
-import re
 import struct
 import sys
 import unittest
 
-from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
-from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_MEM, ARM64_OP_REG
-
-TOOLS = Path(__file__).resolve().parents[1]
-# patch_nso.py is a command-line program whose top level loads and rewrites an image: compile only the spin wait search and its constants
-tree = ast.parse((TOOLS / 'rewrite/patch_nso.py').read_text())
-FUNCS = {'spin_ins', 'spin_norm', 'spin_rw', 'spin_kind', 'spin_rmw', 'spin_lock', 'spin_store', 'spin_quick', 'spin_region', 'spin_region1', 'find_spin_regions'}
-CONSTS = {'SPIN_PATHS', 'SPIN_STEPS', 'SPIN_STORES', 'SPIN_LSE', 'SPIN_BAD', 'SPIN_STOP'}
-body = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in FUNCS) or (isinstance(n, ast.ClassDef) and n.name == 'SpinNo')
-        or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Tuple) and any(getattr(e, 'id', None) in CONSTS for e in t.elts) or getattr(t, 'id', None) in CONSTS for t in n.targets))]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+from rewrite_spin import SpinSearch
 
 # A job queue poll (the shape of Breath of the Wild's main+0xef6354): take the queue's spin lock, look whether the wait is over, release the lock, again.
 #   0x00 T:  cbz x20, X                 0x2c     str w12, [x20, #0x100]     0x50     ldr w13, [x21, #0x90]      (the wait is over: take an item,
@@ -33,17 +23,9 @@ POLL = [0xb4000434, 0xb901028b, 0xb940012e, 0x710005df, 0x54ffffc0, 0x885ffd2e, 
         0x1a9f37ed, 0x14000002, 0xd5033f5f, 0x885f7d2f, 0x710005ff, 0x54ffffa1, 0x880ffd3f, 0x35ffff8f, 0x34fffc0e, 0xd65f03c0]
 
 
-def spin_search(img):
-    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
-    scope = {'re': re, 'struct': struct, 'ARM64_OP_IMM': ARM64_OP_IMM, 'ARM64_OP_MEM': ARM64_OP_MEM, 'ARM64_OP_REG': ARM64_OP_REG,
-             'IMG': img, 'md': md, 'spin_dec': {}, 'DATA_BLOCKS': [], 'spin_touched': set()}
-    exec(compile(ast.Module(body=body, type_ignores=[]), str(TOOLS / 'rewrite/patch_nso.py'), 'exec'), scope)
-    return scope
-
-
 def region(words, T, bes):
-    scope = spin_search(struct.pack('<' + 'I' * len(words), *words) + bytes(64))
-    return scope['spin_region'](T, bes)
+    img = struct.pack('<' + 'I' * len(words), *words) + bytes(64)
+    return SpinSearch(img, [], set(), {T: bes}).spin_region(T, bes)
 
 
 def patched(**at):

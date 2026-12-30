@@ -1,15 +1,11 @@
-"""patch_nso.py's search for plain loads that must not pass a store-release (store_load_sites), on words assembled by hand, without game files."""
-import ast
+"""rewrite_memory.py's search for plain loads that must not pass a store-release (store_load_sites), on words assembled by hand, without game files."""
 from pathlib import Path
-import re
+import sys
 import struct
-from typing import Any
 import unittest
 
-tree = ast.parse((Path(__file__).resolve().parents[2] / 'prepare/rewrite/patch_nso.py').read_text())   # the program loads and rewrites an image: compile only the search
-ns: dict[str, Any] = {'struct': struct, 're': re}
-exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'store_load_sites'], []), 'patch_nso.py', 'exec'), ns)
-find = ns['store_load_sites']
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+from rewrite_memory import store_load_sites as find
 
 NOP = 0xD503201F
 STLR, ADD, LDR = 0x889FFD19, 0x91020268, 0xB9400108   # stlr w25,[x8]; add x8,x19,#0x80; ldr w8,[x8] (Pokemon Mystery Dungeon DX 1.0.0 main+0x1684438, a reader going to sleep)

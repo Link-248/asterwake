@@ -32,9 +32,6 @@ ruff	tools/advanced_fix.py	B023	1	Function definition does not bind loop variabl
 ruff	tools/advanced_switches.py	B023	1	Function definition does not bind loop variable `n`
 ruff	prepare/formats/nsp.py	B023	2	Function definition does not bind loop variable `files`
 ruff	prepare/formats/nup_pack.py	B023	1	Function definition does not bind loop variable `h`
-ruff	prepare/rewrite/patch_nso.py	PIE808	1	Unnecessary `start` argument in `range`
-ruff	prepare/rewrite/patch_nso.py	invalid-syntax	1	Cannot reuse outer quote character in f-strings on Python 3.10 (syntax was added in Python 3.12)
-ruff	prepare/rewrite/patch_nso.py	invalid-syntax	1	Cannot use an escape sequence (backslash) in f-strings on Python 3.10 (syntax was added in Python 3.12)
 ruff	prepare/pr_risk.py	PIE810	1	Call `startswith` once with a `tuple`
 ruff	prepare/survey/recommend.py	B023	2	Function definition does not bind loop variable `k`
 ruff	prepare/survey/recommend.py	B023	2	Function definition does not bind loop variable `v`
@@ -56,7 +53,6 @@ ruff	prepare/tests/test_nsp_incremental.py	B023	1	Function definition does not b
 ruff	prepare/tests/test_nsp_incremental.py	B023	1	Function definition does not bind loop variable `sh`
 ruff	prepare/tests/test_pack_android_nro.py	PLW0108	2	Lambda may be unnecessary; consider inlining inner function
 ruff	app/tests/test_shader_sample.py	F401	1	`struct` imported but unused
-ruff	prepare/tests/test_spin_waits.py	F401	1	`sys` imported but unused
 ruff	prepare/tests/test_split_targeted.py	PIE808	1	Unnecessary `start` argument in `range`
 ruff	runtime/tests/test_vk_ndsr_sgsr.py	B023	2	Function definition does not bind loop variable `values`
 ruff	runtime/tests/test_vka_memu.py	F401	1	`os` imported but unused

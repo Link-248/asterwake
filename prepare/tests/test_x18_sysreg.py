@@ -1,9 +1,7 @@
 """System register accesses whose register is x18 (issue #2123), without game binaries: the rewritten block copies between thread slots and never names x18.
 
 Optional dependency: unicorn, which runs the blocks. On macOS its JIT needs execution outside the sandbox."""
-import ast
 import importlib
-from itertools import combinations
 from pathlib import Path
 import re
 import struct
@@ -12,9 +10,9 @@ import unittest
 
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
-TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
-import nso_asm
+from rewrite_image import Rewrite
+from rewrite_sites import site_sysreg_read, site_tpidr_write, site_slot_copy
 
 try:
     uc, arm = importlib.import_module('unicorn'), importlib.import_module('unicorn.arm64_const')
@@ -26,28 +24,28 @@ md.detail = True
 PATCH_BASE, KEY_PAGE, TSD, STACK = 0x10000, 0x20000, 0x30000, 0x40000
 KEY_INDEX = {k: i for i, k in enumerate(('K18', 'KTLS', 'KTLR', 'KGATE'))}
 SLOT = {'K18': 0x40, 'KTLS': 0x48, 'KTLR': 0x50, 'KGATE': 0x58}   # byte offsets from tpidrro_el0, as the key page holds them
-scope = dict(vars(nso_asm), re=re, struct=struct, combinations=combinations, md=md,
-             patch=bytearray(), PATCH_BASE=PATCH_BASE, KEY_PAGE_OFF=KEY_PAGE, KEY_INDEX=KEY_INDEX, fix=[])
-names = {'here', 'emit', 'emit_tp', 'emit_key_addr', 'emit_slot_addr', 'dis', 'regset', 'num', 'regs_in', 'pick',
-         'site_slot_copy', 'site_sysreg_read', 'site_tpidr_write', 'BX', 'reach_via'}   # BX and reach_via (with REACH, _holes and _hops): the site's branches, through a hop where a b does not reach
-tree = ast.parse((TOOLS / 'rewrite/patch_nso.py').read_text())
-exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names or isinstance(n, ast.Assign) and {getattr(t, 'id', None) for t in ast.walk(n.targets[0])} & {'REACH', '_holes'}],
-                        type_ignores=[]), str(TOOLS / 'rewrite/patch_nso.py'), 'exec'), scope)
-scope['TARGET'] = 'apple'   # emit_tp (this tree's Android target reads the slot base its own way) as on the Mac
 
+
+def emitter():
+    rw = Rewrite('main', None)
+    rw.md, rw.patch_base, rw.key_page_off = md, PATCH_BASE, KEY_PAGE
+    return rw
+
+
+rw = emitter()
 SITE = 0x1000                      # the original instruction's address; every block ends with b SITE + 4
 MRS_TPIDR, MRS_TPIDRRO, MSR_TPIDR, MRS_CTR = 0xD53BD040, 0xD53BD060, 0xD51BD040, 0xD53B0020
 MOVZ_CTR = 0xD2A00080              # movz xN, #4, lsl #16
 
 
 def block(word):
-    scope['patch'].clear(); scope['fix'].clear()
-    ins = scope['dis'](word, SITE)
-    if word & ~31 == MRS_TPIDR: scope['site_sysreg_read'](ins, 'KTLS')
-    elif word & ~31 == MRS_TPIDRRO: scope['site_sysreg_read'](ins, 'KTLR')
-    elif word & ~31 == MSR_TPIDR: scope['site_tpidr_write'](ins)
-    else: assert word == MRS_CTR | 18; scope['site_slot_copy'](ins, MOVZ_CTR | 15, 'K18')   # as the rewriter's ctr case does
-    return bytes(scope['patch'])
+    rw.patch.clear(); rw.fix.clear()
+    ins = rw.dis(word, SITE)
+    if word & ~31 == MRS_TPIDR: site_sysreg_read(rw, ins, 'KTLS')
+    elif word & ~31 == MRS_TPIDRRO: site_sysreg_read(rw, ins, 'KTLR')
+    elif word & ~31 == MSR_TPIDR: site_tpidr_write(rw, ins)
+    else: assert word == MRS_CTR | 18; site_slot_copy(rw, ins, MOVZ_CTR | 15, 'K18')   # as the rewriter's ctr case does
+    return bytes(rw.patch)
 
 
 class StaticShape(unittest.TestCase):

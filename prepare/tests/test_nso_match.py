@@ -4,10 +4,8 @@ profile/module selection are refused through the rewriter's actual registry code
 A patch of several functions applies whole or not at all; the rewriter lists what an
 unregistered build kept, and the NSP script reports it.
 """
-import ast
 import contextlib
 import copy
-import glob
 import importlib.util
 import io
 import os
@@ -15,18 +13,24 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
 from nso_asm import ADRP, ADDI, B, NOP
+from rewrite_image import Rewrite
+from rewrite_rules import apply_rules
 from nso_match import Image, MatchError, resolve, validate
 
 MOV = 0xaa1703e0  # mov x0, x23
 ADD = 0x914012e0  # add x0, x23, #0x4000
 RET = 0xd65f03c0
+
+
+def rewrite(root, name, bid, img, out):
+    rw = Rewrite(name, out)
+    rw.build_id, rw.img, rw.text_end = bid, img, 0x2000
+    apply_rules(rw, root / 'prepare/rewrite')
 
 
 def image(functions):
@@ -276,10 +280,6 @@ class Matching(unittest.TestCase):
         self.assertIn('2 implementations match', messages[0])
 
     def test_registry_scopes_rules_and_preserves_known_builds(self):
-        source = TOOLS / 'rewrite/patch_nso.py'; tree = ast.parse(source.read_text())
-        start = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'SHARED')   # the shared files, then PATCH_FILES
-        end = next(i for i, n in enumerate(tree.body[start:], start) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'KEYS')
-        code = compile(ast.Module(body=tree.body[start:end], type_ignores=[]), str(source), 'exec')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); (root / 'prepare/rewrite').mkdir(parents=True); (root / 'prepare/rewrite/sdk_patches.py').write_text(''); (root / 'prepare/rewrite/engine_patches.py').write_text('')
             for gid in ('0100000000000001', '0100000000000002'):
@@ -298,10 +298,8 @@ class Matching(unittest.TestCase):
                 with self.subTest(game=gid, module=name, build=bid):
                     img = bytearray(self.original)
                     out = root / 'out' / gid / name / bid; out.mkdir(parents=True)
-                    ns = dict(__file__=str(root / 'prepare/rewrite/patch_nso.py'), os=os, glob=glob, importlib=importlib,
-                              MOD=SimpleNamespace(build_id=bytes.fromhex(bid)), IMG=img, TEXT_END=0x2000, NAME=name, outdir=str(out))
                     with patch.dict(os.environ, DM_GAME=gid, DM_GAMES_DIR='/derived/profile', DM_GAMES_FIRST='1'):
-                        exec(code, ns)
+                        rewrite(root, name, bid, img, out)
                     self.assertEqual(struct.unpack_from('<I', img, 0x108)[0], expected)
                     # an unregistered build with rules lists their results; a registered build and a module without rules write nothing
                     tsv = out / f'{name}.match.tsv'
@@ -310,10 +308,6 @@ class Matching(unittest.TestCase):
 
     def test_registry_reports_what_an_unregistered_build_lost(self):
         # the repository profile's build rows name the registered builds of the module, whose CUTS the unregistered build did not get
-        source = TOOLS / 'rewrite/patch_nso.py'; tree = ast.parse(source.read_text())
-        start = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'SHARED')   # the shared files, then PATCH_FILES
-        end = next(i for i, n in enumerate(tree.body[start:], start) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'KEYS')
-        code = compile(ast.Module(body=tree.body[start:end], type_ignores=[]), str(source), 'exec')
         gid, known = '0100000000000001', 'ab' * 16
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); (root / 'prepare/rewrite').mkdir(parents=True); (root / 'prepare/rewrite/sdk_patches.py').write_text(''); (root / 'prepare/rewrite/engine_patches.py').write_text('')
@@ -321,24 +315,17 @@ class Matching(unittest.TestCase):
             (g / 'patches.py').write_text("CUTS = {'" + known + "': [(0x108, 'e00317aa', '1f2003d5', 'a'), (0x10c, '1f2003d5', '1f2003d5', 'b')]}\n")
             (g / 'game.tsv').write_text(f'build\tv65536\t1.0.1\tmain={known}\tsdk={"cd" * 16}\n')
             img = bytearray(self.original)
-            ns = dict(__file__=str(root / 'prepare/rewrite/patch_nso.py'), os=os, glob=glob, importlib=importlib,
-                      MOD=SimpleNamespace(build_id=bytes(16)), IMG=img, TEXT_END=0x2000, NAME='main', outdir=str(root / 'out'))
-            with patch.dict(os.environ, DM_GAME=gid): exec(code, ns)
+            with patch.dict(os.environ, DM_GAME=gid): rewrite(root, 'main', '00' * 16, img, root / 'out')
             self.assertEqual(bytes(img), bytes(self.original))
             rows = [l.split('\t') for l in (root / 'out/main.match.tsv').read_text().splitlines()[1:]]
             self.assertEqual(rows, [['registered', known, '1.0.1', '2']])
             # the game's own build (a build row without CUTS) is no loss: no file
-            ns.update(MOD=SimpleNamespace(build_id=bytes.fromhex('cd' * 16)), NAME='sdk', outdir=str(root / 'own'))
-            with patch.dict(os.environ, DM_GAME=gid): exec(code, ns)
+            with patch.dict(os.environ, DM_GAME=gid): rewrite(root, 'sdk', 'cd' * 16, img, root / 'own')
             self.assertFalse((root / 'own').exists())
 
     def test_sdk_wide_rules_apply_to_every_build_without_cuts(self):
         # sdk_patches.py's MATCH_CUTS apply to every game's sdk of a build with no CUTS, the selected profile's own builds too (without a match.tsv: they lost nothing); an empty
         # CUTS list keeps Nintendo's code; a miss is not red
-        source = TOOLS / 'rewrite/patch_nso.py'; tree = ast.parse(source.read_text())
-        start = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'SHARED')   # the shared files, then PATCH_FILES
-        end = next(i for i, n in enumerate(tree.body[start:], start) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'KEYS')
-        code = compile(ast.Module(body=tree.body[start:end], type_ignores=[]), str(source), 'exec')
         gid, own, kept = '0100000000000001', 'cd' * 16, 'ef' * 16
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); (root / 'prepare/rewrite').mkdir(parents=True)
@@ -350,24 +337,20 @@ class Matching(unittest.TestCase):
                                                ('main', '00' * 16, gid, MOV)):
                 with self.subTest(module=name, build=bid, game=gamed):
                     img, out = bytearray(self.original), root / 'out' / f'{name}{bid}{gamed}'
-                    ns = dict(__file__=str(root / 'prepare/rewrite/patch_nso.py'), os=os, glob=glob, importlib=importlib,
-                              MOD=SimpleNamespace(build_id=bytes.fromhex(bid)), IMG=img, TEXT_END=0x2000, NAME=name, outdir=str(out))
-                    with patch.dict(os.environ, DM_GAME=gamed): exec(code, ns)
+                    with patch.dict(os.environ, DM_GAME=gamed): rewrite(root, name, bid, img, out)
                     self.assertEqual(struct.unpack_from('<I', img, 0x108)[0], expected)
                     if expected == ADD and (bid, gamed) != (own, gid):
                         self.assertEqual([l.split('\t')[:3] for l in (out / 'sdk.match.tsv').read_text().splitlines()[1:]], [['sdk', 'heap', '0x108']])
                     else: self.assertFalse((out / 'sdk.match.tsv').exists())
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
-                ns = dict(__file__=str(root / 'prepare/rewrite/patch_nso.py'), os=os, glob=glob, importlib=importlib,
-                          MOD=SimpleNamespace(build_id=bytes(16)), IMG=bytearray(image({0x100: [RET]})), TEXT_END=0x2000, NAME='sdk', outdir=str(root / 'miss'))
-                with patch.dict(os.environ, DM_GAME=gid): exec(code, ns)
+                with patch.dict(os.environ, DM_GAME=gid): rewrite(root, 'sdk', '00' * 16, bytearray(image({0x100: [RET]})), root / 'miss')
             self.assertIn("function patch 'heap' skipped", printed.getvalue())
             self.assertNotIn('[RED]', printed.getvalue())
 
 
 class RegionGates(unittest.TestCase):
-    """The address region gates' sites (patch_nso.py "Address regions"): the SDK's symbols and the one store through the out pointer"""
+    """The address region gates' sites (rewrite_gates.py): the SDK's symbols and the one store through the out pointer"""
     PRO, MOV_OUT, RETW = [0xa9bd7bfd, 0x910003fd], 0xaa0103f4, RET   # stp x29, x30, [sp, #-0x30]!; mov x29, sp; mov x20, x1; ret
 
     def test_the_one_store_through_the_out_pointer(self):
