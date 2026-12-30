@@ -2270,3 +2270,17 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Check:** `t_android_shlib` (twins, and entries that only look like them), `dm/tools/tests/test_prepare_split_space.py`, `t_vk_nvn parts` (a pair under other keys costs no part and is drawn at once). (Mac) 2,344 shaders of Ocarina of Time and Kirby Air Riders, three quarters of them copies under other numbers: every entry's hash equal with old and new tools, the library 28 % of the size.
 - **Open:** the time on a phone.
 - **Found on:** Metroid Prime 4: Beyond, Switch 2 Edition.
+
+### Raw global memory accesses through an O(1) page table (Android)
+
+- **Symptom:** unbindable raw `LDG`/`STG` accesses miss the single-entry `GMEM_MAP` cache and execute a 13-step binary search over 8,192 entries, causing 10x-60x slowdowns on Turnip (especially in vertex shaders, pointer-chasing loops, and ungrouped loads/stores).
+- **Cause:** `GlobalToStorage.cs` lowers unbindable raw global accesses to a binary search over `GMEM_MAP`. Prior `vka_spv_rawgroup` skipped vertex shaders and raw stores, and ungrouped loads still fell through to the binary search.
+- **Fix:** `DM_VK_RAWPAGE` (default 1 when `V.bda` is enabled; `vka_spv_rawpage.inc`, `vka_gmem.h`). Appends a bounded O(1) 2-level 4 KiB page table (L1 2 MiB chunk directory at word 65,536 -> 4 KiB L2 nodes holding `{dev_lo, (fallback<<31)|(entry<<18)|dev_hi}`) behind `GMEM_MAP`, with leak-free growth (`vka_mem_gmem_grow`) and torn-snapshot retry in `vka_draw.c`. Rewrites 1..4-word runs, `uvec2`/`uvec4` wide loads, and 32-bit raw stores (`STG`, preserving the bitmap `GMEM_LOG` via the 13-bit entry index) across all shader stages using a per-invocation 1-entry 4 KiB page cache + 2-load lookup. Falls back cleanly to the original `GMEM_MAP` helper whenever an access straddles a 4 KiB boundary (`(lo & 4095) > 4096 - byte_size`), has guest VA `>= 2^40`, hits a partial/unaligned page, has BDA `>= 2^50`, overlaps pools, or exceeds the node cap.
+- **Check:** `dm/gfx/tests/test_vk_gmem_page.py`, `dm/tools/tests/test_vka_gmem_kept.py`.
+
+### Ampere MATCH lowered natively with subgroup ballot and vote (Android)
+
+- **Symptom:** shaders using Ampere `MATCH.ANY` or `MATCH.ALL` expand into 32-64 unrolled `OpGroupNonUniformShuffle` instructions (64-128 broadcasts under `DM_VK_HALF_BCAST`, or 32-64 workgroup barriers under `DM_VK_SHUFFLE_LDS`).
+- **Cause:** Ryujinx's `AMatch` lowers each 32-bit word to 32 lane shuffles ORed into a bitmask.
+- **Fix:** `DM_VK_MATCH` (default 1 when `VK_SUBGROUP_FEATURE_BALLOT_BIT` is available and subgroup size >= 32; `vka_spv_match.inc`). Runs in `sub_words` before `half_bcast` (and in `csm_match` for any remaining module), recognizing wide 64/128-lane shuffles, narrow 32-lane shuffles, and `half_bcast`-lowered broadcast pairs for both 32-bit and 64-bit values. Replaces `MATCH.ANY` with an optional `OpGroupNonUniformAllEqual` fast path + bounded peeled `OpGroupNonUniformBroadcastFirst` / `OpGroupNonUniformBallot` loop masked by active lanes (`OpGroupNonUniformBallot(true)`), and `MATCH.ALL` with a single `OpGroupNonUniformAllEqual` on wave32 (or an O(1) <=4-round per-warp peel on wave64/128). Injects `GroupNonUniformBallot`/`GroupNonUniformVote` capabilities cleanly and eliminates all dead shuffles/broadcasts.
+- **Check:** `dm/gfx/tests/test_vk_match.py`.

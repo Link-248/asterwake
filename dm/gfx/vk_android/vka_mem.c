@@ -1872,6 +1872,59 @@ uint64_t vka_mem_sink(void) {
     return bda;   // (kept for the process's life)
 }
 
+// A 4 KiB-aligned page of zeros nothing writes: what the 2-level page table (vka_gmem_pages) points unmapped loads at. 0 when it could not be made
+uint64_t vka_mem_zero(void) {
+    static uint64_t bda; static int tried; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    if (!tried && V.bda) {
+        tried = 1; VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE; VkMemoryRequirements mr; void *p = NULL;
+        VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 8192, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};
+        VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+        if (!vk.vkCreateBuffer(V.dev, &bi, NULL, &b)) {
+            vk.vkGetBufferMemoryRequirements(V.dev, b, &mr);
+            uint32_t mt = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+            VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &af, .allocationSize = mr.size, .memoryTypeIndex = mt};
+            if (mt != UINT32_MAX && !vk.vkAllocateMemory(V.dev, &ai, NULL, &mem) && !vk.vkBindBufferMemory(V.dev, b, mem, 0) && !vk.vkMapMemory(V.dev, mem, 0, VK_WHOLE_SIZE, 0, &p)) {
+                memset(p, 0, 8192);
+                vk.vkUnmapMemory(V.dev, mem);
+                VkBufferDeviceAddressInfo bdi = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = b};
+                uint64_t raw = vk.vkGetBufferDeviceAddress(V.dev, &bdi);
+                uint64_t aligned = (raw + 4095ull) & ~4095ull;
+                if (aligned < VKA_GMEM_BDA_LIMIT) bda = aligned;
+            }
+        }
+        if (!bda) { VRED("raw global memory's page of zeros could not be made: no page table"); if (b) vk.vkDestroyBuffer(V.dev, b, NULL); if (mem) vk.vkFreeMemory(V.dev, mem, NULL); }
+    }
+    uint64_t r = bda; pthread_mutex_unlock(&mu); return r;   // (kept for the process's life)
+}
+
+// Growable, leak-free host-visible storage buffer for gmem_map's kept slots (vka_draw.c): when a slot grows after its GPU fence completes, the previous allocation is freed
+void vka_mem_gmem_free(vka_gmem_buf *b) {
+    if (!b) return;
+    if (b->s.ptr && b->mem) vk.vkUnmapMemory(V.dev, b->mem);
+    if (b->s.buf) vk.vkDestroyBuffer(V.dev, b->s.buf, NULL);
+    if (b->mem) vk.vkFreeMemory(V.dev, b->mem, NULL);
+    memset(b, 0, sizeof *b);
+}
+int vka_mem_gmem_grow(vka_gmem_buf *b, size_t need) {
+    if (!b || !need) return 0;
+    if (b->room >= need && b->s.ptr && b->s.buf) return 1;
+    VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE; void *p = NULL;
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = need, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+    if (vk.vkCreateBuffer(V.dev, &bi, NULL, &buf)) return 0;
+    VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, buf, &mr);
+    uint32_t mt = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = mt};
+    if (mt == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &mem) || vk.vkBindBufferMemory(V.dev, buf, mem, 0) || vk.vkMapMemory(V.dev, mem, 0, VK_WHOLE_SIZE, 0, &p)) {
+        if (buf) vk.vkDestroyBuffer(V.dev, buf, NULL);
+        if (mem) vk.vkFreeMemory(V.dev, mem, NULL);
+        return 0;
+    }
+    vka_mem_gmem_free(b);
+    b->s = (vka_span){buf, (uint8_t *)p, 0}; b->mem = mem; b->room = need;
+    return 1;
+}
+
 // What a raw guest pointer can reach, in address order (raw global memory's table, vka_draw.c gmem_map): the placed segments, and the mapped pages of the sparse virtual
 // pools through the segments that hold their physical memory. At most max, the count returned; the placed segments come first when there is no room for all
 int nvn_sparse_runs(uint64_t (*rows)[3], int cap);

@@ -9,6 +9,7 @@
 // A location in both masks is an integer the state asks to convert (NVN's *32_UI2F and *32_I2F, which have no Vulkan format): an ivec4 whose loads go through OpConvertSToF.
 // nvn_mtl.m reaches the same bits by converting such attributes on the CPU into float32 bits (vconv_int); the Apple chain's dmsh_vin is the reverse case (integer inputs fed float formats).
 #include "vka_spvpatch.h"
+#include "vka_gmem.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -2533,6 +2534,8 @@ out:
 #include "vka_spv_early.inc"
 #include "vka_spv_vstore.inc"
 #include "vka_spv_rawgroup.inc"
+#include "vka_spv_rawpage.inc"
+#include "vka_spv_match.inc"
 #include "vka_spv_wordidx.inc"
 #include "vka_spv_widecb.inc"
 #include "vka_spv_demote.inc"

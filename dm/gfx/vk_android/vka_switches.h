@@ -332,6 +332,7 @@
     X(DM_VK_MAPS_KNOWN,          1, restart, mem, "", 0, "0: a memory pool placed or given back after its protections changed reads /proc/self/maps again") \
     X(DM_VK_MAPS_PERIOD_S,       5, live, mem, "", 0, "=<s>: seconds between two counts of the process's memory maps") \
     X(DM_VK_MAPS_SUBBLOCK,       VKS_AT_USE, restart, mem, "", 0, "Track 4 KiB protection changes within 64 KiB map snapshot blocks") \
+    X(DM_VK_MATCH,               1, restart, shader, "", 0, "0: leaves Ampere MATCH as 32-64 shuffles; 1 (default): lowers MATCH.ANY / MATCH.ALL natively with subgroup ballot/vote") \
     X(DM_VK_MDI_GPU,             1, live, draw, "", 0, "0: reads an indirect-count multi-draw's count on the CPU while recording and makes each record a draw of its...") \
     X(DM_VK_MEMLOG,              VKS_AT_USE, env, mem, "", 0, "=<MiB>: a memory: log line each time the replay's placed pools, images and scratch memory have taken that...") \
     X(DM_VK_MEMU_ARG_ALIGN,      1, live, shader, "", 0, "0: a mesh dispatch through compute reads its indirect arguments from the record's words 3-5, as before: not at a 16-byte boundary...") \
@@ -514,6 +515,7 @@
     X(DM_VK_RAWGROUP,            0, restart, shader, "", 0, "1 or 2: a shader's raw global memory loads are checked and read in groups (docs/reference/shaders.md, Raw global memory loads one...") \
     X(DM_VK_RAWLOAD,             0, restart, shader, "", 0, "1 or 9: the 16-byte raw global memory loads of a shader (docs/reference/shaders.md, Raw global memory loads...") \
     X(DM_VK_RAWLOAD_SPV,         VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<file>: a SPIR-V module with a 16-byte raw global memory load helper that t_android_spvpatch rewrites with...") \
+    X(DM_VK_RAWPAGE,             1, restart, shader, "", 0, "0: raw global memory loads and stores search GMEM_MAP; 1 (default with BDA): O(1) 2-level 4 KiB page table behind GMEM_MAP") \
     X(DM_VK_RAY,                 0, restart, draw, "", 0, "experimental. 1: ray tracing for Switch 2 games that ask for it, with the GPU's own ray queries (vka_accel.inc). 0: their shaders with rays are left out") \
     X(DM_VK_RC_GPU,              0, live, sync, "", 0, "=1: render conditions on occlusion reports still in flight are decided on the GPU (VK_EXT_conditional_rendering) instead of drawing as unknown on the CPU") \
     X(DM_VK_RC_LOG,              0, restart, sync, "", 0, "=<lines>: logs render conditions as the replay decides them (rc lines): counter resets and query reports,...") \

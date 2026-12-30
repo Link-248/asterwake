@@ -388,6 +388,11 @@ void vka_mem_join_due(void);   // the replay thread at a submission's start: joi
 int vka_pool_bda(uint64_t addr, VkDeviceAddress *bda);   // the device address of a pool byte (the table the binding side reads)
 void *vka_mem_mapped(size_t n);   // no placed maps: a mapped allocation as a segment where the driver maps it (the selftest on an emulator)
 int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max);   // the placed segments by address (guest range and device address); the count
+uint64_t vka_mem_zero(void);   // a 4 KiB-aligned page of zeros for unmapped loads through the page table (vka_gmem_pages); 0 if none
+int vka_rawpage(void);   // DM_VK_RAWPAGE: is the O(1) page table behind raw global memory's pool table enabled
+typedef struct { vka_span s; VkDeviceMemory mem; size_t room; } vka_gmem_buf;
+int vka_mem_gmem_grow(vka_gmem_buf *b, size_t need);   // grow a host-visible storage buffer for gmem_map, destroying any prior allocation (caller ensures GPU is done with it)
+void vka_mem_gmem_free(vka_gmem_buf *b);
 uint64_t vka_mem_sink(void);   // raw global memory's sink for accesses in no pool (entry 0 of its table); 0 if none
 uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan memory now (and the peak)
 

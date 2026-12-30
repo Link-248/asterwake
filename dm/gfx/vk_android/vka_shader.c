@@ -12,6 +12,7 @@
 #include "../nvn/dmsh_chain_vk.h"
 #include "game_profile.h"
 #include "vka_spvpatch.h"
+#include "vka_gmem.h"
 #include "vka_layerreq.h"
 #include "vka_cachefile.h"
 #include "vka_modmap.h"
@@ -122,6 +123,22 @@ static void half_bcast(uint64_t key, int run, int lib_stage, uint32_t **w, size_
     size_t on = 0; int n = 0; char e[256] = ""; uint32_t *o = vka_spv_half_bcast(*w, *nb / 4, &on, &n, e, sizeof e);
     if (!o) { if (e[0]) { static _Atomic int c; if (atomic_fetch_add(&c, 1) < 8) VRED("shader %016llx: half-subgroup shuffles not rewritten: %s", (unsigned long long)key, e); } return; }
     static _Atomic int c; if (atomic_fetch_add(&c, 1) < 8) VLOGQ(shader, "shader %016llx: %d half-subgroup shuffles as broadcasts (DM_VK_HALF_BCAST)", (unsigned long long)key, n);
+    free(*w); *w = o; *nb = on * 4;
+}
+static int match_on(int run, unsigned *flags) {
+    int env = VKA_ENV("DM_VK_MATCH", 1);
+    if (!env || !(V.subgroup_ops & VK_SUBGROUP_FEATURE_BALLOT_BIT) || V.subgroup_size < 32 || run < 0 || run >= 8 || g_sg_one[run] || !(V.subgroup_stages & g_stage_bit[run])) return 0;
+    unsigned fl = 0;
+    if (V.subgroup_ops & VK_SUBGROUP_FEATURE_VOTE_BIT) fl |= VKA_MATCH_VOTE;
+    if (g_sg_pin[run] == 32 || (!g_sg_pin[run] && V.subgroup_max <= 32)) fl |= VKA_MATCH_WAVE32;
+    *flags = fl; return 1;
+}
+static void match_words(uint64_t key, int run, uint32_t **w, size_t *nb) {
+    unsigned fl = 0; if (!match_on(run, &fl)) return;
+    size_t on = 0; int masks = 0; uint32_t *o = vka_spv_match(*w, *nb / 4, fl, &on, &masks);
+    if (!o) return;
+    static _Atomic uint64_t made, total; uint64_t n = atomic_fetch_add(&made, 1) + 1, t = atomic_fetch_add(&total, (uint64_t)masks) + (uint64_t)masks;
+    if (!(n & (n - 1))) VLOGQ(shader, "Ampere MATCH: %llu modules lowered %llu match masks natively (%016llx; DM_VK_MATCH=0 off)", (unsigned long long)n, (unsigned long long)t, (unsigned long long)key);
     free(*w); *w = o; *nb = on * 4;
 }
 // DM_VK_ONE_LANE_BASE (restart; default 1): 1 = a one-lane compute shader takes the base module, and single_lane leaves a module that addresses whole subgroups as built;
@@ -463,12 +480,24 @@ static VkResult VKAPI_CALL csm_pfb_(VkDevice d, const VkShaderModuleCreateInfo *
 // pool reads' rewrite, which then takes the patched module. A patched module is a new pipeline to the driver, so every pipeline of those shaders compiles again
 // DM_VK_RAWGROUP (vka_spv_rawgroup, on with Turnip) then checks and reads the loads of a block in groups, those of one word too: 1; 2 also tries a pool's hints before a search
 // DM_VK_RAWFLAT (vka_spv_rawflat, off): loads that each stand behind an if of their own ("long enough? load, else 0") are made one block first, so that they can be grouped
-static _Atomic uint64_t g_rl_mods, g_rl_calls, g_rl_refused, g_rg_mods, g_rg_groups, g_rg_calls;
+static _Atomic int g_rawpage = -1;
+int vka_rawpage(void) {
+    int v = atomic_load(&g_rawpage);
+    if (v >= 0) return v;
+    int env = VKA_ENV("DM_VK_RAWPAGE", 1);
+    int r = env && V.bda && vka_gmem_max_nodes(V.sb_range) >= 2 && vka_mem_zero();
+    int exp = -1;
+    if (atomic_compare_exchange_strong(&g_rawpage, &exp, r))
+        VLOGQ(shader, "raw global memory page table: %s (DM_VK_RAWPAGE=%d; 0 off)", r ? "on" : "off", env);
+    return atomic_load(&g_rawpage);
+}
+static _Atomic uint64_t g_rl_mods, g_rl_calls, g_rl_refused, g_rg_mods, g_rg_groups, g_rg_calls, g_rp_mods, g_rp_calls;
 static VkResult VKAPI_CALL csm_rl(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
-    int mode = VKA_ENV("DM_VK_RAWLOAD", V.driver_id == VK_DRIVER_ID_MESA_TURNIP), group = mode == 9 ? 0 : VKA_ENV("DM_VK_RAWGROUP", V.driver_id == VK_DRIVER_ID_MESA_TURNIP);
-    if ((!mode && !group) || !ci || !ci->pCode || ci->codeSize < 20) return csm_pfb_(d, ci, a, m);
+    int mode = VKA_ENV("DM_VK_RAWLOAD", V.driver_id == VK_DRIVER_ID_MESA_TURNIP), group = mode == 9 ? 0 : VKA_ENV("DM_VK_RAWGROUP", V.driver_id == VK_DRIVER_ID_MESA_TURNIP),
+        rawpage = mode == 9 ? 0 : vka_rawpage();
+    if ((!mode && !group && !rawpage) || !ci || !ci->pCode || ci->codeSize < 20) return csm_pfb_(d, ci, a, m);
     size_t on = 0; int calls = 0; char err[200] = "";
-    uint32_t *o = vka_spv_rawload(ci->pCode, ci->codeSize / 4, mode, &on, &calls, err, sizeof err);
+    uint32_t *o = mode ? vka_spv_rawload(ci->pCode, ci->codeSize / 4, mode, &on, &calls, err, sizeof err) : NULL;
     if (!o && err[0] && atomic_fetch_add(&g_rl_refused, 1) < 8) VRED("raw loads: a module's wide raw load helper not rewritten (%s): used as it is (DM_VK_RAWLOAD=%d)", err, mode);
     size_t fn = 0; int ifs = 0; uint32_t *fl = group && VKA_ENV("DM_VK_RAWFLAT", 0) ? vka_spv_rawflat(o ? o : ci->pCode, o ? on : ci->codeSize / 4, &fn, &ifs) : NULL;   // (for the groups: alone it gains nothing)
     if (fl) {
@@ -477,12 +506,18 @@ static VkResult VKAPI_CALL csm_rl(VkDevice d, const VkShaderModuleCreateInfo *ci
         if (!(n & (n - 1))) VLOGQ(shader, "raw loads: %llu modules with %llu loads out of ifs of their own (DM_VK_RAWFLAT=0 leaves them)", (unsigned long long)n, (unsigned long long)t);
     }
     size_t gn = 0; int ng = 0, gc = 0;
-    uint32_t *g = vka_spv_rawgroup(o ? o : ci->pCode, o ? on : ci->codeSize / 4, group, &gn, &ng, &gc);
-    if (!o && !g) return csm_pfb_(d, ci, a, m);
-    VkShaderModuleCreateInfo c2 = *ci; c2.codeSize = (g ? gn : on) * 4; c2.pCode = g ? g : o;
+    uint32_t *g = group ? vka_spv_rawgroup(o ? o : ci->pCode, o ? on : ci->codeSize / 4, group, &gn, &ng, &gc) : NULL;
+    size_t pn = 0; int pc = 0;
+    uint32_t *p = rawpage ? vka_spv_rawpage(g ? g : o ? o : ci->pCode, g ? gn : o ? on : ci->codeSize / 4, &pn, &pc) : NULL;
+    if (!o && !g && !p) return csm_pfb_(d, ci, a, m);
+    VkShaderModuleCreateInfo c2 = *ci; c2.codeSize = (p ? pn : g ? gn : on) * 4; c2.pCode = p ? p : g ? g : o;
     VkResult r = csm_pfb_(d, &c2, a, m);
-    free(g); free(o);
+    free(p); free(g); free(o);
     if (r) return r;
+    if (p) {
+        uint64_t n = atomic_fetch_add(&g_rp_mods, 1) + 1, cs = atomic_fetch_add(&g_rp_calls, (uint64_t)pc) + (uint64_t)pc;
+        if (!(n & (n - 1))) VLOGQ(shader, "raw global memory: %llu modules use the O(1) page table (%llu call sites; DM_VK_RAWPAGE=0 off)", (unsigned long long)n, (unsigned long long)cs);
+    }
     if (g) {
         uint64_t n = atomic_fetch_add(&g_rg_mods, 1) + 1, gs = atomic_fetch_add(&g_rg_groups, (uint64_t)ng) + (uint64_t)ng, cs = atomic_fetch_add(&g_rg_calls, (uint64_t)gc) + (uint64_t)gc;
         if (!(n & (n - 1))) VLOGQ(shader, "raw loads: %llu modules check and read %llu loads in %llu groups (DM_VK_RAWGROUP=%d; 0 off)", (unsigned long long)n, (unsigned long long)cs, (unsigned long long)gs, group);
@@ -507,16 +542,42 @@ static VkResult VKAPI_CALL csm_wcb(VkDevice d, const VkShaderModuleCreateInfo *c
 }
 // The outermost hook: every module the host makes is counted (vka_shader_mod_stats), a pixel module's twin with it as one
 static _Atomic uint64_t g_mod_made, g_mod_freed;
+static int match_spv_stage(const uint32_t *w, size_t nw) {
+    for (size_t i = 5; i < nw;) {
+        uint32_t len = w[i] >> 16, op = w[i] & 0xffff;
+        if (!len || i + len > nw || op == 54) break;
+        if (op == 15 && len >= 3) {
+            switch (w[i + 1]) {
+            case 0: return DMSH_VK_STAGE_VS; case 1: return DMSH_VK_STAGE_TCS; case 2: return DMSH_VK_STAGE_TES; case 3: return DMSH_VK_STAGE_GS;
+            case 4: return DMSH_VK_STAGE_FS; case 5: return DMSH_VK_STAGE_CS; case 5364: return DMSH_VK_STAGE_TS; case 5365: return DMSH_VK_STAGE_MS;
+            default: return -1;
+            }
+        }
+        i += len;
+    }
+    return -1;
+}
+static VkResult VKAPI_CALL csm_match(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+    unsigned fl = 0; int st = ci && ci->pCode && ci->codeSize >= 20 ? match_spv_stage(ci->pCode, ci->codeSize / 4) : -1;
+    size_t on = 0; int masks = 0;
+    uint32_t *o = st >= 0 && match_on(st, &fl) ? vka_spv_match(ci->pCode, ci->codeSize / 4, fl, &on, &masks) : NULL;
+    if (!o) return csm_wcb(d, ci, a, m);
+    static _Atomic uint64_t made, total; uint64_t n = atomic_fetch_add(&made, 1) + 1, t = atomic_fetch_add(&total, (uint64_t)masks) + (uint64_t)masks;
+    if (!(n & (n - 1))) VLOGQ(shader, "Ampere MATCH: %llu modules lowered %llu match masks natively (DM_VK_MATCH=0 off)", (unsigned long long)n, (unsigned long long)t);
+    VkShaderModuleCreateInfo c2 = *ci; c2.codeSize = on * 4; c2.pCode = o;
+    VkResult r = csm_wcb(d, &c2, a, m);
+    free(o); return r;
+}
 // ---------- Compute shaders whose workgroups wait for one another (DM_VK_FAIR, vka_spv_fair) ----------
 // On by default for Turnip, the driver that reads the request; DM_VK_FAIR=0 leaves every module as it is. A patched module is a new pipeline to the driver
 static VkResult VKAPI_CALL csm_fair_(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
     size_t on = 0; uint32_t *o = V.driver_id == VK_DRIVER_ID_MESA_TURNIP && VKA_ENV("DM_VK_FAIR", 1) && ci && ci->pCode ? vka_spv_fair(ci->pCode, ci->codeSize / 4, &on) : NULL;
-    if (!o) return csm_wcb(d, ci, a, m);
+    if (!o) return csm_match(d, ci, a, m);
     static _Atomic uint64_t made;
     uint64_t n = atomic_fetch_add(&made, 1) + 1;
     if (!(n & (n - 1))) VLOGQ(shader, "fair scheduling: %llu compute modules wait on other workgroups and ask for it (DM_VK_FAIR=0 off)", (unsigned long long)n);
     VkShaderModuleCreateInfo c2 = *ci; c2.codeSize = on * 4; c2.pCode = o;
-    VkResult r = csm_wcb(d, &c2, a, m);
+    VkResult r = csm_match(d, &c2, a, m);
     free(o); return r;
 }
 // ---------- Half floats rounded as the consoles round them (DM_VK_HALF_EVEN, vka_spv_round_even) ----------
@@ -750,7 +811,10 @@ static void sub_words(uint64_t key, int run, int lib_stage, uint32_t **w, size_t
             if (atomic_fetch_add(&n, 1) < 8) VRED("compute shader %016llx: cannot use 32 lanes on this device's %u (%s), falling back to the one-lane plan", (unsigned long long)key, V.subgroup_size, e);
         }
         single_lane(key, run, w, nb);
-    } else half_bcast(key, run, lib_stage, w, nb);
+    } else {
+        match_words(key, run, w, nb);
+        half_bcast(key, run, lib_stage, w, nb);
+    }
 }
 // A geometry shader that may emit nothing for a primitive emits a degenerate one instead (vka_spv_gs_fill: Qualcomm's driver stops the GPU when the binning and rendering
 // passes of Adreno's tiled rendering disagree on what such a shader emitted). DM_VK_GS_FILL: 1 on Qualcomm's driver, 0 elsewhere (Turnip untested); 0 / 1 to choose. Logged

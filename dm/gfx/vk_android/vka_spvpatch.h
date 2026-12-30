@@ -109,6 +109,14 @@ uint32_t *vka_spv_rawload(const uint32_t *w, size_t nw, int mode, size_t *out_nw
 // call that checks all their addresses and then loads (vka_spv_rawgroup.inc, DM_VK_RAWGROUP): the same words. Not a vertex module. A malloc'd copy (*groups, *calls of
 // them); NULL: nothing to group
 uint32_t *vka_spv_rawgroup(const uint32_t *w, size_t nw, int mode, size_t *out_nw, int *groups, int *calls);
+// Raw global memory loads (1..4-word runs, uvec2/uvec4 wide loads) and 32-bit raw stores (STG, preserving bitmap GMEM_LOG) through a 1-entry 4 KiB page cache + O(1)
+// 2-level page table behind GMEM_MAP (vka_spv_rawpage.inc, DM_VK_RAWPAGE), falling back cleanly to the original helper for straddling/high/fallback accesses. Works on all
+// shader stages. A malloc'd copy (*calls retargeted); NULL: nothing to rewrite
+uint32_t *vka_spv_rawpage(const uint32_t *w, size_t nw, size_t *out_nw, int *calls);
+// Ampere MATCH.ANY / MATCH.ALL 32-lane shuffle-and-OR chains lowered natively with OpGroupNonUniformBallot / BroadcastFirst / AllEqual (vka_spv_match.inc, DM_VK_MATCH):
+// supports 32-bit and 64-bit values, wave32/64/128, non-uniform active masks, and dead shuffle/broadcast DCE. A malloc'd copy (*masks lowered); NULL: no chain found
+enum { VKA_MATCH_VOTE = 1, VKA_MATCH_WAVE32 = 2 };
+uint32_t *vka_spv_match(const uint32_t *w, size_t nw, unsigned flags, size_t *out_nw, int *masks);
 // Raw loads that each stand behind an if of their own ("long enough? load, else 0"), two or more in a row, made one straight block so that vka_spv_rawgroup can group
 // them (vka_spv_rawflat.inc, DM_VK_RAWFLAT). Before vka_spv_rawgroup. A malloc'd copy (*ifs gone); NULL: nothing to do
 uint32_t *vka_spv_rawflat(const uint32_t *w, size_t nw, size_t *out_nw, int *ifs);

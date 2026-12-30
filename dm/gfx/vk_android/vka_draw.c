@@ -2009,7 +2009,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi, u
 typedef struct { VkBuffer buf; VkDeviceSize off; } c0_at;
 static vka_c2_src g_c2[VKA_NSTAGE];   // the handles g_dm[st][1].b was made from (kept across submissions: only the span is forgotten)
 static struct { int valid; vka_span s; uint64_t k[4]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3];   // k: what the bytes were filled from (drv_key)
-static struct { int valid, count; uint64_t gen; vka_span s; } g_gm;
+static struct { int valid, count; uint64_t mgen, sgen; size_t size; vka_span s; } g_gm;
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
 extern int nvn_dirty_groups;   // (nvn_dirty.c)
 static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
@@ -2102,35 +2102,61 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
 // Raw global memory's table (dmsh_abi.h DMSH_GMEM_MAP_*): entry 0 empty (its last 8 bytes: the sink, vka_mem_sink), then the placed chunks and the sparse pools' mapped runs by address with delta = device address - guest address, unused entries at ~0,
 // and the chunks' lookup hints in word 6 (vka_gmem.h)
 // (kept while no segment or sparse mapping comes or goes: vka_mem_gen, nvn_sparse_gen, and DM_VK_DRV_MEMO)
+// Behind the entries, with DM_VK_RAWPAGE: the 2-level O(1) page table (vka_gmem_pages): 2 MiB L1 directory + 4 KiB L2 node per active 2 MiB chunk (bounded by VKA_GMEM_MAX_NODES and V.sb_range)
 uint64_t vka_mem_gen(void); uint64_t nvn_sparse_gen(void);
 static int gmem_map(VkDescriptorBufferInfo *bi) {
-    size_t n = (size_t)DMSH_GMEM_MAP_ENTRIES * DMSH_GMEM_MAP_ENTRY;
-    uint64_t gen = vka_mem_gen() + nvn_sparse_gen();   // both only grow, so the sum stands only while both do
-    if (g_drv_memo && g_gm.valid && g_gm.gen == gen) { *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, n}; return 1; }
-    // Across submissions too: the table is 256 KB and its rows a walk of every sparse pool's pages, and PRAGMATA has 26 submissions a frame. A table is written again only
-    // once the last submission that read it is done; with none free, this submission gets a scratch one
-    static struct { vka_span s; uint64_t gen, fence; int count, made; } kept[4]; static int failed;
+    static uint64_t lo[DMSH_GMEM_MAP_ENTRIES], hi[DMSH_GMEM_MAP_ENTRIES], bda[DMSH_GMEM_MAP_ENTRIES];
+    const size_t base_n = (size_t)DMSH_GMEM_MAP_ENTRIES * DMSH_GMEM_MAP_ENTRY;
+    const uint32_t cap_nodes = vka_rawpage() ? vka_gmem_max_nodes(V.sb_range) : 0;
+    const int pages = cap_nodes >= 2u;
+    uint64_t mgen = vka_mem_gen(), sgen = nvn_sparse_gen();
+    if (g_drv_memo && g_gm.valid && g_gm.mgen == mgen && g_gm.sgen == sgen) { *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, g_gm.size}; return 1; }
+    // Across submissions too: a table is written again only once the last submission that read it is done; with none free, this submission gets a scratch one
+    static struct { vka_gmem_buf buf; uint64_t mgen, sgen, fence; size_t size; int count, made; } kept[4]; static int failed;
     uint64_t fence = vka_rp_fence(), done = vka_done(); int at = -1;
     if (g_drv_memo && !failed) for (int i = 0; i < 4; i++) {
-        if (kept[i].made && kept[i].gen == gen) {
+        if (kept[i].made && kept[i].mgen == mgen && kept[i].sgen == sgen) {
             if (fence > kept[i].fence) kept[i].fence = fence;   // (a parked submission goes on with a lower one)
-            g_gm.valid = 1; g_gm.count = kept[i].count; g_gm.gen = gen; g_gm.s = kept[i].s;
-            *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, n}; return 1;
+            g_gm.valid = 1; g_gm.count = kept[i].count; g_gm.mgen = mgen; g_gm.sgen = sgen; g_gm.s = kept[i].buf.s; g_gm.size = kept[i].size;
+            *bi = (VkDescriptorBufferInfo){g_gm.s.buf, g_gm.s.off, g_gm.size}; return 1;
         }
         if (kept[i].fence <= done && (at < 0 || kept[i].fence < kept[at].fence)) at = i;   // (never used: fence 0)
     }
-    vka_span s;
-    if (at >= 0 && !kept[at].s.ptr && !vka_static(n, V.sb_align, &kept[at].s)) { failed = 1; at = -1; }
-    if (at >= 0) { s = kept[at].s; kept[at].made = 0; }
-    else if (!vka_scratch(n, V.sb_align, &s)) return 0;
-    memset(s.ptr, 0xff, n); memset(s.ptr, 0, DMSH_GMEM_MAP_ENTRY);
+    int k = 0, stable = 0;
+    for (int tries = 0; tries < 2; tries++) {   // retry once if a pool mapped/unmapped/coalesced mid-walk so we never cache a torn snapshot
+        mgen = vka_mem_gen(); sgen = nvn_sparse_gen();
+        k = vka_mem_chunks(lo, hi, bda, DMSH_GMEM_MAP_ENTRIES - 1);
+        stable = vka_mem_gen() == mgen && nvn_sparse_gen() == sgen;
+        if (stable) break;
+    }
+    uint32_t max_nodes = cap_nodes, nodes = 0; uint64_t left = 0;
+    size_t n = base_n;
+    if (pages) { nodes = vka_gmem_pages(NULL, NULL, lo, hi, bda, k, 0, max_nodes, &left); n = vka_gmem_table_bytes(nodes); }
+    vka_span s = {0};
+    if (at >= 0 && kept[at].buf.room < n) {
+        size_t max_room = pages ? vka_gmem_table_bytes(max_nodes) : base_n;
+        size_t room = pages ? n + n / 2u : base_n;
+        if (room > max_room) room = max_room;
+        if (!vka_mem_gmem_grow(&kept[at].buf, room) && (room == n || !vka_mem_gmem_grow(&kept[at].buf, n))) { failed = 1; at = -1; }
+    }
+    if (at >= 0) { s = kept[at].buf.s; kept[at].made = 0; }
+    else if (!vka_scratch(n, V.sb_align, &s)) {
+        if (!pages || nodes <= 2u) return 0;
+        max_nodes = 2u; n = vka_gmem_table_bytes(2u);   // emergency all-fallback table under memory pressure
+        if (!vka_scratch(n, V.sb_align, &s)) return 0;
+    }
+    memset(s.ptr, 0xff, base_n); memset(s.ptr, 0, DMSH_GMEM_MAP_ENTRY);
     { uint64_t sink = vka_mem_sink(); memcpy(s.ptr + 24, &sink, 8); }   // entry 0's last words: where an access in no pool goes (vk_android_spv.py gmem_sink)
-    static uint64_t lo[DMSH_GMEM_MAP_ENTRIES], hi[DMSH_GMEM_MAP_ENTRIES], bda[DMSH_GMEM_MAP_ENTRIES];
-    int k = vka_mem_chunks(lo, hi, bda, DMSH_GMEM_MAP_ENTRIES - 1);
     for (int i = 0; i < k && i + 1 < DMSH_GMEM_MAP_ENTRIES; i++) { uint64_t e[4] = {lo[i], hi[i], bda[i] - lo[i], 0}; memcpy(s.ptr + (size_t)(i + 1) * DMSH_GMEM_MAP_ENTRY, e, sizeof e); }
     vka_gmem_hints(s.ptr, lo, hi, k);   // the 2 MiB chunks' lookup hints, none at entry 0 (the sink's words: vka_gmem.h)
-    g_gm.valid = 1; g_gm.count = k; g_gm.gen = gen; g_gm.s = s;   // (a segment that came between the read of gen and the table: the next draw sees a new gen and builds it again)
-    if (at >= 0) { kept[at].gen = gen; kept[at].fence = fence; kept[at].count = k; kept[at].made = 1; }
+    if (pages) {
+        uint32_t *t = (uint32_t *)s.ptr; memset(t + VKA_GMEM_DIR_AT, 0, (size_t)VKA_GMEM_DIR * 4u);
+        uint32_t built = vka_gmem_pages(t + VKA_GMEM_DIR_AT, t + VKA_GMEM_PAGES_AT, lo, hi, bda, k, vka_mem_zero(), max_nodes, &left);
+        static uint64_t made; made++;
+        if (!(made & (made - 1))) VLOGQ(draw, "raw global memory's page table: built %llu times, %d pools, %u/%u nodes, %llu fallback pages, %zu KiB", (unsigned long long)made, k, built, max_nodes, (unsigned long long)left, n >> 10);
+    }
+    g_gm.valid = stable; g_gm.count = k; g_gm.mgen = mgen; g_gm.sgen = sgen; g_gm.s = s; g_gm.size = n;
+    if (at >= 0) { kept[at].mgen = mgen; kept[at].sgen = sgen; kept[at].fence = fence; kept[at].count = k; kept[at].size = n; kept[at].made = stable; }
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, n}; return 1;
 }
 // A compute program's shared memory past the device's limit (DMSH_VK_KIND_SHARED_SPILL; Ryujinx StructuredIr/SharedSpillInfo.cs): one buffer for the process
