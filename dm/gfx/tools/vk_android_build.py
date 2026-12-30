@@ -16,7 +16,6 @@
 #        vk_android_build.py --check <dmsh_vk.lib>   read a library back as the replay does and run spirv-val on every module it holds
 # Environment: DM_GAME (required), XLATE (default the in-repo dmsh_xlate_bin), SPIRV_VAL (default spirv-val on PATH), J (concurrency, default 8), WORK (temporary folder),
 #   DMSH_VK_LOOSE=1 also writes each module as spv/<key>[_gl].spv beside the library (for spirv-dis)
-#   DMSH_VK_SPIRV_OPT=1 (default 0; host builds with spirv-opt on PATH or SPIRV_OPT) runs non-inlining spirv-opt cleanup passes on each built module before validation
 #   XLATE / SPIRV_VAL naming a shared library (.so / .dylib) call it in this process through ctypes instead of starting a program (the phone, android/ONDEVICE.md): XLATE the
 #   translator's libdmsh_xlate (dmsh_xlate_android, export dmsh_xlate_main), SPIRV_VAL SPIRV-Tools' libSPIRV-Tools-shared (spvValidateWithOptions, Vulkan 1.3 environment)
 #   DMSH_VK_RESULTS the result folder (default <output>/v-<V>/results), DMSH_VK_BATCH shaders per translator call (default 64), DMSH_VK_PROGRESS a file the progress is also
@@ -156,38 +155,6 @@ class SpirvValLib:
         if r != 0: msg = (f'error: line {diag.contents.index}: ' + (diag.contents.error or b'').decode('utf-8', 'replace')) if diag else f'spvValidateWithOptions returned {r}'
         if diag: self.lib.spvDiagnosticDestroy(diag)
         return (msg.splitlines() or ['spirv-val failed'])[0] if msg is not None else None
-
-
-SPIRV_OPT_FLAGS = (
-    '--strip-debug',
-    '--eliminate-local-single-store',
-    '--eliminate-local-single-block',
-    '--eliminate-dead-code-aggressive',
-    '--redundancy-elimination',
-    '--simplify-instructions',
-)
-
-
-def spirv_optimizer():
-    """Optional build-time non-inlining spirv-opt pass (DMSH_VK_SPIRV_OPT=1). Preserves helper functions so runtime rewrites (narrow/rawload/widecb) keep matching."""
-    if os.environ.get('DMSH_VK_SPIRV_OPT') != '1': return None
-    path = os.environ.get('SPIRV_OPT') or shutil.which('spirv-opt')
-    if not path: return None
-    def run(data, w, tag):
-        inp = os.path.join(w, f'{tag}.preopt.spv'); outp = os.path.join(w, f'{tag}.opt.spv')
-        with open(inp, 'wb') as f: f.write(data)
-        try:
-            r = subprocess.run([path, *SPIRV_OPT_FLAGS, inp, '-o', outp], capture_output=True)
-            if r.returncode != 0 or not os.path.exists(outp): return data
-            with open(outp, 'rb') as f: opt = f.read()
-            return opt if len(opt) >= 20 and len(opt) <= len(data) else data
-        except OSError:
-            return data
-        finally:
-            for p in (inp, outp):
-                try: os.unlink(p)
-                except OSError: pass
-    return run
 
 
 def spirv_validator(path):
@@ -793,17 +760,9 @@ def finish(key, w, job, c1):
         for variant, keep in ((VK['MOD_SHUFFLE_LDS'], False), (VK['MOD_SHUFFLE_ROWS'], True))[:1 + (os.environ.get('DMSH_VK_ROWS') != '0')]:   # (0, the phone: not the modules only DM_VK_SHUFFLE_LDS=2 takes)
             x = m.copy()
             if spv.shuffle_lds(x, VK['SHARED_MAX'], keep): mods.append((variant, x.data()))
-    opt_fn = spirv_optimizer()
-    opt_mods = []
     for variant, data in mods:
-        if opt_fn is not None:
-            cand = opt_fn(data, w, f'{key}_{variant}')
-            if cand is not data and not validate(cand, w, f'{key}_{variant}'):
-                data = cand
         err = validate(data, w, f'{key}_{variant}')
         if err: return validation_failure(err, variant, sp)
-        opt_mods.append((variant, data))
-    mods = opt_mods
     fa = facts_of(key, stage, m, job, res)
     if hmma: fa['flags'] |= VK['F_HMMA']; fa['hmma_fns'] = [spv.HMMA_NAME]   # (lowered: the helper function is gone)
     if gl: fa['flags'] |= VK['F_GL_DEPTH']

@@ -16,7 +16,6 @@ DMSH_VK_RAW	developer	Diagnostics			text			both
 DMSH_VK_REQUIRE_ALL	developer	Packing			text			both							
 DMSH_VK_RESULTS	developer	Diagnostics			text			both							
 DMSH_VK_ROWS	developer	Packing			text			both							
-DMSH_VK_SPIRV_OPT	developer	Packing			text			both							
 DMSH_VK_XLATE_J	developer	Packing			text			both							
 DMSH_VK_ZSTD	developer	Diagnostics			text			both							
 DM_AB	developer	Diagnostics			text			both							
