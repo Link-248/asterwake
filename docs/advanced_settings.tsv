@@ -595,7 +595,9 @@ DM_VK_CHUNK	advanced	Performance	Submission part size	the GPU waits while a long
 DM_VK_CHUNK_FIRST	developer	Performance			text			both							
 DM_VK_CHUNK_IDLE	developer	Performance			text			both							
 DM_VK_CHUNK_PASS	developer	Graphics			text			both							
+DM_VK_CHUNK_PASS_MB	developer	Graphics			text			both							
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Older drawing method					
+DM_VK_CLEAR_FOLD	developer	Graphics			text			both							
 DM_VK_CLIP_CONTROL	developer	Graphics			text			both							
 DM_VK_COALESCE_PCT	developer	Graphics			text			both							
 DM_VK_COARSE_SURFACES	developer	Graphics			text		Off	both							
@@ -609,6 +611,7 @@ DM_VK_CS_AHEAD	developer	Performance			text			both
 DM_VK_CS_ASYNC	developer	Graphics			text			both							
 DM_VK_CS_JOIN	developer	Performance			text			both							
 DM_VK_CS_PARALLEL	developer	Graphics			text		1 (several at once) with Turnip, 0 with other drivers	both							
+DM_VK_CS_PASS_AHEAD	developer	Graphics			text			both							
 DM_VK_CS_SHARED_OVER	developer	Diagnostics			text			both							
 DM_VK_CS_STORAGE_ROBUST	developer	Diagnostics			text			both							
 DM_VK_CS_WAIT_MS	developer	Graphics			text			both							
