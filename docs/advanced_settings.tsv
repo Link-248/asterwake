@@ -697,6 +697,7 @@ DM_VK_FSR4_POWER	developer	Graphics			text			both
 DM_VK_FSR4_RCAS	developer	Diagnostics			text			both							
 DM_VK_FSR4_SHARP	developer	Diagnostics			text			both							
 DM_VK_FSR_SHARP	developer	Graphics			text			both							
+DM_VK_FS_FP16	developer	Graphics			text			both							
 DM_VK_FS_NAN_ZERO	developer	Graphics			text			both							
 DM_VK_GATE_AFTER_PRESENT	developer	Performance			text			both							
 DM_VK_GATE_CPU_MS	developer	Graphics			text			both							

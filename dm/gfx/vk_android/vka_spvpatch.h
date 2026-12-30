@@ -159,3 +159,7 @@ uint32_t *vka_spv_flat_cs(const uint32_t *w, size_t nw, uint32_t *merges, int *n
 // A mesh module whose vertices go straight to their outputs instead of through a copy in workgroup memory (vka_spv_vstore.inc). Only for the way to the compute form, where
 // an output may be written at any time and by any lane. A malloc'd module, or NULL: not of that shape.
 uint32_t *vka_spv_vstore(const uint32_t *w, size_t nw, size_t *out_nw);
+// A fragment shader's safe float ALU, color texture samples, and dataflow glue decorated with RelaxedPrecision (FP16) so mobile GPUs run them at half-precision width
+// while keeping coordinates, depth, positions, bitcasts, buffer writes, and extreme constants FP32 (vka_spv_fp16.inc, DM_VK_FS_FP16). mode: 0 off, 1 conservative,
+// 2 aggressive. Returns the count of newly decorated IDs (0: nothing changed, *out NULL, *out_nw 0); when > 0, *out is malloc'd (*out_nw words).
+int vka_spv_fs_fp16(const uint32_t *in, size_t nw, uint32_t **out, size_t *out_nw, int mode);

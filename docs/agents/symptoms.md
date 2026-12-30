@@ -1411,6 +1411,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android, Prepare) with the quadratic check gone, translating is still the longest step before a first play: 53 of Kirby Air Riders' 100 minutes on the Thor. → [A module read three times to be checked, and walked whole for every small question](../reference/shaders.md#a-module-read-three-times-to-be-checked-and-walked-whole-for-every-small-question)
 - (Android, Prepare) Metroid Prime 4: Beyond has 267,893 shaders to translate, about 1 h 45 min on the Thor by the rate of its first 21,000. → [The same program translated once for each of its names](../reference/shaders.md#the-same-program-translated-once-for-each-of-its-names)
 - (Android, Prepare) a game whose files name the same shader program many times (Metroid Prime 4: Beyond, 267,893 names of 77,226 programs) gets a library with a copy for each name, and the drawing parts step compiles each copy again. → [One drawing part and one stored copy for all names of a program](../reference/shaders.md#one-drawing-part-and-one-stored-copy-for-all-names-of-a-program)
+- register-heavy fragment shaders (G-buffer, foliage, deferred lighting) run entirely at 32-bit float width on Adreno, Mali, and Xclipse, missing 2x FP16 ALU throughput and half-width register occupancy. → [Fragment shaders emitted at full FP32 leave mobile GPU FP16 throughput unused](../reference/shaders.md#fragment-shaders-emitted-at-full-fp32-leave-mobile-gpu-fp16-throughput-unused)
 
 ## Game state
 

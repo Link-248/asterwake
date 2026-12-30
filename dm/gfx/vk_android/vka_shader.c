@@ -593,7 +593,7 @@ static void VKAPI_CALL dsm_pfb(VkDevice d, VkShaderModule m, const VkAllocationC
     if (t.full) dsm_twins(d, t.full, a);
     dsm_twins(d, m, a);
 }
-// The last rewrites of a module's words, after every one that looks for the translator's own forms (and so on each twin those make): DM_VK_LOW_BITS, then DM_VK_LOAD_SINK, then DM_VK_WORDIDX, then DM_VK_NARROW, then DM_VK_SAME_SIZE, then DM_VK_KILL_DEMOTE
+// The last rewrites of a module's words, after every one that looks for the translator's own forms (and so on each twin those make): DM_VK_LOW_BITS, then DM_VK_LOAD_SINK, then DM_VK_WORDIDX, then DM_VK_NARROW, then DM_VK_SAME_SIZE, then DM_VK_KILL_DEMOTE, then DM_VK_FS_FP16
 static PFN_vkCreateShaderModule g_lb_next;
 static VkResult VKAPI_CALL csm_lb(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
     if (!ci || !ci->pCode) return g_lb_next(d, ci, a, m);
@@ -635,7 +635,17 @@ static VkResult VKAPI_CALL csm_lb(VkDevice d, const VkShaderModuleCreateInfo *ci
         static _Atomic uint64_t made; uint64_t n = atomic_fetch_add(&made, 1) + 1;
         if (!(n & (n - 1))) VLOGQ(shader, "discards: %llu pixel modules whose discarded pixels go on as helpers (%d in this one; DM_VK_KILL_DEMOTE=0 leaves them)", (unsigned long long)n, folds);
     } else if (why[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("a module's discards could not be read: %s", why); }
-    VkResult r = g_lb_next(d, &c2, a, m); free(lb); free(sk); free(wi); free(na); free(ss); free(kd); return r;
+    int fp16_mode = VKA_ENV("DM_VK_FS_FP16", 1);
+    uint32_t *fp16 = NULL;
+    if (fp16_mode > 0) {
+        int ndec = vka_spv_fs_fp16(c2.pCode, c2.codeSize / 4, &fp16, &on, fp16_mode);
+        if (ndec > 0 && fp16) {
+            c2.codeSize = on * 4; c2.pCode = fp16;
+            static _Atomic uint64_t made, ids; uint64_t n = atomic_fetch_add(&made, 1) + 1, t = atomic_fetch_add(&ids, (uint64_t)ndec) + (uint64_t)ndec;
+            if (!(n & (n - 1))) VLOGQ(shader, "fragment FP16: %llu pixel modules decorated with %llu RelaxedPrecision ops (DM_VK_FS_FP16=%d; 0 off)", (unsigned long long)n, (unsigned long long)t, fp16_mode);
+        }
+    }
+    VkResult r = g_lb_next(d, &c2, a, m); free(lb); free(sk); free(wi); free(na); free(ss); free(kd); free(fp16); return r;
 }
 void vka_shader_pfb_hook(void) {
     if (!vk.vkCreateShaderModule || vk.vkCreateShaderModule == csm_pfb || !vk.vkDestroyShaderModule) return;

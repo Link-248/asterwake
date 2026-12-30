@@ -2270,3 +2270,10 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Check:** `t_android_shlib` (twins, and entries that only look like them), `dm/tools/tests/test_prepare_split_space.py`, `t_vk_nvn parts` (a pair under other keys costs no part and is drawn at once). (Mac) 2,344 shaders of Ocarina of Time and Kirby Air Riders, three quarters of them copies under other numbers: every entry's hash equal with old and new tools, the library 28 % of the size.
 - **Open:** the time on a phone.
 - **Found on:** Metroid Prime 4: Beyond, Switch 2 Edition.
+
+### Fragment shaders emitted at full FP32 leave mobile GPU FP16 throughput unused
+
+- **Symptom:** register-heavy fragment shaders (G-buffer, foliage, deferred lighting) run entirely at 32-bit float width on Adreno, Mali, and Xclipse, missing 2x FP16 ALU throughput and half-width register occupancy.
+- **Cause:** Switch 1/2 shaders translated from Maxwell/Ampere SASS emit 100% FP32 SPIR-V without `RelaxedPrecision` decorations.
+- **Fix:** general, for every game and both consoles (`DM_VK_FS_FP16`, default `1`; `0` off, `2` aggressive). `vka_spv_fs_fp16` (`vka_spv_fp16.inc`) runs an O(N + E) taint pass on fragment modules right before `vkCreateShaderModule` and adds core Vulkan 1.0 `OpDecorate RelaxedPrecision` to provably-safe color/lighting ALU, `GLSL.std.450` math, `vec4` color `OpImageSample*` results, and pure-FP16 glue while keeping UVs, `Dref`, `FragCoord`, `FragDepth`, derivatives, bitcasts, conversions, buffer/image writes, discard conditions, and extreme constants FP32. No Vulkan extension or shader-library chain bump is required.
+- **Check:** `dm/gfx/tests/test_vk_fs_fp16.py`.
