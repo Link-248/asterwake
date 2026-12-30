@@ -2000,10 +2000,11 @@ static inline void chunk_check(void) {
     if (vkchunk_ask(first > 0 ? first : idle, in + (first > 0 ? vka_n_jobs - g_chunk_j0 : 0), g_nx, NCHUNK) && vka_rp_split_ok(&S.rt, S.has_rt) && chunk_gpu_idle()) { vka_rp_end(); chunk(); return; }
     int cp = VKA_ENV("DM_VK_CHUNK_PASS", 600);
     if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {
-        int cap_mb = VKA_ENV("DM_VK_CHUNK_PASS_MB", 16);
+        int cap_mb = VKA_ENV("DM_VK_CHUNK_PASS_MB", 0);
         uint64_t fp = vka_rp_footprint_bytes();
-        // Never split an open render pass whose attachment footprint exceeds DM_VK_CHUNK_PASS_MB (covers heavy MRT G-buffers and huge ink maps),
-        // and never split mid-pass while the GPU is already busy (zero overlap gain, pure GMEM store/load + binning/LRZ waste).
+        // Never split mid-pass while the GPU is already busy (zero overlap gain, pure GMEM store/load + binning/LRZ waste),
+        // and optionally cap mid-pass splits by attachment footprint (DM_VK_CHUNK_PASS_MB > 0; default 0 because merging >2,000-draw
+        // 5-MRT passes regresses Turnip/Adreno 740 by +2.7..4.1 ms via VSC/GMEM pressure).
         if (!vkchunk_pass_fits(fp, cap_mb)) return;
         if (!chunk_gpu_idle()) return;
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);

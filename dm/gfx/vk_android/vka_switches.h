@@ -88,7 +88,7 @@
     X(DM_VK_CHUNK_FIRST,         0, live, sync, "", 0, "=<n>: with DM_VK_CHUNK_IDLE, a submission's first part goes to an idle GPU after n draws and dispatches (0 = off: like the others)") \
     X(DM_VK_CHUNK_IDLE,         96, live, sync, "", 0, "=<n>: a part of n draws is submitted at the next pass boundary when the GPU has nothing left to do (0 = off)...") \
     X(DM_VK_CHUNK_PASS,          600, live, sync, "", 0, "=<n>: a part is also ended and submitted inside an open pass after n draws, when the pass can be split there...") \
-    X(DM_VK_CHUNK_PASS_MB,       16, live, sync, "", 0, "=<MiB>: maximum active attachment footprint for mid-pass chunk splits (0 = uncapped; never splits while GPU is busy)") \
+    X(DM_VK_CHUNK_PASS_MB,        0, live, sync, "", 0, "=<MiB>: optional maximum active attachment footprint for mid-pass chunk splits (0 = uncapped; never splits while GPU is busy)") \
     X(DM_VK_CLASSIC_RP,          VKS_AT_USE, restart, draw, "", 0, "1: the game's passes as VkRenderPasses begun with imageless framebuffers instead of dynamic rendering,...") \
     X(DM_VK_CLEAR_FOLD,          1, live, draw, "", 0, "1: fold whole-attachment clears across SetRT changes into LOAD_OP_CLEAR on the next pass (0: flush on SetRT change)") \
     X(DM_VK_CLIP_CONTROL,        0, restart, dev, "", 0, "1: a game's OpenGL depth range is the viewport's state instead of a constant in its vertex shaders, so each...") \

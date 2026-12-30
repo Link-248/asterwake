@@ -8,8 +8,8 @@ static inline int vkchunk_ask(int n, uint64_t in, unsigned used, unsigned cap) {
 // The bottom timestamp of the newest part handed over says the GPU is past it. prev: what the query held after the slot's previous use; the submission's own reset may not
 // have run yet, and the query then still reads as ready with that value
 static inline int vkchunk_past(int ready, uint64_t t, uint64_t prev) { return ready && t != prev; }
-// TBDR mid-pass split footprint cap (DM_VK_CHUNK_PASS_MB, live, default 16 MiB; 0 = uncapped):
-// never split an open render pass mid-pass when its active attachment footprint exceeds the cap.
+// TBDR mid-pass split footprint cap (DM_VK_CHUNK_PASS_MB, live, default 0 = uncapped):
+// when > 0, never split an open render pass mid-pass when its active attachment footprint exceeds the cap.
 static inline int vkchunk_pass_fits(uint64_t footprint_bytes, int cap_mb) {
     if (cap_mb <= 0) return 1;
     uint64_t limit = (uint64_t)cap_mb << 20;
