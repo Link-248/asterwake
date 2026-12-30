@@ -32,13 +32,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
     //   45..46: device address of the host's acceleration structure for the traced one, 0 when it was not built
     //
     // After nxnative 319ec4b (MIT). It binds the structures; here the replay keeps the host structure's device address in the header of the game's structure
-    // (dm/gfx/vk_android/vka_accel.c VKA_AS_LINK), where the shader reads it: no binding kind of its own, any number of structures, and one that was not built is a miss.
+    // (dm/gfx/vk_android/vka_accel.inc VKA_AS_LINK), where the shader reads it: no binding kind of its own, any number of structures, and one that was not built is a miss.
     static partial class InstEmit
     {
         internal const int TtuStateWords = 48;
         internal const int TtuLink = 45;
-        internal const int TtuLinkOffset = 0x60;                       // vka_accel.c VKA_AS_LINK: address (64 bits), magic, ~magic
-        internal const int TtuLinkMagic = 0x31534152;                  // vka_accel.c VKA_AS_MAGIC
+        internal const int TtuLinkOffset = 0x60;                       // vka_accel.inc VKA_AS_LINK: address (64 bits), magic, ~magic
+        internal const int TtuLinkMagic = 0x31534152;                  // vka_accel.inc VKA_AS_MAGIC
 
         internal const int TtuSlot000 = 0;
         internal const int TtuSlot040 = 4;
