@@ -146,6 +146,9 @@ typedef enum { PLAT_QOS_UNSPECIFIED = 0x00, PLAT_QOS_UTILITY = 0x11, PLAT_QOS_US
 PLAT_FN int plat_qos_set_self(plat_qos_t q);   // 0 = set
 PLAT_FN plat_qos_t plat_qos_of(pthread_t t);
 PLAT_FN void *plat_qos_override_start(pthread_t t, plat_qos_t q, int ahead);   // lend a thread a class until _end (NULL when not possible); ahead: also this thread's place before that class, if it has one (Android)
+#if PLAT_ANDROID
+void *plat_qos_override_start_tid(plat_thread_t tid, plat_qos_t q, int ahead);   // lock-free-safe variant by kernel tid (no pthread_t dereference)
+#endif
 PLAT_FN void plat_qos_override_end(void *ov);
 // A counting semaphore with a timed wait (dispatch_semaphore on Apple)
 typedef struct plat_sem plat_sem_t;

@@ -5,6 +5,9 @@
 #include "audren_pitch.h"
 #include <math.h>
 #include <time.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 enum { REV1 = 0x31564552, REV4 = 0x34564552, NO_MIX = 0x7fffffff,
        LANES = 24, CHANNELS = 6, WAVES = 4, FRAME = 240, BLOCKS = PLAT_APPLE ? 4 : 8,
@@ -464,46 +467,221 @@ static Result request_update(aud_renderer *r, const aud_request *req) {
     return rc;
 }
 
-static void adpcm_decode(voice_state *s, const wave *w, unsigned through) {
+// Batch ADPCM decoder: decodes `count` samples starting at w->skip + s->at directly into dst,
+// hoisting per-frame header/scale/coef lookups outside the 14-sample inner loop (zero per-sample /14 or %14).
+static void adpcm_decode_batch(voice_state *s, const wave *w, int16_t *dst, unsigned count) {
     int context = w->has_context && (s->looping || w->midstream);
-    if (!s->next) {
+    int16_t h1 = s->h1, h2 = s->h2;
+    unsigned ix = (unsigned)s->next;
+    if (!ix) {
         if (context) {
-            s->h1 = w->context[1]; s->h2 = w->context[2];
-            s->next = w->skip;
+            h1 = w->context[1]; h2 = w->context[2];
+            ix = w->skip;
         }
-        s->loop_h1 = s->h1; s->loop_h2 = s->h2;
+        s->loop_h1 = h1; s->loop_h2 = h2;
     }
-    while ((unsigned)s->next <= through) {
-        unsigned ix = (unsigned)s->next++, k = ix % 14;
-        const uint8_t *frame = w->data + ix / 14 * 8;
-        uint8_t hdr = context && ix < 14 ? (uint8_t)w->context[0] : frame[0];
-        int nibble = frame[1 + k / 2];
-        nibble = k & 1 ? nibble & 15 : nibble >> 4;
-        if (nibble >= 8) nibble -= 16;
+    unsigned start_ix = w->skip + s->at;
+    unsigned end_ix = start_ix + count;
+    unsigned frame_idx = ix / 14;
+    unsigned k = ix % 14;
+    while (ix < end_ix) {
+        const uint8_t *frame = w->data + (size_t)frame_idx * 8;
+        uint8_t hdr = (context && frame_idx == 0) ? (uint8_t)w->context[0] : frame[0];
+        int64_t scale = (int64_t)(1 << (hdr & 15)) * 2048;
         const int16_t *coef = &s->coef[2 * (hdr >> 4)];
-        int64_t x = (int64_t)nibble * (1 << (hdr & 15)) * 2048 + 1024 +
-                    (int64_t)s->h1 * coef[0] + (int64_t)s->h2 * coef[1];
-        x >>= 11;
-        s->h2 = s->h1; s->h1 = x < -32768 ? -32768 : x > 32767 ? 32767 : (int16_t)x;
+        int64_t c0 = coef[0], c1 = coef[1];
+        unsigned frame_end = (frame_idx + 1) * 14;
+        unsigned stop_k = end_ix < frame_end ? (end_ix - frame_idx * 14) : 14;
+        for (; k < stop_k; k++, ix++) {
+            int byte = frame[1 + (k >> 1)];
+            int nibble = (k & 1) ? (byte & 15) : (byte >> 4);
+            if (nibble >= 8) nibble -= 16;
+            int64_t x = (int64_t)nibble * scale + 1024 + (int64_t)h1 * c0 + (int64_t)h2 * c1;
+            x >>= 11;
+            h2 = h1;
+            h1 = x < -32768 ? -32768 : x > 32767 ? 32767 : (int16_t)x;
+            if (ix >= start_ix) dst[ix - start_ix] = h1;
+        }
+        k = 0;
+        frame_idx++;
+    }
+    s->h1 = h1; s->h2 = h2; s->next = (int)ix;
+}
+
+enum { WIN_BATCH = 512 };
+// Bulk-fill `need` source samples into win[ch][4 .. 4 + need - 1] (zero per-sample memmove).
+static void fill_samples(aud_renderer *r, const voice_in *v, voice_state *s, int16_t win[CHANNELS][4 + WIN_BATCH], unsigned need) {
+    unsigned filled = 0, nch = v->channels;
+    while (filled < need) {
+        wave *w = s->queue[s->head];
+        if (!w) {
+            unsigned rem = need - filled;
+            for (unsigned ch = 0; ch < nch; ch++) memset(&win[ch][4 + filled], 0, rem * sizeof(int16_t));
+            break;
+        }
+        unsigned avail = w->length - s->at;
+        unsigned take = need - filled < avail ? need - filled : avail;
+        if (v->format == 6) {
+            adpcm_decode_batch(s, w, &win[0][4 + filled], take);
+        } else if (nch == 1) {
+            memcpy(&win[0][4 + filled], ((const int16_t *)w->data) + s->at, take * sizeof(int16_t));
+        } else if (nch == 2) {
+            const int16_t *src = ((const int16_t *)w->data) + (size_t)s->at * 2;
+            int16_t *d0 = &win[0][4 + filled], *d1 = &win[1][4 + filled];
+            unsigned m = 0;
+#if defined(__aarch64__)
+            for (; m + 16 <= take; m += 16) {
+                int16x8x2_t a = vld2q_s16(src + 2 * m);
+                int16x8x2_t b = vld2q_s16(src + 2 * (m + 8));
+                vst1q_s16(d0 + m, a.val[0]); vst1q_s16(d1 + m, a.val[1]);
+                vst1q_s16(d0 + m + 8, b.val[0]); vst1q_s16(d1 + m + 8, b.val[1]);
+            }
+            for (; m + 8 <= take; m += 8) {
+                int16x8x2_t a = vld2q_s16(src + 2 * m);
+                vst1q_s16(d0 + m, a.val[0]); vst1q_s16(d1 + m, a.val[1]);
+            }
+#endif
+            for (; m < take; m++) { d0[m] = src[2 * m]; d1[m] = src[2 * m + 1]; }
+        } else if (nch == 4) {
+            const int16_t *src = ((const int16_t *)w->data) + (size_t)s->at * 4;
+            int16_t *d0 = &win[0][4 + filled], *d1 = &win[1][4 + filled];
+            int16_t *d2 = &win[2][4 + filled], *d3 = &win[3][4 + filled];
+            unsigned m = 0;
+#if defined(__aarch64__)
+            for (; m + 8 <= take; m += 8) {
+                int16x8x4_t a = vld4q_s16(src + 4 * m);
+                vst1q_s16(d0 + m, a.val[0]); vst1q_s16(d1 + m, a.val[1]);
+                vst1q_s16(d2 + m, a.val[2]); vst1q_s16(d3 + m, a.val[3]);
+            }
+#endif
+            for (; m < take; m++) {
+                d0[m] = src[4 * m + 0]; d1[m] = src[4 * m + 1];
+                d2[m] = src[4 * m + 2]; d3[m] = src[4 * m + 3];
+            }
+        } else {
+            const int16_t *src = ((const int16_t *)w->data) + (size_t)s->at * nch;
+            for (unsigned m = 0; m < take; m++)
+                for (unsigned ch = 0; ch < nch; ch++)
+                    win[ch][4 + filled + m] = src[m * nch + ch];
+        }
+        s->played += take;
+        s->at += take;
+        filled += take;
+        if (s->at >= w->length) {
+            s->at = 0; s->next = 0;
+            s->looping = w->loop;
+            if (w->loop) {
+                s->h1 = s->loop_h1; s->h2 = s->loop_h2;
+            } else {
+                if (w->eos) s->played = 0;
+                wave_free(r, &s->queue[s->head]);
+                s->consumed++;
+                s->head = (s->head + 1) % WAVES;
+            }
+        }
     }
 }
-// Reads the voice's next sample into the last tap; 0 when nothing is queued
-static int next_sample(aud_renderer *r, const voice_in *v, voice_state *s) {
-    wave *w = s->queue[s->head];
-    if (!w) return 0;
-    if (v->format == 6) { adpcm_decode(s, w, w->skip + s->at); s->taps[0][3] = s->h1; }
-    else for (unsigned ch = 0; ch < v->channels; ch++) s->taps[ch][3] = ((const int16_t *)w->data)[s->at * v->channels + ch];
-    s->played++;
-    if (++s->at < w->length) return 1;
-    s->at = 0; s->next = 0;
-    s->looping = w->loop;
-    if (w->loop) { s->h1 = s->loop_h1; s->h2 = s->loop_h2; return 1; }
-    if (w->eos) s->played = 0;
-    wave_free(r, &s->queue[s->head]);
-    s->consumed++;
-    s->head = (s->head + 1) % WAVES;
-    return 1;
+
+// 4-tap polyphase resampling from contiguous window `p` into `dst[0..count-1]`.
+// Bit-exact to (float)((int64_t)a[0]*k[0] + a[1]*k[1] + a[2]*k[2] + a[3]*k[3]) / PITCH_ONE:
+// max |sum(a[m]*k[m])| <= 32768 * 36000 < 1.2e9 < INT32_MAX, and 1/32768 is an exact power of two.
+static void resample_channel(const int16_t *p, float *dst, unsigned count, uint32_t ratio, uint32_t frac0) {
+    const int16_t (*tab)[4] = ratio <= PITCH_ONE ? pitch_slow : ratio > PITCH_THIRD ? pitch_fast : pitch_near;
+    const float inv = 1.0f / (float)PITCH_ONE;
+    unsigned j = 0;
+#if defined(__aarch64__)
+    if (ratio == PITCH_ONE && frac0 == 0) {
+        const int16_t k0 = tab[0][0], k1 = tab[0][1], k2 = tab[0][2], k3 = tab[0][3];
+        for (; j + 4 <= count; j += 4) {
+            int32x4_t acc = vmull_n_s16(vld1_s16(p + j + 0), k0);
+            acc = vmlal_n_s16(acc, vld1_s16(p + j + 1), k1);
+            acc = vmlal_n_s16(acc, vld1_s16(p + j + 2), k2);
+            acc = vmlal_n_s16(acc, vld1_s16(p + j + 3), k3);
+            vst1q_f32(dst + j, vmulq_n_f32(vcvtq_f32_s32(acc), inv));
+        }
+        for (; j < count; j++) {
+            int32_t acc = (int32_t)p[j]*k0 + (int32_t)p[j+1]*k1 + (int32_t)p[j+2]*k2 + (int32_t)p[j+3]*k3;
+            dst[j] = (float)acc * inv;
+        }
+        return;
+    }
+    uint64_t pos = frac0;
+    for (; j + 4 <= count; j += 4) {
+        uint64_t p0 = pos, p1 = pos + ratio, p2 = pos + 2ull * ratio, p3 = pos + 3ull * ratio;
+        pos += 4ull * ratio;
+        int32x4_t m0 = vmull_s16(vld1_s16(p + (p0 >> 15)), vld1_s16(tab[(p0 & 0x7fffu) >> 8]));
+        int32x4_t m1 = vmull_s16(vld1_s16(p + (p1 >> 15)), vld1_s16(tab[(p1 & 0x7fffu) >> 8]));
+        int32x4_t m2 = vmull_s16(vld1_s16(p + (p2 >> 15)), vld1_s16(tab[(p2 & 0x7fffu) >> 8]));
+        int32x4_t m3 = vmull_s16(vld1_s16(p + (p3 >> 15)), vld1_s16(tab[(p3 & 0x7fffu) >> 8]));
+        int32x4_t dots = vpaddq_s32(vpaddq_s32(m0, m1), vpaddq_s32(m2, m3));
+        vst1q_f32(dst + j, vmulq_n_f32(vcvtq_f32_s32(dots), inv));
+    }
+    for (; j < count; j++) {
+        const int16_t *a = p + (pos >> 15);
+        const int16_t *k = tab[(pos & 0x7fffu) >> 8];
+        int32_t acc = (int32_t)a[0]*k[0] + (int32_t)a[1]*k[1] + (int32_t)a[2]*k[2] + (int32_t)a[3]*k[3];
+        dst[j] = (float)acc * inv;
+        pos += ratio;
+    }
+#else
+    uint64_t pos = frac0;
+    for (; j < count; j++) {
+        const int16_t *a = p + (pos >> 15);
+        const int16_t *k = tab[(pos & 0x7fffu) >> 8];
+        dst[j] = (float)((int64_t)a[0]*k[0] + a[1]*k[1] + (int64_t)a[2]*k[2] + a[3]*k[3]) * inv;
+        pos += ratio;
+    }
+#endif
 }
+
+static inline void mul_gain_buf(float *buf, unsigned n, float from, float to) {
+    unsigned j = 0;
+    if (from == to) {
+        if (from == 1.0f) return;
+#if defined(__aarch64__)
+        for (; j + 4 <= n; j += 4) vst1q_f32(buf + j, vmulq_n_f32(vld1q_f32(buf + j), from));
+#endif
+        for (; j < n; j++) buf[j] *= from;
+        return;
+    }
+    float step = (to - from) / (float)n;
+#if defined(__aarch64__)
+    const float32x4_t iota = {0.0f, 1.0f, 2.0f, 3.0f};
+    float32x4_t vg = vfmaq_n_f32(vdupq_n_f32(from), iota, step);
+    float32x4_t vstep = vdupq_n_f32(4.0f * step);
+    for (; j + 4 <= n; j += 4) {
+        vst1q_f32(buf + j, vmulq_f32(vld1q_f32(buf + j), vg));
+        vg = vaddq_f32(vg, vstep);
+    }
+#endif
+    for (; j < n; j++) buf[j] *= from + (to - from) * j / n;
+}
+
+static inline float mac_gain_buf(float *mix, const float *src, unsigned n, float from, float to) {
+    if (!n) return 0.0f;
+    unsigned j = 0;
+    if (from == to) {
+#if defined(__aarch64__)
+        for (; j + 4 <= n; j += 4)
+            vst1q_f32(mix + j, vfmaq_n_f32(vld1q_f32(mix + j), vld1q_f32(src + j), from));
+#endif
+        for (; j < n; j++) mix[j] += src[j] * from;
+        return src[n - 1] * from;
+    }
+    float step = (to - from) / (float)n;
+#if defined(__aarch64__)
+    const float32x4_t iota = {0.0f, 1.0f, 2.0f, 3.0f};
+    float32x4_t vg = vfmaq_n_f32(vdupq_n_f32(from), iota, step);
+    float32x4_t vstep = vdupq_n_f32(4.0f * step);
+    for (; j + 4 <= n; j += 4) {
+        vst1q_f32(mix + j, vfmaq_f32(vld1q_f32(mix + j), vld1q_f32(src + j), vg));
+        vg = vaddq_f32(vg, vstep);
+    }
+#endif
+    for (; j < n; j++) mix[j] += src[j] * (from + (to - from) * j / n);
+    return src[n - 1] * (from + (to - from) * (n - 1) / n);
+}
+
 static void mix_voice(aud_renderer *r, unsigned i) {
     const render_config *c = r->active;
     const voice_in *v = &c->voice[i];
@@ -523,29 +701,50 @@ static void mix_voice(aud_renderer *r, unsigned i) {
         if (!left) { s->begun = 0; memset(s->last, 0, sizeof s->last); return; }
     }
     float x[CHANNELS][FRAME];
+    int16_t win[CHANNELS][4 + WIN_BATCH];
     uint32_t ratio = (uint32_t)((double)v->rate / r->p.rate * v->pitch * PITCH_ONE);
-    for (unsigned j = 0; j < n; j++) {
-        const int16_t *k = pitch_taps(ratio, s->fraction);
-        for (unsigned ch = 0; ch < v->channels; ch++) {
-            const int16_t *a = s->taps[ch];
-            x[ch][j] = (float)((int64_t)a[0]*k[0] + a[1]*k[1] + (int64_t)a[2]*k[2] + a[3]*k[3]) / PITCH_ONE;
+    unsigned done = 0;
+    while (done < n) {
+        unsigned rem = n - done;
+        uint64_t total_frac = (uint64_t)s->fraction + (uint64_t)rem * ratio;
+        unsigned chunk_out = rem;
+        if ((total_frac >> 15) > WIN_BATCH) {
+            uint64_t max_frac = ((uint64_t)WIN_BATCH << 15) + (PITCH_ONE - 1) - s->fraction;
+            chunk_out = (unsigned)(max_frac / ratio);
+            if (!chunk_out) chunk_out = 1;
+            if (chunk_out > rem) chunk_out = rem;
         }
-        s->fraction += ratio;
-        for (; s->fraction >= PITCH_ONE; s->fraction -= PITCH_ONE) {
-            for (unsigned ch = 0; ch < v->channels; ch++) { memmove(s->taps[ch], s->taps[ch] + 1, 3 * sizeof(int16_t)); s->taps[ch][3] = 0; }
-            next_sample(r, v, s);
-        }
+        uint64_t chunk_end = (uint64_t)s->fraction + (uint64_t)chunk_out * ratio;
+        unsigned chunk_need = (unsigned)(chunk_end >> 15);
+        for (unsigned ch = 0; ch < v->channels; ch++) memcpy(win[ch], s->taps[ch], 4 * sizeof(int16_t));
+        if (chunk_need) fill_samples(r, v, s, win, chunk_need);
+        uint32_t frac0 = s->fraction;
+        for (unsigned ch = 0; ch < v->channels; ch++)
+            resample_channel(win[ch], &x[ch][done], chunk_out, ratio, frac0);
+        for (unsigned ch = 0; ch < v->channels; ch++) memcpy(s->taps[ch], &win[ch][chunk_need], 4 * sizeof(int16_t));
+        s->fraction = (uint32_t)(chunk_end & (PITCH_ONE - 1));
+        done += chunk_out;
     }
     if (!m) return;
     if (!s->begun) s->volume = v->volume;
+    for (unsigned f = 0; f < 2; f++) {
+        if (!v->filters[f].on) continue;
+        unsigned ch = 0;
+        for (; ch + 4 <= v->channels; ch += 4)
+            biquad_run4(v->filters[f].k, s->history[f][ch], s->history[f][ch+1], s->history[f][ch+2], s->history[f][ch+3],
+                        x[ch], x[ch+1], x[ch+2], x[ch+3], x[ch], x[ch+1], x[ch+2], x[ch+3], n);
+        for (; ch + 2 <= v->channels; ch += 2)
+            biquad_run2(v->filters[f].k, s->history[f][ch], s->history[f][ch+1], x[ch], x[ch+1], x[ch], x[ch+1], n);
+        for (; ch < v->channels; ch++)
+            biquad_run(v->filters[f].k, s->history[f][ch], x[ch], x[ch], n);
+    }
     for (unsigned ch = 0; ch < v->channels; ch++) {
-        for (unsigned f = 0; f < 2; f++) if (v->filters[f].on) biquad_run(v->filters[f].k, s->history[f][ch], x[ch], x[ch], n);
-        for (unsigned j = 0; j < n; j++) x[ch][j] *= s->volume + (v->volume - s->volume) * j / n;
+        mul_gain_buf(x[ch], n, s->volume, v->volume);
         int res = c->resource_index[v->resource[ch]];
         for (unsigned lane = 0; res >= 0 && lane < m->count; lane++) {
             float to = c->resource[res].gain[lane], from = s->begun ? s->gain[ch][lane] : to, y = 0, *mix = r->mix[offset + lane];
             s->gain[ch][lane] = to;
-            if (from || to) for (unsigned j = 0; j < n; j++) mix[j] += y = x[ch][j] * (from + (to - from) * j / n);
+            if (from || to) y = mac_gain_buf(mix, x[ch], n, from, to);
             s->last[ch][lane] = y;
         }
     }
@@ -594,7 +793,14 @@ static void run_effect(aud_renderer *r, const render_config *c, unsigned i, unsi
         for (unsigned k = 0; k < e->count; k++) {
             const float *src = r->mix[offset + e->source[k]];
             float *dst = r->mix[offset + e->dest[k]];
-            for (unsigned j = 0; j < n; j++) dst[j] += src[j] * e->gain[k];
+            float g = e->gain[k];
+            if (!g) continue;
+            unsigned j = 0;
+#if defined(__aarch64__)
+            for (; j + 4 <= n; j += 4)
+                vst1q_f32(dst + j, vfmaq_n_f32(vld1q_f32(dst + j), vld1q_f32(src + j), g));
+#endif
+            for (; j < n; j++) dst[j] += src[j] * g;
         }
         return;
     }
@@ -611,7 +817,14 @@ static void run_effect(aud_renderer *r, const render_config *c, unsigned i, unsi
     if (e->type == FX_AUX) return;
     if (e->type == FX_BIQUAD) {
         if (s->status != FX_KEEP) memset(s->biquad, 0, sizeof s->biquad);
-        for (unsigned k = 0; k < count; k++) biquad_run(((const fx_biquad_in *)e->source)->k, s->biquad[k], in[k], out[k], n);
+        const int16_t *bk = ((const fx_biquad_in *)e->source)->k;
+        unsigned k = 0;
+        for (; k + 4 <= count; k += 4)
+            biquad_run4(bk, s->biquad[k], s->biquad[k+1], s->biquad[k+2], s->biquad[k+3],
+                        in[k], in[k+1], in[k+2], in[k+3], out[k], out[k+1], out[k+2], out[k+3], n);
+        for (; k + 2 <= count; k += 2)
+            biquad_run2(bk, s->biquad[k], s->biquad[k+1], in[k], in[k+1], out[k], out[k+1], n);
+        for (; k < count; k++) biquad_run(bk, s->biquad[k], in[k], out[k], n);
     } else fx_run(s, e->source, s->status, in, out, n, r->p.rate / 1000);
     s->status = FX_KEEP;
 }
@@ -621,6 +834,7 @@ static int16_t pcm16(float x) {
 }
 static void render_frame(aud_renderer *r, int16_t *out) {
     render_config *c = r->active;
+    unsigned n = r->p.samples;
     memset(r->mix, 0, r->p.buffers * sizeof *r->mix);
     for (unsigned i = 0; i < r->p.voices; i++) mix_voice(r, i);
     for (unsigned k = 0; k < c->nmix; k++) {
@@ -629,7 +843,8 @@ static void render_frame(aud_renderer *r, int16_t *out) {
         for (unsigned lane = 0; lane < m->count; lane++) {
             float d = r->depop[c->offset[i] + lane], *mix = r->mix[c->offset[i] + lane];
             if (!d) continue;
-            for (unsigned j = 0; j < r->p.samples; j++) mix[j] += d *= r->p.rate == 48000 ? 0.962189f : 0.943695f;
+            float decay = r->p.rate == 48000 ? 0.962189f : 0.943695f;
+            for (unsigned j = 0; j < n; j++) mix[j] += d *= decay;
             r->depop[c->offset[i] + lane] = fabsf(d) >= 1 && fabsf(d) < 1e9f ? d : 0;
         }
         for (unsigned fx = c->first_effect[m->id]; fx; fx = c->next_effect[fx-1]) run_effect(r, c, fx - 1, c->offset[i]);
@@ -638,8 +853,14 @@ static void render_frame(aud_renderer *r, int16_t *out) {
         for (unsigned a = 0; a < m->count; a++) for (unsigned b = 0; b < c->mix[dest].count; b++) {
             float gain = m->volume * m->gain[a][b];
             if (!gain) continue;
-            for (unsigned j = 0; j < r->p.samples; j++)
-                r->mix[c->offset[dest]+b][j] += gain * r->mix[c->offset[i]+a][j];
+            float *dst = r->mix[c->offset[dest]+b];
+            const float *src = r->mix[c->offset[i]+a];
+            unsigned j = 0;
+#if defined(__aarch64__)
+            for (; j + 4 <= n; j += 4)
+                vst1q_f32(dst + j, vfmaq_n_f32(vld1q_f32(dst + j), vld1q_f32(src + j), gain));
+#endif
+            for (; j < n; j++) dst[j] += gain * src[j];
         }
     }
     float stereo[FRAME][2] = {0};
@@ -649,18 +870,55 @@ static void render_frame(aud_renderer *r, int16_t *out) {
         unsigned final = c->mix_index[0];
         static const float standard[] = {1, 0.707f, 0.251f, 0.707f};   // front, centre, bass, rear (Ryujinx.Audio's Constants.cs)
         const float *g = s->custom ? s->downmix : standard;
-        for (unsigned j = 0; j < r->p.samples; j++) {
+        float vol = c->mix[final].volume;
+        const float *b0 = r->mix[c->offset[final] + s->lane[0]];
+        const float *b1 = s->count > 1 ? r->mix[c->offset[final] + s->lane[1]] : b0;
+        const float *b2 = s->count > 2 ? r->mix[c->offset[final] + s->lane[2]] : NULL;
+        const float *b3 = s->count > 3 ? r->mix[c->offset[final] + s->lane[3]] : NULL;
+        const float *b4 = s->count > 4 ? r->mix[c->offset[final] + s->lane[4]] : NULL;
+        const float *b5 = s->count > 5 ? r->mix[c->offset[final] + s->lane[5]] : NULL;
+        unsigned j = 0;
+#if defined(__aarch64__)
+        for (; j + 4 <= n; j += 4) {
+            float32x4_t vl = vmulq_n_f32(vld1q_f32(b0 + j), g[0]);
+            float32x4_t vr = vmulq_n_f32(vld1q_f32(b1 + j), g[0]);
+            if (b2) {
+                float32x4_t vc = vmulq_n_f32(vld1q_f32(b2 + j), g[1]);
+                if (b3) vc = vfmaq_n_f32(vc, vld1q_f32(b3 + j), g[2]);
+                vl = vaddq_f32(vl, vc);
+                vr = vaddq_f32(vr, vc);
+                if (b4) vl = vfmaq_n_f32(vl, vld1q_f32(b4 + j), g[3]);
+                if (b5) vr = vfmaq_n_f32(vr, vld1q_f32(b5 + j), g[3]);
+            }
+            float32x4x2_t prev = vld2q_f32(&stereo[j][0]);
+            prev.val[0] = vfmaq_n_f32(prev.val[0], vl, vol);
+            prev.val[1] = vfmaq_n_f32(prev.val[1], vr, vol);
+            vst2q_f32(&stereo[j][0], prev);
+        }
+#endif
+        for (; j < n; j++) {
             float ch[CHANNELS] = {0};
             for (unsigned k = 0; k < s->count; k++) ch[k] = r->mix[c->offset[final]+s->lane[k]][j];
             float center = ch[2] * g[1] + ch[3] * g[2];
-            stereo[j][0] += c->mix[final].volume * (ch[0]*g[0] + center + ch[4]*g[3]);
-            stereo[j][1] += c->mix[final].volume * ((s->count == 1 ? ch[0] : ch[1])*g[0] + center + ch[5]*g[3]);
+            stereo[j][0] += vol * (ch[0]*g[0] + center + ch[4]*g[3]);
+            stereo[j][1] += vol * ((s->count == 1 ? ch[0] : ch[1])*g[0] + center + ch[5]*g[3]);
         }
     }
-    for (unsigned j = 0; j < FRAME; j++) {
-        if (r->p.samples == FRAME) {
-            out[2*j] = pcm16(stereo[j][0]); out[2*j+1] = pcm16(stereo[j][1]);
-        } else {
+    if (n == FRAME) {
+        unsigned j = 0;
+#if defined(__aarch64__)
+        // FCVTZS maps NaN->0, +Inf->INT32_MAX, -Inf->INT32_MIN and truncates toward zero;
+        // SQXTN saturates to [-32768, 32767] — 100% bit-exact to pcm16() for all IEEE-754 floats.
+        const float *sf = &stereo[0][0];
+        for (; j + 8 <= 2 * FRAME; j += 8) {
+            int16x4_t lo = vqmovn_s32(vcvtq_s32_f32(vld1q_f32(sf + j)));
+            int16x4_t hi = vqmovn_s32(vcvtq_s32_f32(vld1q_f32(sf + j + 4)));
+            vst1q_s16(out + j, vcombine_s16(lo, hi));
+        }
+#endif
+        for (; j < 2 * FRAME; j++) out[j] = pcm16((&stereo[0][0])[j]);
+    } else {
+        for (unsigned j = 0; j < FRAME; j++) {
             // 32 kHz: interpolate from the preceding sample, also across block boundaries.
             unsigned at = j * 2 / 3;
             float frac = (float)(j * 2 % 3) / 3;
@@ -669,7 +927,7 @@ static void render_frame(aud_renderer *r, int16_t *out) {
                 out[2*j+ch] = pcm16(prev[ch] + frac * (stereo[at][ch] - prev[ch]));
         }
     }
-    memcpy(r->last, stereo[r->p.samples-1], sizeof r->last);
+    memcpy(r->last, stereo[n - 1], sizeof r->last);
 }
 static void *render_thread(void *arg) {
     aud_renderer *r = arg;

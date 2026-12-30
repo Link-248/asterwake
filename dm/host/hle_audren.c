@@ -22,6 +22,9 @@
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #if PLAT_ANDROID
 #include <sys/resource.h>   // setpriority for the render thread (render_main)
 #endif
@@ -408,8 +411,21 @@ static uint32_t up_3_2(ar_t *a, const int32_t *in, uint32_t n, int32_t *out) {  
     memcpy(buf + 2 * (RS_T - 1), in, (size_t)n * 8);   // the frame after the last RS_T - 1 samples of the one before (copied first: out may be in)
     uint32_t m = 0;
     for (; pos < 3 * n; pos += 2, m++) {
-        const int32_t *x = buf + 2 * (pos / 3); const float *c = h[pos % 3]; float l = 0, r = 0;
+        const int32_t *x = buf + 2 * (pos / 3); const float *c = h[pos % 3];
+#if defined(__aarch64__)
+        // 16-tap stereo Blackman sinc: deinterleave 4 stereo pairs at a time (4 x 4 = 16 taps)
+        float32x4_t acc_l = vdupq_n_f32(0.0f), acc_r = vdupq_n_f32(0.0f);
+        for (int k = 0; k < RS_T; k += 4) {
+            float32x4_t vc = vld1q_f32(c + k);
+            int32x4x2_t vx = vld2q_s32(x + 2 * k);
+            acc_l = vfmaq_f32(acc_l, vc, vcvtq_f32_s32(vx.val[0]));
+            acc_r = vfmaq_f32(acc_r, vc, vcvtq_f32_s32(vx.val[1]));
+        }
+        float l = vaddvq_f32(acc_l), r = vaddvq_f32(acc_r);
+#else
+        float l = 0, r = 0;
         for (int k = 0; k < RS_T; k++) { l += c[k] * (float)x[2 * k]; r += c[k] * (float)x[2 * k + 1]; }
+#endif
         out[2 * m] = (int32_t)lrintf(l); out[2 * m + 1] = (int32_t)lrintf(r);
     }
     a->up_pos = pos - 3 * n;
@@ -483,7 +499,33 @@ static int capture(ar_t *a, const uint8_t *cl, size_t len, int16_t *dst) {
             // Channel order front-left front-right center LFE back-left back-right; 6 → 2 with the system default downmix coefficients (front 1.0, center 0.707, LFE 0.251, back 0.707, Q15)
             enum { CF = 32768, CC = 23167, CL = 8224, CB = 23167 };
             static int32_t st[FRAME_MAX * 2];   // the stereo downmix before clamping (capture runs under g_render_mu)
-            for (uint32_t s = 0; s < samples; s++) {
+            uint32_t s = 0;
+#if defined(__aarch64__)
+            if (k >= 6) {
+                for (; s + 4 <= samples; s += 4) {
+                    int32x4_t v0 = vld1q_s32(ch[0] + s), v1 = vld1q_s32(ch[1] + s);
+                    int32x4_t v2 = vld1q_s32(ch[2] + s), v3 = vld1q_s32(ch[3] + s);
+                    int32x4_t v4 = vld1q_s32(ch[4] + s), v5 = vld1q_s32(ch[5] + s);
+                    int64x2_t c_lo = vmlal_n_s32(vmull_n_s32(vget_low_s32(v2), CC), vget_low_s32(v3), CL);
+                    int64x2_t c_hi = vmlal_high_n_s32(vmull_high_n_s32(v2, CC), v3, CL);
+                    int64x2_t l_lo = vmlal_n_s32(vmlal_n_s32(c_lo, vget_low_s32(v0), CF), vget_low_s32(v4), CB);
+                    int64x2_t l_hi = vmlal_high_n_s32(vmlal_high_n_s32(c_hi, v0, CF), v4, CB);
+                    int64x2_t r_lo = vmlal_n_s32(vmlal_n_s32(c_lo, vget_low_s32(v1), CF), vget_low_s32(v5), CB);
+                    int64x2_t r_hi = vmlal_high_n_s32(vmlal_high_n_s32(c_hi, v1, CF), v5, CB);
+                    int32x4x2_t lr;
+                    lr.val[0] = vcombine_s32(vshrn_n_s64(l_lo, 15), vshrn_n_s64(l_hi, 15));
+                    lr.val[1] = vcombine_s32(vshrn_n_s64(r_lo, 15), vshrn_n_s64(r_hi, 15));
+                    vst2q_s32(st + 2 * s, lr);
+                }
+            } else {
+                const int32_t *c1 = k > 1 ? ch[1] : ch[0];
+                for (; s + 4 <= samples; s += 4) {
+                    int32x4x2_t lr = {{vld1q_s32(ch[0] + s), vld1q_s32(c1 + s)}};
+                    vst2q_s32(st + 2 * s, lr);
+                }
+            }
+#endif
+            for (; s < samples; s++) {
                 int32_t l, r;
                 if (k >= 6) { int64_t c = (int64_t)ch[2][s] * CC + (int64_t)ch[3][s] * CL;
                               l = (int32_t)(((int64_t)ch[0][s] * CF + c + (int64_t)ch[4][s] * CB) >> 15); r = (int32_t)(((int64_t)ch[1][s] * CF + c + (int64_t)ch[5][s] * CB) >> 15); }
@@ -492,9 +534,25 @@ static int capture(ar_t *a, const uint8_t *cl, size_t len, int16_t *dst) {
             }
             uint32_t nout = rate == 48000 ? samples : up_3_2(a, st, samples, st);
             uint64_t loud = 0; int32_t peak = 0;
-            for (uint32_t s = 0; s < 2 * nout; s++) {
-                int32_t v = st[s]; v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
-                dst[s] = (int16_t)v; loud |= (uint64_t)v;
+            uint32_t total = 2 * nout, si = 0;
+#if defined(__aarch64__)
+            uint16x8_t vloud = vdupq_n_u16(0);
+            int32x4_t vpeak = vdupq_n_s32(0);
+            for (; si + 8 <= total; si += 8) {
+                int16x4_t n0 = vqmovn_s32(vld1q_s32(st + si));
+                int16x4_t n1 = vqmovn_s32(vld1q_s32(st + si + 4));
+                int16x8_t packed = vcombine_s16(n0, n1);
+                vst1q_s16(dst + si, packed);
+                vloud = vorrq_u16(vloud, vreinterpretq_u16_s16(packed));
+                vpeak = vmaxq_s32(vpeak, vmaxq_s32(vabsq_s32(vmovl_s16(n0)), vabsq_s32(vmovl_s16(n1))));
+            }
+            loud |= vmaxvq_u16(vloud);
+            int32_t vp = vmaxvq_s32(vpeak);
+            if (vp > peak) peak = vp;
+#endif
+            for (; si < total; si++) {
+                int32_t v = st[si]; v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+                dst[si] = (int16_t)v; loud |= (uint64_t)v;
                 int32_t av = v < 0 ? -v : v; if (av > peak) peak = av;
             }
             atomic_fetch_add(&a->frames, 1); if (loud) atomic_fetch_add(&a->nonsilent, 1);   // the renderer's own counts
@@ -723,7 +781,16 @@ void aud_device_set_volume(const char *name, float v) {
 // ponytail: a plain factor from 0 to 1, as every other volume of the SDK; its scale on a console and values above 1 are not public, those play unchanged
 void aud_device_apply(int16_t *pcm, size_t n) {
     float v = atomic_load(&g_dev_volume[dev_active()]); if (v >= 1) return;
-    for (size_t i = 0; i < n; i++) pcm[i] = (int16_t)((float)pcm[i] * v);
+    size_t i = 0;
+#if defined(__aarch64__)
+    for (; i + 8 <= n; i += 8) {
+        int16x8_t x = vld1q_s16(pcm + i);
+        int32x4_t lo = vcvtq_s32_f32(vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(x))), v));
+        int32x4_t hi = vcvtq_s32_f32(vmulq_n_f32(vcvtq_f32_s32(vmovl_high_s16(x)), v));
+        vst1q_s16(pcm + i, vcombine_s16(vmovn_s32(lo), vmovn_s32(hi)));
+    }
+#endif
+    for (; i < n; i++) pcm[i] = (int16_t)((float)pcm[i] * v);
 }
 HLE_FORCE("_ZN2nn5audio25ListAudioOutputDeviceNameEPNS0_15AudioDeviceNameEi", "output device list: headphones, speaker, television, USB", int, h_ad_List, char *names, int n) { return aud_device_list(names, n); }
 HLE_FORCE("_ZN2nn5audio30GetActiveAudioOutputDeviceNameEPNS0_15AudioDeviceNameE", "active output device: the television docked, the speaker in handheld mode", void, h_ad_Active, char *name) { dev_name(name, dev_active()); }

@@ -73,7 +73,99 @@ static int vm_copy(uint64_t addr, void *local, size_t len, int wr) {
     }
     return -1;
 }
-int plat_mem_read(uint64_t addr, void *out, size_t len) { return vm_copy(addr, out, len, 0); }
+#if defined(__aarch64__)
+// Fault-protected userspace copy for plat_mem_read (mirrors plat_load.h's BTI-safe idiom):
+// copies len bytes from src to dst in pure userspace (~4 ns vs ~400-800 ns for process_vm_readv);
+// if any load from src faults (SIGSEGV/SIGBUS on unmapped or PROT_NONE memory), plat_safe_read_fault
+// redirects PC to plat_safe_copy_fail and returns -1.
+// Only enabled after verifying crash.c installed a SIGSEGV handler, and automatically disabled by
+// plat_safe_read_disable during a fatal crash dump (where SIGSEGV is masked and vm_copy must run).
+int plat_safe_copy(void *dst, const void *src, size_t len);
+extern const char plat_safe_copy_begin[] __asm__(PLAT_ASM_SYM(plat_safe_copy_begin)),
+                  plat_safe_copy_end[] __asm__(PLAT_ASM_SYM(plat_safe_copy_end)),
+                  plat_safe_copy_fail[] __asm__(PLAT_ASM_SYM(plat_safe_copy_fail));
+__asm__(
+    ".text\n.p2align 2\n"
+    ".globl " PLAT_ASM_SYM(plat_safe_copy) "\n" PLAT_ASM_HIDDEN " " PLAT_ASM_SYM(plat_safe_copy) "\n"
+    ".globl " PLAT_ASM_SYM(plat_safe_copy_begin) "\n" PLAT_ASM_HIDDEN " " PLAT_ASM_SYM(plat_safe_copy_begin) "\n"
+    ".globl " PLAT_ASM_SYM(plat_safe_copy_end) "\n" PLAT_ASM_HIDDEN " " PLAT_ASM_SYM(plat_safe_copy_end) "\n"
+    ".globl " PLAT_ASM_SYM(plat_safe_copy_fail) "\n" PLAT_ASM_HIDDEN " " PLAT_ASM_SYM(plat_safe_copy_fail) "\n"
+    PLAT_ASM_SYM(plat_safe_copy) ":\n"
+    "    hint #34\n"   // bti c
+    "    cbz x2, 5f\n"
+    PLAT_ASM_SYM(plat_safe_copy_begin) ":\n"
+    "    cmp x2, #16\n"
+    "    b.lo 2f\n"
+    "1:\n"
+    "    ldp x3, x4, [x1], #16\n"
+    "    stp x3, x4, [x0], #16\n"
+    "    sub x2, x2, #16\n"
+    "    cmp x2, #16\n"
+    "    b.hs 1b\n"
+    "2:\n"
+    "    tbz x2, #3, 3f\n"
+    "    ldr x3, [x1], #8\n"
+    "    str x3, [x0], #8\n"
+    "3:\n"
+    "    tbz x2, #2, 4f\n"
+    "    ldr w3, [x1], #4\n"
+    "    str w3, [x0], #4\n"
+    "4:\n"
+    "    and x2, x2, #3\n"
+    "    cbz x2, 5f\n"
+    "6:\n"
+    "    ldrb w3, [x1], #1\n"
+    "    strb w3, [x0], #1\n"
+    "    subs x2, x2, #1\n"
+    "    b.ne 6b\n"
+    PLAT_ASM_SYM(plat_safe_copy_end) ":\n"
+    "5:\n"
+    "    mov w0, #0\n"
+    "    ret\n"
+    PLAT_ASM_SYM(plat_safe_copy_fail) ":\n"
+    "    mov w0, #-1\n"
+    "    ret\n"
+);
+static _Atomic int g_safe_read_ok;
+extern void dm_fault_hook_register(int (*fn)(void *addr, int is_write, void *uc)) __attribute__((weak));
+extern void dm_fault_explain_register(void (*fn)(void *addr)) __attribute__((weak));
+static int plat_safe_read_fault(void *addr, int is_write, void *uc_) {
+    (void)addr;
+    if (is_write) return 0;
+    ucontext_t *uc = uc_;
+    uintptr_t pc = (uintptr_t)PLAT_UC_PC(uc);
+    if (pc < (uintptr_t)plat_safe_copy_begin || pc >= (uintptr_t)plat_safe_copy_end) return 0;
+    PLAT_UC_PC(uc) = (uintptr_t)plat_safe_copy_fail;
+    return 1;
+}
+static void plat_safe_read_disable(void *addr) {
+    (void)addr;
+    atomic_store_explicit(&g_safe_read_ok, 0, memory_order_release);
+}
+static pthread_once_t g_safe_read_once = PTHREAD_ONCE_INIT;
+static void plat_safe_read_init_fn(void) {
+    const char *e = getenv("DM_SAFE_READ");
+    if (e && *e && atoi(e) == 0) return;
+    if (!dm_fault_hook_register) return;
+    struct sigaction sa;
+    if (sigaction(SIGSEGV, NULL, &sa) || !(sa.sa_flags & SA_SIGINFO) || !sa.sa_sigaction) return;
+    dm_fault_hook_register(plat_safe_read_fault);
+    if (dm_fault_explain_register) dm_fault_explain_register(plat_safe_read_disable);
+    atomic_store_explicit(&g_safe_read_ok, 1, memory_order_release);
+}
+static inline void plat_safe_read_init(void) { pthread_once(&g_safe_read_once, plat_safe_read_init_fn); }
+#else
+static inline void plat_safe_read_init(void) {}
+#endif
+int plat_mem_read(uint64_t addr, void *out, size_t len) {
+    if (!len) return 0;
+    if (addr < 0x10000ull || addr >= (1ull << 48) || len > (1ull << 48) - addr) return -1;
+#if defined(__aarch64__)
+    if (atomic_load_explicit(&g_safe_read_ok, memory_order_acquire))
+        return plat_safe_copy(out, (const void *)(uintptr_t)addr, len);
+#endif
+    return vm_copy(addr, out, len, 0);
+}
 int plat_mem_write(uint64_t addr, const void *src, size_t len) { return vm_copy(addr, (void *)src, len, 1); }
 // /proc/self/maps: the first mapping that ends above addr (as vm_region: the one holding addr, or the next one)
 int plat_mem_region(uint64_t addr, uint64_t *start, uint64_t *size, int *prot) {
@@ -222,6 +314,7 @@ plat_slots_t *plat_slots_own(void) {
 }
 void plat_slots_init(void) {
     plat_slots_own();
+    plat_safe_read_init();
     LOG("thread slots: tpidr_el0 + %#x → K18 +0 KTLS +8 KTLR +0x10 KGATE +0x18", TLS_SLOT_APP * 8);
 }
 uint64_t plat_slot_key_entry(unsigned slot) { return (uint64_t)slot * 8; }
@@ -339,29 +432,75 @@ plat_qos_t plat_qos_of(pthread_t t) {
 }
 // qos loans begin (host/tests/t_qos_loan.c compiles this part with its own getpriority and setpriority)
 // Priority lending: a thread may set another of its process's nice value. Loans to one thread overlap and end in any order; it has the best of them, and its own value again after the last.
-// Only to a thread that is behind the others (utility): any other gets a core soon enough, and a loan costs four system calls under the caller's scheduler lock (hle_thread.c G), which guards the list.
+// Only to a thread that is behind the others (utility): any other gets a core soon enough. Uses a pre-allocated static pool (zero malloc/free) and its own lock g_loans_mu
+// (never runs inside hle_thread.c's global mutex G or wait-shard locks).
 // A lender that is itself ahead of every class (DM_VK_LEAD_NICE) lends to any thread, one step less than its own value: ahead of all but the lead threads, and lead_nice's look for that exact value passes it by
-typedef struct qos_loan { struct qos_loan *next; id_t tid; int own, nice; } qos_loan;
+typedef struct qos_loan { struct qos_loan *next; id_t tid; int own, nice; uint8_t pooled; } qos_loan;
+static pthread_mutex_t g_loans_mu = PTHREAD_MUTEX_INITIALIZER;
 static qos_loan *g_loans;
+enum { QOS_LOAN_POOL = 256 };
+static qos_loan g_loan_pool[QOS_LOAN_POOL];
+static qos_loan *g_loan_free;
+static int g_loan_pool_inited;
+static qos_loan *loan_alloc(void) {
+    if (!g_loan_pool_inited) {
+        for (int i = 0; i < QOS_LOAN_POOL; i++) {
+            g_loan_pool[i].pooled = 1;
+            g_loan_pool[i].next = g_loan_free;
+            g_loan_free = &g_loan_pool[i];
+        }
+        g_loan_pool_inited = 1;
+    }
+    if (g_loan_free) { qos_loan *l = g_loan_free; g_loan_free = l->next; return l; }
+    qos_loan *l = malloc(sizeof *l);
+    if (l) l->pooled = 0;
+    return l;
+}
+static void loan_free(qos_loan *l) {
+    if (l->pooled) { l->next = g_loan_free; g_loan_free = l; }
+    else free(l);
+}
 static int loans_nice(id_t tid, int own) { for (qos_loan *l = g_loans; l; l = l->next) if (l->tid == tid && l->nice < own) own = l->nice; return own; }
-void *plat_qos_override_start(pthread_t t, plat_qos_t q, int ahead) {
-    id_t tid = (id_t)pthread_gettid_np(t); int nice = qos_nice(q), lent = 0; errno = 0; int mine = ahead ? getpriority(PRIO_PROCESS, 0) : 0;
-    if ((ahead = ahead && !errno && mine + 1 < qos_nice(PLAT_QOS_USER_INTERACTIVE))) nice = mine + 1;
+static void *qos_override_start_id(id_t tid, plat_qos_t q, int ahead) {
+    int nice = qos_nice(q), lent = 0;
+    if (ahead) {
+        errno = 0; int mine = getpriority(PRIO_PROCESS, 0);
+        ahead = !errno && mine + 1 < qos_nice(PLAT_QOS_USER_INTERACTIVE);
+        if (ahead) nice = mine + 1;
+    }
+    pthread_mutex_lock(&g_loans_mu);
     errno = 0; int now = getpriority(PRIO_PROCESS, tid), own = now;
-    if (errno) return NULL;
+    if (errno) { pthread_mutex_unlock(&g_loans_mu); return NULL; }
     for (qos_loan *l = g_loans; l; l = l->next) if (l->tid == tid) { own = l->own; lent = 1; }
     if (lent && now != loans_nice(tid, own)) { own = now; for (qos_loan *l = g_loans; l; l = l->next) if (l->tid == tid) l->own = now; }   // the game gave it another priority meanwhile
-    if (own <= nice || (!ahead && own < qos_nice(PLAT_QOS_UTILITY))) return NULL;
-    qos_loan *l = malloc(sizeof *l); if (!l) return NULL;
-    if (now > nice && setpriority(PRIO_PROCESS, tid, nice)) { free(l); return NULL; }
-    *l = (qos_loan){g_loans, tid, own, nice}; g_loans = l; return l;
+    if (own <= nice || (!ahead && own < qos_nice(PLAT_QOS_UTILITY))) { pthread_mutex_unlock(&g_loans_mu); return NULL; }
+    qos_loan *l = loan_alloc();
+    if (!l) { pthread_mutex_unlock(&g_loans_mu); return NULL; }
+    uint8_t pooled = l->pooled;
+    if (now > nice && setpriority(PRIO_PROCESS, tid, nice)) { loan_free(l); pthread_mutex_unlock(&g_loans_mu); return NULL; }
+    *l = (qos_loan){g_loans, tid, own, nice, pooled}; g_loans = l;
+    pthread_mutex_unlock(&g_loans_mu);
+    return l;
+}
+void *plat_qos_override_start(pthread_t t, plat_qos_t q, int ahead) {
+    return qos_override_start_id((id_t)pthread_gettid_np(t), q, ahead);
+}
+void *plat_qos_override_start_tid(plat_thread_t tid, plat_qos_t q, int ahead) {
+    return qos_override_start_id((id_t)tid, q, ahead);
 }
 void plat_qos_override_end(void *ov) {
-    qos_loan *l = ov; int was = loans_nice(l->tid, l->own);
+    qos_loan *l = ov;
+    pthread_mutex_lock(&g_loans_mu);
+    int was = loans_nice(l->tid, l->own);
     for (qos_loan **p = &g_loans; *p; p = &(*p)->next) if (*p == l) { *p = l->next; break; }
-    int nice = loans_nice(l->tid, l->own); errno = 0;
-    if (nice != was && getpriority(PRIO_PROCESS, l->tid) == was && !errno) setpriority(PRIO_PROCESS, l->tid, nice);   // else the thread ended, or something set its value meanwhile
-    free(l);
+    int nice = loans_nice(l->tid, l->own);
+    id_t tid = l->tid;
+    loan_free(l);
+    if (nice != was) {
+        errno = 0;
+        if (getpriority(PRIO_PROCESS, tid) == was && !errno) setpriority(PRIO_PROCESS, tid, nice);   // else the thread ended, or something set its value meanwhile
+    }
+    pthread_mutex_unlock(&g_loans_mu);
 }
 // qos loans end
 

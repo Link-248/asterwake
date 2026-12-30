@@ -16,15 +16,18 @@ static int test_clock_gettime(clockid_t clock, struct timespec *ts) {
     if (!r && (clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC)) wait_start = *ts;   // the wait's clock (WAIT_CLOCK: monotonic on Android); its deadline is the last reading before the timed wait
     return r;
 }
-static int signal_wait, waiter_ready;   // signal_wait is set before starting the signaller; waiter_ready is protected by G
+static int signal_wait, waiter_ready;   // signal_wait is set before starting the signaller; waiter_ready is protected by ready_mu
+static pthread_mutex_t ready_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ready_cv = PTHREAD_COND_INITIALIZER;
 static int test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mutex, const struct timespec *deadline) {
     if (!signal_wait) return pthread_cond_timedwait(cv, mutex, deadline);
     int64_t ns = (deadline->tv_sec - wait_start.tv_sec) * 1000000000ll + deadline->tv_nsec - wait_start.tv_nsec;
     assert(ns == 250000);   // the production wait must have been lengthened, not merely counted as a backoff
+    pthread_mutex_lock(&ready_mu);
     waiter_ready = 1; pthread_cond_signal(&ready_cv);
+    pthread_mutex_unlock(&ready_mu);
     // Only the signal case has no OS timeout: the signaller must run after this
-    // waiter releases G, even when CI takes longer than 250 us to schedule it.
+    // waiter releases its wait mutex, even when CI takes longer than 250 us to schedule it.
     // The real condition wait and SignalProcessWideKey still perform the wake.
     return pthread_cond_wait(cv, mutex);
 }
@@ -80,10 +83,11 @@ static void poll_run(int64_t wait_ns, int sleep_too, uint32_t event) {
 }
 static void *signaller(void *unused) {
     (void)unused;
-    pthread_mutex_lock(&G);
-    while (!waiter_ready) pthread_cond_wait(&ready_cv, &G);
-    assert(g_wait && g_wait->wkind == 2 && g_wait->wkey == (uint64_t)&condition_key);
-    pthread_mutex_unlock(&G);
+    pthread_mutex_lock(&ready_mu);
+    while (!waiter_ready) pthread_cond_wait(&ready_cv, &ready_mu);
+    pthread_mutex_unlock(&ready_mu);
+    thr_t *w = pick(2, (uint64_t)&condition_key);
+    assert(w && w->wkind == 2 && w->wkey == (uint64_t)&condition_key);
     uint64_t r[32] = {(uint64_t)&condition_key, 1}; svc_thread(0x1D, r);
     return NULL;
 }

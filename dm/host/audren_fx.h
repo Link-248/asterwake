@@ -7,6 +7,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 enum { FX_MIX = 1, FX_AUX, FX_DELAY, FX_REVERB, FX_I3DL2, FX_BIQUAD };
 enum { FX_INIT, FX_CHANGED, FX_KEEP };        // the parameter's own status byte: start over, take the new values, go on
@@ -196,19 +199,20 @@ static void delay_run(fx_state *s, const fx_delay_in *p, float *const *in, float
     // Which channels feed each other: left and right; from four on, the neighbours around the listener
     static const int8_t near4[4][2] = {{1, 2}, {0, 3}, {0, 3}, {1, 2}}, near6[6][2] = {{2, 4}, {2, 5}, {0, 1}, {-1, -1}, {0, 5}, {1, 4}};
     int ch = p->io.channels;
-    float gain = q14(p->in), wet = q14(p->wet), dry = q14(p->dry), low = s->delay.low;
+    float gain = q14(p->in), wet = q14(p->wet), dry = q14(p->dry), low = s->delay.low, one_minus_low = 1.0f - low;
+    float fb = q14(p->feedback), own = s->delay.own, cross_g = s->delay.cross;
     for (unsigned j = 0; j < n; j++) {
         float x[FX_CH], y[FX_CH];
         for (int c = 0; c < ch; c++) { x[c] = in[c][j]; y[c] = line_tap(&s->delay.line[c], s->delay.line[c].delay); }   // NOLINT(clang-analyzer-core.NullDereference): a running effect has a line for each of its channels (t_audren_service)
         for (int c = 0; c < ch; c++) {
             float v = x[c] * gain, cross = 0;
-            if (ch == 1 || (ch == 6 && c == 3)) v += y[c] * q14(p->feedback);
+            if (ch == 1 || (ch == 6 && c == 3)) v += y[c] * fb;
             else {
                 if (ch == 2) cross = y[!c];
                 else { const int8_t *near = ch == 4 ? near4[c] : near6[c]; cross = y[near[0]] + y[near[1]]; }
-                v += y[c] * s->delay.own + cross * s->delay.cross;
+                v += y[c] * own + cross * cross_g;
             }
-            s->delay.z[c] = low * s->delay.z[c] + v * (1 - low);
+            s->delay.z[c] = low * s->delay.z[c] + v * one_minus_low;
             line_put(&s->delay.line[c], s->delay.z[c]);
             out[c][j] = x[c] * dry + y[c] * wet;
         }
@@ -217,48 +221,149 @@ static void delay_run(fx_state *s, const fx_delay_in *p, float *const *in, float
 static void net_turn(const float *e, float *f) {
     f[0] = e[2] + e[1]; f[1] = -e[0] - e[3]; f[2] = e[0] - e[3]; f[3] = e[1] - e[2];
 }
+#if defined(__aarch64__)
+static inline float32x4_t net_turn_neon(float32x4_t ve) {
+    float32x2_t e01 = vget_low_f32(ve);
+    float32x2_t e32 = vrev64_f32(vget_high_f32(ve));
+    float32x2_t sum = vadd_f32(e01, e32);   // {e0+e3, e1+e2}
+    float32x2_t dif = vsub_f32(e01, e32);   // {e0-e3, e1-e2}
+    const float32x2_t sgn = {-1.0f, 1.0f};
+    float32x2_t f01 = vrev64_f32(vmul_f32(sum, sgn));   // {e1+e2, -(e0+e3)}
+    return vcombine_f32(f01, dif);
+}
+static inline const float *line_tap_ptr(const fx_line *l) {
+    unsigned at = l->at, d = l->delay;
+    return &l->b[d <= at ? at - d : at + l->size - d];
+}
+static inline float *line_put_ptr(fx_line *l) {
+    unsigned at = l->at;
+    float *p = &l->b[at];
+    l->at = (at + 1 == l->size) ? 0 : at + 1;
+    return p;
+}
+static inline float32x4_t line_tap4_neon(const fx_line l[4]) {
+    float32x4_t v = vdupq_n_f32(0.0f);
+    v = vld1q_lane_f32(line_tap_ptr(&l[0]), v, 0);
+    v = vld1q_lane_f32(line_tap_ptr(&l[1]), v, 1);
+    v = vld1q_lane_f32(line_tap_ptr(&l[2]), v, 2);
+    v = vld1q_lane_f32(line_tap_ptr(&l[3]), v, 3);
+    return v;
+}
+static inline void line_put4_neon(fx_line l[4], float32x4_t v) {
+    vst1q_lane_f32(line_put_ptr(&l[0]), v, 0);
+    vst1q_lane_f32(line_put_ptr(&l[1]), v, 1);
+    vst1q_lane_f32(line_put_ptr(&l[2]), v, 2);
+    vst1q_lane_f32(line_put_ptr(&l[3]), v, 3);
+}
+static inline float32x4_t allpass4_neon(fx_allpass a[4], float32x4_t vx, float32x4_t vrate) {
+    float32x4_t vy = vdupq_n_f32(0.0f);
+    vy = vld1q_lane_f32(line_tap_ptr(&a[0].l), vy, 0);
+    vy = vld1q_lane_f32(line_tap_ptr(&a[1].l), vy, 1);
+    vy = vld1q_lane_f32(line_tap_ptr(&a[2].l), vy, 2);
+    vy = vld1q_lane_f32(line_tap_ptr(&a[3].l), vy, 3);
+    float32x4_t vv = vfmsq_f32(vx, vrate, vy);
+    vst1q_lane_f32(line_put_ptr(&a[0].l), vv, 0);
+    vst1q_lane_f32(line_put_ptr(&a[1].l), vv, 1);
+    vst1q_lane_f32(line_put_ptr(&a[2].l), vv, 2);
+    vst1q_lane_f32(line_put_ptr(&a[3].l), vv, 3);
+    return vfmaq_f32(vy, vv, vrate);
+}
+#endif
 static void reverb_run(fx_state *s, const fx_reverb_in *p, float *const *in, float *const *out, unsigned n) {
     static const uint8_t early_to[7][10] = {[1] = {0}, [2] = {0, 0, 1, 1, 0, 1, 0, 0, 1, 1}, [4] = {0, 0, 1, 1, 0, 1, 2, 2, 3, 3}, [6] = {0, 0, 1, 1, 4, 4, 2, 2, 3, 3}};
     static const int8_t late_to[7][4] = {[1] = {0, 0, 0, 0}, [2] = {0, 0, 1, 1}, [4] = {0, 1, 2, 3}, [6] = {0, 1, 2, 3}};
     static const uint8_t late_from[7][4] = {[1] = {0, 1, 2, 3}, [2] = {2, 0, 3, 1}, [4] = {0, 1, 2, 3}, [6] = {0, 1, 2, 3}};
     int ch = p->io.channels;
     float send = q14(p->reverb_gain), late = q14(p->late_gain), wet = q14(p->wet), dry = q14(p->dry);
+    float *pre_b = s->reverb.pre.b;
+    unsigned pre_sz = s->reverb.pre.size, pre_at = s->reverb.pre.at, late_at = s->reverb.late_at;
+#if defined(__aarch64__)
+    float32x4_t vdirect = vld1q_f32(s->reverb.direct);
+    float32x4_t vback = vld1q_f32(s->reverb.back);
+    float32x4_t vlast = vld1q_f32(s->reverb.last);
+    float ap_r[4] = {s->reverb.ap[0].rate, s->reverb.ap[1].rate, s->reverb.ap[2].rate, s->reverb.ap[3].rate};
+    float32x4_t vap_rate = vld1q_f32(ap_r);
+#endif
     for (unsigned j = 0; j < n; j++) {
-        float y[FX_CH] = {0}, x[FX_CH], sum = 0, e[4], f[4];
+        float y[FX_CH] = {0}, x[FX_CH], sum = 0, e[4];
         for (int i = 0; i < 10; i++) {
-            float v = line_tap(&s->reverb.pre, s->reverb.early_at[i]) * s->reverb.early[i];
+            unsigned d = s->reverb.early_at[i];
+            float v = pre_b[d <= pre_at ? pre_at - d : pre_at + pre_sz - d] * s->reverb.early[i];
             y[early_to[ch][i]] += v;
             if (ch == 6) y[5] += 0.2f * v;
         }
         for (int c = 0; c < ch; c++) { x[c] = in[c][j]; sum += x[c]; }
-        line_put(&s->reverb.pre, sum * send);
-        float v = line_tap(&s->reverb.pre, s->reverb.late_at) * late;
+        pre_b[pre_at] = sum * send;
+        if (++pre_at == pre_sz) pre_at = 0;
+        float v = pre_b[late_at <= pre_at ? pre_at - late_at : pre_at + pre_sz - late_at] * late;
+#if defined(__aarch64__)
+        float32x4_t vnet = line_tap4_neon(s->reverb.net);
+        float32x4_t ve = vfmaq_f32(vmulq_f32(vnet, vdirect), vlast, vback);
+        vlast = ve;
+        float32x4_t vf = vaddq_f32(net_turn_neon(ve), vdupq_n_f32(v));
+        ve = allpass4_neon(s->reverb.ap, vf, vap_rate);
+        line_put4_neon(s->reverb.net, ve);
+        vst1q_f32(e, ve);
+#else
+        float f[4];
         for (int i = 0; i < 4; i++) {
             fx_line *l = &s->reverb.net[i];
             e[i] = s->reverb.last[i] = line_tap(l, l->delay) * s->reverb.direct[i] + s->reverb.last[i] * s->reverb.back[i];
         }
         net_turn(e, f);
         for (int i = 0; i < 4; i++) { e[i] = allpass(&s->reverb.ap[i], f[i] + v); line_put(&s->reverb.net[i], e[i]); }
+#endif
         for (int i = 0; i < 4; i++) y[late_to[ch][i]] += e[late_from[ch][i]];
         if (ch == 6) { y[5] += e[3]; y[4] += line_step(&s->reverb.center, (e[2] - e[3]) * 0.5f); }
         for (int c = 0; c < ch; c++) out[c][j] = y[c] * wet + x[c] * dry;
     }
+    s->reverb.pre.at = pre_at;
+#if defined(__aarch64__)
+    vst1q_f32(s->reverb.last, vlast);
+#endif
 }
 static void i3dl2_run(fx_state *s, const fx_i3dl2_in *p, float *const *in, float *const *out, unsigned n) {
     static const uint8_t early_to[7][20] = {[1] = {0}, [2] = {0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1},
         [4] = {0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 0, 0, 0, 0, 3, 3, 3}, [6] = {4, 0, 0, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 0, 0, 0, 0, 3, 3, 3}};
     int ch = p->io.channels;
+    float early_r[20];
+    for (int i = 0; i < 20; i++) early_r[i] = s->reverb.early[i] * s->reverb.reflect;
+    float *pre_b = s->reverb.pre.b;
+    unsigned pre_sz = s->reverb.pre.size, pre_at = s->reverb.pre.at, late_at = s->reverb.late_at;
+    float late_g = s->reverb.late, pre_in = s->reverb.pre_in, pre_back = s->reverb.pre_back, pre_last = s->reverb.pre_last;
+    float dry = p->dry;
+#if defined(__aarch64__)
+    float32x4_t vdirect = vld1q_f32(s->reverb.direct);
+    float32x4_t vback = vld1q_f32(s->reverb.back);
+    float32x4_t vecho = vld1q_f32(s->reverb.echo);
+    float32x4_t vlast = vld1q_f32(s->reverb.last);
+    float ap_r[4] = {s->reverb.ap[0].rate, s->reverb.ap[1].rate, s->reverb.ap[2].rate, s->reverb.ap[3].rate};
+    float ap2_r[4] = {s->reverb.ap2[0].rate, s->reverb.ap2[1].rate, s->reverb.ap2[2].rate, s->reverb.ap2[3].rate};
+    float32x4_t vap_rate = vld1q_f32(ap_r), vap2_rate = vld1q_f32(ap2_r);
+#endif
     for (unsigned j = 0; j < n; j++) {
-        float y[FX_CH] = {0}, x[FX_CH], sum = 0, e[4], f[4];
-        float late = line_tap(&s->reverb.pre, s->reverb.late_at) * s->reverb.late;
+        float y[FX_CH] = {0}, x[FX_CH], sum = 0, e[4];
+        float late = pre_b[late_at <= pre_at ? pre_at - late_at : pre_at + pre_sz - late_at] * late_g;
         for (int i = 0; i < 20; i++) {
-            float v = line_tap(&s->reverb.pre, s->reverb.early_at[i]) * s->reverb.early[i] * s->reverb.reflect;
+            unsigned d = s->reverb.early_at[i];
+            float v = pre_b[d <= pre_at ? pre_at - d : pre_at + pre_sz - d] * early_r[i];
             y[early_to[ch][i]] += v;
             if (ch == 6) y[5] += v;
         }
         for (int c = 0; c < ch; c++) { x[c] = in[c][j]; sum += x[c]; }
-        s->reverb.pre_last = sum * s->reverb.pre_in + s->reverb.pre_last * s->reverb.pre_back;
-        line_put(&s->reverb.pre, s->reverb.pre_last);
+        pre_last = sum * pre_in + pre_last * pre_back;
+        pre_b[pre_at] = pre_last;
+        if (++pre_at == pre_sz) pre_at = 0;
+#if defined(__aarch64__)
+        float32x4_t vnet = line_tap4_neon(s->reverb.net);
+        float32x4_t ve = vfmaq_f32(vlast, vnet, vdirect);
+        vlast = vfmaq_f32(vmulq_f32(vnet, vback), ve, vecho);
+        float32x4_t vf = vaddq_f32(net_turn_neon(ve), vdupq_n_f32(late));
+        ve = allpass4_neon(s->reverb.ap2, allpass4_neon(s->reverb.ap, vf, vap_rate), vap2_rate);
+        line_put4_neon(s->reverb.net, ve);
+        vst1q_f32(e, ve);
+#else
+        float f[4];
         for (int i = 0; i < 4; i++) {
             float v = line_tap(&s->reverb.net[i], s->reverb.net[i].delay);
             e[i] = v * s->reverb.direct[i] + s->reverb.last[i];
@@ -266,19 +371,192 @@ static void i3dl2_run(fx_state *s, const fx_i3dl2_in *p, float *const *in, float
         }
         net_turn(e, f);
         for (int i = 0; i < 4; i++) { e[i] = allpass(&s->reverb.ap2[i], allpass(&s->reverb.ap[i], late + f[i])); line_put(&s->reverb.net[i], e[i]); }
+#endif
         if (ch == 1) y[0] += e[0] + e[1];
         else for (int c = 0; c < ch && c < 4; c++) y[c] += e[c];
         if (ch == 6) { y[5] += e[3]; y[4] += line_step(&s->reverb.center, (e[2] - e[3]) * 0.5f); }
-        for (int c = 0; c < ch; c++) out[c][j] = y[c] + x[c] * p->dry;
+        for (int c = 0; c < ch; c++) out[c][j] = y[c] + x[c] * dry;
     }
+    s->reverb.pre.at = pre_at;
+    s->reverb.pre_last = pre_last;
+#if defined(__aarch64__)
+    vst1q_f32(s->reverb.last, vlast);
+#endif
 }
-static void biquad_run(const int16_t *k, float *h, const float *in, float *out, unsigned n) {
+static void biquad_run_scalar(const int16_t *k, float *h, const float *in, float *out, unsigned n) {
+    float x1 = h[0], x2 = h[1], y1 = h[2], y2 = h[3];
     for (unsigned j = 0; j < n; j++) {
-        float x = in[j], y = (k[0]*x + k[1]*h[0] + k[2]*h[1] + k[3]*h[2] + k[4]*h[3]) / 16384.0f;
+        float x = in[j];
+        float y = (k[0] * x + k[1] * x1 + k[2] * x2 + k[3] * y1 + k[4] * y2) * (1.0f / 16384.0f);
         if (!isfinite(y)) y = 0;
-        h[1] = h[0]; h[0] = x; h[3] = h[2]; h[2] = y;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
         out[j] = y;
     }
+    h[0] = x1; h[1] = x2; h[2] = y1; h[3] = y2;
+}
+static void biquad_run(const int16_t *k, float *h, const float *in, float *out, unsigned n) {
+#if defined(__aarch64__)
+    // Block-wise NEON feedforward + branchless finiteness check (eliminates per-sample isfinite() branch).
+    // If any output in the chunk is non-finite (Inf/NaN), falls back to exact per-sample scalar biquad.
+    const float b0 = (float)k[0] * (1.0f / 16384.0f);
+    const float b1 = (float)k[1] * (1.0f / 16384.0f);
+    const float b2 = (float)k[2] * (1.0f / 16384.0f);
+    const float a1 = (float)k[3] * (1.0f / 16384.0f);
+    const float a2 = (float)k[4] * (1.0f / 16384.0f);
+    const int is_fir = (k[3] == 0 && k[4] == 0);
+    const uint32x4_t exp_mask = vdupq_n_u32(0x7f800000u);
+    float ff[256];
+    for (unsigned base = 0; base < n; base += 256) {
+        unsigned m = n - base < 256 ? n - base : 256;
+        const float *pin = in + base;
+        float *pout = out + base;
+        float x1 = h[0], x2 = h[1], y1 = h[2], y2 = h[3];
+        // Precompute feedforward ff[j] = b0*x[j] + b1*x[j-1] + b2*x[j-2] in 4-wide NEON.
+        unsigned j = 0;
+        if (m >= 4) {
+            float32x4_t prev = {0.0f, 0.0f, x2, x1};
+            for (; j + 4 <= m; j += 4) {
+                float32x4_t vx0 = vld1q_f32(pin + j);
+                float32x4_t vx1 = vextq_f32(prev, vx0, 3);
+                float32x4_t vx2 = vextq_f32(prev, vx0, 2);
+                float32x4_t vf = vfmaq_n_f32(vfmaq_n_f32(vmulq_n_f32(vx0, b0), vx1, b1), vx2, b2);
+                vst1q_f32(ff + j, vf);
+                prev = vx0;
+            }
+            x1 = pin[j - 1];
+            x2 = pin[j - 2];
+        }
+        for (; j < m; j++) {
+            float x = pin[j];
+            ff[j] = b0 * x + b1 * x1 + b2 * x2;
+            x2 = x1; x1 = x;
+        }
+        uint32x4_t vbad = vdupq_n_u32(0);
+        if (is_fir) {
+            unsigned i = 0;
+            for (; i + 4 <= m; i += 4) {
+                float32x4_t vy = vld1q_f32(ff + i);
+                vbad = vorrq_u32(vbad, vceqq_u32(vandq_u32(vreinterpretq_u32_f32(vy), exp_mask), exp_mask));
+            }
+            int sbad = vmaxvq_u32(vbad) != 0;
+            for (; i < m; i++) if (!isfinite(ff[i])) sbad = 1;
+            if (__builtin_expect(sbad, 0)) {
+                biquad_run_scalar(k, h, pin, pout, m);
+                continue;
+            }
+            memcpy(pout, ff, m * sizeof(float));
+            if (m >= 2) { y1 = ff[m - 1]; y2 = ff[m - 2]; }
+            else if (m == 1) { y2 = y1; y1 = ff[0]; }
+            h[0] = x1; h[1] = x2; h[2] = y1; h[3] = y2;
+            continue;
+        }
+        // IIR recurrence using precomputed feedforward (2 FMAs per sample, zero per-sample branches).
+        unsigned i = 0;
+        for (; i + 4 <= m; i += 4) {
+            float r0 = ff[i + 0] + a1 * y1 + a2 * y2;
+            float r1 = ff[i + 1] + a1 * r0 + a2 * y1;
+            float r2 = ff[i + 2] + a1 * r1 + a2 * r0;
+            float r3 = ff[i + 3] + a1 * r2 + a2 * r1;
+            y2 = r2; y1 = r3;
+            float32x4_t vy = {r0, r1, r2, r3};
+            vst1q_f32(ff + i, vy);
+            vbad = vorrq_u32(vbad, vceqq_u32(vandq_u32(vreinterpretq_u32_f32(vy), exp_mask), exp_mask));
+        }
+        int sbad = vmaxvq_u32(vbad) != 0;
+        for (; i < m; i++) {
+            float r0 = ff[i] + a1 * y1 + a2 * y2;
+            y2 = y1; y1 = r0;
+            ff[i] = r0;
+            if (!isfinite(r0)) sbad = 1;
+        }
+        if (__builtin_expect(sbad, 0)) {
+            biquad_run_scalar(k, h, pin, pout, m);
+            continue;
+        }
+        memcpy(pout, ff, m * sizeof(float));
+        h[0] = x1; h[1] = x2; h[2] = y1; h[3] = y2;
+    }
+#else
+    biquad_run_scalar(k, h, in, out, n);
+#endif
+}
+// 4-channel parallel NEON biquad: processes 4 channels sharing coefficients k[0..4] simultaneously in float32x4_t,
+// hiding IIR latency across channels with branchless per-sample Inf/NaN zeroing.
+static void biquad_run4(const int16_t *k, float *h0, float *h1, float *h2, float *h3,
+                        const float *in0, const float *in1, const float *in2, const float *in3,
+                        float *out0, float *out1, float *out2, float *out3, unsigned n) {
+#if defined(__aarch64__)
+    const float b0 = (float)k[0] * (1.0f / 16384.0f);
+    const float b1 = (float)k[1] * (1.0f / 16384.0f);
+    const float b2 = (float)k[2] * (1.0f / 16384.0f);
+    const float a1 = (float)k[3] * (1.0f / 16384.0f);
+    const float a2 = (float)k[4] * (1.0f / 16384.0f);
+    const uint32x4_t exp_mask = vdupq_n_u32(0x7f800000u);
+    float32x4_t vx1 = {h0[0], h1[0], h2[0], h3[0]};
+    float32x4_t vx2 = {h0[1], h1[1], h2[1], h3[1]};
+    float32x4_t vy1 = {h0[2], h1[2], h2[2], h3[2]};
+    float32x4_t vy2 = {h0[3], h1[3], h2[3], h3[3]};
+    for (unsigned j = 0; j < n; j++) {
+        float32x4_t vx = {in0[j], in1[j], in2[j], in3[j]};
+        float32x4_t vy = vmulq_n_f32(vx, b0);
+        vy = vfmaq_n_f32(vy, vx1, b1);
+        vy = vfmaq_n_f32(vy, vx2, b2);
+        vy = vfmaq_n_f32(vy, vy1, a1);
+        vy = vfmaq_n_f32(vy, vy2, a2);
+        uint32x4_t bad = vceqq_u32(vandq_u32(vreinterpretq_u32_f32(vy), exp_mask), exp_mask);
+        vy = vreinterpretq_f32_u32(vbicq_u32(vreinterpretq_u32_f32(vy), bad));
+        vx2 = vx1; vx1 = vx; vy2 = vy1; vy1 = vy;
+        out0[j] = vgetq_lane_f32(vy, 0);
+        out1[j] = vgetq_lane_f32(vy, 1);
+        out2[j] = vgetq_lane_f32(vy, 2);
+        out3[j] = vgetq_lane_f32(vy, 3);
+    }
+    h0[0] = vgetq_lane_f32(vx1, 0); h1[0] = vgetq_lane_f32(vx1, 1); h2[0] = vgetq_lane_f32(vx1, 2); h3[0] = vgetq_lane_f32(vx1, 3);
+    h0[1] = vgetq_lane_f32(vx2, 0); h1[1] = vgetq_lane_f32(vx2, 1); h2[1] = vgetq_lane_f32(vx2, 2); h3[1] = vgetq_lane_f32(vx2, 3);
+    h0[2] = vgetq_lane_f32(vy1, 0); h1[2] = vgetq_lane_f32(vy1, 1); h2[2] = vgetq_lane_f32(vy1, 2); h3[2] = vgetq_lane_f32(vy1, 3);
+    h0[3] = vgetq_lane_f32(vy2, 0); h1[3] = vgetq_lane_f32(vy2, 1); h2[3] = vgetq_lane_f32(vy2, 2); h3[3] = vgetq_lane_f32(vy2, 3);
+#else
+    biquad_run(k, h0, in0, out0, n);
+    biquad_run(k, h1, in1, out1, n);
+    biquad_run(k, h2, in2, out2, n);
+    biquad_run(k, h3, in3, out3, n);
+#endif
+}
+// 2-channel parallel NEON biquad for stereo voices / effects.
+static void biquad_run2(const int16_t *k, float *h0, float *h1,
+                        const float *in0, const float *in1, float *out0, float *out1, unsigned n) {
+#if defined(__aarch64__)
+    const float b0 = (float)k[0] * (1.0f / 16384.0f);
+    const float b1 = (float)k[1] * (1.0f / 16384.0f);
+    const float b2 = (float)k[2] * (1.0f / 16384.0f);
+    const float a1 = (float)k[3] * (1.0f / 16384.0f);
+    const float a2 = (float)k[4] * (1.0f / 16384.0f);
+    const uint32x2_t exp_mask = vdup_n_u32(0x7f800000u);
+    float32x2_t vx1 = {h0[0], h1[0]};
+    float32x2_t vx2 = {h0[1], h1[1]};
+    float32x2_t vy1 = {h0[2], h1[2]};
+    float32x2_t vy2 = {h0[3], h1[3]};
+    for (unsigned j = 0; j < n; j++) {
+        float32x2_t vx = {in0[j], in1[j]};
+        float32x2_t vy = vmul_n_f32(vx, b0);
+        vy = vfma_n_f32(vy, vx1, b1);
+        vy = vfma_n_f32(vy, vx2, b2);
+        vy = vfma_n_f32(vy, vy1, a1);
+        vy = vfma_n_f32(vy, vy2, a2);
+        uint32x2_t bad = vceq_u32(vand_u32(vreinterpret_u32_f32(vy), exp_mask), exp_mask);
+        vy = vreinterpret_f32_u32(vbic_u32(vreinterpret_u32_f32(vy), bad));
+        vx2 = vx1; vx1 = vx; vy2 = vy1; vy1 = vy;
+        out0[j] = vget_lane_f32(vy, 0);
+        out1[j] = vget_lane_f32(vy, 1);
+    }
+    h0[0] = vget_lane_f32(vx1, 0); h1[0] = vget_lane_f32(vx1, 1);
+    h0[1] = vget_lane_f32(vx2, 0); h1[1] = vget_lane_f32(vx2, 1);
+    h0[2] = vget_lane_f32(vy1, 0); h1[2] = vget_lane_f32(vy1, 1);
+    h0[3] = vget_lane_f32(vy2, 0); h1[3] = vget_lane_f32(vy2, 1);
+#else
+    biquad_run(k, h0, in0, out0, n);
+    biquad_run(k, h1, in1, out1, n);
+#endif
 }
 static fx_state *fx_new(int type, const void *in, unsigned khz) {
     size_t cells = fx_cells(type, in, khz);

@@ -35,6 +35,28 @@ _unimpl_entry:
     .globl _dm_gate_top
     .zerofill __DATA,__bss,_dm_gate_top,8192,12      // 8 × 1024 (= thread.c GATE_SLOTS)
 
+// Fast-path gate dispatch tables (populated by hle.c; living in .bss here keeps entry.S self-contained for unit tests like t_thread_regs that link without hle.c).
+// _dm_gate_tab: 32768 × 16-byte open-addressing hash slots { uint64_t ret; uint32_t kind; uint32_t arg; } (GATE_BITS = 15, 4 slots per cache line).
+    .globl _dm_gate_tab
+    .private_extern _dm_gate_tab
+    .zerofill __DATA,__bss,_dm_gate_tab,524288,12
+
+// _dm_cnt_fast: 64-byte seqlock-protected hardware counter calibration { seq, base_vct, base_ticks, mult, lshift, rshift }.
+// seq == 0: disabled (slow path); odd: updating (slow path); even non-zero: inline cntvct_el0 fast path active.
+    .globl _dm_cnt_fast
+    .private_extern _dm_cnt_fast
+    .zerofill __DATA,__bss,_dm_cnt_fast,64,6
+
+// _dm_spin_fast: 64-byte spin-gate control { disable }; non-zero when suspended or fast gate disabled.
+    .globl _dm_spin_fast
+    .private_extern _dm_spin_fast
+    .zerofill __DATA,__bss,_dm_spin_fast,64,6
+
+// _dm_obs_fn: 64 observation gate callbacks (hle.c OBS_MAX <= 64); NULL callbacks fast-return without saving Q0-Q31/fpcr/fpsr.
+    .globl _dm_obs_fn
+    .private_extern _dm_obs_fn
+    .zerofill __DATA,__bss,_dm_obs_fn,512,6
+
 // Stub k (16 bytes) serves gate slot k: x29 = the return point (the gate block holds the guest's x29 at [sp] and reloads it after the gate), x30 = the slot's gate stack top
     .globl _dm_gate_stubs
     .p2align 4
@@ -49,29 +71,210 @@ _dm_gate_stubs:
     .endr
 
     .globl _dm_gate
-    .p2align 2
+    .p2align 4
 _dm_gate:
+    // Fast-path entry: spill only 8 scratch GPRs (x10..x17, 64 bytes = 1 cache line) at the top of the thread's private gate stack
+    // (never below guest sp: Streets of Rage 4 GC rule) and hold guest NZCV in x17. Zero Q0-Q31 / fpcr / fpsr traffic on fast paths!
+    stp x10, x11, [x30, #-64]
+    stp x12, x13, [x30, #-48]
+    stp x14, x15, [x30, #-32]
+    stp x16, x17, [x30, #-16]
+    mrs x17, nzcv
+
+    // Hash return point (x29) into _dm_gate_tab: ((ret >> 2) * 0x9E3779B97F4A7C15) >> 49  (GATE_BITS = 15)
+    lsr x10, x29, #2
+    movz x11, #0x7c15
+    movk x11, #0x7f4a, lsl #16
+    movk x11, #0x79b9, lsl #32
+    movk x11, #0x9e37, lsl #48
+    mul x10, x10, x11
+    lsr x10, x10, #49
+    adrp x11, _dm_gate_tab@PAGE
+    add x11, x11, _dm_gate_tab@PAGEOFF
+
+Lgate_probe:
+    add x12, x11, x10, lsl #4
+    ldp x13, x14, [x12]           // x13 = slot.ret, w14 = slot.kind, x14>>32 = slot.arg
+    cmp x13, x29
+    b.eq Lgate_hit
+    cbz x13, Lgate_slow           // unknown gate -> C slow path calls die()
+    add x10, x10, #1
+    and x10, x10, #0x7fff
+    b Lgate_probe
+
+Lgate_hit:
+    // Gate kinds (must match hle.c enum): 0=G_SVC, 1=G_CNTPCT, 2=G_CNTVCT, 3=G_OBS, 4=G_SPIN, 5=G_CNT_SAVED
+    cmp w14, #1
+    b.eq Lgate_fast_cnt
+    cmp w14, #2
+    b.eq Lgate_fast_cnt
+    cmp w14, #4
+    b.eq Lgate_fast_spin
+    cmp w14, #5
+    b.eq Lgate_fast_cnt_saved_chk
+    cmp w14, #3
+    b.ne Lgate_slow
+    // G_OBS with no callback attached: return immediately without saving Q0-Q31 / fpcr / fpsr
+    ubfx x13, x14, #32, #8
+    adrp x10, _dm_obs_fn@PAGE
+    add x10, x10, _dm_obs_fn@PAGEOFF
+    ldr x11, [x10, x13, lsl #3]
+    cbz x11, Lgate_fast_ret
+    b Lgate_slow
+
+Lgate_fast_cnt_saved_chk:
+    lsr x13, x14, #32
+    cmp w13, #18                  // x18 lives in platform TSD/TLS slot -> slow path
+    b.eq Lgate_slow
+
+// Fast Path A: inline cntvct_el0 -> Switch ticks (19.2 MHz / 31.25 MHz Ounce) via 128-bit umulh, seqlock-protected
+Lgate_fast_cnt:
+    adrp x10, _dm_cnt_fast@PAGE
+    add x10, x10, _dm_cnt_fast@PAGEOFF
+    ldar x11, [x10]               // seq1 (acquire)
+    cbz x11, Lgate_slow           // 0 = disabled (frozen / detclock / uncalibrated / test mock)
+    tbnz x11, #0, Lgate_slow      // odd = writer updating -> slow path
+    mrs x12, cntvct_el0
+    ldp x13, x15, [x10, #8]       // x13 = base_vct, x15 = base_ticks
+    subs x12, x12, x13            // delta = vct - base_vct
+    b.lo Lgate_slow               // raced with re-anchor -> slow path
+    ldp x13, x16, [x10, #24]      // x13 = mult, x16 = lshift
+    lsl x12, x12, x16
+    umulh x12, x12, x13
+    ldr x16, [x10, #40]           // x16 = rshift
+    lsr x12, x12, x16
+    add x12, x12, x15             // ticks = base_ticks + scaled_delta
+    dmb ishld
+    ldr x13, [x10]                // seq2
+    cmp x11, x13
+    b.ne Lgate_slow               // seqlock retry -> slow path
+
+    cmp w14, #5                   // G_CNT_SAVED (x29 or x30 on gate block stack)?
+    b.eq Lgate_wr_saved
+    lsr x14, x14, #32             // target guest register N (0..31, never 18/29/30)
+    cmp w14, #31                  // xzr -> no write
+    b.hs Lgate_fast_ret
+    adr x13, Lgate_wr_tab
+    add x13, x13, x14, lsl #4
+    br x13
+
+Lgate_wr_saved:
+    lsr x14, x14, #32             // 29 or 30
+    cmp w14, #29
+    b.ne 1f
+    str x12, [sp, #0]             // gate block's saved x29
+    b Lgate_fast_ret
+1:  str x12, [sp, #8]             // gate block's saved x30
+    b Lgate_fast_ret
+
+// Fast Path B: inline G_SPIN back-edge budget check (avoids 800 B save/restore during short <2 ms spin polls)
+Lgate_fast_spin:
+    adrp x10, _dm_spin_fast@PAGE
+    ldr x11, [x10, _dm_spin_fast@PAGEOFF]
+    cbnz x11, Lgate_slow          // app suspended or fast gate disabled -> slow path
+    sub x10, x30, #552            // &frame[31] (gate_stack_top - 800 + 248): unused slot in 800 B frame
+    ldr x12, [x10]
+    lsr x13, x12, #32
+    movz x14, #0x494e             // "SPIN" tag (0x5350494E)
+    movk x14, #0x5350, lsl #16
+    cmp x13, x14
+    b.ne Lgate_slow               // not armed or wiped by an SVC -> enter dm_spin_wait
+    ands x13, x12, #0xffffffff
+    b.eq Lgate_slow               // batch exhausted -> enter dm_spin_wait to check poll_ns / backoff
+    sub x12, x12, #1
+    str x12, [x10]
+    yield
+    b Lgate_fast_ret
+
+// Write ticks (x12) into guest register xN (N = 0..28). Spilled regs x10..x17 update their spill slot at [x30, #-64..-8].
+// Each entry is 16 bytes starting with BTI j (hint #36) for future BTI compatibility.
+// Note: never use ';' as a statement separator in Mach-O arm64 assembly (it begins a line comment!).
+    .macro gate_wr_reg r
+    hint #36
+    mov \r, x12
+    b Lgate_fast_ret
+    nop
+    .endm
+    .macro gate_wr_slot off
+    hint #36
+    str x12, [x30, #\off]
+    b Lgate_fast_ret
+    nop
+    .endm
+    .p2align 4
+Lgate_wr_tab:
+    gate_wr_reg x0
+    gate_wr_reg x1
+    gate_wr_reg x2
+    gate_wr_reg x3
+    gate_wr_reg x4
+    gate_wr_reg x5
+    gate_wr_reg x6
+    gate_wr_reg x7
+    gate_wr_reg x8
+    gate_wr_reg x9
+    gate_wr_slot -64    // x10
+    gate_wr_slot -56    // x11
+    gate_wr_slot -48    // x12
+    gate_wr_slot -40    // x13
+    gate_wr_slot -32    // x14
+    gate_wr_slot -24    // x15
+    gate_wr_slot -16    // x16
+    gate_wr_slot -8     // x17
+    hint #36            // x18 (handled by G_CNT_SAVED slow path)
+    b Lgate_fast_ret
+    nop
+    nop
+    gate_wr_reg x19
+    gate_wr_reg x20
+    gate_wr_reg x21
+    gate_wr_reg x22
+    gate_wr_reg x23
+    gate_wr_reg x24
+    gate_wr_reg x25
+    gate_wr_reg x26
+    gate_wr_reg x27
+    gate_wr_reg x28
+
+Lgate_fast_ret:
+    msr nzcv, x17                 // restore guest NZCV before reloading x17 (no flag-setting insn after this)
+    ldp x10, x11, [x30, #-64]
+    ldp x12, x13, [x30, #-48]
+    ldp x14, x15, [x30, #-32]
+    ldp x16, x17, [x30, #-16]
+    mov x30, x29
+    ret
+
+Lgate_slow:
     // The register frame (800 bytes) goes at the top of the gate stack, not below the guest's sp: on Horizon an SVC leaves the thread's stack as it was, including the words below sp.
     // A collector that records a thread's sp before a blocking call and then scans from there finds pointers its callees left below their returned frames: Streets of Rage 4's BRUTE
     // garbage collector parks a thread in Thread.Sleep with the caller's x20 only in such a word (main+0x2ff4c80's frame), which the old frame here overwrote, so a live array was freed.
-    // Layout as before: x0..x30 at +0 (x30 = the return point), q0..q31 at +256, nzcv / fpsr / fpcr at +768 / +776 / +784, and at +792 the gate block's sp
+    // Layout as before: x0..x30 at +0 (x30 = the return point), regs[31] at +248 (spin fast budget), q0..q31 at +256, nzcv / fpsr / fpcr at +768 / +776 / +784, and at +792 the gate block's sp
     // (the guest's x29 / x30 the block pushed; the guest's stack follows at +16)
-    sub x30, x30, #800
+    // Copy spilled x10..x17 from [x30, #-64..-16] into frame[+80..+143] BEFORE writing frame[+768] (which aliases [x30, #-32]).
+    sub x10, x30, #800
+    ldp x11, x12, [x30, #-64]
+    stp x11, x12, [x10, #80]
+    ldp x11, x12, [x30, #-48]
+    stp x11, x12, [x10, #96]
+    ldp x11, x12, [x30, #-32]
+    stp x11, x12, [x10, #112]
+    ldp x11, x12, [x30, #-16]
+    stp x11, x12, [x10, #128]
+    str x17, [x10, #768]          // guest nzcv (already captured at gate entry)
+    mov x30, x10
     stp x0, x1, [x30, #0]
     stp x2, x3, [x30, #16]
     stp x4, x5, [x30, #32]
     stp x6, x7, [x30, #48]
     stp x8, x9, [x30, #64]
-    stp x10, x11, [x30, #80]
-    stp x12, x13, [x30, #96]
-    stp x14, x15, [x30, #112]
-    stp x16, x17, [x30, #128]
     stp x18, x19, [x30, #144]
     stp x20, x21, [x30, #160]
     stp x22, x23, [x30, #176]
     stp x24, x25, [x30, #192]
     stp x26, x27, [x30, #208]
     str x28, [x30, #224]
+    str xzr, [x30, #248]          // wipe per-thread G_SPIN fast budget on every slow gate entry (re-armed only by G_SPIN)
     stp q0, q1, [x30, #256]
     stp q2, q3, [x30, #288]
     stp q4, q5, [x30, #320]
@@ -88,8 +291,6 @@ _dm_gate:
     stp q26, q27, [x30, #672]
     stp q28, q29, [x30, #704]
     stp q30, q31, [x30, #736]
-    mrs x9, nzcv
-    str x9, [x30, #768]
     mrs x9, fpsr
     str x9, [x30, #776]
     mrs x9, fpcr
@@ -113,11 +314,18 @@ _dm_gate:
     ldr x0, [sp, #240]        // Return point = gate identifier
     mov x1, sp                // regs
     bl _gate_dispatch
+    // Fast Path C: skip context-synchronizing msr fpcr / msr fpsr whenever the host did not alter them (~30-60 cycles saved per SVC!)
     ldr x9, [sp, #784]
+    mrs x10, fpcr
+    cmp x9, x10
+    b.eq 2f
     msr fpcr, x9
-    ldr x9, [sp, #776]
+2:  ldr x9, [sp, #776]
+    mrs x10, fpsr
+    cmp x9, x10
+    b.eq 3f
     msr fpsr, x9
-    ldr x9, [sp, #768]
+3:  ldr x9, [sp, #768]
     msr nzcv, x9
     ldp q0, q1, [sp, #256]
     ldp q2, q3, [sp, #288]

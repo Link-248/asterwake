@@ -67,20 +67,6 @@ uint64_t guest_ns(void) { return atomic_load(&g_gdet_on) ? atomic_load(&g_gdet) 
 // same clock's GPU timestamps 1.63 times too late: Donkey Kong Bananza's frame-rate controller took its frame for seconds long and held it at 20 fps (present interval 3)
 uint64_t guest_ticks(void) { return dm_sdk_ounce() ? guest_ns() / 32 : guest_ns() * 12 / 625; }
 int dm_detclock_enabled(void) { return detclock_cfg() && atomic_load(&g_gdet_on); }
-void dm_guest_frame_tick(void) {
-    crash_watch_frame();
-    atomic_fetch_add(&g_guest_frame, 1);
-    if (!detclock_cfg()) return;
-    if (!atomic_load(&g_gdet_on)) {
-        atomic_store(&g_gdet, wall_guest_ns()); atomic_store(&g_gdet_on, 1);
-        LOG("DM_DETCLOCK: from the first present on, the guest clock advances by presents, step %llu ns", (unsigned long long)g_gdet_step); return;
-    }
-    if (!atomic_load(&g_gfz)) { atomic_fetch_add(&g_gdet, g_gdet_step); dm_guest_clock_advanced(); }
-}
-static void guest_clock_freeze_apply(int on) {
-    if (on && !atomic_load(&g_gfz)) { atomic_store(&g_gfrozen, now_ns() - atomic_load(&g_glag)); atomic_store(&g_gfz, 1); }
-    else if (!on && atomic_load(&g_gfz)) { atomic_store(&g_glag, now_ns() - atomic_load(&g_gfrozen)); atomic_store(&g_gfz, 0); }
-}
 // Freezing has several unrelated reasons (0 freeze tick for testing / loading screen, 1 App in background, 2 system keyboard up, 3 the boot hold: vka_pso.c prep_clock): freeze
 // if any holds, release only when all are lifted -- otherwise "switch to background and back while the keyboard is up" or "the boot hold ends in the background" would release the
 // clock early
@@ -94,6 +80,84 @@ static pthread_mutex_t g_gfz_mu = PTHREAD_MUTEX_INITIALIZER; static unsigned g_g
 // the other reasons
 enum { GFZ_WAIT_MASK = (1u << 1) | (1u << 3) };
 static pthread_cond_t g_gfz_cv = PTHREAD_COND_INITIALIZER; static _Atomic int g_gfz_wait;
+
+// Fast-gate hardware counter synchronization (hle.c / entry.S). Weak stubs here let units linked without hle.c (t_objmap, t_arm32_suspend) build standalone.
+__attribute__((weak)) void dm_gate_clock_sync(int fast_ok, uint64_t base_vct, uint64_t base_ticks, int ounce) { (void)fast_ok; (void)base_vct; (void)base_ticks; (void)ounce; }
+__attribute__((weak)) void dm_gate_spin_suspend(int on) { (void)on; }
+static _Atomic int g_vct_cal;   // 0 = pending, 1 = verified against now_ns(), -1 = cntvct_el0 does not track cntfrq_el0
+static _Atomic uint64_t g_vct_cal_v0, g_vct_cal_ns0;
+static inline uint64_t read_cntvct(void) {
+#ifdef __aarch64__
+    uint64_t v; __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(v)); return v;
+#else
+    return 0;
+#endif
+}
+static inline uint64_t read_cntfrq(void) {
+#ifdef __aarch64__
+    uint64_t v; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v)); return v;
+#else
+    return 0;
+#endif
+}
+// Caller holds g_gfz_mu (or calls outside freeze via dm_os_clock_refresh).
+static void clock_fast_publish_locked(void) {
+    if (atomic_load_explicit(&g_vct_cal, memory_order_acquire) != 1 || g_gfz_reasons || atomic_load(&g_gdet_on) || detclock_cfg()) {
+        dm_gate_clock_sync(0, 0, 0, 0);
+        return;
+    }
+    uint64_t vct = read_cntvct();
+    uint64_t ticks = guest_ticks();
+    dm_gate_clock_sync(1, vct, ticks, dm_sdk_ounce());
+}
+void dm_os_clock_refresh(void) {
+    if (detclock_cfg() || atomic_load(&g_gdet_on) || atomic_load(&g_gfz) || atomic_load(&g_gfz_wait)) return;
+    int st = atomic_load_explicit(&g_vct_cal, memory_order_acquire);
+    if (st < 0) return;
+    if (st == 0) {
+        uint64_t frq = read_cntfrq();
+        if (!frq) { atomic_store_explicit(&g_vct_cal, -1, memory_order_release); return; }
+        uint64_t ns0 = atomic_load_explicit(&g_vct_cal_ns0, memory_order_acquire);
+        uint64_t now = now_ns(), vct = read_cntvct();
+        if (!ns0) {
+            uint64_t zero = 0;
+            if (atomic_compare_exchange_strong(&g_vct_cal_ns0, &zero, now))
+                atomic_store_explicit(&g_vct_cal_v0, vct, memory_order_release);
+            return;
+        }
+        if (now <= ns0 || now - ns0 < 1000000ull) return;   // wait >= 1 ms of real execution before trusting cntfrq_el0
+        uint64_t v0 = atomic_load_explicit(&g_vct_cal_v0, memory_order_acquire);
+        if (!v0 || vct <= v0) return;
+        uint64_t dt_ns = now - ns0, dvct = vct - v0;
+        uint64_t expect = (uint64_t)(((__uint128_t)dt_ns * frq) / 1000000000ull);
+        uint64_t diff = dvct > expect ? dvct - expect : expect - dvct;
+        if (!expect || diff > expect / 50 + 64) {   // >2% mismatch with cntfrq_el0: leave slow path active
+            if (atomic_exchange(&g_vct_cal, -1) == 0)
+                LOG("cntvct_el0 fast gate disabled: measured %llu ticks over %llu ns vs cntfrq %llu Hz", (unsigned long long)dvct, (unsigned long long)dt_ns, (unsigned long long)frq);
+            return;
+        }
+        atomic_store_explicit(&g_vct_cal, 1, memory_order_release);
+    }
+    pthread_mutex_lock(&g_gfz_mu);
+    clock_fast_publish_locked();
+    pthread_mutex_unlock(&g_gfz_mu);
+}
+
+void dm_guest_frame_tick(void) {
+    crash_watch_frame();
+    atomic_fetch_add(&g_guest_frame, 1);
+    if (!detclock_cfg()) return;
+    if (!atomic_load(&g_gdet_on)) {
+        dm_gate_clock_sync(0, 0, 0, 0);
+        atomic_store(&g_gdet, wall_guest_ns()); atomic_store(&g_gdet_on, 1);
+        LOG("DM_DETCLOCK: from the first present on, the guest clock advances by presents, step %llu ns", (unsigned long long)g_gdet_step); return;
+    }
+    if (!atomic_load(&g_gfz)) { atomic_fetch_add(&g_gdet, g_gdet_step); dm_guest_clock_advanced(); }
+}
+static void guest_clock_freeze_apply(int on) {
+    if (on && !atomic_load(&g_gfz)) { atomic_store(&g_gfrozen, now_ns() - atomic_load(&g_glag)); atomic_store(&g_gfz, 1); }
+    else if (!on && atomic_load(&g_gfz)) { atomic_store(&g_glag, now_ns() - atomic_load(&g_gfrozen)); atomic_store(&g_gfz, 0); }
+}
 // Keep the lock and host-work check off the usual counter read, including ARM32's MRRC.
 static __attribute__((noinline)) void clock_read_block(void) {
     if (atomic_load(&dm_host_work)) return;
@@ -104,10 +168,16 @@ static __attribute__((noinline)) void clock_read_block(void) {
 void guest_clock_read_wait(void) { if (atomic_load(&g_gfz_wait)) clock_read_block(); }
 void guest_clock_freeze_for(int reason, int on) {
     pthread_mutex_lock(&g_gfz_mu);
-    if (on) g_gfz_reasons |= 1u << reason; else g_gfz_reasons &= ~(1u << reason);
+    if (on) {
+        dm_gate_clock_sync(0, 0, 0, 0);   // disable fast path before publishing freeze so concurrent readers enter guest_clock_read_wait
+        g_gfz_reasons |= 1u << reason;
+    } else {
+        g_gfz_reasons &= ~(1u << reason);
+    }
     guest_clock_freeze_apply(g_gfz_reasons != 0);
     int wait = (g_gfz_reasons & GFZ_WAIT_MASK) != 0;
     atomic_store(&g_gfz_wait, wait);
+    if (!g_gfz_reasons) clock_fast_publish_locked();
     if (!wait) pthread_cond_broadcast(&g_gfz_cv);   // after the clock is running again: a released read sees it continue
     pthread_mutex_unlock(&g_gfz_mu);
 }
@@ -120,6 +190,7 @@ void guest_clock_freeze(int on) { guest_clock_freeze_for(0, on); }
 __attribute__((weak)) void dm_guest_suspend_threads(int on) { (void)on; }   // hle_thread.c; a unit linked without it has no guest threads
 static pthread_mutex_t g_gs_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gs_cv = PTHREAD_COND_INITIALIZER; static _Atomic int g_gs;
 void dm_guest_suspend(int on) {
+    dm_gate_spin_suspend(on != 0);
     pthread_mutex_lock(&g_gs_mu);
     atomic_store(&g_gs, on != 0);
     if (!on) pthread_cond_broadcast(&g_gs_cv);

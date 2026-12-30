@@ -20,7 +20,7 @@ static void *waits(void *a) {
 static int round_(int prio, uint64_t mask, int owner_prio, uint64_t owner_mask, plat_qos_t owner_qos) {
     g_waiter.prio = prio; g_waiter.mask = mask; g_owner.prio = owner_prio; g_owner.mask = owner_mask; g_owner.qos = owner_qos; g_lent = g_back = 0;
     g_word = g_owner.handle | 0x40000000; pthread_t p; assert(!pthread_create(&p, NULL, waits, NULL));
-    for (int in = 0; !in; usleep(200)) { pthread_mutex_lock(&G); for (thr_t *w = g_wait; w; w = w->next) in |= w == &g_waiter; pthread_mutex_unlock(&G); }
+    for (int in = 0; !in; usleep(200)) in = pick(1, (uint64_t)(uintptr_t)&g_word) == &g_waiter;
     uint64_t r[32] = {(uint64_t)(uintptr_t)&g_word}; svc_thread(0x1B, r); pthread_join(p, NULL); assert(g_lent == g_back); return g_lent;
 }
 int main(void) {

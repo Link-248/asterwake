@@ -69,9 +69,13 @@ run: $(B)/t_android_share $(B)/t_android_used $(B)/t_oodle_stream $(B)/t_languag
 	$(B)/t_thread_answers
 	$(B)/t_sync_wait
 	$(B)/t_sync_stress
+	$(B)/t_thread_shard_bench
 	$(B)/t_thread_activity
 	$(B)/t_thread_regs
 	$(B)/t_counter_gate
+	$(B)/t_gate_fast
+	$(B)/t_thread_shard_bench
+	$(B)/t_audren_neon
 	$(B)/t_condvar_old
 	$(B)/t_pollwait
 	$(B)/t_preempt
@@ -463,9 +467,15 @@ $(B)/t_err: t_err.c t_err_stub.c ../hle_err.c ../hle.h ../dm.h ../front.h $(GAME
 run: $(B)/t_friends
 $(B)/t_friends: t_friends.c ../hle_friends.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_friends.c
-run: $(B)/t_thread_regs $(B)/t_counter_gate
+run: $(B)/t_thread_regs $(B)/t_counter_gate $(B)/t_gate_fast $(B)/t_thread_shard_bench $(B)/t_audren_neon
 $(B)/t_counter_gate: t_counter_gate.c ../hle.c ../thread.c ../entry.S ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O2 -Wall -Werror -Wno-unused-function -Wl,-dead_strip -I.. $(GINC) -o $@ t_counter_gate.c ../hle.c ../thread.c ../entry.S
+$(B)/t_gate_fast: t_gate_fast.c ../hle.c ../hle_os.c ../thread.c ../entry.S ../hle.h ../dm.h $(GAME_H) | $(B)
+	$(CLANG) -O2 -Wall -Werror -Wno-unused-function -Wl,-dead_strip -I.. $(GINC) -o $@ t_gate_fast.c ../hle.c ../hle_os.c ../thread.c ../entry.S
+$(B)/t_thread_shard_bench: t_thread_shard_bench.c t_condvar_stub.c ../hle_thread.c ../dm.h $(GAME_H) | $(B)
+	$(CLANG) -O2 -g -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_thread_shard_bench.c t_condvar_stub.c
+$(B)/t_audren_neon: t_audren_neon.c ../audren_fx.h ../audren_pitch.h | $(B)
+	$(CLANG) -O2 -g -Wall -Werror -Wno-unused-function -I.. -o $@ t_audren_neon.c -lm
 $(B)/t_thread_regs: t_thread_regs.c ../entry.S | $(B)
 	$(CLANG) -O1 -Wall -Werror -o $@ t_thread_regs.c ../entry.S
 run: $(B)/t_thread_answers
@@ -628,7 +638,7 @@ asan:
 	@$(call san_fresh,$(B)/asan,$(ASAN_FLAGS))
 	$(ASAN_ENV) $(MAKE) B=$(B)/asan SAN="$(ASAN_FLAGS)" run
 TSAN_T = t_audio t_audio_stats t_audio_device t_thread_leak t_oe t_fs_commit_list t_fs_case t_save_sync t_condvar t_condvar_old t_preempt t_system_event t_notify_sched t_altstack t_arbitrate_lock
-TSAN_T += t_android_placesoon t_sync_wait t_sync_stress t_thread_activity t_thread_close
+TSAN_T += t_android_placesoon t_sync_wait t_sync_stress t_thread_activity t_thread_close t_thread_shard_bench
 tsan-threads:
 	@$(call san_fresh,$(B)/tsan,$(TSAN_FLAGS))
 	$(TSAN_ENV) $(MAKE) B=$(B)/tsan SAN="$(TSAN_FLAGS)" tsan-threads-run
@@ -636,6 +646,7 @@ tsan-threads-run: $(addprefix $(B)/,$(TSAN_T))
 	$(B)/t_android_placesoon
 	$(B)/t_sync_wait
 	$(B)/t_sync_stress
+	$(B)/t_thread_shard_bench
 	$(B)/t_thread_activity
 	$(B)/t_audio
 	DM_LOG=all $(B)/t_audio_stats
