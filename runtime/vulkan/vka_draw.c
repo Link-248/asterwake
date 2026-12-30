@@ -5729,8 +5729,6 @@ draw_part:
     if (vka_nan_on() >= 2 && vka_nan_split(R.cim, R.nci)) vka_rp_end();   // DM_VK_NANSCAN=2: a scan inside the game's pass
 }
 
-#undef COUNT_SKIP_AS
-#define COUNT_SKIP_AS(why, c) COUNT_SKIP_BASE(why)
 
 int dm_sdk_ounce(void);
 static int g_nvn2 = -1;
@@ -6015,6 +6013,8 @@ static int ndsr_sgsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int
     return 1;
 }
 // ---------- Dispatch order ----------
+#undef COUNT_SKIP_AS
+#define COUNT_SKIP_AS(why, c) COUNT_SKIP_BASE(why)   // a dispatch: no stages to name
 // NVN orders a dispatch against the work after it only through the game's barriers (nvnCommandBufferBarrier: ORDER_PRIMITIVES, the invalidations), which the replay
 // records as full barriers (vka_exec.c OP_BARRIER), or narrower between dispatches (vka_gbar.c). The replay used to record a full barrier after every dispatch as well: consecutive dispatches never overlapped, and
 // each paid a barrier of its own on top of the game's. Pokémon Pokopia's dispatches grow over a session (11 a frame at the start, about 1,000 after an hour, with 1.8 full
