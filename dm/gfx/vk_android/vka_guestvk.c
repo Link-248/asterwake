@@ -238,9 +238,11 @@ GVK(vkGetPhysicalDeviceSurfaceFormatsKHR, VkResult, VkPhysicalDevice pd, VkSurfa
     *n = k; return k < COUNT(WFMT) ? VK_INCOMPLETE : VK_SUCCESS;
 }
 GVK(vkGetPhysicalDeviceSurfacePresentModesKHR, VkResult, VkPhysicalDevice pd, VkSurfaceKHR s, uint32_t *n, VkPresentModeKHR *m) {
-    (void)pd; (void)s; if (m && !*n) return VK_INCOMPLETE;
-    if (m) *m = VK_PRESENT_MODE_FIFO_KHR;
-    *n = 1; return VK_SUCCESS;
+    // The acquire paces the game whichever it picks, and the host's own swapchain stays FIFO. SDL_SetGPUSwapchainParameters fails for a mode that is not listed
+    static const VkPresentModeKHR modes[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR};
+    (void)pd; (void)s; uint32_t k = COUNT(modes); if (!m) { *n = k; return VK_SUCCESS; }
+    if (*n < k) k = *n;
+    memcpy(m, modes, k * sizeof *m); *n = k; return k < COUNT(modes) ? VK_INCOMPLETE : VK_SUCCESS;
 }
 // A window image as the present knows it: 8-bit UNORM, with sRGB views where the game's format is sRGB
 static vka_img *window_image(const VkSwapchainCreateInfoKHR *ci, int nvn, VkFormat fmt) {

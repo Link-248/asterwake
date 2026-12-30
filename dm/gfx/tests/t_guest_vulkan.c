@@ -17,7 +17,7 @@ static int g_checks, g_fails;
 #define T(ok, ...) do { g_checks++; if (!(ok)) { g_fails++; printf("FAIL " __VA_ARGS__); printf("\n"); } } while (0)
 #define CHECK(x) do { VkResult r_ = (VkResult)(x); if (r_) { printf("ERROR line %d: %s = %d\n", __LINE__, #x, r_); fflush(stdout); _exit(120); } } while (0)
 #define FNS(X) X(vkCreateInstance) X(vkDestroyInstance) X(vkEnumerateInstanceExtensionProperties) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceProperties2) X(vkGetPhysicalDeviceFeatures) \
-    X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceSurfaceSupportKHR) \
+    X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceSurfacePresentModesKHR) \
     X(vkEnumerateDeviceExtensionProperties) X(vkCreateDevice) X(vkDestroyDevice) X(vkGetDeviceQueue) X(vkGetInstanceProcAddr) X(vkGetDeviceProcAddr) X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) \
     X(vkAcquireNextImageKHR) X(vkQueuePresentKHR) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkDeviceWaitIdle) X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences) X(vkResetFences) \
     X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkResetCommandPool) X(vkCreateRenderPass) X(vkDestroyRenderPass) X(vkCreateFramebuffer) \
@@ -195,6 +195,9 @@ static void *game(void *arg) {
     T(!g_vkGetInstanceProcAddr(inst, "vkNoSuchFunction"), "an unknown function has an address"); T(g_vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceFeatures2KHR") != NULL, "a KHR name of a core function has no address");
     VkBool32 ok = 0; g_vkGetPhysicalDeviceSurfaceSupportKHR(pd, 0, surf, &ok); T(ok, "the surface is not supported");
     VkSurfaceCapabilitiesKHR sc; CHECK(g_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surf, &sc)); T(sc.currentExtent.width == 1280 || sc.currentExtent.width == 1920, "surface width %u", sc.currentExtent.width);
+    VkPresentModeKHR pm[4] = {0}; n = 0; T(!g_vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surf, &n, NULL) && n == 2, "%u present modes", n);
+    n = 1; T(g_vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surf, &n, pm) == VK_INCOMPLETE && n == 1 && pm[0] == VK_PRESENT_MODE_FIFO_KHR && !pm[1], "a short present mode array is not filled as VK_INCOMPLETE with FIFO first");
+    n = 4; T(!g_vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surf, &n, pm) && n == 2 && pm[0] == VK_PRESENT_MODE_FIFO_KHR && pm[1] == VK_PRESENT_MODE_MAILBOX_KHR, "the present modes are not FIFO and MAILBOX");
     float pr[3] = {1, 1, 1}; VkDeviceQueueCreateInfo qi = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 3, .pQueuePriorities = pr};
     VkDeviceCreateInfo di = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi, .enabledExtensionCount = 4, .ppEnabledExtensionNames = de, .pEnabledFeatures = &(VkPhysicalDeviceFeatures){.samplerAnisotropy = 1}}; CHECK(g_vkCreateDevice(pd, &di, NULL, &dev));
     VkQueue q2; g_vkGetDeviceQueue(dev, 0, 0, &q); g_vkGetDeviceQueue(dev, 0, 2, &q2); T(q == q2 && q == V.q, "the queues are not the host's one queue");

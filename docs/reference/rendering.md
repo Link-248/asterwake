@@ -1583,6 +1583,14 @@ Each is logged once when a game uses it, and `dm/gfx/tests/t_vk_nvn.c` counts it
 - **Fix:** the surface lists INHERIT; the host keeps the crop (`hle_vi.c`) and the Vulkan present shows only that rectangle.
 - **Found on:** [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md).
 
+### Present modes a Vulkan game's surface lists
+
+- **Symptom:** (Android) an SDL3 GPU game that draws with Vulkan itself aborts right after its first swapchain: `guest swapchain 1920x1080 format 44, 2 images`, then `game called nn::diag abort`.
+- **Cause:** `vkGetPhysicalDeviceSurfacePresentModesKHR` (`dm/gfx/vk_android/vka_guestvk.c`) listed only `VK_PRESENT_MODE_FIFO_KHR`. The game claims its window with FIFO, then asks for MAILBOX with `SDL_SetGPUSwapchainParameters`, which fails for a mode the surface does not list, and the game aborts on that failure.
+- **Fix:** the surface lists FIFO, first, and MAILBOX. Nothing else depends on the mode: `vkAcquireNextImageKHR` paces the game and the host's own swapchain stays FIFO. nxnative made the same change for its Metal path.
+- **Check:** `t_guest_vulkan` (the count, a short array, the full list). **Not checked:** on a device.
+- **Found on:** Mewgenics (04009B802881A000, version 0).
+
 ### Linear images alias their memory
 
 - **Cause:** staging images (`VK_IMAGE_TILING_LINEAR`, filled by the CPU and copied with `vkCmdCopyImage`) and one sampled 4x4 image alias their memory as on the Switch.
