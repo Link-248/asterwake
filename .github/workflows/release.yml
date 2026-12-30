@@ -267,7 +267,7 @@ jobs:
           key="$RUNNER_TEMP/release.keystore"
           echo "$KEYSTORE" | base64 -d > "$key"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$ALIAS" --ks-pass env:PASS --key-pass env:PASS \
-            --v3-signing-enabled false --v4-signing-enabled false --out "$apk" "${apks[0]}"
+            --v1-signing-enabled false --v3-signing-enabled false --v4-signing-enabled false --out "$apk" "${apks[0]}"
           rm -f "$key"
 
           "$tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/certs.txt"
