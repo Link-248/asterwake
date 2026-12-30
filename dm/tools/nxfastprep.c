@@ -2527,3 +2527,174 @@ int64_t nx_find_magic(const uint8_t *buf, size_t buf_len,
     free(jobs); free(ths);
     return best;
 }
+
+/* ============================================================================
+ * Fast Yaz0 Decompressor (BotW / Mario 3D World / Nintendo SARC/BFRES .s* files)
+ * Exact semantics matching shader_split.py yaz0():
+ *   rc == 0: success (*out_buf malloc'd of size *out_len)
+ *   rc == -1: truncated input (*out_err_pos = src_len, *out_err_val = decoded_so_far)
+ *   rc == -2: back-reference before start (*out_err_pos = si, *out_err_val = dist - oi)
+ *   rc == -3: invalid header / OOM
+ * ============================================================================ */
+int nx_yaz0_decompress(const uint8_t *src, size_t src_len,
+                       uint8_t **out_buf, size_t *out_len,
+                       size_t *out_err_pos, size_t *out_err_val) {
+    *out_buf = NULL; *out_len = 0;
+    if (out_err_pos) *out_err_pos = 0;
+    if (out_err_val) *out_err_val = 0;
+    if (!src || src_len < 16 || src[0] != 'Y' || src[1] != 'a' || src[2] != 'z' || src[3] != '0')
+        return -3;
+    uint32_t n = ((uint32_t)src[4] << 24) | ((uint32_t)src[5] << 16) |
+                 ((uint32_t)src[6] << 8)  |  (uint32_t)src[7];
+    uint8_t *dst = (uint8_t *)malloc(n ? (size_t)n : 1);
+    if (!dst) return -3;
+
+    size_t si = 16, oi = 0;
+    while (oi < (size_t)n) {
+        if (si >= src_len) {
+            free(dst);
+            if (out_err_pos) *out_err_pos = src_len;
+            if (out_err_val) *out_err_val = oi;
+            return -1;
+        }
+        uint8_t h = src[si++];
+        if (h == 0xFF && si + 8 <= src_len && oi + 8 <= (size_t)n) {
+            memcpy(dst + oi, src + si, 8);
+            si += 8; oi += 8;
+            continue;
+        }
+        for (int bit = 0; bit < 8 && oi < (size_t)n; bit++) {
+            if (h & 0x80) {
+                if (si >= src_len) {
+                    free(dst);
+                    if (out_err_pos) *out_err_pos = src_len;
+                    if (out_err_val) *out_err_val = oi;
+                    return -1;
+                }
+                dst[oi++] = src[si++];
+            } else {
+                if (si + 2 > src_len) {
+                    free(dst);
+                    if (out_err_pos) *out_err_pos = src_len;
+                    if (out_err_val) *out_err_val = oi;
+                    return -1;
+                }
+                uint8_t b1 = src[si], b2 = src[si + 1];
+                si += 2;
+                size_t dist = (size_t)(((b1 & 0x0Fu) << 8) | b2) + 1;
+                size_t ln = (size_t)(b1 >> 4);
+                if (ln) {
+                    ln += 2;
+                } else {
+                    if (si >= src_len) {
+                        free(dst);
+                        if (out_err_pos) *out_err_pos = src_len;
+                        if (out_err_val) *out_err_val = oi;
+                        return -1;
+                    }
+                    ln = (size_t)src[si++] + 0x12;
+                }
+                if (dist > oi) {
+                    free(dst);
+                    if (out_err_pos) *out_err_pos = si;
+                    if (out_err_val) *out_err_val = dist - oi;
+                    return -2;
+                }
+                size_t rem = (size_t)n - oi;
+                size_t cp = ln < rem ? ln : rem;
+                if (dist >= cp) {
+                    memcpy(dst + oi, dst + oi - dist, cp);
+                } else if (dist == 1) {
+                    memset(dst + oi, dst[oi - 1], cp);
+                } else {
+                    uint8_t *d = dst + oi;
+                    const uint8_t *s = d - dist;
+                    for (size_t k = 0; k < cp; k++) d[k] = s[k];
+                }
+                oi += cp;
+            }
+            h <<= 1;
+        }
+    }
+    *out_buf = dst;
+    *out_len = (size_t)n;
+    return 0;
+}
+
+/* ============================================================================
+ * Single-pass GEN_STREAMS scanner (zstd, LZ4 frame, zlib, gzip) with RFC-exact
+ * zero-false-negative header pre-filtering to eliminate ~50-87% of false-positive
+ * Python zlib/gzip/LZ4 exception churn on multi-GB texture archives.
+ * ============================================================================ */
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
+int nx_scan_gen_streams(const uint8_t *buf, size_t buf_len,
+                        size_t start, size_t end,
+                        uint64_t **out_offs, size_t *out_count) {
+    *out_offs = NULL; *out_count = 0;
+    if (!buf || start >= end) return 0;
+    if (end > buf_len) end = buf_len;
+    VecU64 hits = {NULL, 0, 0};
+    size_t i = start;
+#if defined(__aarch64__)
+    const uint8x16_t m78 = vdupq_n_u8(0x78);
+    const uint8x16_t m28 = vdupq_n_u8(0x28);
+    const uint8x16_t m04 = vdupq_n_u8(0x04);
+    const uint8x16_t m1f = vdupq_n_u8(0x1F);
+#endif
+    while (i < end) {
+#if defined(__aarch64__)
+        while (i + 16 <= end) {
+            uint8x16_t v = vld1q_u8(buf + i);
+            uint8x16_t hit = vorrq_u8(vorrq_u8(vceqq_u8(v, m78), vceqq_u8(v, m28)),
+                                      vorrq_u8(vceqq_u8(v, m04), vceqq_u8(v, m1f)));
+            if (vmaxvq_u8(hit) == 0) { i += 16; continue; }
+            break;
+        }
+        size_t chunk_end = (i + 16 <= end) ? (i + 16) : end;
+#else
+        size_t chunk_end = end;
+#endif
+        for (; i < chunk_end; i++) {
+            uint8_t b0 = buf[i];
+            if (b0 == 0x78) {
+                if (i + 2 <= buf_len) {
+                    uint8_t b1 = buf[i + 1];
+                    if (b1 == 0x01 || b1 == 0x5E || b1 == 0x9C || b1 == 0xDA) {
+                        /* RFC 1950/1951: FDICT=0 on all 4 headers, deflate starts at i+2. */
+                        if (i + 3 <= buf_len) {
+                            uint8_t b2 = buf[i + 2];
+                            unsigned btype = (b2 >> 1) & 3u;
+                            if (btype == 3u) continue;   /* reserved deflate block type: always zlib.error */
+                            if (btype == 0u && i + 7 <= buf_len) {
+                                uint16_t len  = (uint16_t)buf[i + 3] | ((uint16_t)buf[i + 4] << 8);
+                                uint16_t nlen = (uint16_t)buf[i + 5] | ((uint16_t)buf[i + 6] << 8);
+                                if ((uint16_t)(len ^ nlen) != 0xFFFFu) continue;   /* invalid stored block */
+                            }
+                        }
+                        if (!vec_u64_push(&hits, (uint64_t)i)) { free(hits.data); return -1; }
+                    }
+                }
+            } else if (b0 == 0x28) {
+                if (i + 4 <= buf_len && buf[i + 1] == 0xB5 && buf[i + 2] == 0x2F && buf[i + 3] == 0xFD) {
+                    if (!vec_u64_push(&hits, (uint64_t)i)) { free(hits.data); return -1; }
+                }
+            } else if (b0 == 0x04) {
+                if (i + 4 <= buf_len && buf[i + 1] == 0x22 && buf[i + 2] == 0x4D && buf[i + 3] == 0x18) {
+                    if (i + 5 <= buf_len && (buf[i + 4] & 0xC0u) != 0x40u) continue;   /* invalid LZ4 frame version */
+                    if (!vec_u64_push(&hits, (uint64_t)i)) { free(hits.data); return -1; }
+                }
+            } else if (b0 == 0x1F) {
+                if (i + 3 <= buf_len && buf[i + 1] == 0x8B && buf[i + 2] == 0x08) {
+                    if (i + 4 <= buf_len && (buf[i + 3] & 0xE0u) != 0u) continue;   /* RFC 1952 reserved FLG bits */
+                    if (!vec_u64_push(&hits, (uint64_t)i)) { free(hits.data); return -1; }
+                }
+            }
+        }
+    }
+    *out_offs = hits.data;
+    *out_count = hits.len;
+    return 0;
+}

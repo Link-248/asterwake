@@ -181,6 +181,18 @@ class FastPrep:
         ]
         lib.nx_find_magic.restype = ctypes.c_int64
 
+        lib.nx_yaz0_decompress.argtypes = [
+            u8p, ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_void_p), szp, szp, szp,
+        ]
+        lib.nx_yaz0_decompress.restype = ctypes.c_int
+
+        lib.nx_scan_gen_streams.argtypes = [
+            u8p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
+            ctypes.POINTER(u64p), szp,
+        ]
+        lib.nx_scan_gen_streams.restype = ctypes.c_int
+
     def _run_u32_list(self, fn, img, ranges, workers):
         if not ranges:
             return []
@@ -480,6 +492,56 @@ class FastPrep:
             return int(self.lib.nx_find_magic(
                 bptr, real_len, nptr, nlen, s, min(e, real_len), _default_workers(workers),
             ))
+
+    def yaz0_decompress(self, src):
+        """Native C Yaz0 decompressor -> (rc, bytes_or_None, err_pos, err_val)."""
+        out_p = ctypes.c_void_p(0)
+        out_n = ctypes.c_size_t(0)
+        err_pos = ctypes.c_size_t(0)
+        err_val = ctypes.c_size_t(0)
+        with _pin_buffer(src) as (sptr, slen):
+            rc = self.lib.nx_yaz0_decompress(
+                sptr, slen, ctypes.byref(out_p), ctypes.byref(out_n),
+                ctypes.byref(err_pos), ctypes.byref(err_val),
+            )
+        if rc != 0:
+            if out_p.value:
+                self.lib.nx_free(out_p)
+            return int(rc), None, int(err_pos.value), int(err_val.value)
+        try:
+            data = ctypes.string_at(out_p.value, out_n.value) if out_n.value else b''
+        finally:
+            if out_p.value:
+                self.lib.nx_free(out_p)
+        return 0, data, 0, 0
+
+    def scan_gen_streams(self, buf, start=0, end=None):
+        """Single-pass C scan for zstd/LZ4/zlib/gzip stream headers in buf[start:end]."""
+        blen = len(buf)
+        s = max(0, int(start))
+        e = blen if end is None else min(blen, int(end))
+        if s >= e:
+            return []
+        out_p = ctypes.POINTER(ctypes.c_uint64)()
+        out_n = ctypes.c_size_t(0)
+        with _pin_buffer(buf) as (bptr, real_len):
+            rc = self.lib.nx_scan_gen_streams(
+                bptr, real_len, s, min(e, real_len),
+                ctypes.byref(out_p), ctypes.byref(out_n),
+            )
+        if rc != 0:
+            raise MemoryError('nx_scan_gen_streams failed')
+        n = out_n.value
+        if not n:
+            if out_p:
+                self.lib.nx_free(out_p)
+            return []
+        try:
+            arr = array.array('Q')
+            arr.frombytes(ctypes.string_at(out_p, n * 8))
+            return arr.tolist()
+        finally:
+            self.lib.nx_free(out_p)
 
 
 _UNSET = object()

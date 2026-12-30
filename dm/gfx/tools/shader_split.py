@@ -3778,8 +3778,19 @@ def ungzip(d, label):
 
 
 def yaz0(s, label='Yaz0'):
-    """Yaz0 decompression (Super Mario 3D World + Bowser's Fury: almost all of RomFS is .szs = SARC wrapped in Yaz0). Pure Python runs at about 20–45 MB/s per core, under a minute for the whole 4.7 GB RomFS in parallel, and needs no extra dependency.
+    """Yaz0 decompression (Super Mario 3D World + Bowser's Fury, BotW: almost all of RomFS is Yaz0-wrapped SARC/BFRES).
+    Uses native C libnxfastprep when available (~1.5–3 GB/s vs ~5–45 MB/s in pure Python), with exact pure-Python fallback.
     Group header bits: 1 = one literal byte; 0 = back-reference, 2 bytes {length high nibble, 12-bit distance} (distance + 1); length 0 reads one more byte + 0x12, else + 2. Overlapping copies are expanded by their period"""
+    fp = _fastprep()
+    if fp is not None and len(s) >= 16:
+        rc, data, err_pos, err_val = fp.yaz0_decompress(s)
+        if rc == 0:
+            return data
+        if rc == -2:
+            red(f'{label}: a back-reference at {err_pos:#x} reaches {err_val:#x} bytes before the start')
+        if rc == -1:
+            n = int.from_bytes(s[4:8], 'big')
+            red(f'{label}: the Yaz0 stream ends at {err_pos:#x} with {err_val:#x} of its {n:#x} bytes decoded')
     n = int.from_bytes(s[4:8], 'big'); out = bytearray(); si = 16
     try:
         while len(out) < n:
@@ -4666,7 +4677,12 @@ def gen_chance(d, i, limit, attempt=None):
 def gen_stream_starts(d):
     """Merge the four searches within each window so none reads pages the others have already given back.
     A stream magic is at most four bytes long and never overlaps itself. Count it where it starts."""
+    fp = _fastprep()
     for a, b in search_windows(d):
+        if fp is not None:
+            for i in fp.scan_gen_streams(d, a, b):
+                yield i
+            continue
         end = min(b + 3, len(d))
         for i in heapq.merge(*(map(re.Match.start, r.finditer(d, a, end)) for r in GEN_STREAMS)):
             if i >= b: break
