@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare one of your games with this source tree and with an earlier commit, and compare what comes out: says which number of versions.h a change has to raise.
   tools/prepared.py GAME [--against COMMIT] [--shaders N]
-GAME is a dump folder or .nup, COMMIT defaults to origin/main. The code of every module is compared, and N shaders spread over the game (default 200, 0 = none).
+GAME is a dump folder or .nup, COMMIT defaults to origin/main. The code of every module is compared, the list of shaders found, and N of them translated, spread over the game (default 200, 0 = none).
 Needs what a pack on a PC needs (docs/guides/pc-mac-packing.md). Run it with the Python that makes packs."""
 import argparse, hashlib, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -56,11 +56,15 @@ def main():
                 import gamedump
                 _, versions, _ = gamedump.scan(game); newest = max(versions, default=0)
                 source, main_file = gamedump.version_part(game, versions, newest, 'romfs'), gamedump.version_part(game, versions, newest, 'exefs') / 'main'
-                package, tables = work / 'split/pkg', [work / f'split/{t}.tsv' for t in ('shader_map', 'shader_facts', 'shader_pairs', 'pso_pairs')]
-                package.parent.mkdir()
-                run(ROOT, 'prepare/pack/split_android.py', source, main_file, package, *tables, DM_GAME=title, DM_GAMES_DIR=str(work / 'new/survey'), DM_GAMES_FIRST='1',
-                    DM_SPLIT_TARGETED='0', DM_SPLIT_SELECTED='0', DM_SPLIT_DUMP=str(game), NX_PACK_WORK=str(work / 'new'), NX_PACK_VERSION=str(newest))
+                found = {}
+                for name, tree in (('old', before), ('new', ROOT)):
+                    out = work / f'split-{name}'; out.mkdir(); package, tables = out / 'pkg', [out / f'{t}.tsv' for t in ('shader_map', 'shader_facts', 'shader_pairs', 'pso_pairs')]
+                    run(tree, 'prepare/pack/split_android.py', source, main_file, package, *tables, DM_GAME=title, DM_GAMES_DIR=str(work / 'new/survey'), DM_GAMES_FIRST='1',
+                        DM_SPLIT_TARGETED='0', DM_SPLIT_SELECTED='0', DM_SPLIT_DUMP=str(game), NX_PACK_WORK=str(work / name), NX_PACK_VERSION=str(newest))
+                    found[name] = files(out)
+                bad |= differs('shaders found', 'DM_SHADERS_VERSION', found['old'], found['new'])
                 keys = [r[3] for r in (l.split('\t') for l in tables[0].read_text().splitlines()) if len(r) == 5 and len(r[3]) == 16]
+                print(f'{len(keys)} shaders found', flush=True)
                 keys = [keys[i * len(keys) // a.shaders] for i in range(min(a.shaders, len(keys)))]
                 old, new = (translate(tree, title, package, work / 'new/survey', keys, work / f'spv-{name}') for name, tree in (('old', before), ('new', ROOT)))
                 bad |= differs('shaders', 'DM_SHADERS_VERSION', old, new)
