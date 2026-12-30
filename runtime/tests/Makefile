@@ -802,7 +802,7 @@ $(B)/t_memload: t_memload.c ../base/plat_load.h | $(B)
 run: $(B)/t_android_deaddraw
 $(B)/t_android_deaddraw: t_android_deaddraw.c $(VKA)/vka_deaddraw.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_deaddraw.c
-# The switches the pipelines made before play are compared by at a game's start (vka_buildset.h; vka_parts.inc, vka_pso.c vka_compute_cache_id)
+# The switches the pipelines made before play are compared by at a game's start (vka_buildset.h; vka_psoparts.c, vka_pso.c vka_compute_cache_id)
 run: $(B)/t_android_buildset
 $(B)/t_android_buildset: t_android_buildset.c $(VKA)/vka_buildset.h $(VKA)/vka_switches.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_android_buildset.c
@@ -811,7 +811,7 @@ $(B)/t_android_buildset: t_android_buildset.c $(VKA)/vka_buildset.h $(VKA)/vka_s
 run: $(B)/t_android_libsahead
 $(B)/t_android_libsahead: t_android_libsahead.c $(VKA)/vka_partshdr.h $(VKA)/vka_pwlist.h $(VKA)/vka_libsahead.h $(VKA)/vka_gkey.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_libsahead.c
-# A prepared shader part's id, including the numbers in existing stores (vka_parts.inc)
+# A prepared shader part's id, including the numbers in existing stores (vka_psoparts.c)
 run: $(B)/t_android_parts
 $(B)/t_android_parts: t_android_parts.c $(VKA)/vka_partid.h $(VKA)/vka_pwlist.h $(VKA)/vka_gkey.h | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I../.. -o $@ t_android_parts.c

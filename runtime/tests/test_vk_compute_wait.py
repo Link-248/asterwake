@@ -58,7 +58,7 @@ static void cs_build(gval *g, vka_shader *cs, const vka_layout *l, uint64_t a, u
     usleep((useconds_t)(cs->key % 1000) * 1000);
     pthread_mutex_lock(&g_mu); built++; g->p = cs->key < 1000000 ? (int)cs->key : 0; g->busy = 0; pthread_cond_broadcast(&g_busy_cv); pthread_mutex_unlock(&g_mu);
 }
-// The prepared programs fetched ahead (vka_csahead.inc): the keys in work
+// The prepared programs fetched ahead (vka_psocs.c): the keys in work
 enum { CA_MAX = 8 }; static pthread_mutex_t g_ca_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_ca_done = PTHREAD_COND_INITIALIZER;
 static pid_t g_ca_tid[CA_MAX];
 static uint64_t g_ca_now[CA_MAX], g_ca_late[CA_MAX]; static _Atomic int g_ca_busy; static _Atomic uint64_t g_ca_waits, g_ca_wait_ns, g_pw_wait_ns;

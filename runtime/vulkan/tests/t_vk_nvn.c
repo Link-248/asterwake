@@ -1338,7 +1338,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL m_cs(VkDevice d, VkPipelineCache pc, uint3
     int k = 0; while (k < nhad && had[k] != h) k++; if (k == nhad && k < 64) { had[nhad++] = h; g_newcs++; }
     pthread_mutex_unlock(&g_mmu); return g_cscreate(d, pc, n, ci, a, p);
 }
-// Compute programs fetched when they are bound (vka_csahead.inc): S_CSF is in the driver's cache and bound early, S_CSU too but still being fetched at its dispatch, S_CSI is not there
+// Compute programs fetched when they are bound (vka_psocs.c): S_CSF is in the driver's cache and bound early, S_CSU too but still being fetched at its dispatch, S_CSI is not there
 static _Atomic int g_ahead_cs, g_draw_cs, g_ahead_ms;
 static VKAPI_ATTR VkResult VKAPI_CALL w_cs(VkDevice d, VkPipelineCache pc, uint32_t n, const VkComputePipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *p) {
     char t[32] = ""; pthread_getname_np(pthread_self(), t, sizeof t); int ahead = !strcmp(t, "vk-csahead");
@@ -1992,7 +1992,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL s_slow(VkDevice d, VkPipelineCache pc, uin
     usleep(300000); return g_create(d, pc, n, ci, a, p);
 }
 static int kept_seen(NVNtexture *t) { begin(); states(); read_rt(t, 0); submit(); return covered(0); }
-static void g_keptdraw(void) {   // alone (main): a picture drawn once with a shader that is still being built (vka_later.inc)
+static void g_keptdraw(void) {   // alone (main): a picture drawn once with a shader that is still being built (vka_later.c)
     extern void mtl_set_frame(uint64_t); uint64_t vka_frame(void), f = vka_frame(); extern int vka_later_n; uint64_t vka_later_taken(void);
     static prog_t p = {.magic = MAGIC('P', 'R', 'O', 'G'), .nstage = 2}; uint8_t key[6][8] = {{0}}; p.serial = nvn_new_serial(); unlink("layer/lib/v-" DM_SHADERS_VERSION "/dmsh_vk.lib");
     for (int i = 0; i < 8; i++) { key[0][i] = (uint8_t)(KEY(S_VS) >> (56 - 8 * i)); key[1][i] = (uint8_t)(KEY(S_FSF) >> (56 - 8 * i)); } nvn_prog_keys_set(&p, key, 3);

@@ -1,4 +1,4 @@
-// The GPU half of an acceleration structure build (vka_accel.inc). The memory layouts it writes and the vertex formats follow nxnative 319ec4b's accel.metal (MIT).
+// The GPU half of an acceleration structure build (vka_accel.c). The memory layouts it writes and the vertex formats follow nxnative 319ec4b's accel.metal (MIT).
 // glslangValidator -V --target-env vulkan1.2 -Os -g0 --vn accel_spv -o accel.tmp vka_accel.comp
 // { echo "// Generated from vka_accel.comp"; echo "#pragma once"; sed -n '/^const /,$p' accel.tmp | sed '1s/^/static /'; } > vka_accel_spv.h
 #version 460

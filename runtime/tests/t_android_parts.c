@@ -1,4 +1,4 @@
-// The disk ids used both to prepare and to load a shader part (vka_parts.inc). No Vulkan device.
+// The disk ids used both to prepare and to load a shader part (vka_psoparts.c). No Vulkan device.
 #include <stdio.h>
 #include <stdlib.h>
 #include "vulkan/vka_partid.h"

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The occlusion test's depth pyramid (vka_memu_draw.inc, DM_VK_MESH_OCCLUSION; the levels: vka_memu_occ.h): one level a dispatch, one invocation a texel, each the
+// The occlusion test's depth pyramid (vka_memu.c, DM_VK_MESH_OCCLUSION; the levels: vka_memu_occ.h): one level a dispatch, one invocation a texel, each the
 // largest depth of the 2 x 2 texels below it (level 0: of the depth image, from_image 1; the next ones: of the level before in the buffer), a texel past the edge read
 // as the edge's own, so every covered texel counts. The buffer is the one the converted task modules read at VKA_MEMU_OCC_BINDING, from its first header (offsets in
 // words from there). Not game code

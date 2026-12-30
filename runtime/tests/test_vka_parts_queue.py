@@ -1,4 +1,4 @@
-"""The drawing parts step (vka_parts.inc pt_take): every pair once, and each pair being made is named by the crash record on disk while it is made"""
+"""The drawing parts step (vka_psoparts.c pt_take): every pair once, and each pair being made is named by the crash record on disk while it is made"""
 import pathlib, re, subprocess, tempfile, unittest
 from tools.parts import whole
 INCLUDES = [f'-I{pathlib.Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start

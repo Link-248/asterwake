@@ -1,4 +1,4 @@
-// Ray tracing (DM_VK_RAY; vka_accel.inc): structures built by the game's calls from vertices, indices, a transform and instances of every kind used here, then rays traced through them by a
+// Ray tracing (DM_VK_RAY; vka_accel.c): structures built by the game's calls from vertices, indices, a transform and instances of every kind used here, then rays traced through them by a
 // translated console program (test_dmsh_ampere_ttu.py trace(), which writes t_vk_rays_spv.h). Alone in its process: t_vk_nvn rays
 #if __has_include("t_vk_rays_spv.h")
 #include "t_vk_rays_spv.h"
