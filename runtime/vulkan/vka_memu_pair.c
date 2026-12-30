@@ -1,19 +1,8 @@
-// Two workgroups of a mesh or task shader in one workgroup of its compute form (included by vka_memu_spv.c; DM_VK_MEMU_PAIR). A Maxwell or Ampere mesh workgroup has 32
-// invocations; a library built for 64 lanes runs the compute form in 64-lane waves, so half of every wave is empty and costs what a full one does. The paired form has 64
-// invocations: lanes 0-31 are one of the game's workgroups, lanes 32-63 the next. The game's code runs as it is: a 64-lane library's shuffles, ballots and
-// reductions stay inside the invocation's own 32 lanes already (fragment shaders run that way). What is per workgroup becomes per half here: LocalInvocationIndex is the
-// index within the half, WorkgroupId.x and NumWorkgroups.x count halves, and each workgroup variable is an array of two. A barrier waits for both halves, so every barrier
-// has to be reached by all of them (vka_memu_pair_ok). The draw's last pair with an odd count has one workgroup too many: that half runs the last workgroup again (the
-// arena gets the same words twice, the game's own atomics add nothing: pv_live in vka_memu_cs)
-enum { PAIR_LANES = 32, BISubgroupLocalInvocationId = 41, BIWorkgroupSize = 25 };
-
-static int pair_is_atomic(uint32_t op) { return op >= 227 && op <= 242; }   // OpAtomicLoad .. OpAtomicXor
-static int pair_atomic_zero(uint32_t op) { return op == OpAtomicIAdd || op == 235 || op == 241 || op == 242; }   // IAdd, ISub, Or, Xor: a zero operand changes nothing
+#include "vka_memu_spv_parts.h"
 static int pair_mem_sc(uint32_t sc) { return sc == 2 || sc == SCStorageBuffer || sc == 5349; }   // Uniform (the old BufferBlock), StorageBuffer, PhysicalStorageBuffer
-static uint32_t pair_sc(const mod_t *m, uint32_t id) { uint32_t sc = ~0u; if (id < m->bound) ptr_pointee(m, m->rtype[id], &sc); return sc; }
 
 // Bytes of a workgroup type, 0 when not known
-static uint32_t pair_bytes(const mod_t *m, uint32_t t, int depth) {
+uint32_t pair_bytes(const mod_t *m, uint32_t t, int depth) {
     uint32_t op = T_op(m, t); if (!op || depth > 8) return 0;
     const uint32_t *d = T_w(m, t); uint32_t n = 0;
     if (op == OpTypeBool) return 4;
@@ -83,7 +72,7 @@ out:
 }
 
 // The second step, over the finished compute module of the paired entry point: 64 invocations, the built-ins and the workgroup variables per half. malloc'd
-static uint32_t *pair_lanes(const uint32_t *w, size_t n, size_t *on, char *err, size_t errn) {
+uint32_t *pair_lanes(const uint32_t *w, size_t n, size_t *on, char *err, size_t errn) {
     mod_t m; bld_t B; memset(&B, 0, sizeof B); sb_t O = {0}; uint32_t *ret = NULL, *hv = NULL;
     if (!mod_read(&m, w, n, err, errn)) { mod_free(&m); return NULL; }
     B.m = &m; B.next = m.bound; bld_base_types(&B);

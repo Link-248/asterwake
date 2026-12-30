@@ -1,6 +1,7 @@
 // Share the pool table search when a fragment shader reads many single words
 // with constant offsets from one address. Leave each load in its original block.
-// See vka_spv_rawgroup.inc for the cached load helper and the table.
+// See vka_spv_rawgroup.c for the cached load helper and the table.
+#include "vka_spvpatch_parts.h"
 enum { RP_MIN = 8, RP_ShiftRightLogical = 194, RP_ISub = 130, RP_ULessThanEqual = 178, RP_TypeFunction = 33 };
 typedef struct { uint32_t lo, hi, off, pos, table[2]; } rp_site;
 typedef struct { uint32_t v2, u64, page, lookup, read; size_t hot; } rp_helper;

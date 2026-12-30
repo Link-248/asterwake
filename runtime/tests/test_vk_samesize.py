@@ -1,4 +1,4 @@
-"""The Android renderer's vka_spv_samesize (runtime/vulkan/vka_spv_samesize.inc, DM_VK_SAME_SIZE): a plain 2D read at a screen-linear input's own position takes the pixel's
+"""The Android renderer's vka_spv_samesize (runtime/vulkan/vka_spv_samesize.c, DM_VK_SAME_SIZE): a plain 2D read at a screen-linear input's own position takes the pixel's
 exact place when the picture is as large as the target. Which reads are changed, and what position the added instructions give, worked out from the module itself."""
 from pathlib import Path
 import shutil
@@ -51,7 +51,7 @@ class SameSize(unittest.TestCase):
             d = Path(t)
             def do(*a):
                 r = subprocess.run([str(x) for x in a], capture_output=True, text=True); assert r.returncode == 0, r.stdout + r.stderr; return r.stdout
-            (d / 't.c').write_text(TOOL); do('cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2] / 'runtime'}', '-o', d / 't', d / 't.c', *(VKA / f for f in ('vka_spvpatch.c', 'vka_spv_bcast.c')))
+            (d / 't.c').write_text(TOOL); do('cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2] / 'runtime'}', '-o', d / 't', d / 't.c', *VKA.glob('vka_spv*.c'))
             def patch(read, more='', out='b.spv'):
                 (d / 's.frag').write_text(SHADER % (read, more)); do('glslangValidator', '-V', '--target-env', 'vulkan1.2', d / 's.frag', '-o', d / 'a.spv')
                 n = int(do(d / 't', d / 'a.spv', d / out)); n and do('spirv-val', '--target-env', 'vulkan1.2', d / out); return n

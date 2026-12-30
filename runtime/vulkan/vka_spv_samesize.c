@@ -1,4 +1,4 @@
-// vka_spv_samesize (part of vka_spvpatch.c): a pixel shader that reads a picture as large as its render target at the pixel's own place reads that texel alone.
+// vka_spv_samesize: a pixel shader that reads a picture as large as its render target at the pixel's own place reads that texel alone.
 //
 // Games work through chains of pictures of one size: a pass reads what the passes before it wrote, at a screen position its vertices carry without perspective (NVN's
 // screen-linear inputs). Every pixel then means the texel under it, and with that position exact a linear filter gives that texel alone. An interpolated position is not
@@ -6,6 +6,7 @@
 // clear value or the other side of an edge, the value read is one nobody wrote (Ocarina of Time: a red flash at the edge of the castle's water).
 // So where such a position, in texels, lies within SS_NEAR of gl_FragCoord, the read uses gl_FragCoord. That is told from the numbers at run time, x and y each on
 // their own: a read at another scale or with an offset keeps its position. Only positions that come straight from a NoPerspective input; nothing about a game is known here
+#include "vka_spvpatch_parts.h"
 enum { SS_DEPTH = 16, SS_FRAGCOORD = 15, SS_NC = 12 };
 #define SS_NEAR 0.0625f   // texels; more than the hardware's error, less than any offset a game means
 typedef struct { const uint32_t *w; uint32_t bound, *at; uint8_t *f; } ss_t;   // f: 1 NoPerspective, 2 centroid or per sample, 4 NonUniform

@@ -1,4 +1,4 @@
-"""The Android renderer's vka_spv_rawgroup (runtime/vulkan/vka_spv_rawgroup.inc, DM_VK_RAWGROUP): the raw global memory loads of a block checked and read in groups.
+"""The Android renderer's vka_spv_rawgroup (runtime/vulkan/vka_spv_rawgroup.c, DM_VK_RAWGROUP): the raw global memory loads of a block checked and read in groups.
 
 The fixture is test_vk_gmem_direct's main as a fragment shader (wide loads, runs of four and two words, the wide helper's words read after a load and once more later), as the
 library hands it over (promote_locals, loop_pool_search, cache_raw_loads), then vka_spv_rawload and vka_spv_rawgroup in both modes, as csm_rl runs them. test_vk_gmem_cache's
@@ -56,7 +56,7 @@ class GmemGroup(unittest.TestCase):
                 p[1], p[2] = c[1], c[2]; m.ins.remove(c)
             cls.before = spv.Module(m.data()); (d / 'b.spv').write_bytes(m.data())
             (d / 't.c').write_text(TOOL)
-            do('cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2] / 'runtime'}', '-o', d / 't', d / 't.c', *(VKA / f for f in ('vka_spvpatch.c', 'vka_spv_bcast.c')))
+            do('cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2] / 'runtime'}', '-o', d / 't', d / 't.c', *VKA.glob('vka_spv*.c'))
             cls.after, cls.n = {}, {}
             for mode in (1, 2):
                 cls.n[mode] = tuple(map(int, do(d / 't', d / 'b.spv', d / f'{mode}.spv', mode).split()))

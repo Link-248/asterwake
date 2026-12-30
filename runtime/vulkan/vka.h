@@ -753,7 +753,7 @@ typedef struct vka_shader {
     struct vka_memu_sh *memu_d;         // a task / mesh shader drawn through compute: its layout and compute / vertex forms (vka_memu.c), made at its first draw
     uint8_t memu;                       // such a form itself: 1 a mesh shader as compute (the arena, records and push constant in its layout), 3 a task shader as compute (those
                                         // and the occlusion test's buffer, VKA_MEMU_OCC_BINDING), 2 a generated vertex shader (the arena)
-    uint8_t memu_pair;                  // a compute form that runs two of the draw's workgroups in one (vka_memu_pair.inc): VKA_MEMU_F_PAIR_MESH / _TASK in the draw's record
+    uint8_t memu_pair;                  // a compute form that runs two of the draw's workgroups in one (vka_memu_pair.c): VKA_MEMU_F_PAIR_MESH / _TASK in the draw's record
     uint8_t memu_id;                    // generated vertex shader: flat PrimitiveId location + 1. Pixel shader: reads PrimitiveId
     uint8_t memu_ids;                   // generated vertex shader of a layout with idv: 1 shares its vertices and has no PrimitiveId output, 2 the expanded form that has it (vka_memu_vs_for)
     struct vka_shader *memu_ms;         // ... its mesh shader

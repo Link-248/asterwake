@@ -44,10 +44,10 @@ void vka_memu_rec_mesh(const vka_memu_layout *L, uint32_t rec[32]);
 // workgroups to the control word VKA_MEMU_CTL_MESH_WG / _TASK_WG (set 0 binding VKA_MEMU_CTL_BINDING). The search for the task takes the steps it needs unless the record has
 // VKA_MEMU_F_SEARCH_FULL (all 17, the old form; the result is the same)
 uint32_t *vka_memu_cs(const uint32_t *w, size_t nw, int soa, size_t *out_nw, char *err, size_t errn);
-// pair: two of the draw's workgroups in one of 64 invocations (vka_memu_pair.inc), for a library built for 64 lanes and a pipeline pinned to 64. The draw's record has
+// pair: two of the draw's workgroups in one of 64 invocations (vka_memu_pair.c), for a library built for 64 lanes and a pipeline pinned to 64. The draw's record has
 // VKA_MEMU_F_PAIR_MESH / _TASK then, and half the workgroups are dispatched. vka_memu_pair_ok: may this module (as the library has it) be paired? else *why
 uint32_t *vka_memu_cs2(const uint32_t *w, size_t nw, int soa, int pair, size_t *out_nw, char *err, size_t errn);
-uint32_t *vka_memu_many(const uint32_t *w, size_t n, size_t *out_nw, char *err, size_t errn);   // a finished compute form made to run up to VKA_MEMU_MANY_MAX draws in one dispatch (vka_memu_many.inc); NULL: not this one, err why
+uint32_t *vka_memu_many(const uint32_t *w, size_t n, size_t *out_nw, char *err, size_t errn);   // a finished compute form made to run up to VKA_MEMU_MANY_MAX draws in one dispatch (vka_memu_many.c); NULL: not this one, err why
 int vka_memu_pair_ok(const uint32_t *w, size_t nw, uint32_t shared_max, int votes, const char **why);   // votes: its only votes are those of vka_spv_early
 int vka_spv_exchanges(const uint32_t *w, size_t n);   // a compute exchange or reduction that vka_spv_lanes32 can try
 // A compute module of whole warps, or a task or mesh module of 32 invocations, for a chip with fewer lanes. NULL: not this one, err why

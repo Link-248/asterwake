@@ -76,7 +76,7 @@ class GmemPages(unittest.TestCase):
         cls.d = d = Path(tmp.name)
         (d / 'tool.c').write_text(TOOL)
         subprocess.run(['cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2] / 'runtime'}',
-                        '-o', d / 'tool', d / 'tool.c', VKA / 'vka_spvpatch.c', VKA / 'vka_spv_bcast.c'], check=True)
+                        '-o', d / 'tool', d / 'tool.c', *VKA.glob('vka_spv*.c')], check=True)
 
     def module(self, offsets=OFFSETS, **kw):
         src = self.d / 's.frag'

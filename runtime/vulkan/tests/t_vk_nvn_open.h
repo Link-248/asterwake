@@ -87,7 +87,7 @@ static void g_consoleprogs(void) {
         T(!bad, "console program, %s, %d: %d pixels wrong", N[k], n, bad); }
     free(t);
 }
-// A pixel shader that reads its triangle's corners (vka_spv_corners.inc): each pixel has the three values of the triangle over it, and what it puts together from them is what the rasterizer interpolates
+// A pixel shader that reads its triangle's corners (vka_spv_corners.c): each pixel has the three values of the triangle over it, and what it puts together from them is what the rasterizer interpolates
 static void g_corners(void) {
     if (!V.geom) { printf("LIMIT corners: the driver has no geometry shaders\n"); g_limits++; return; }
     NVNtexture *t = rt32();

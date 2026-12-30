@@ -201,7 +201,7 @@ static int alias_tail_ok(const vka_fd_memory *ex, uint32_t head, size_t n) {
 // pages behind a virtual pool's buffers (stitched) take it, or no view of a range over several pieces could be made (vka_geometry_view)
 static int place_exported(int stitched) { return V.fd_alias && !(stitched && V.placed); }
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, uint32_t head, int stitched) {
-    // A 4 KiB physical span can cross at most one segment start (vka_spv_rawpages.inc).
+    // A 4 KiB physical span can cross at most one segment start (vka_spv_rawpages.c).
     if (hi <= lo || hi - lo < 4096) return 0;
     VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
     vka_fd_memory exported = {.fd = -1};

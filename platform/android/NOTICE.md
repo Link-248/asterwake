@@ -73,7 +73,7 @@ The launcher's gate on adb control commands (`AdbControl.java`, Settings › ADB
 [Anka Native](https://github.com/EddizEge/AnkaNative) 0.2.2 by EddizEge (MIT: "Copyright (c) 2026 seedds", "Copyright (c) 2026 EddizEge" and the MIT permission notice
 in [LICENSE-MIT](../../LICENSE-MIT)). Thanks to them.
 
-The texture pool's read reports (`DM_VK_POOL_FB`: `vka_spv_pool_fb` in `runtime/vulkan/vka_spvpatch.c`, "Texture pool reads" in `vka_tex.c`) follow the design of
+The texture pool's read reports (`DM_VK_POOL_FB`: `vka_spv_pool_fb` in `runtime/vulkan/vka_spv_poolfb.c`, "Texture pool reads" in `vka_tex.c`) follow the design of
 [Anka Native](https://github.com/EddizEge/AnkaNative) 0.2.2's texture-use feedback by EddizEge (MIT: "Copyright (c) 2026 seedds", "Copyright (c) 2026 EddizEge" and the MIT
 permission notice in [LICENSE-MIT](../../LICENSE-MIT)): a bit per texture ID set before each read of the pool, the bitmap copied out and cleared at each submission's end. Written
 anew for this host, which rewrites the modules at pipeline time instead of in the shader library. Thanks to them.

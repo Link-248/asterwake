@@ -231,7 +231,7 @@
     X(DM_VK_GSR2_VREJ,           NAN, live, present, "", 0, "=<0..1>: overrides the GSR2 tune's velocity rejection strength") \
     X(DM_VK_GS_CLAIM,            1, restart, shader, "", 0, "0: geometry shaders' memory writes are not put under a per-primitive claim (vka_spv_gs_claim): they are...") \
     X(DM_VK_GS_FILL,             V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY, restart, shader, "", 0, "0 / 1: a geometry shader that may end a run without emitting anything emits one degenerate primitive instead...") \
-    X(DM_VK_CORNERS,             1, live, shader, "", 0, "0: a pixel shader that reads its triangle's corners is given no geometry shader (vka_spv_corners.inc): it reads undefined values") \
+    X(DM_VK_CORNERS,             1, live, shader, "", 0, "0: a pixel shader that reads its triangle's corners is given no geometry shader (vka_spv_corners.c): it reads undefined values") \
     X(DM_VK_GS_LINK,             1, live, shader, "", 0, "0: a geometry shader is not given outputs for the pixel shader's inputs it does not write (vka_spv_gs_link):...") \
     X(DM_VK_GS_SPV,              VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<file>: a geometry shader SPIR-V module t_android_spvpatch runs the memory write claim rewrite on and checks") \
     X(DM_VK_GUEST_FPCR,          VKS_AT_USE, restart, dev, "", 0, "1: the replay's threads and the driver's compiles (device creation, shader modules, pipelines) keep the FPCR...") \

@@ -21,7 +21,7 @@ typedef struct vka_memu_sh {
 #define VKA_MEMU_KEY_GL 0x00000000474c3130ull
 #define VKA_MEMU_KEY_VS 0x4d454d555f56535full
 #define VKA_MEMU_KEY_SOA 0x0000000000534f41ull   // XORed into a mesh shader's compute form and vertex shader made component-major (vka_memu_spv.h vka_memu_vword)
-// The derived forms by key tag: the compute form (GL depth 0, 1) and the vertex shader, each vertex-major, then component-major (prewarm: vka_memu_by_key, vka_pwshader.inc)
+// The derived forms by key tag: the compute form (GL depth 0, 1) and the vertex shader, each vertex-major, then component-major (prewarm: vka_memu_by_key, vka_shader.c)
 #define VKA_MEMU_KEY_IDS 0x0000000000494453ull   // XORed into the vertex shader that hands over the primitive's number, of a layout with idv (DM_VK_MEMU_SHARE)
 #define VKA_MEMU_KEY_MANY 0x000000004d414e59ull   // XORed into the compute form that runs several draws in one dispatch (DM_VK_MEMU_MANY)
 #define VKA_MEMU_NTAG 10

@@ -1,4 +1,4 @@
-// vka_spv_first_group (part of vka_spvpatch.c): whether the first workgroup of a compute module sets up memory for the others. A list builder has its very first invocation
+// vka_spv_first_group: whether the first workgroup of a compute module sets up memory for the others. A list builder has its very first invocation
 // reset the counter that every workgroup then adds to:
 //     if (gl_WorkGroupID.x * 32 + gl_LocalInvocationID.x == 0) list.count = 0;
 // The console starts workgroups in order. Vulkan promises no order, and a workgroup that adds before the reset loses its entries. vka_dispatch runs workgroup 0 of such a
@@ -6,6 +6,7 @@
 // Taken: ahead of the first barrier(), a selection of the entry point's outermost level around one block that stores to a storage buffer, whose condition is known from the
 // invocation's numbers alone, holds for the first invocation, and for no invocation tried in other workgroups. Not taken: a module that reads the number of workgroups from
 // the built-in, which each part of a split dispatch would answer with its own.
+#include "vka_spvpatch_parts.h"
 enum { FG_ControlBarrier = 224, FG_FnMax = 64, FG_Deep = 48 };
 typedef struct { const uint32_t *w; uint32_t bound; const uint32_t *def; const uint8_t *bi; uint32_t local[3], wg[3], lid[3]; int budget; } fg_env;
 static int fg_vec(const fg_env *f, uint32_t var, uint32_t k, uint32_t *v) {   // component k of a built-in input

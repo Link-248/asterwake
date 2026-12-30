@@ -53,7 +53,7 @@
 // Bits 16-23 and 24-31: the mesh and the task dispatch this draw shares with other draws of its shader + 1 (DM_VK_MEMU_MANY; 0 its own alone)
 #define VKA_MEMU_MESH_GROUP_AT 16
 #define VKA_MEMU_TASK_GROUP_AT 24
-#define VKA_MEMU_MANY_MAX 32      // the most draws in one dispatch: the length of the buffer arrays (vka_memu_many.inc)
+#define VKA_MEMU_MANY_MAX 32      // the most draws in one dispatch: the length of the buffer arrays (vka_memu_many.c)
 #define VKA_MEMU_MANY_BINDS 15    // the most buffers of a shader that may (15 x 32 and the emulation's own stay under the 512 descriptors of a draw, vka_draw.c g_w)
 // Behind the records: the shared dispatches' arguments {x, y, z, unused} (x, y the draws' largest, found on the GPU; z the draws), then the record index of each member
 #define VKA_MEMU_RECS 128         // the records of a batch (VKA_MEMU_ORDER_MAX)

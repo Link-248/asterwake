@@ -652,7 +652,7 @@ void spill_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t ns) {
     #undef PART
     #undef MIN
 }
-// A dispatch whose first workgroup resets what the others add to (vka_spv_first.inc): that workgroup alone, then the rest. DM_VK_FIRST_GROUP
+// A dispatch whose first workgroup resets what the others add to (vka_spv_first.c): that workgroup alone, then the rest. DM_VK_FIRST_GROUP
 void first_group_dispatch(uint32_t x, uint32_t y, uint32_t z) {
     uint32_t box[3][6]; int n = vka_after_first_group(x, y, z, box);
     vk.vkCmdDispatch(g_draw_cb, 1, 1, 1);

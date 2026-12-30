@@ -304,7 +304,7 @@ static int memu_dispatch(const vka_dstate *d, int st, vka_shader *cs, const vka_
     crash_dispatch(st == 6 ? "task through compute" : "mesh through compute", st == 6 ? MB.e[idx].ts->key : MB.e[idx].ms->key);
     return MEMU_RECORDED;
 }
-// ---------- Several draws in one dispatch (DM_VK_MEMU_MANY, vka_memu_many.inc) ----------
+// ---------- Several draws in one dispatch (DM_VK_MEMU_MANY, vka_memu_many.c) ----------
 static struct { int n, members; memu_grp g[VKA_MEMU_GROUPS_MAX]; uint8_t ent[2 * MEMU_MAX]; VkDescriptorBufferInfo bi[2 * MEMU_MAX][VKA_MEMU_MANY_BINDS]; } MG;
 uint64_t vka_memu_n_many, vka_memu_n_many_in;   // shared dispatches, the draws' steps in them
 _Static_assert(MEMU_MAX == VKA_MEMU_RECS && VKA_MEMU_GROUPS == VKA_MEMU_RECS * VKA_MEMU_REC_WORDS && VKA_MEMU_MEMBERS == VKA_MEMU_GROUPS + 4 * VKA_MEMU_GROUPS_MAX && VKA_MEMU_REC_BUF_WORDS == VKA_MEMU_MEMBERS + 2 * MEMU_MAX, "the records' buffer");

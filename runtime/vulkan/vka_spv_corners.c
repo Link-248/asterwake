@@ -1,6 +1,7 @@
 // The values of a triangle's corners in a pixel shader (vka_spvpatch.h). The translator declares each word group LDTRAM reads as a flat vec4 at location 64 + 3 * attribute + corner, and the coordinates between
 // the corners as BaryCoordKHR / BaryCoordNoPerspKHR; the vertex modules' padding (vk_android_spv.py init_outputs) writes a constant at those locations. Neither works on a device: a location past the limit, and
 // an extension Turnip does not have for the Adreno 740. So the pixel shader gets inputs at locations it leaves free, the vertex modules lose the padding, and a geometry shader writes the inputs
+#include "vka_spvpatch_parts.h"
 enum { CN_BASE = 64, CN_LOCS = 96, CN_BARY = 5286, CN_Capability = 17 };
 int vka_spv_corners(uint32_t *w, size_t *nw, vka_corner *out) {
     uint32_t id[VKA_CORNERS + 1], loc[VKA_CORNERS + 1], used = 0, model = ~0u; int n = 0, bary = 0; size_t i, end = *nw;

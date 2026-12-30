@@ -663,6 +663,8 @@ $(B)/t_android_joypair: t_android_joypair.c ../input/input_android.c ../input/in
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -Wl,-dead_strip -Iandroid_stub $(GINC) -o $@ t_android_joypair.c ../input/hle_haptics.c
 # The Android Vulkan replay's shader library reader and binding walker (runtime/vulkan/vka_shlib.c, vka_bind.c) with the vendored zstd decoder and the write log (vka_gml.h); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
 VKA = ../vulkan
+SPVPATCH = $(VKA)/vka_spvpatch.c $(filter-out %_bcast.c,$(wildcard $(VKA)/vka_spv_*.c))
+MEMU_SPV = $(addprefix $(VKA)/vka_memu_,spv.c pair.c lanes.c many.c) $(VKA)/vka_compute_lanes.c
 $(B)/zstddeclib.o: ../../third_party/zstd/zstddeclib.c | $(B)
 	$(CLANG) -O2 -w -c -o $@ $<
 $(B)/t_android_shlib: t_android_shlib.c ../gpu/nvn_push.h $(VKA)/vka_shlib.c $(VKA)/vka_shlib.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h $(VKA)/vka_gml.h $(VKA)/vka_mixed_binding.h ../gpu/dmsh_abi_vk.h ../gpu/dmsh_abi.h ../../versions.h $(B)/zstddeclib.o | $(B)
@@ -815,8 +817,8 @@ $(B)/t_android_parts: t_android_parts.c $(VKA)/vka_partid.h $(VKA)/vka_pwlist.h 
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I../.. -o $@ t_android_parts.c
 # The Android shader parts pass's actual queue, with a small shader library and no driver
 run: $(B)/t_android_partforms
-$(B)/t_android_partforms: t_android_partforms.c $(VKA)/vka_libsahead.h $(VKA)/vka_psoparts.c $(VKA)/vka_psoparts.h $(VKA)/vka_partshdr.h $(VKA)/vka_cachefile.h $(VKA)/vka_psopartjobs.c $(VKA)/vka_partid.h $(VKA)/vka_pwlist.h $(VKA)/vka_gkey.h $(VKA)/vka_spvpatch.c $(VKA)/vka_spv_intuse.inc $(VKA)/vka_spvpatch.h | $(B)
-	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -I../.. -o $@ t_android_partforms.c $(VKA)/vka_spvpatch.c -lz -pthread
+$(B)/t_android_partforms: t_android_partforms.c $(VKA)/vka_libsahead.h $(VKA)/vka_psoparts.c $(VKA)/vka_psoparts.h $(VKA)/vka_partshdr.h $(VKA)/vka_cachefile.h $(VKA)/vka_psopartjobs.c $(VKA)/vka_partid.h $(VKA)/vka_pwlist.h $(VKA)/vka_gkey.h $(SPVPATCH) $(VKA)/vka_spvpatch.h | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -I../.. -o $@ t_android_partforms.c $(SPVPATCH) -lz -pthread
 # Of the parts loaded ahead the newest stay (vka_partslive.h; vka_pso.c la_sweep, DM_VK_PARTS_KEEP)
 run: $(B)/t_android_partslive
 $(B)/t_android_partslive: t_android_partslive.c $(VKA)/vka_partslive.h | $(B)
@@ -905,8 +907,8 @@ $(B)/t_android_chunk: t_android_chunk.c $(VKA)/vka_chunk.h | $(B)
 # DM_VK_MEMU_MODS=<folder> checks the guest loads moved down to their first use (vka_memu_sink.h) on a folder of folded modules (DM_VK_MEMU_OUT's .in.spv)
 $(B)/t_android_layerreq: t_android_layerreq.c $(VKA)/vka_layerreq.h $(VKA)/vka_shlib.c $(VKA)/vka_shlib.h ../gpu/dmsh_abi_vk.h ../../versions.h $(B)/zstddeclib.o | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_layerreq.c $(VKA)/vka_shlib.c $(B)/zstddeclib.o -lpthread
-$(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_many.inc $(VKA)/vka_selftest_spv.h $(VKA)/vka_memu_spv.c $(VKA)/vka_memu_spv.h $(VKA)/vka_memu_pair.inc $(VKA)/vka_memu_lanes.inc $(VKA)/vka_compute_lanes.inc $(VKA)/vka_memu_sink.h $(VKA)/vka_memu_abi.h $(VKA)/vka_memu_order.h $(VKA)/vka_memu_size.h $(VKA)/vka_spvpatch.c $(VKA)/vka_spv_early.inc $(VKA)/vka_spv_flat.inc $(VKA)/vka_spv_vstore.inc $(VKA)/vka_shlib.c $(VKA)/vka_bind.c memu/memu_fixtures.h $(B)/zstddeclib.o $(VKA)/vka_memu_record.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_spvpatch.c $(VKA)/vka_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o
+$(B)/t_android_memu: t_android_memu.c $(VKA)/vka_selftest_spv.h $(MEMU_SPV) $(VKA)/vka_memu_spv.h $(VKA)/vka_memu_spv_parts.h $(VKA)/vka_memu_sink.h $(VKA)/vka_memu_abi.h $(VKA)/vka_memu_order.h $(VKA)/vka_memu_size.h $(SPVPATCH) $(VKA)/vka_shlib.c $(VKA)/vka_bind.c memu/memu_fixtures.h $(B)/zstddeclib.o $(VKA)/vka_memu_record.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_memu.c $(MEMU_SPV) $(SPVPATCH) $(VKA)/vka_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o
 # The occlusion test's depth pyramid levels and header (runtime/vulkan/vka_memu_occ.h, DM_VK_MESH_OCCLUSION)
 $(B)/t_android_memu_occ: t_android_memu_occ.c $(VKA)/vka_memu_occ.h $(VKA)/vka_memu_abi.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_memu_occ.c
@@ -921,27 +923,27 @@ $(B)/t_android_tf_index: t_android_tf_index.c $(VKA)/vka_tf_index.h | $(B)
 $(B)/t_android_quad_ind: t_android_quad_ind.c $(VKA)/vka_quad_indirect_spv.h | $(B)
 	$(CLANG) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -o $@ t_android_quad_ind.c
 
-# Compute shaders whose first workgroup resets what the others add to (vka_spv_first.inc, DM_VK_FIRST_GROUP); the shader cases need a GLSL compiler
+# Compute shaders whose first workgroup resets what the others add to (vka_spv_first.c, DM_VK_FIRST_GROUP); the shader cases need a GLSL compiler
 run: $(B)/t_android_spv_first_group
-$(B)/t_android_spv_first_group: t_android_spv_first_group.c $(VKA)/vka_spvpatch.c $(VKA)/vka_spv_first.inc $(VKA)/vka_spvpatch.h | $(B)
-	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_spv_first_group.c $(VKA)/vka_spvpatch.c
+$(B)/t_android_spv_first_group: t_android_spv_first_group.c $(SPVPATCH) $(VKA)/vka_spvpatch.h | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_spv_first_group.c $(SPVPATCH)
 	$@
 
-# Float textures a shader treats as whole numbers (vka_spv_intuse.inc), whose second version is made before play; needs a GLSL compiler
+# Float textures a shader treats as whole numbers (vka_spv_types.c), whose second version is made before play; needs a GLSL compiler
 run: $(B)/t_android_spv_intuse
-$(B)/t_android_spv_intuse: t_android_spv_intuse.c $(VKA)/vka_spvpatch.c $(VKA)/vka_spv_intuse.inc $(VKA)/vka_spvpatch.h | $(B)
-	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -I../.. -o $@ t_android_spv_intuse.c $(VKA)/vka_spvpatch.c
+$(B)/t_android_spv_intuse: t_android_spv_intuse.c $(SPVPATCH) $(VKA)/vka_spvpatch.h | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -I../.. -o $@ t_android_spv_intuse.c $(SPVPATCH)
 	$@
 
-# Early discards ahead of texture reads made demotions to a helper invocation (vka_spv_demote.inc, DM_VK_KILL_DEMOTE); spirv-val checks the results when it is there
+# Early discards ahead of texture reads made demotions to a helper invocation (vka_spv_demote.c, DM_VK_KILL_DEMOTE); spirv-val checks the results when it is there
 run: $(B)/t_android_spv_kill_demote
-$(B)/t_android_spv_kill_demote: t_android_spv_kill_demote.c $(VKA)/vka_spvpatch.c $(VKA)/vka_spv_demote.inc $(VKA)/vka_spvpatch.h | $(B)
-	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_spv_kill_demote.c $(VKA)/vka_spvpatch.c
+$(B)/t_android_spv_kill_demote: t_android_spv_kill_demote.c $(SPVPATCH) $(VKA)/vka_spvpatch.h | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_spv_kill_demote.c $(SPVPATCH)
 	$@
 
 # The replay's SPIR-V rewrite of integer-fed vertex inputs (vka_spvpatch.c): the selftest's vertex shader, validated by spirv-val when it is on the PATH; DM_VK_SPV_DIR=<.spv folder> adds those modules
-$(B)/t_android_spvpatch: t_android_spvpatch.c $(VKA)/vka_spvpatch.c $(VKA)/vka_spv_early.inc $(VKA)/vka_spv_flat.inc $(VKA)/vka_spv_vstore.inc $(VKA)/vka_spvpatch.h $(VKA)/vka_selftest_spv.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_spvpatch.c $(VKA)/vka_spvpatch.c
+$(B)/t_android_spvpatch: t_android_spvpatch.c $(SPVPATCH) $(VKA)/vka_spvpatch.h $(VKA)/vka_selftest_spv.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_spvpatch.c $(SPVPATCH)
 
 # Optional local-wireless host checks. COOP_DIR is the separately pinned module;
 # the default test run does not require it or open any network connection.

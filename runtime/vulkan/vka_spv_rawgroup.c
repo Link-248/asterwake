@@ -1,4 +1,4 @@
-// vka_spv_rawgroup (part of vka_spvpatch.c): a shader's raw global memory loads checked and read in groups.
+// vka_spv_rawgroup: a shader's raw global memory loads checked and read in groups.
 //
 // The raw load functions (the one vka_spv_rawload adds, and those of the library's cache_raw_loads) are F(lo, hi): is the address in the pool table entry kept last? then
 // load through it, else look it up. Turnip inlines every call, lookup and all, so a mesh shader with 120 of them is 43,000 instructions, of which the loads are a tenth,
@@ -15,19 +15,8 @@
 // words; if it holds, a block that loads and writes no Private word the check reads; else anything", and the group function holds copies of those two blocks, so a load
 // it makes itself is one F would have made at that moment, and F's result does not depend on what it kept (that is what its cache is). A call moves up only past
 // instructions that write no memory a raw load could read, and what its address needs moves with it only when it would give the same value there.
-enum { RG_CAP = 8, RG_MAXST = 4, RG_MAXHOT = 96 };
-typedef struct { uint32_t fn, ret, pt[2], plo, phi, cond, val, arr, stp[RG_MAXST], stj[RG_MAXST], stv[RG_MAXST]; int nst; size_t e0, e1, h0, h1; uint32_t kept[6], tb, tp, c0; } rg_fn;   // e0..e1: the check's instructions; h0..h1: the loads'; kept: the entry's words; tb: the table (0: rg_seed cannot be used)
-typedef struct { size_t pos; uint32_t fn, n, id, it[RG_CAP]; } rg_group;   // pos: the block's instruction it stands before; it: the calls (instructions of the block)
-typedef struct {
-    rl_mod m; uint32_t glsl, nb, tvoid, tbool, tb4, u32, fty[RG_CAP + 1][3]; vec_t o, d, f; rg_fn *fn; size_t nfn; uint32_t *map, *isfn; int bad;
-    size_t *at, *mv; uint32_t *grp, *slot, *from, *last, *seen, stamp; size_t n, cap; rg_group *g; size_t ng, gcap; vec_t gv;   // the block: at (word), mv (stands before), grp/slot (its call's group + 1, place), from (a load of a wide call's word: that call + 1)
-    int seed;
-} rg_t;
-#define RGE(v, ...) do { uint32_t x_[] = {__VA_ARGS__}; s->bad |= !put_n(v, x_, sizeof x_ / 4); } while (0)
-#define RGI(n, op) ((uint32_t)(n) << 16 | (uint32_t)(op))
+#include "vka_spvpatch_parts.h"
 static uint32_t rg_root(const rl_mod *m, uint32_t p) { for (uint32_t op; (op = rl_op(m, p)) == OpAccessChain || op == OpInBoundsAccessChain || op == OpCopyObject;) p = rl_w(m, p, 3); return p; }
-static uint32_t rg_class(const rl_mod *m, uint32_t p) { uint32_t t = rl_w(m, p, 1); return rl_op(m, t) == OpTypePointer ? rl_w(m, t, 2) : ~0u; }
-static int rg_plain(const uint32_t *x) { return (x[0] >> 16) < 5 || !(x[4] & 1); }   // a load that is not volatile
 
 // Are F's six words an entry's start, end and delta, low word first? Its check and the address it makes are worked out for addresses around an entry's ends
 static int rg_run(rg_t *s, const rg_fn *h, const uint32_t k[6], uint32_t lo, uint32_t hi, uint32_t adr[2]) {   // the check (-1: an instruction not known here); adr: where the first load reads
@@ -108,8 +97,6 @@ static int rg_shape(rg_t *s, size_t a, size_t e, rg_fn *h) {
     if (h->tb && !rg_entry(s, h)) h->tb = 0;
     return 1;
 }
-// ---------- one block: which calls stand together ----------
-static rg_fn *rg_called(const rg_t *s, const uint32_t *x) { return (x[0] & 0xffff) == OpFunctionCall && (x[0] >> 16) == 6 && x[3] < s->m.bound && s->isfn[x[3]] ? s->fn + s->isfn[x[3]] - 1 : NULL; }
 static size_t rg_idx(const rg_t *s, uint32_t id) {   // the block's instruction that makes id; n: another block, a constant, a parameter
     size_t p = id < s->m.bound ? s->m.at[id] : 0, a = 0, b = s->n; if (!p || !s->n || p < s->at[0] || p > s->at[s->n - 1]) return s->n;
     while (b - a > 1) { size_t c = (a + b) / 2; if (s->at[c] <= p) a = c; else b = c; }
@@ -178,7 +165,7 @@ static int rg_block(rg_t *s, size_t a, size_t e) {   // the block's groups; how 
     return k;
 }
 // ---------- the group function ----------
-static void rg_copy(rg_t *s, size_t a, size_t e) {   // F's instructions again, with map's operands
+void rg_copy(rg_t *s, size_t a, size_t e) {   // F's instructions again, with map's operands
     const uint32_t *w = s->m.w;
     for (size_t i = a; i < e; i += w[i] >> 16) {
         const uint32_t *x = w + i; uint32_t op = x[0] & 0xffff, len = x[0] >> 16;
@@ -188,26 +175,17 @@ static void rg_copy(rg_t *s, size_t a, size_t e) {   // F's instructions again, 
         s->map[x[2]] = r;
     }
 }
-static uint32_t rg_get(const rg_t *s, uint32_t id) { return s->map[id] ? s->map[id] : id; }
 static uint32_t rg_check(rg_t *s, const rg_fn *f, uint32_t lo, uint32_t hi) { s->map[f->plo] = lo; s->map[f->phi] = hi; rg_copy(s, f->e0, f->e1); return rg_get(s, f->cond); }
-static uint32_t rg_op2(rg_t *s, uint32_t op, uint32_t t, uint32_t a, uint32_t b) { uint32_t r = s->nb++; RGE(&s->f, RGI(5, op), t, r, a, b); return r; }
-static uint32_t rg_sel(rg_t *s, uint32_t t, uint32_t c, uint32_t a, uint32_t b) {
+uint32_t rg_sel(rg_t *s, uint32_t t, uint32_t c, uint32_t a, uint32_t b) {
     if (rl_op(&s->m, t) == OpTypeVector) {   // (one condition for a vector needs SPIR-V 1.4)
         uint32_t c4 = s->nb++; RGE(&s->f, RGI(7, OpCompositeConstruct), s->tb4, c4, c, c, c, c); c = c4;
     }
     uint32_t r = s->nb++; RGE(&s->f, RGI(6, OpSelect), t, r, c, a, b); return r;
 }
-static uint32_t rg_const(rg_t *s, uint32_t v) { uint32_t r = s->nb++; RGE(&s->d, RGI(4, OpConstant), s->u32, r, v); return r; }
 static uint32_t rg_word(rg_t *s, const rg_fn *f, int q, uint32_t v) {   // word q of F's array: read (v 0), or written
     uint32_t c = s->nb++, r = v; RGE(&s->f, RGI(5, OpAccessChain), f->stp[q], c, f->arr, f->stj[q]);
     if (v) RGE(&s->f, RGI(3, OpStore), c, v); else { r = s->nb++; RGE(&s->f, RGI(4, OpLoad), s->u32, r, c); }
     return r;
-}
-static uint32_t rg_at(rg_t *s, const rg_fn *f, uint32_t entry8, uint32_t k) {   // a word of the table: entry8 + k
-    uint32_t i = rg_op2(s, OpIAdd, s->u32, entry8, rg_const(s, k)), p = s->nb++, r = s->nb++; RGE(&s->f, RGI(6, OpAccessChain), f->tp, p, f->tb, f->c0, i, RGI(4, OpLoad), s->u32, r, p); return r;
-}
-static uint32_t rg_below(rg_t *s, uint32_t op, uint32_t alo, uint32_t ahi, uint32_t blo, uint32_t bhi) {   // (ahi:alo) op (bhi:blo), op < or <= of the low words
-    uint32_t lt = rg_op2(s, RL_ULessThan, s->tbool, ahi, bhi), eq = rg_op2(s, OpIEqual, s->tbool, ahi, bhi); return rg_op2(s, RL_LogicalOr, s->tbool, lt, rg_op2(s, RL_LogicalAnd, s->tbool, eq, rg_op2(s, op, s->tbool, alo, blo)));
 }
 static void rg_seed(rg_t *s, const rg_fn *f, uint32_t plo, uint32_t phi) {   // F's kept entry := the one a hint names, when it holds the address (vka_gmem.h: chunk << 13 | entry in word 6)
     uint32_t lo = s->nb++, hi = s->nb++; const uint32_t U = s->u32;
@@ -324,7 +302,7 @@ static void rg_write(rg_t *s) {
     free(head); free(next);
 }
 // The module's types and definitions and its raw load functions: 1, 0 when it has none (or is not read)
-static int rg_read(rg_t *s, size_t *epp, int any, size_t nf) {
+int rg_read(rg_t *s, size_t *epp, int any, size_t nf) {
     rl_mod *m = &s->m; const uint32_t *w = m->w; size_t nw = m->nw, ep = 0; uint32_t entry = 0;
     if (!any || !(m->at = calloc(w[3] + 1, 4))) return 0;
     m->bound = w[3]; s->nb = m->bound;
@@ -349,10 +327,6 @@ static int rg_read(rg_t *s, size_t *epp, int any, size_t nf) {
     }
     if (!s->nfn) return 0;
     *epp = ep; return 1;
-}
-static void rg_free(rg_t *s) {
-    free(s->m.at); free(s->fn); free(s->isfn); free(s->map); free(s->o.w); free(s->d.w); free(s->f.w); free(s->gv.w); free(s->g);
-    free(s->at); free(s->mv); free(s->grp); free(s->slot); free(s->from); free(s->last); free(s->seen);
 }
 uint32_t *vka_spv_rawgroup(const uint32_t *w, size_t nw, int mode, size_t *out_nw, int *groups, int *calls) {
     rg_t S = {.m = {w, nw, nw, 0, NULL}, .seed = mode == 2}, *s = &S; rl_mod *m = &s->m; size_t ep = 0, nf = 0; vec_t o = {0}; int any = 0; *out_nw = 0; *groups = *calls = 0;

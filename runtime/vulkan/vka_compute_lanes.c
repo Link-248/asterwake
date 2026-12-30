@@ -1,6 +1,8 @@
-// Compute workgroups of whole warps (vka_memu_lanes.inc). A 64-lane library also runs on 32: lane & 32 selects the low ballot word and lane & 96 adds
+// Compute workgroups of whole warps (vka_memu_lanes.c does this for task and mesh shaders). A 64-lane library also runs on 32: lane & 32 selects the low ballot word and lane & 96 adds
 // zero to a shuffle index. Expose exactly those 32 lanes, in LocalInvocationIndex order, and keep their memory separate from the next warp's and the program's.
 // Only on the path that would otherwise run each invocation as a subgroup of its own.
+#include "vka_memu_spv_parts.h"
+
 int vka_spv_exchanges(const uint32_t *w, size_t n) {
     for (size_t i = 5; i < n; i += w[i] >> 16) {
         uint32_t op = w[i] & 0xffff;
@@ -41,7 +43,7 @@ static int lc_in(const uint32_t *v, int n, uint32_t id) { for (int i = 0; i < n;
 // Track just enough of the translator's lane arithmetic to avoid exchanging a value with itself and reducing the unused half of a split reduction.
 static void lc_value(lc_t *s, size_t i) {
     const uint32_t *x = s->m.w + i; uint32_t op = x[0] & 0xffff, len = x[0] >> 16;
-    if (no_result(op) || len < 3 || x[2] >= s->m.bound) return;
+    if (memu_no_result(op) || len < 3 || x[2] >= s->m.bound) return;
     lc_id *r = s->id + x[2]; r->at = (uint32_t)i;
     if (r->copy) return;   // recognized before flattening split the index or neutral operand across segments
     if (op == OpLoad && s->m.bi[x[3]] == BISubgroupLocalInvocationId) r->self = LC_LANE;
@@ -576,7 +578,7 @@ static int lc_local(mod_t *m) {
     }
     return m->local[0] && m->local[1] && m->local[2];
 }
-static uint32_t *compute_lanes(const uint32_t *w, size_t n, uint32_t shared_max, size_t *on, char *err, size_t errn) {
+uint32_t *compute_lanes(const uint32_t *w, size_t n, uint32_t shared_max, size_t *on, char *err, size_t errn) {
     lc_t s = {0}; mod_t *m = &s.m; bld_t B = {0}; sb_t body = {0}, out = {0}; uint32_t *own = NULL, *ret = NULL;
     *on = 0;
     for (int pass = 0;; pass++) {

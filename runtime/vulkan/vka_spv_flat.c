@@ -1,4 +1,4 @@
-// vka_spv_flat (vka_spvpatch.c includes this): a workgroup's lanes brought together at every subgroup operation, for vka_spv_lanes32 (vka_memu_lanes.inc), which passes those
+// vka_spv_flat: a workgroup's lanes brought together at every subgroup operation, for vka_spv_lanes32 (vka_memu_lanes.c), which passes those
 // operations through workgroup memory and barriers. A warp counts only the lanes that are there: ones that returned, or took another branch, are not in the ballot. A barrier
 // needs all of them. So here every lane walks past every operation, with a mask that says whether it takes part:
 //
@@ -8,6 +8,7 @@
 // Code without an operation stays as it is, in a segment run under the mask. Only selections and loops that hold an operation are taken apart; such a loop goes on while any lane
 // is in it. Values that cross from one segment to another go through variables; pointers and images are made again where they are used. Functions of one block with an operation
 // are put in their callers first. Refused: phis, a switch around an operation, a jump out of a loop that stays whole
+#include "vka_spvpatch_parts.h"
 enum { FL_DEPTH = 64, FL_RETURN = 0 };
 typedef struct { size_t at, merge, term; uint32_t label; int x; } fl_blk;   // words: the label, the merge instruction (0: none), the terminator; x: it has an operation
 typedef struct {

@@ -1,9 +1,10 @@
-// The small draws of one mesh or task shader in one dispatch (included by vka_memu_spv.c; DM_VK_MEMU_MANY). A GPU may run the workgroups of one dispatch side by side but
+// The small draws of one mesh or task shader in one dispatch (DM_VK_MEMU_MANY). A GPU may run the workgroups of one dispatch side by side but
 // dispatches one after another, whatever their size: Ocarina of Time draws 29 creatures with one shader, a workgroup each, and the Adreno 740 took 0.1 ms for every one of them.
 // The converted module (vka_memu_cs, paired or not) reads its draw's record and bindings; here WorkgroupId.z says which draw it is: each buffer of the draw becomes an array
 // of VKA_MEMU_MANY_MAX of them, and the record's index comes from the batch's member list (VKA_MEMU_MEMBERS), which starts for this dispatch at the push constant.
 // x and y are the draws' largest counts (memu_common.glsl many): a workgroup past its own draw's count returns at once, as it always did.
 // WorkgroupId is the same in the whole workgroup, so the index is dynamically uniform. A shader with a texture of its own is left out: its samplers would need arrays too
+#include "vka_memu_spv_parts.h"
 uint32_t *vka_memu_many(const uint32_t *w, size_t n, size_t *on, char *err, size_t errn) {
     mod_t m; bld_t B; memset(&B, 0, sizeof B); sb_t O = {0}; uint32_t *ret = NULL, *set = NULL, *bind = NULL; uint8_t *k = NULL;   // k: per id 1 a buffer of the draw, 2 the push constant, 3 a chain into it
     err[0] = 0;
@@ -56,7 +57,7 @@ uint32_t *vka_memu_many(const uint32_t *w, size_t n, size_t *on, char *err, size
         }
         if (op == OpLoad || op == OpFunctionCall || op == OpStore || op == OpCopyMemory || op == OpCopyMemorySized || op == OpPtrAccessChain || op == 60 || op == 68 || op == 83 || op == OpBitcast ||
             op == OpSelect || op == OpPhi || op == OpReturnValue || pair_is_atomic(op) || (op >= 401 && op <= 403))   // any other instruction that can take a pointer
-            for (uint32_t j = no_result(op) ? 1 : 3; j < len; j++) if (x[j] < m.bound && k[x[j]] && !(op == OpLoad && j > 3) && !(op == OpStore && j > 2)) FAIL("a buffer used whole by instruction %u", op);
+            for (uint32_t j = memu_no_result(op) ? 1 : 3; j < len; j++) if (x[j] < m.bound && k[x[j]] && !(op == OpLoad && j > 3) && !(op == OpStore && j > 2)) FAIL("a buffer used whole by instruction %u", op);
         sb_raw(&O, x, len);
     }
     if (B.T.oom || O.oom) FAIL("out of memory");

@@ -37,7 +37,7 @@ def build(d):
     (d / 'module.inc').write_text(section(shader, 'static VkShaderModule spv_module_(', '// An instanced variant'))
     exe = d / 'compute'
     subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function', '-pthread', *INCLUDES, '-I', VK, '-I', d,
-                    Path(__file__).resolve().parents[2] / 'runtime/vulkan/tests/vk_compute_lanes.c', VK / 'vka_memu_spv.c', VK / 'vka_spvpatch.c', VK / 'vka_spv_bcast.c', '-o', exe], check=True)
+                    Path(__file__).resolve().parents[2] / 'runtime/vulkan/tests/vk_compute_lanes.c', *(VK / f'vka_memu_{x}.c' for x in ('spv', 'pair', 'lanes', 'many')), VK / 'vka_compute_lanes.c', *VK.glob('vka_spv*.c'), '-o', exe], check=True)
     return exe
 
 

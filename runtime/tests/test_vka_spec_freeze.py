@@ -11,7 +11,7 @@ import unittest
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 REPO = Path(__file__).resolve().parents[2]
-SRC = REPO / 'runtime/vulkan/vka_spvpatch.c'
+SRC = sorted((REPO / 'runtime/vulkan').glob('vka_spv*.c'))
 MAIN = r'''
 #include "vulkan/vka_spvpatch.h"
 #include <stdio.h>
@@ -60,7 +60,7 @@ class SpecFreeze(unittest.TestCase):
         if not cc: raise unittest.SkipTest('no C compiler')
         cls.d = tempfile.TemporaryDirectory(); d = Path(cls.d.name)
         (d / 'm.c').write_text(MAIN)
-        r = subprocess.run([cc, '-std=c11', '-O1', *INCLUDES, '-I', str(REPO / 'runtime/vulkan'), str(SRC), str(d / 'm.c'), '-o', str(d / 'freeze')], capture_output=True, text=True)
+        r = subprocess.run([cc, '-std=c11', '-O1', *INCLUDES, '-I', str(REPO / 'runtime/vulkan'), *map(str, SRC), str(d / 'm.c'), '-o', str(d / 'freeze')], capture_output=True, text=True)
         if r.returncode: raise AssertionError(r.stderr)
         cls.exe = d / 'freeze'
 

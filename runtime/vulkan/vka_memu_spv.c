@@ -15,79 +15,27 @@
 //   - points (OutputPoints, CullPrimitiveEXT) and per-primitive outputs are taken; unwritten primitives are the translator's degenerate (0, 0, 0) triangles or culled points;
 //   - a mesh workgroup's own index is its index among its task's (WorkgroupId), and without a task the draw's first workgroup is applied (it was not with VK_EXT_mesh_shader).
 // GPL-3.0-or-later: see vka_memu_abi.h.
-#include "vka_memu_spv.h"
-#include "vka_spvpatch.h"
-#include "vka_memu_abi.h"
-#include "vka_memu_sink.h"
-#include <pthread.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-enum {
-    OpNop = 0, OpUndef = 1, OpSource = 3, OpName = 5, OpMemberName = 6, OpString = 7, OpLine = 8, OpExtension = 10, OpExtInstImport = 11, OpExtInst = 12, OpMemoryModel = 14,
-    OpEntryPoint = 15, OpExecutionMode = 16, OpCapability = 17, OpTypeVoid = 19, OpTypeBool = 20, OpTypeInt = 21, OpTypeFloat = 22, OpTypeVector = 23, OpTypeArray = 28,
-    OpTypeRuntimeArray = 29, OpTypeStruct = 30, OpTypePointer = 32, OpTypeFunction = 33, OpConstantTrue = 41, OpConstantFalse = 42, OpConstant = 43,
-    OpFunction = 54, OpFunctionParameter = 55, OpFunctionEnd = 56, OpFunctionCall = 57, OpVariable = 59, OpLoad = 61, OpStore = 62, OpCopyMemory = 63, OpCopyMemorySized = 64,
-    OpAccessChain = 65, OpInBoundsAccessChain = 66, OpPtrAccessChain = 67, OpDecorate = 71, OpMemberDecorate = 72, OpCompositeConstruct = 80, OpCompositeExtract = 81,
-    OpImageWrite = 99, OpBitcast = 124, OpIAdd = 128, OpISub = 130, OpIMul = 132, OpUDiv = 134, OpUMod = 137, OpLogicalOr = 166, OpLogicalAnd = 167, OpSelect = 169, OpIEqual = 170,
-    OpINotEqual = 171, OpUGreaterThan = 172, OpULessThan = 176, OpULessThanEqual = 178, OpShiftRightLogical = 194, OpShiftLeftLogical = 196, OpBitwiseAnd = 199, OpControlBarrier = 224, OpMemoryBarrier = 225,
-    OpAtomicStore = 228, OpAtomicIAdd = 234, OpPhi = 245, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249, OpBranchConditional = 250, OpSwitch = 251, OpKill = 252, OpReturn = 253,
-    OpReturnValue = 254, OpUnreachable = 255, OpNoLine = 317, OpModuleProcessed = 330, OpExecutionModeId = 331, OpDecorateId = 332, OpTerminateInvocation = 4416,
-    OpEmitMeshTasksEXT = 5294, OpSetMeshOutputsEXT = 5295, OpDemoteToHelperInvocation = 5380, OpDecorateString = 5632, OpMemberDecorateString = 5633,
-};
-enum { SCUniformConstant = 0, SCInput = 1, SCOutput = 3, SCWorkgroup = 4, SCPrivate = 6, SCFunction = 7, SCPushConstant = 9, SCStorageBuffer = 12, SCTaskPayload = 5402 };
-enum { DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecFlat = 14, DecInvariant = 18, DecNonWritable = 24, DecLocation = 30, DecBinding = 33, DecDescriptorSet = 34,
-       DecOffset = 35, DecNoContraction = 42, DecPerPrimitive = 5271 };
+#include "vka_memu_spv_parts.h"
 // Floating-point arithmetic whose result NoContraction may decorate: OpFNegate, OpFAdd, OpFSub, OpFMul, OpFDiv, OpFRem, OpFMod, the vector and matrix products, OpDot
 static int fp_arith(uint32_t op) { return op == 127 || op == 129 || op == 131 || op == 133 || op == 136 || op == 140 || op == 141 || (op >= 142 && op <= 148); }
-enum { BIPosition = 0, BIPointSize = 1, BIClipDistance = 3, BICullDistance = 4, BIPrimitiveId = 7, BINumWorkgroups = 24, BIWorkgroupId = 26, BILocalInvocationIndex = 29, BIVertexIndex = 42,
-       BIPrimitivePointIndices = 5294, BIPrimitiveLineIndices = 5295, BIPrimitiveTriangleIndices = 5296, BICullPrimitive = 5299 };
-enum { EMVertex = 0, EMFragment = 4, EMGLCompute = 5, EMTask = 5364, EMMesh = 5365 };
-enum { XMOutputVertices = 26, XMOutputPoints = 27, XMLocalSize = 17, XMOutputLines = 5269, XMOutputPrimitives = 5270, XMOutputTriangles = 5298 };
 enum { CapShader = 1, CapMeshShading = 5283 };
-
-#define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
-
-// ---------- Words out ----------
-typedef struct { uint32_t *w; size_t n, cap; int oom; } sb_t;
-static void sb_put(sb_t *b, uint32_t x) {
+void sb_put(sb_t *b, uint32_t x) {
     if (b->oom) return;
     if (b->n == b->cap) { size_t c = b->cap ? 2 * b->cap : 1024; uint32_t *p = realloc(b->w, c * 4); if (!p) { b->oom = 1; return; } b->w = p; b->cap = c; }
     b->w[b->n++] = x;
 }
-static void sb_raw(sb_t *b, const uint32_t *x, size_t n) { for (size_t i = 0; i < n; i++) sb_put(b, x[i]); }
-static void sb_ins(sb_t *b, uint32_t op, const uint32_t *a, uint32_t na) { sb_put(b, (na + 1) << 16 | op); sb_raw(b, a, na); }
-#define INS(b, op, ...) do { const uint32_t a_[] = {__VA_ARGS__}; sb_ins((b), (op), a_, (uint32_t)(sizeof a_ / sizeof a_[0])); } while (0)
 static void sb_str_ins(sb_t *b, uint32_t op, const uint32_t *pre, uint32_t npre, const char *s, const uint32_t *post, uint32_t npost) {   // an instruction with a string operand
     uint32_t sw = (uint32_t)(strlen(s) / 4 + 1);
     sb_put(b, (1 + npre + sw + npost) << 16 | op); sb_raw(b, pre, npre);
     uint32_t t[64] = {0}; memcpy(t, s, strlen(s) < 255 ? strlen(s) : 255); sb_raw(b, t, sw); sb_raw(b, post, npost);
 }
-
-// ---------- The module read ----------
-typedef struct {
-    const uint32_t *w; size_t n; uint32_t bound;
-    size_t *def;              // per id: the word index of the instruction that declares it before the first function (0: none there)
-    uint32_t *rtype;          // per id: its result type (every instruction with one, functions included)
-    uint32_t *cval; uint8_t *isc;   // per id: an OpConstant's 32-bit value
-    int32_t *bi, *loc; uint8_t *perprim, *block;   // per id: BuiltIn (-1 none), Location (-1 none), PerPrimitiveEXT, Block
-    size_t first_fn;          // word index of the first OpFunction
-    size_t ep;                // the OpEntryPoint
-    uint32_t model, entry;
-    int primitive_id;
-    uint32_t local[3];
-} mod_t;
-static int no_result(uint32_t op) {   // function-body instructions without [result type, result] in words 1-2
+int memu_no_result(uint32_t op) {   // function-body instructions without [result type, result] in words 1-2
     return op == OpStore || op == OpBranch || op == OpBranchConditional || op == OpSwitch || op == OpReturn || op == OpReturnValue || op == OpKill || op == OpUnreachable
         || op == OpSelectionMerge || op == OpLoopMerge || op == OpLabel || op == OpCopyMemory || op == OpCopyMemorySized || op == OpImageWrite || op == OpAtomicStore
         || op == OpTerminateInvocation || op == OpFunctionEnd || op == OpControlBarrier || op == OpMemoryBarrier || op == OpLine || op == OpNoLine || op == OpNop
         || op == OpDemoteToHelperInvocation || op == 218 || op == 219 || op == OpEmitMeshTasksEXT || op == OpSetMeshOutputsEXT;
 }
-static int type_decl(uint32_t op) { return op >= OpTypeVoid && op <= 39; }   // OpType* (result in word 1)
-static void mod_free(mod_t *m) { free(m->def); free(m->rtype); free(m->cval); free(m->isc); free(m->bi); free(m->loc); free(m->perprim); free(m->block); }
-static int mod_read(mod_t *m, const uint32_t *w, size_t n, char *err, size_t errn) {
+int mod_read(mod_t *m, const uint32_t *w, size_t n, char *err, size_t errn) {
     memset(m, 0, sizeof *m); m->w = w; m->n = n;
     if (n < 5 || w[0] != 0x07230203) FAIL("not SPIR-V");
     uint32_t b = m->bound = w[3];
@@ -115,7 +63,7 @@ static int mod_read(mod_t *m, const uint32_t *w, size_t n, char *err, size_t err
                 m->def[w[i + 2]] = i; m->rtype[w[i + 2]] = w[i + 1];
                 if (op == OpConstant && len >= 4) { m->cval[w[i + 2]] = w[i + 3]; m->isc[w[i + 2]] = 1; }
             }
-        } else if (!no_result(op) && len >= 3 && w[i + 2] < b) m->rtype[w[i + 2]] = w[i + 1];
+        } else if (!memu_no_result(op) && len >= 3 && w[i + 2] < b) m->rtype[w[i + 2]] = w[i + 1];
         i += len;
     }
     if (!m->ep) FAIL("no entry point");
@@ -123,18 +71,15 @@ static int mod_read(mod_t *m, const uint32_t *w, size_t n, char *err, size_t err
 fail:
     return 0;
 }
-static uint32_t T_op(const mod_t *m, uint32_t t) { return t < m->bound && m->def[t] ? m->w[m->def[t]] & 0xffff : 0; }
-static const uint32_t *T_w(const mod_t *m, uint32_t t) { return m->w + m->def[t]; }   // (after T_op said it is declared)
-static uint32_t ptr_pointee(const mod_t *m, uint32_t pt, uint32_t *sc) { if (T_op(m, pt) != OpTypePointer) return 0; if (sc) *sc = T_w(m, pt)[2]; return T_w(m, pt)[3]; }
 // A scalar type: 'f' float 32, 'u' uint 32, 'i' int 32, 'b' bool, 0 other
-static int scalar_kind(const mod_t *m, uint32_t t) {
+int scalar_kind(const mod_t *m, uint32_t t) {
     uint32_t op = T_op(m, t); const uint32_t *d = op ? T_w(m, t) : NULL;
     if (op == OpTypeFloat && d[2] == 32) return 'f';
     if (op == OpTypeInt && d[2] == 32) return d[3] ? 'i' : 'u';
     if (op == OpTypeBool) return 'b';
     return 0;
 }
-static uint32_t array_len(const mod_t *m, uint32_t t, uint32_t *elem) {   // an OpTypeArray's length (0: not one, or not a constant)
+uint32_t array_len(const mod_t *m, uint32_t t, uint32_t *elem) {   // an OpTypeArray's length (0: not one, or not a constant)
     if (T_op(m, t) != OpTypeArray) return 0;
     const uint32_t *d = T_w(m, t); uint32_t c = d[3];
     if (elem) *elem = d[2];
@@ -278,14 +223,6 @@ void vka_memu_rec_mesh(const vka_memu_layout *L, uint32_t rec[32]) {
     }
     rec[VKA_MEMU_R_VW] = L->vw; rec[VKA_MEMU_R_MAXV] = L->max_v;
 }
-
-// ---------- Building ----------
-// New types, constants and variables (appended to the module's declarations), each made once
-typedef struct {
-    const mod_t *m; sb_t T; uint32_t next;
-    struct { uint32_t op, a, b, c, id; } cache[96]; int nc;
-    uint32_t t_void, t_bool, t_u32, t_f32, t_v3u, t_v4f;
-} bld_t;
 static uint32_t find_type(const mod_t *m, uint32_t op, uint32_t a, uint32_t b, uint32_t c, int na) {   // an existing type of this form (OpTypePointer: not a payload one, which is moved)
     if (!m) return 0;
     for (size_t i = 5; i < m->first_fn;) {
@@ -295,7 +232,7 @@ static uint32_t find_type(const mod_t *m, uint32_t op, uint32_t a, uint32_t b, u
     }
     return 0;
 }
-static uint32_t ty(bld_t *B, uint32_t op, uint32_t a, uint32_t b, uint32_t c, int na) {
+uint32_t ty(bld_t *B, uint32_t op, uint32_t a, uint32_t b, uint32_t c, int na) {
     if (op != OpTypePointer || a != SCTaskPayload) { uint32_t t = find_type(B->m, op, a, b, c, na); if (t) return t; }
     for (int i = 0; i < B->nc; i++) if (B->cache[i].op == op && B->cache[i].a == a && B->cache[i].b == b && B->cache[i].c == c) return B->cache[i].id;
     uint32_t id = B->next++;
@@ -303,8 +240,7 @@ static uint32_t ty(bld_t *B, uint32_t op, uint32_t a, uint32_t b, uint32_t c, in
     if (B->nc < 96) B->cache[B->nc++] = (typeof(B->cache[0])){op, a, b, c, id};
     return id;
 }
-static uint32_t ptr(bld_t *B, uint32_t sc, uint32_t t) { return ty(B, OpTypePointer, sc, t, 0, 2); }
-static uint32_t cu(bld_t *B, uint32_t v) {   // a uint constant
+uint32_t cu(bld_t *B, uint32_t v) {   // a uint constant
     const mod_t *m = B->m;
     if (m) for (size_t i = 5; i < m->first_fn;) { uint32_t o = m->w[i] & 0xffff, len = m->w[i] >> 16; if (o == OpConstant && len == 4 && m->w[i + 1] == B->t_u32 && m->w[i + 3] == v) return m->w[i + 2]; i += len; }
     for (int i = 0; i < B->nc; i++) if (B->cache[i].op == OpConstant && B->cache[i].a == B->t_u32 && B->cache[i].b == v) return B->cache[i].id;
@@ -313,8 +249,7 @@ static uint32_t cu(bld_t *B, uint32_t v) {   // a uint constant
     return id;
 }
 static uint32_t cf(bld_t *B, float f) { uint32_t v; memcpy(&v, &f, 4); uint32_t id = B->next++; INS(&B->T, OpConstant, B->t_f32, id, v); return id; }
-static uint32_t gvar(bld_t *B, uint32_t ptype, uint32_t sc) { uint32_t id = B->next++; INS(&B->T, OpVariable, ptype, id, sc); return id; }
-static void bld_base_types(bld_t *B) {
+void bld_base_types(bld_t *B) {
     B->t_void = ty(B, OpTypeVoid, 0, 0, 0, 0); B->t_bool = ty(B, OpTypeBool, 0, 0, 0, 0);
     B->t_u32 = ty(B, OpTypeInt, 32, 0, 0, 2); B->t_f32 = ty(B, OpTypeFloat, 32, 0, 0, 1);
     B->t_v3u = ty(B, OpTypeVector, B->t_u32, 3, 0, 2); B->t_v4f = ty(B, OpTypeVector, B->t_f32, 4, 0, 2);
@@ -327,17 +262,6 @@ static uint32_t words_block(bld_t *B, sb_t *A, int nonwritable) {
     if (nonwritable) INS(A, OpMemberDecorate, st, 0, DecNonWritable);
     return st;
 }
-
-// Function code: ids from B->next; F the function's words
-typedef struct { bld_t *B; sb_t *F; } fn_t;
-static uint32_t op2(fn_t *f, uint32_t op, uint32_t t, uint32_t a, uint32_t b) { uint32_t id = f->B->next++; INS(f->F, op, t, id, a, b); return id; }
-static uint32_t op1(fn_t *f, uint32_t op, uint32_t t, uint32_t a) { uint32_t id = f->B->next++; INS(f->F, op, t, id, a); return id; }
-static uint32_t sel(fn_t *f, uint32_t t, uint32_t c, uint32_t a, uint32_t b) { uint32_t id = f->B->next++; INS(f->F, OpSelect, t, id, c, a, b); return id; }
-static uint32_t ld(fn_t *f, uint32_t t, uint32_t p) { return op1(f, OpLoad, t, p); }
-static uint32_t ext(fn_t *f, uint32_t t, uint32_t v, uint32_t k) { return op2(f, OpCompositeExtract, t, v, k); }
-static uint32_t chain2(fn_t *f, uint32_t pt, uint32_t base, uint32_t i0, uint32_t i1) { uint32_t id = f->B->next++; INS(f->F, OpAccessChain, pt, id, base, i0, i1); return id; }
-static uint32_t chain1(fn_t *f, uint32_t pt, uint32_t base, uint32_t i0) { uint32_t id = f->B->next++; INS(f->F, OpAccessChain, pt, id, base, i0); return id; }
-static uint32_t label(fn_t *f) { uint32_t id = f->B->next++; INS(f->F, OpLabel, id); return id; }
 // "if (c) {" ... "}": the then label made, the merge returned (fn_endif places it)
 static uint32_t fn_if(fn_t *f, uint32_t c) { uint32_t t = f->B->next++, mg = f->B->next++; INS(f->F, OpSelectionMerge, mg, 0); INS(f->F, OpBranchConditional, c, t, mg); INS(f->F, OpLabel, t); return mg; }
 static void fn_endif(fn_t *f, uint32_t mg) { INS(f->F, OpBranch, mg); INS(f->F, OpLabel, mg); }
@@ -393,10 +317,6 @@ static int explicit_shader_cap(const uint32_t *w, size_t nw) {
         if (w[i + 1] == CapShader) return 1;
     return 0;
 }
-
-#include "vka_memu_pair.inc"
-#include "vka_memu_lanes.inc"
-#include "vka_memu_many.inc"
 
 uint32_t *vka_memu_cs(const uint32_t *w, size_t nw, int soa, size_t *out_nw, char *err, size_t errn) { return vka_memu_cs2(w, nw, soa, 0, out_nw, err, errn); }
 uint32_t *vka_memu_cs2(const uint32_t *win, size_t nw, int soa, int pair, size_t *out_nw, char *err, size_t errn) {

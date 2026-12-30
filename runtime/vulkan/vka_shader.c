@@ -1080,7 +1080,7 @@ vka_shader *vka_shader_gs_input(vka_shader *s, int vertices) {
 out:
     pthread_mutex_unlock(&mu); return v;
 }
-// The geometry shader a pixel shader needs that reads its triangle's corners or the coordinates between them (vka_spv_corners.inc); NULL: it reads none, or it cannot be made (logged). Its key is the pixel
+// The geometry shader a pixel shader needs that reads its triangle's corners or the coordinates between them (vka_spv_corners.c); NULL: it reads none, or it cannot be made (logged). Its key is the pixel
 // shader's with VKA_CORNER_KEY_XOR, so a recorded pipeline names it (vka_shader_by_key). Made once per pixel shader; the draws of every other shader cost a look at one byte
 // ponytail: the vertex shader's clip distances, layer and viewport are not passed on; add them to vka_spv_corner_gs when a game's vertex shader writes one with such a pixel shader
 vka_shader *vka_shader_corner_gs(vka_shader *fs) {
@@ -1168,7 +1168,7 @@ VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t umask, uint32_t sma
     }
     return mod || swz ? mod : vka_shader_module(s, DMSH_VK_MOD_BASE);   // a refused swizzle takes the base in pstate_fill, so it also gets the base part id
 }
-// The base pixel module with the float outputs of umask / smask retyped for integer attachments (vka_spvpatch.c vka_spv_fout_retype): made once per pair of masks, as the vertex ones
+// The base pixel module with the float outputs of umask / smask retyped for integer attachments (vka_spv_types.c vka_spv_fout_retype): made once per pair of masks, as the vertex ones
 VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask) {
     VkShaderModule mod = VK_NULL_HANDLE; char err[256] = "";
     pthread_mutex_lock(&g_mu);
@@ -1198,7 +1198,7 @@ VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t sm
         vka_shader *one_[1] = {s}; vka_shader_pin(one_, 1); (void)(make); vka_shader_unpin(one_, 1); \
     }
 int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) { MOD_ASK(vin_find(s->fout, umask, smask), vka_shader_fout_module(s, umask, smask)) }
-// A compute module with the float storage images at bindings of umask / smask retyped as uint / int images (vka_spvpatch.c vka_spv_img_retype), for integer textures bound
+// A compute module with the float storage images at bindings of umask / smask retyped as uint / int images (vka_spv_types.c vka_spv_img_retype), for integer textures bound
 // there: made once per pair of masks from the module the pipeline would use (cs_variant, as vka_shader_cs_module). VK_NULL_HANDLE when it cannot be made (logged): the caller
 // keeps the base pipeline, whose bound views read the bits as floats (vka_tex.c class_twin)
 struct vka_imgmod { struct vka_imgmod *next; uint64_t u, s; vka_mh h;
@@ -1525,7 +1525,108 @@ int vka_shader_variant_key(uint64_t key) {
     int ok = lib_ready();
     return ok && !vka_shlib_find(&g_lib, key) && vka_shlib_find(&g_lib, key ^ VKA_INST_KEY_XOR);
 }
-#include "vka_pwshader.inc"
+// Prewarm resolves all stages of a key against one mapping. With an empty prepared library the
+// layer owns the original task/mesh entry. Pin it until layer_make has copied that entry.
+static const vka_shlib *pw_library(vka_lyh **held) {
+    *held = NULL;
+    if (!lib_ready()) return NULL;
+    if (!g_lib_empty) return &g_lib;
+    *held = vka_ly_get(&g_ly);
+    return *held ? (*held)->obj : NULL;
+}
+// A key the prepared library lacks is NULL here, as layer_make's is for the layer: vka_shader_by_key then asks the layer, and a key neither has counts as
+// incompatible in the prewarm's summary. vka_shader_make on such a key recorded a bad shader and printed "not in the shader library; its draws are skipped" for
+// every shader the prewarm list takes from the layer (Ocarina of Time on a kept library: the first 64 at every launch, each then made from the layer; no draw skipped)
+// A sampled keep plays the layer's entry of a stage where it differs from the kept library's (vka_prog_shaders, vka_kept_layer_wins), another shader object than the kept
+// entry's. The prewarm takes that one too, so its pipelines are made with the others before play: it used to make the kept entry's, and each differing shader's
+// pipelines were compiled at its first draw (0.3.45-aw36, Ocarina of Time's rewritten raw-load vertex shaders: 5 to 7 pipelines and 3 to 9 s in one frame in Castle Town).
+// NULL = the kept library's shader is the one played (no sampled keep, the layer lacks the key or has the same bytes), or the layer's was refused.
+// Not covered: a program that lacks a stage in the kept library takes every stage the layer has, also of the same bytes; a prewarm record is resolved a key at a time
+static int pw_layer_differs(const vka_shlib *layer, const dmsh_vk_entry *e, const dmsh_vk_entry *main_entry) {
+    return vka_kept_layer_wins(g_kept, 0, 1, vka_shlib_entry_hash(layer, e) == vka_shlib_entry_hash(&g_lib, main_entry));
+}
+static vka_shader *pw_layer_shader(uint64_t key) {
+    if (g_kept != VKA_KEPT_SAMPLED) return NULL;
+    const dmsh_vk_entry *mk = vka_shlib_find(&g_lib, key);
+    vka_lyh *LH = mk ? vka_ly_get(&g_ly) : NULL;
+    const dmsh_vk_entry *en = LH ? vka_shlib_find(LH->obj, key) : NULL;
+    vka_shader *s = en && pw_layer_differs(LH->obj, en, mk) ? layer_make(LH->obj, key) : NULL;
+    vka_ly_put(&g_ly, LH);
+    return s;
+}
+static vka_shader *pw_make_shader(const vka_shlib *L, uint64_t key) {
+    if (L == &g_lib && !vka_shlib_find(L, key)) return NULL;
+    if (L == &g_lib) { vka_shader *s = pw_layer_shader(key); if (s) return s; }
+    return L == &g_lib ? vka_shader_make(L, key) : layer_make(L, key);
+}
+// Each generated stage has one of the key tags (vka_memu.h vka_memu_tag: three forms, each in two vertex orders). An ordinary key takes precedence.
+// The caller checks the literal key before checking these possible parents in order.
+static const dmsh_vk_entry *pw_memu_parent(const vka_shlib *L, uint64_t key, int form) {
+    const dmsh_vk_entry *e = vka_shlib_find(L, key ^ vka_memu_tag(form));
+    if (!e || (e->stage != DMSH_VK_STAGE_TS && e->stage != DMSH_VK_STAGE_MS)) return NULL;
+    if (vka_memu_tag_gl(form) && !(e->flags & DMSH_VK_F_GL_DEPTH)) return NULL;
+    if ((vka_memu_tag_vs(form) || vka_memu_tag_soa(form)) && e->stage != DMSH_VK_STAGE_MS) return NULL;   // (a task shader has no vertex shader and one vertex order)
+    return e;
+}
+static vka_shader *pw_resolve_shader(const vka_shlib *L, uint64_t key) {
+    if (V.memu && !vka_shlib_find(L, key)) {
+        for (int i = 0; i < VKA_MEMU_NTAG; i++) {
+            const dmsh_vk_entry *e = pw_memu_parent(L, key, i);
+            if (!e) continue;
+            vka_shader *s = pw_make_shader(L, e->key);
+            if (!s) continue;
+            vka_shader *derived = vka_memu_form_of(s, i);
+            if (derived) return derived;
+            break;
+        }
+    }
+    const dmsh_vk_entry *fs = vka_shlib_find(L, key) ? NULL : vka_shlib_find(L, key ^ VKA_CORNER_KEY_XOR);
+    if (fs && fs->stage == DMSH_VK_STAGE_FS) { vka_shader *s = pw_make_shader(L, fs->key); return s ? vka_shader_corner_gs(s) : NULL; }
+    return pw_make_shader(L, key);
+}
+vka_shader *vka_shader_by_key(uint64_t key) {
+    vka_lyh *held;
+    const vka_shlib *L = pw_library(&held);
+    vka_shader *s = L ? pw_resolve_shader(L, key) : NULL;
+    vka_ly_put(&g_ly, held);
+    if (!s && L == &g_lib) {
+        held = vka_ly_get(&g_ly);
+        if (held) s = pw_resolve_shader(held->obj, key);
+        vka_ly_put(&g_ly, held);
+    }
+    return s;
+}
+int vka_shader_memu_key(uint64_t key) {
+    vka_lyh *held;
+    const vka_shlib *L = pw_library(&held);
+    int derived = 0;
+    if (L && !vka_shlib_find(L, key))
+        for (int i = 0; i < VKA_MEMU_NTAG && !derived; i++) derived = pw_memu_parent(L, key, i) != NULL;
+    vka_ly_put(&g_ly, held);
+    return derived;
+}
+
+int vka_shader_lib_has(uint64_t key) { return lib_ready() && vka_shlib_find(&g_lib, key) != NULL; }
+
+// A private parent for a shader made before play. Borrow the selected library and build the same corrected binding records as play.
+// Compute conversion needs neither a live parent module nor a constant buffer. The caller releases the borrow after using the derived shader.
+vka_shader *vka_memu_parent_open(uint64_t key, vka_lyh **held) {
+    const vka_shlib *lib = pw_library(held);
+    const dmsh_vk_entry *e = lib ? vka_shlib_find(lib, key) : NULL;
+    if (lib == &g_lib && (!e || g_kept == VKA_KEPT_SAMPLED)) {
+        *held = vka_ly_get(&g_ly);
+        const vka_shlib *layer = *held ? (*held)->obj : NULL;
+        const dmsh_vk_entry *le = layer ? vka_shlib_find(layer, key) : NULL;
+        if (le && (!e || pw_layer_differs(layer, le, e))) { e = le; lib = layer; }
+    }
+    vka_shader *s = e && (e->stage == DMSH_VK_STAGE_MS || e->stage == DMSH_VK_STAGE_TS) ? make_new(lib, key, 1) : NULL;
+    if (s && !s->bad) return s;
+    free(s); vka_ly_put(&g_ly, *held); *held = NULL;
+    return NULL;
+}
+void vka_memu_parent_close(vka_shader *s, vka_lyh *held) {
+    free(s); vka_ly_put(&g_ly, held);
+}
 // s was made from the run-time layer: its lib is the entry's own copy (layer_make), never the game's library; a variant copies its base whole (vka_shader_remap), lib included
 int vka_shader_from_layer(const vka_shader *s) { return s && s->lib && s->lib != &g_lib; }
 

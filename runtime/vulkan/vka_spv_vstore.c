@@ -1,4 +1,4 @@
-// vka_spv_vstore (vka_spvpatch.c includes this): a mesh shader's vertices written straight to their outputs, without a copy in workgroup memory.
+// vka_spv_vstore: a mesh shader's vertices written straight to their outputs, without a copy in workgroup memory.
 //
 // The translator keeps every vertex in a workgroup array and copies it to the outputs at the end (translator SpirvMeshEntry: mesh_vertex_copy, mesh_plane_store):
 //
@@ -10,6 +10,7 @@
 //     main: seen[own vertices] = 0; barrier; body; barrier; outputs of own vertices not seen = f(defaults)              body: vstore(vertex, values...) at the vertex's last value
 //
 // vstore is made from main's own f. Everything is matched by shape, nothing by name; a module that differs in anything is left alone. Only for the way to the compute form
+#include "vka_spvpatch_parts.h"
 enum { VS_PLANES = 64, VS_OUT = 32, VS_BASES = 8, VS_GROUPS = 256, VS_FNS = 16, VS_NEWC = 64 };
 #define VSI(n, op) ((uint32_t)(n) << 16 | (op))
 typedef struct { uint32_t vert, def, block, entry, n, id[VS_PLANES], bits, fn; size_t last; uint64_t set; } vs_group;   // the values of one vertex in one block (id by plane), the last call; def: the block of the vertex number, entry: the function's first block

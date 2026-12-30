@@ -1,4 +1,4 @@
-// vka_spv_early (vka_spvpatch.c includes this): a task or mesh shader that throws its workgroup away late, stopped early.
+// vka_spv_early: a task or mesh shader that throws its workgroup away late, stopped early.
 //
 // Culling shaders work out the whole lane first and test "does this lane draw?" near the end: `if (!alive) return;` after thousands of instructions, though what decides it (a
 // distance, a flag in a constant buffer) is known near the top. Here the decision is asked at the top of the longest stretch without an outside effect before that test (R):
@@ -10,9 +10,9 @@
 // may is alive's own logic. An input of it that is plain arithmetic on constant data moves up with what it needs (the same instruction, not a copy, so both see the same
 // bits); any other is tried with both values, and the results are or-ed. TAIL is a copy with alive replaced by its dead value; when anything in it still needs a value of R that cannot
 // move, the module is left alone. So lanes that skip do exactly the writes they would have done, and nothing about a game or a shader is known here
+#include "vka_spvpatch_parts.h"
 enum { ES_MIN_WORDS = 1500, ES_SLICE = 128, ES_MOVES = 256, ES_UNKNOWN = 3, ES_CHAIN = 8192, ES_DEPTH = 1500, ES_NEWC = 32, ES_LATER = 64 };   // R's least size; most instructions one input, all inputs move; most inputs tried both ways; ...; most places tried in one stretch
 enum { ES_READY = 1, ES_LOGIC, ES_BOOL, ES_BITS };   // a value of alive's logic: there at P, worked out again, tried as false and true, tried as 0 and ~0
-#define RLI(n, op) ((uint32_t)(n) << 16 | (op))
 typedef struct { size_t start, j, end; int up; uint8_t live, esc, never; } es_con;   // a selection (start == j: its merge instruction) or loop (start: its label) of the tail, up to its merge label; up: the one around it
 typedef struct {
     const uint32_t *w; rl_mod m; uint32_t nb, glsl, u32, tb;

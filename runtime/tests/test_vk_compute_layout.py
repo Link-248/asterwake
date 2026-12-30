@@ -167,7 +167,7 @@ static int vka_cache_replace(const char *path, const char *data, size_t n) {
 '''
         header = (VK / 'vka.h').read_text()
         source += header[header.index('typedef struct { unsigned end, skipped, kept, count; } vka_compute_update;'):header.index('unsigned vka_compute_pass_list(')]
-        source += function((VK / 'vka_compute_lanes.inc').read_text(), 'int vka_spv_exchanges(') + '\n'
+        source += function((VK / 'vka_compute_lanes.c').read_text(), 'int vka_spv_exchanges(') + '\n'
         source += function(code, 'static int cs_lanes_changed(') + '\n'
         source += code[code.index('// Keep shader and layout creation'):code.index("// For the boot hold's compute pass")]
         source += r'''

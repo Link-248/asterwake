@@ -843,7 +843,7 @@ static void la_one(const la_job *j) {
     if (store && la_over_budget()) { atomic_fetch_add(&g_la_budget, 1); return; }
     vka_shader *sh[VKA_NSTAGE]; memset(sh, 0, sizeof sh);
     for (unsigned i = 0; i < j->n; i++) {
-        // As a prewarm record's: the game's library, else the run-time layer, and a sampled keep's differing layer entry (vka_pwshader.inc). Thread-safe: the prewarm
+        // As a prewarm record's: the game's library, else the run-time layer, and a sampled keep's differing layer entry (vka_shader.c). Thread-safe: the prewarm
         // threads resolve with it, the shader table under vka_shader.c's own lock
         vka_shader *s = vka_shader_by_key(j->key[i]);
         int st = s && s->e ? vka_nvn_stage(s->e->stage) : -1;

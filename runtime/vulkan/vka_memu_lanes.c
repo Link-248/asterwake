@@ -1,14 +1,15 @@
-// A task or mesh workgroup on a chip with fewer than 32 lanes (included by vka_memu_spv.c; Mali has 16, SwiftShader 4). A Maxwell or Ampere mesh workgroup is one warp of 32: its
+// A task or mesh workgroup on a chip with fewer than 32 lanes (Mali has 16, SwiftShader 4). A Maxwell or Ampere mesh workgroup is one warp of 32: its
 // lane number is the vertex it writes, and its ballots and shuffles number the survivors across the workgroup. One-invocation subgroups (single_lane) make every lane lane 0,
 // so all 32 write vertex 0 and the rest stay as they were. Here the lane number is LocalInvocationIndex, and what the lanes tell each other goes through workgroup memory:
 //   ballot(p)      every lane ors its bit into a word of its own (zeroed at the function's start, a barrier), a barrier, the word
 //   shuffle(v, l)  every lane stores v into its slot of an array, a barrier, the slot of lane l & 31. Shuffles of one value share its array
 //   reduce(v)      like a ballot, with the reduction's own atomic and its neutral value
 // A barrier has to be reached by every invocation, so each operation has to stand outside selections and loops and after no return, in a function that runs once. Where one does
-// not, vka_spv_flat (vka_spv_flat.inc) first makes every lane walk past all of them; loops[]: the merges of the loops they then go round together. (A construct's merge block is taken to
+// not, vka_spv_flat (vka_spv_flat.c) first makes every lane walk past all of them; loops[]: the merges of the loops they then go round together. (A construct's merge block is taken to
 // come after its other blocks, as the translator writes them and vka_memu_pair_ok takes them too)
-enum { LN_LANES = 32, LN_MOST = 64, LN_LOOPS = 16 };
-static uint32_t ln_atomic(uint32_t op, uint32_t *none) {   // a reduction's atomic operation (0: not one of these)
+#include "vka_memu_spv_parts.h"
+enum { LN_MOST = 64, LN_LOOPS = 16 };
+uint32_t ln_atomic(uint32_t op, uint32_t *none) {   // a reduction's atomic operation (0: not one of these)
     *none = op == 353 ? 0x7fffffffu : op == 354 || op == 359 ? ~0u : op == 356 ? 0x80000000u : 0;
     switch (op) { case 339: case 360: return 241; case 349: return 234; case 353: return 236; case 354: return 237; case 356: return 238; case 357: return 239; case 359: return 240; case 361: return 242; default: return 0; }
 }
@@ -126,7 +127,6 @@ fail:
     free(O.w); free(B.T.w); free(lt); mod_free(&m);
     return ret;
 }
-#include "vka_compute_lanes.inc"
 
 uint32_t *vka_spv_lanes32(const uint32_t *w, size_t n, uint32_t shared_max, size_t *on, char *err, size_t errn) {
     // Keep the task and mesh modules byte for byte. Their one warp has its own storage layout and loop vote.

@@ -27,7 +27,7 @@ PATCH = '''#include <stdlib.h>
 #include <stdint.h>
 #include <stddef.h>
 #pragma clang attribute push (__attribute__((internal_linkage)), apply_to = function)
-#include "vulkan/vka_spvpatch.c"
+#include "vulkan/vka_spv_types.c"
 #pragma clang attribute pop
 '''
 
