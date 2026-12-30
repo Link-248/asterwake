@@ -1318,7 +1318,7 @@ enum { NLC = 1024 };   // direct-mapped by 64 KiB block of the address: the leve
 typedef struct { uintptr_t lo, hi; VkBuffer buf; VkDeviceAddress bda; uint32_t head; } seg_view;
 // A slot also keeps the gap around the last address it missed: no segment lies in [lo, hi) of it. An address in no segment (a virtual pool's, most of all) took g_rw and the
 // search at every lookup. After 3decker-NX a66cece1b (GPL-3.0-or-later)
-typedef struct { uint64_t gen; seg_view s[NLC]; uintptr_t gap[NLC][2]; } lcache;
+typedef struct { uint64_t gen; seg_view last[2]; uint32_t lru; seg_view s[NLC]; uintptr_t gap[NLC][2]; } lcache;
 _Static_assert(NLC == 1 << (64 - 54), "the slot is the top 10 bits of a hash");
 static __thread lcache *t_lc;
 static pthread_key_t g_lc_key;   // frees a thread's cache (56 KB) at its exit: a game that starts loader threads for every level left one behind for each
@@ -1348,11 +1348,17 @@ static const seg_view *lookup(uintptr_t a, seg_view *tmp) {   // the segment hol
     if (__builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed)) c = &g_rlc;
     else { c = t_lc; if (!c) c = t_lc = lc_new(); }
     uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
+    if (c && c->gen == gen) {
+        // 2-entry MRU segment check before hashing into the 56 KiB direct-mapped table:
+        // avoids L1D misses and 64 KiB block hash collisions across large geometry / UBO pools.
+        if (a >= c->last[0].lo && a < c->last[0].hi) return &c->last[0];
+        if (a >= c->last[1].lo && a < c->last[1].hi) return &c->last[1];
+    }
     int keep = lookup_keep();   // hashed: the plain mask puts ranges 64 MiB apart in one slot
     unsigned li = keep ? (unsigned)((uint64_t)(a >> 16) * 0x9E3779B97F4A7C15ull >> 54) : (unsigned)(a >> 16) & (NLC - 1);
     seg_view *e = c ? &c->s[li] : NULL;
     if (e && c->gen == gen) {
-        if (a >= e->lo && a < e->hi) return e;
+        if (a >= e->lo && a < e->hi) { c->last[c->lru ^= 1] = *e; return e; }
         if (keep && a >= c->gap[li][0] && a < c->gap[li][1]) return NULL;
     }
     if (c == &g_rlc) atomic_fetch_add_explicit(&g_lk_search, 1, memory_order_relaxed);
@@ -1361,12 +1367,12 @@ static const seg_view *lookup(uintptr_t a, seg_view *tmp) {   // the segment hol
         atomic_fetch_add_explicit(c == &g_rlc ? &g_lkw_rec_ns : &g_lkw_oth_ns, mono_ns() - t0, memory_order_relaxed);
     }
     gen = atomic_load_explicit(&g_sg_gen, memory_order_relaxed);   // (it moves only under the write lock: it names the table searched here)
-    if (c && c->gen != gen) { memset(c->s, 0, sizeof c->s); memset(c->gap, 0, sizeof c->gap); c->gen = gen; }
+    if (c && c->gen != gen) { memset(c->last, 0, sizeof c->last); memset(c->s, 0, sizeof c->s); memset(c->gap, 0, sizeof c->gap); c->gen = gen; }
     int i = sg_find(a); const seg_view *r = NULL;
     if (i >= 0 && a < g_sg[i].hi) {
         const seg_t *s = &g_sg[i];
         *tmp = (seg_view){s->lo, s->hi, s->buf, s->bda, s->head}; r = tmp;
-        if (c) *e = *tmp;
+        if (c) { *e = *tmp; c->last[c->lru ^= 1] = *tmp; }
     } else if (c) {   // from the segment before it to the one after it
         c->gap[li][0] = i >= 0 ? g_sg[i].hi : 0; c->gap[li][1] = i + 1 < g_nsg ? g_sg[i + 1].lo : UINTPTR_MAX;
     }

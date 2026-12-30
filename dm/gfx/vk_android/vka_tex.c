@@ -286,6 +286,7 @@ void vka_tex_alias_stats(char *b, size_t n) {
              by[0][0] / 1e6, cnt[0], by[0][1] / 1e6, by[1][0] / 1e6, cnt[1], by[1][1] / 1e6, by[2][0] / 1e6, cnt[2], by[2][1] / 1e6, gw / 1e6);
 }
 static _Atomic uint32_t g_tgen, *g_tver, *g_sver;   // the recording thread's view memo: see unref_locked
+static inline void tex_bind_gen_bump(void);         // defined below with direct registry state
 static _Atomic uint8_t *g_tisbuf;                   // per texture ID: registered as a buffer texture (vka_tex_id_is_buffer)
 static smap_ent *map_get(uint64_t s) { return vksm_get(&g_smap, s); }
 // The whole view memo expires (g_tgen). Every texture of the scene is then looked up again at its next draw, 1 to 2 us each on the recording thread. DM_VK_TEX_SCOPED (live, default 1):
@@ -294,10 +295,10 @@ static smap_ent *map_get(uint64_t s) { return vksm_get(&g_smap, s); }
 // The mode changes under g_tmu (vka_tex_prepare), and an entry is always checked against both, so a change of mode leaves no stale view
 static int g_scoped = 1; static _Atomic uint64_t g_memo_flush, g_memo_miss;
 static _Atomic int g_memo_again;   // a view was made in the image's own format although the image may still be remade with the asked one (image_view): looked up again from the next frame
-static void memo_flush(void) { atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release); atomic_fetch_add_explicit(&g_memo_flush, 1, memory_order_relaxed); }
+static void memo_flush(void) { atomic_fetch_add_explicit(&g_tgen, 1, memory_order_release); atomic_fetch_add_explicit(&g_memo_flush, 1, memory_order_relaxed); tex_bind_gen_bump(); }
 void vka_tex_memo_stats(uint64_t *flush, uint64_t *miss) { *flush = atomic_load_explicit(&g_memo_flush, memory_order_relaxed); *miss = atomic_load_explicit(&g_memo_miss, memory_order_relaxed); }
-static void map_del(uint64_t s) { if (vksm_del(&g_smap, s) && !g_scoped) memo_flush(); }
-static void map_del_im(vka_img *im) { if (im && vksm_del_im(&g_smap, im) && !g_scoped) memo_flush(); }
+static void map_del(uint64_t s) { if (vksm_del(&g_smap, s)) { tex_bind_gen_bump(); if (!g_scoped) memo_flush(); } }
+static void map_del_im(vka_img *im) { if (im && vksm_del_im(&g_smap, im)) { tex_bind_gen_bump(); if (!g_scoped) memo_flush(); } }
 static int cpuw_take(uint64_t s, int add) {   // add: insert; else: remove and say whether it was there
     if (add) { vksm_put(&g_cpuw, s, NULL); return 0; }
     return vksm_del(&g_cpuw, s);
@@ -2577,6 +2578,9 @@ static treg_ent *direct_texture(int id) {
     if (id < TEX_IDS || !vka_direct_pools) return NULL;
     return page_entry(&g_high_tex, id, sizeof(treg_ent), 0);
 }
+static _Atomic uint64_t g_tex_bind_gen = 1;         // monotonic generation bumped on any texture/sampler/mapping change (consecutive-draw bind elision)
+static inline void tex_bind_gen_bump(void) { atomic_fetch_add_explicit(&g_tex_bind_gen, 1, memory_order_release); }
+uint64_t vka_tex_bind_gen(void) { return atomic_load_explicit(&g_tex_bind_gen, memory_order_acquire); }
 static void mark_video_entries(treg_ent *entries, int count, uint64_t serial, uint32_t stride) {
     for (int i = 0; i < count; i++) if (entries[i].t.serial == serial) {
         entries[i].t.d.flags |= NVN_TEXTURE_FLAGS_LINEAR;
@@ -2594,6 +2598,7 @@ static uint64_t g_rebase;
 static void redirty_id(int id) {   // texture ID id written again at this submission (caller holds g_tmu)
     // A new resident mip range or backing image also changes the recorder's cached view.
     if (g_tver) atomic_fetch_add_explicit(&g_tver[id], 1, memory_order_release);
+    tex_bind_gen_bump();
     dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
 }
 static unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with im's texture, written again at this submission (caller holds g_tmu)
@@ -3352,6 +3357,7 @@ static void img_evict_(vka_img *im, int ids, int reason) {   // ids 0: the calle
     if (ids) redirty_ids(im);
     if (park_drop_locked(im)) return;   // (a parked image: no serial maps it, so vksm_release_image would let nothing go)
     if (V.descriptor_join) memo_flush();
+    else tex_bind_gen_bump();
     vksm_release_image(&g_smap, im, unref_locked);
 }
 static void img_evict_locked(vka_img *im) { img_evict_(im, 1, RC_AGE); }
@@ -4832,6 +4838,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
     }
     if (im) { im->last_frame = vka_frame(); img_used(im); }
     if (!vksm_put(&g_smap, t->serial, im) && im) { unref_locked(im); im = NULL; }
+    else tex_bind_gen_bump();
     pthread_mutex_unlock(&g_tmu);
     if (throttle) vka_up_throttle();
     return im;
@@ -4881,6 +4888,7 @@ void vka_tex_drop_pool(const void *pool) {
     // Mip children have serial mappings but no separate entry in g_live.
     if (V.descriptor_join) memo_flush();
     size_t serials = vksm_release_pool(&g_smap, pool, unref_locked);
+    if (serials && !V.descriptor_join) tex_bind_gen_bump();
     if (ndrop || serials) {
         for (int id = 1; id < g_ntreg; id++) {
             if (g_treg[id].t.pool == pool)
@@ -5901,6 +5909,7 @@ static void treg(int id, const tex_t *t, const view_t *v, int img) {
     if (idlog_id(id)) { idlog_watch(t->serial);
         VLOG("id log: frame %llu ID %d registered: serial %llu target %d format %#x %ux%ux%u storage %p size %#llx%s", (unsigned long long)vka_frame(), id, (unsigned long long)t->serial,
              t->d.target, t->d.format, t->d.width, t->d.height, t->d.depth, (void *)t->mem, (unsigned long long)t->L.size, img ? " (image table)" : ""); }
+    tex_bind_gen_bump();
     if (id >= TEX_IDS) { pthread_mutex_unlock(&g_tmu); return; }
     if (g_pfb_st && !img) g_pfb_st[id] |= PFB_NEW;   // (tex_ahead)
     dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
@@ -5944,6 +5953,7 @@ int mtl_registered_samp(int id, samp_par *out) {
 void mtl_reg_samp(int id, const samp_par *p) {
     if (id < 0) return;
     pthread_mutex_lock(&g_tmu);
+    tex_bind_gen_bump();
     if (id >= SAMP_IDS) {
         high_sampler *e = page_entry(&g_high_samp, id, sizeof *e, p != NULL);
         if (e) *e = p ? (high_sampler){*p, 1} : (high_sampler){0};
@@ -7598,6 +7608,7 @@ static void rel_rewrite_locked(void) {   // the IDs whose slot names a released 
         dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, (int)id);
         n++;
     }
+    if (n) tex_bind_gen_bump();
     g_rel_n += (uint64_t)g_nrel; g_rel_ids += n;
     static int nl; if (n && nl < 16) { nl++; VLOGQ(pool, "pool slots: %u slots named %d released images%s: written again (%llu images, %llu slots so far; DM_VK_POOL_REL_REWRITE)",
                                                    n, g_nrel, g_rel_over ? " (and more)" : "", (unsigned long long)g_rel_n, (unsigned long long)g_rel_ids); }

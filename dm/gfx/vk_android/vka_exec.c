@@ -221,7 +221,11 @@ void vka_rp_queue_activate(uint64_t serial) {
     if (S.serial == serial) return;
     int i = 0; while (i < g_nqs && g_qs[i].serial != S.serial) i++;
     if (S.serial) { if (i == g_nqs && g_nqs < NQS) g_nqs++; if (i < NQS) g_qs[i] = S; }
-    for (i = 0; i < g_nqs; i++) if (g_qs[i].serial == serial) { S = g_qs[i]; return; }
+    for (i = 0; i < g_nqs; i++) if (g_qs[i].serial == serial) {
+        S = g_qs[i];
+        if (S.d.inited) { S.d.dirty = VKA_DF_ALL; S.d.pso_dirty = VKA_PF_ALL; S.d.vb_dirty = VKA_VB_DIRTY_ALL; }
+        return;
+    }
     memset(&S, 0, sizeof S); S.serial = serial;
 }
 void vka_rp_queue_forget(uint64_t serial) {
@@ -235,7 +239,7 @@ static int prog_unbind(vka_dstate *d, const prog_t *p) {
     int n = 0;
     if (d->cprog == p) d->cprog = NULL, n++;
     for (int st = 0; st < VKA_NSTAGE; st++) if (d->bst[st] == p) d->bst[st] = NULL, n++;
-    if (n) d->bind_gen++;
+    if (n) { d->bind_gen++; d->pso_dirty |= VKA_PF_PROG; }
     return n;
 }
 void vka_rp_prog_forget(const prog_t *p) {
@@ -4357,8 +4361,8 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             break;
         }
         case OP_UPDATE_UB: mdx_write(); qdx_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end(); vka_rw_pre(g_cb); buf_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
-        case OP_SET_RT: S.rt = *(const p_set_rt *)a; S.has_rt = 1; if (vka_grid_enabled) grid_target_request("target"); break;
-        case OP_SCISSOR: S.sc = *(const p_scissor *)a; S.has_sc = 1; break;
+        case OP_SET_RT: S.rt = *(const p_set_rt *)a; S.has_rt = 1; S.d.pso_dirty |= VKA_PF_RT; if (vka_grid_enabled) grid_target_request("target"); break;
+        case OP_SCISSOR: { const p_scissor *ns = a; if (!S.has_sc || S.sc.x != ns->x || S.sc.y != ns->y || S.sc.w != ns->w || S.sc.h != ns->h) { S.sc = *ns; S.has_sc = 1; S.d.dirty |= VKA_DF_SC; } break; }
         case OP_COPY_STRIDE: { const p_copy_stride *cs = a; if (cs->image) S.copy_img_stride = cs->stride; else S.copy_stride = cs->stride; break; }
         case OP_CLEAR_COLOR: case OP_CLEAR_COLOR_I: case OP_CLEAR_COLOR_UI:
             if (vka_grid_enabled) grid_clear_request(a, NULL);

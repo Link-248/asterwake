@@ -3830,6 +3830,7 @@ static int gfx_cached(const gkey_full *fk, uint64_t h, vka_shader *const sh[VKA_
     *made = 1; return 1;
 }
 _Thread_local int vka_pso_wait;   // set by the pipeline calls of a draw or dispatch: the NULL they return is a pipeline still being made on the asynchronous threads (not a refusal), vka.h
+static gval *g_last_gfx;          // last graphics entry returned by vka_gfx_pipeline (for fast-hit reuse without rebuilding vka_gkey)
 static inline VkPipeline gval_use(gval *g) {
     vka_pso_wait = 0;
     if (!g) return VK_NULL_HANDLE;
@@ -3842,7 +3843,7 @@ static inline VkPipeline gval_use(gval *g) {
     return p;
 }
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
-    static gkey_full fk, last; static gval *last_g;
+    static gkey_full fk, last;
     // With vertex input dynamic state the key's static vertex input (va, vb: two thirds of it) stays zero: only what comes before it is hashed and compared with the
     // previous draw's key (draws in a row often share their pipeline). The entry's pipeline is read at each draw: the optimized one replaces a linked one in place
     size_t len = k->vin_static ? sizeof fk : offsetof(gkey_full, k.va);
@@ -3850,12 +3851,17 @@ VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *
     memcpy(fk.sh, sh, sizeof fk.sh); fk.layout = lay->layout; memcpy(&fk.k, k, len - offsetof(gkey_full, k));
     // Identical pipeline keys can span different targets. A busy hit in a pass the game keeps must take gfx_obtain's wait path.
     // The blend worker also needs the current draw's permission to come late. A finished hit needs neither check.
-    if (last_g && !memcmp(&fk, &last, len)
-        && (!__atomic_load_n(&last_g->busy, __ATOMIC_ACQUIRE)
-            || (vka_pso_defer >= 0 && (vka_pso_redrawn || vka_pso_defer) && (!atomic_load_explicit(&g_lb_n, memory_order_relaxed) || late_draw(sh, k))))) return gval_use(last_g);
+    if (g_last_gfx && !memcmp(&fk, &last, len)
+        && (!__atomic_load_n(&g_last_gfx->busy, __ATOMIC_ACQUIRE)
+            || (vka_pso_defer >= 0 && (vka_pso_redrawn || vka_pso_defer) && (!atomic_load_explicit(&g_lb_n, memory_order_relaxed) || late_draw(sh, k))))) return gval_use(g_last_gfx);
     int made;
     gval *g = gfx_obtain(&fk, fnv(&fk, len, 1469598103934665603ull), len, sh, lay, k, 0, &made);
-    memcpy(&last, &fk, len); last_g = g;
+    memcpy(&last, &fk, len); g_last_gfx = g;
+    return gval_use(g);
+}
+VkPipeline vka_gfx_pipeline_last(void) {
+    gval *g = g_last_gfx;
+    if (!g || __atomic_load_n(&g->busy, __ATOMIC_ACQUIRE)) return VK_NULL_HANDLE;
     return gval_use(g);
 }
 

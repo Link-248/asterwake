@@ -894,6 +894,7 @@ int vka_pass_typed(int who);
 typedef struct { VkPipelineLayout layout; VkDescriptorSetLayout set0; int push; uint32_t ndesc; uint64_t id; } vka_layout;   // id: its bindings as a hash, the same in every run
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out);   // the set-0 layout of these stages' records with the pools' set 1
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k);
+VkPipeline vka_gfx_pipeline_last(void);   // fast-hit reuse of the last graphics pipeline (reads atomic g->p so async/optimized swaps land immediately)
 extern _Thread_local int vka_pso_wait;   // after vka_gfx_pipeline / vka_cs_pipeline_frame returned NULL: 1 when the pipeline is still being made in the background (the draw waits, no failure), 0 when it was refused
 int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay, uint64_t umask);   // umask: its version with those images and textures as uints; 1 made, 0 none to make, -1 failed
 int vka_prepare_mesh_pipeline(uint64_t key, int form);   // a task or mesh shader's compute form (vka_memu_tag) into the driver's cache: 1 made, 0 not. Any thread
@@ -951,7 +952,13 @@ typedef struct {
     // Stamps (vka_stamp: unique across every queue's state) of what a state record last changed, so a draw can tell an input it derived from is unchanged without comparing
     // it: the vertex attribute formats and streams, the vertex buffers, each stage's storage buffers, its texture / sampler / image handles, the pushed constants
     uint64_t s_vfmt, s_vbuf, s_ssbo[VKA_NSTAGE], s_tex[VKA_NSTAGE], s_push;
+    uint64_t s_ubo[VKA_NSTAGE];        // uniform buffer binds per stage (consecutive-draw descriptor bind elision)
+    uint64_t dstate_id;                // unique queue/copy identity (vka_stamp: catches queue switches and local state copies)
+    uint32_t dirty;                    // VKA_DF_* dynamic-state dirty groups (vka_dstate_dirty.h)
+    uint32_t pso_dirty;                // VKA_PF_* PSO-affecting dirty groups (vka_dstate_dirty.h)
+    uint32_t vb_dirty;                 // per-slot vertex buffer dirty bits (0..15)
 } vka_dstate;
+#include "vka_dstate_dirty.h"
 uint64_t vka_stamp(void);   // a new stamp, never 0 and never given twice
 void vka_dstate_reset(vka_dstate *d);
 int vka_classic_rp(void);   // DM_VK_CLASSIC_RP: the game's passes as VkRenderPasses with imageless framebuffers (vka_draw.c)
@@ -1035,6 +1042,7 @@ int vka_texstats_room(void);   // 1 = a `tex stats:` value line may be logged (c
 int vka_texstats_desc_new(uint64_t fs, int bind, int tid);   // 1 = log this input's description (first time for this value of DM_VK_TEX_STATS)
 int vka_texstats_table_new(int tid);   // 1 = scan this texture (DM_VK_TEX_STATS): not yet scanned this frame
 vka_img *vka_tex_id_img(int id, VkCommandBuffer cb);
+uint64_t vka_tex_bind_gen(void);   // monotonic generation bumped on any texture/sampler registration, view invalidation, or mapping change
 void vka_tex_id_dump(int id);
 void vka_tex_id_check(int id);                      // DM_VK_NANSCAN: has texture ID id's storage changed since its upload, and does the tracker know
 // GPU writes into guest memory, as recorded (vka_tex.c gw_t): textures over them are uploaded with their bytes, or again once they are done

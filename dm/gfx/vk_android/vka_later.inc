@@ -172,9 +172,11 @@ static int later_keep(const vka_dstate *d, const p_set_rt *rt, const p_scissor *
     for (int st = 0; st < 5 && ok; st++) if (d->bst[st]) {
         e->ps[st] = d->bst[st]->serial;
         for (int i = 0; i < 16 && ok; i++) ok = later_move(&e->d.b.ubo[st][i].addr, d->b.ubo[st][i].size) && later_move(&e->d.b.ssbo[st][i].addr, d->b.ssbo[st][i].size);
+        e->d.s_ubo[st] = vka_stamp();
         e->d.s_ssbo[st] = vka_stamp();
     }
     e->d.s_vbuf = vka_stamp(); e->d.bind_gen++;
+    e->d.dstate_id = vka_stamp(); e->d.dirty = VKA_DF_ALL; e->d.pso_dirty = VKA_PF_ALL; e->d.vb_dirty = VKA_VB_DIRTY_ALL;
     if (!ok) { free(e); memset(g_lt_memo, 0, sizeof g_lt_memo); VRED_ONCE("draws made up later: no room for another one's buffers"); return 0; }   // (copies named by the memo were not recorded)
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0; for (int st = 0; st < 5; st++) resolve(d->bst[st], st, &sh[st], &bad);
     e->exact = !bad;
