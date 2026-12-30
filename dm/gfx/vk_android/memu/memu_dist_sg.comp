@@ -1,0 +1,110 @@
+// SPDX-FileCopyrightText: Copyright 2026 Hokkaido contributors (the distribution pass: pavelgajdo/Hokkaido #569 EmitMeshEmulationDistribution)
+// SPDX-FileCopyrightText: Copyright 2026 Banana Native (this port)
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Subgroup-accelerated distribution pass (vka_memu.c, when VK_SUBGROUP_FEATURE_ARITHMETIC_BIT is supported):
+// uses subgroupExclusiveAdd / subgroupAdd (0 barriers per chunk on 64/128-wide Adreno, 2 barriers on 16/32-wide GPUs,
+// down from 14 shared-memory barriers), places the mesh output, and builds the O(1) direct task lookup table (VKA_MEMU_F_LUT). Not game code
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "memu_common.glsl"
+layout(local_size_x = 64) in;
+shared uint s[64];
+shared uint sg_sum[64];
+shared uint sg_total;
+shared uint s_lut;
+shared uint s_total;
+
+void fill_lut_chunk(uint lut, uint b, uint chunk_start, uint chunk_end, uint l) {
+    for (uint m = chunk_start + l; m < chunk_end; m += 64u) {
+        uint j = 0u;
+        if (s[j + 31u] <= m) j += 32u;
+        if (s[j + 15u] <= m) j += 16u;
+        if (s[j +  7u] <= m) j +=  8u;
+        if (s[j +  3u] <= m) j +=  4u;
+        if (s[j +  1u] <= m) j +=  2u;
+        if (s[j]       <= m) j +=  1u;
+        uint start_j = j == 0u ? chunk_start : s[j - 1u];
+        a[lut + m] = ((b + j) & 0xffffu) | ((m - start_j) << 16);
+    }
+}
+
+void main() {
+    uint R = (pc.first + gl_WorkGroupID.x) * VKA_MEMU_REC_WORDS, l = gl_LocalInvocationID.x;
+    uint flags = r[R + VKA_MEMU_R_FLAGS];
+    if ((flags & VKA_MEMU_F_TASK) == 0u) return;   // (uniform in the workgroup)
+    uint nt = r[R + VKA_MEMU_R_NTASK], cb = r[R + VKA_MEMU_R_COUNTS], run = 0u;
+    uint num_sg = gl_NumSubgroups, sg_id = gl_SubgroupID, sg_lane = gl_SubgroupInvocationID, sg_size = gl_SubgroupSize;
+
+    for (uint b = 0u; b < nt; b += 64u) {
+        uint i = b + l, c = i < nt ? a[cb + i] : 0u;
+        uint ex = subgroupExclusiveAdd(c);
+        uint sg_tot = subgroupAdd(c);
+        uint chunk_tot;
+        uint off;
+        if (num_sg == 1u) {
+            chunk_tot = sg_tot;
+            off = ex;
+        } else {
+            if (sg_lane == 0u) sg_sum[sg_id] = sg_tot;
+            barrier();
+            if (num_sg <= sg_size) {
+                if (sg_id == 0u) {
+                    uint v = sg_lane < num_sg ? sg_sum[sg_lane] : 0u;
+                    uint p = subgroupExclusiveAdd(v);
+                    if (sg_lane < num_sg) sg_sum[sg_lane] = p;
+                    if (sg_lane == num_sg - 1u) sg_total = p + v;
+                }
+            } else if (l == 0u) {
+                uint acc = 0u;
+                for (uint k = 0u; k < num_sg; k++) { uint v = sg_sum[k]; sg_sum[k] = acc; acc += v; }
+                sg_total = acc;
+            }
+            barrier();
+            off = ex + sg_sum[sg_id];
+            chunk_tot = sg_total;
+        }
+        if (i < nt) a[cb + i] = run + off;
+        if (nt <= 64u) s[l] = off + c;
+        run += chunk_tot;
+        if (num_sg > 1u && b + 64u < nt) barrier();
+    }
+    if (l == 0u) {
+        place(R, run);
+        uint total = r[R + VKA_MEMU_R_TOTAL];
+        uint lut = 0xffffffffu;
+        if ((flags & VKA_MEMU_F_SEARCH_FULL) == 0u && nt > 1u && nt <= 65536u && total > 0u && total <= VKA_MEMU_LUT_MAX) {
+            lut = alloc_opt(total);
+            if (lut != 0xffffffffu) {
+                r[R + VKA_MEMU_R_LUT] = lut;
+                r[R + VKA_MEMU_R_FLAGS] = flags | VKA_MEMU_F_LUT;
+            }
+        }
+        s_lut = lut;
+        s_total = total;
+    }
+    if (nt > 64u) memoryBarrierBuffer();
+    barrier();
+    uint lut = s_lut, total = s_total;
+    if (lut == 0xffffffffu) return;
+    if (nt <= 64u) {
+        if (total < run) {
+            s[l] = min(s[l], total);
+            barrier();
+        }
+        fill_lut_chunk(lut, 0u, 0u, total, l);
+    } else {
+        for (uint b = 0u; b < nt; b += 64u) {
+            uint chunk_start = min(a[cb + b], total);
+            if (chunk_start >= total) break;
+            uint idx_next = b + l + 1u;
+            s[l] = idx_next < nt ? min(a[cb + idx_next], total) : total;
+            barrier();
+            uint chunk_end = s[63];
+            if (chunk_end > chunk_start) fill_lut_chunk(lut, b, chunk_start, chunk_end, l);
+            if (chunk_end >= total) break;
+            barrier();
+        }
+    }
+}

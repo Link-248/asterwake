@@ -16,7 +16,7 @@ static void ca_now(int slot, uint64_t key) { pthread_mutex_lock(&g_ca_mu); g_ca_
 static void ca_one(int slot, uint64_t key) {
     vka_shader *s = vka_shader_by_key(key); if (!s || !s->e) return;
     if (s->e->stage == DMSH_VK_STAGE_TS || s->e->stage == DMSH_VK_STAGE_MS) {   // the forms vka_memu_batch asks for; the component-major one depends on the arena's size, which only the draw knows
-        if (!V.memu || VKA_ENV("DM_VK_MESH_EMU_SOA", 0)) return;
+        if (!V.memu || VKA_ENV("DM_VK_MESH_EMU_SOA", 1)) return;
         int mesh = s->e->stage == DMSH_VK_STAGE_MS;
         if (mesh) vka_memu_vs_of(s, 0);
         s = vka_memu_cs_of(s, mesh && !vka_depth_zero() && !V.clip_ctl, 0); if (!s) return;

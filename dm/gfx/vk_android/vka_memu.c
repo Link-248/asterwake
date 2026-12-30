@@ -131,7 +131,7 @@ static vka_shader *memu_make_cs(vka_shader *s, int gl, int soa, int many, int tr
     vka_shader *v = malloc(sizeof *v + sizeof(dmsh_vk_entry) + binds);
     if (!v) { vk.vkDestroyShaderModule(V.dev, mod, NULL); return NULL; }
     dmsh_vk_entry *e = (dmsh_vk_entry *)(v + 1);
-    *e = *s->e; e->stage = DMSH_VK_STAGE_CS; e->key = s->key ^ vka_memu_tag(many ? 8 + gl : gl + 3 * soa);
+    *e = *s->e; e->stage = DMSH_VK_STAGE_CS; e->key = s->key ^ vka_memu_tag(many ? 8 + 2 * soa + gl : gl + 3 * soa);
     e->flags &= (uint16_t)~DMSH_VK_F_GL_DEPTH;
     if (paired) e->flags |= DMSH_VK_F_SUBGROUP;   // (pinned to 64 lanes)
     derive_init(v, s, e, mod, s->e->stage == DMSH_VK_STAGE_TS ? 3 : 1); v->memu_pair = (uint8_t)paired;
@@ -163,21 +163,22 @@ vka_shader *vka_memu_cs_of(vka_shader *s, int gl, int soa) {
     d->cs[gl][soa] = v; pthread_mutex_unlock(&g_mu);
     return v;
 }
-vka_shader *vka_memu_many_of(vka_shader *s, int gl) {
+vka_shader *vka_memu_many_of_soa(vka_shader *s, int gl, int soa) {
     vka_memu_sh *d = V.memu_many || vka_memu_many_now() ? vka_memu_of(s) : NULL; if (!d) return NULL;
-    gl = gl && (s->e->flags & DMSH_VK_F_GL_DEPTH);
-    pthread_mutex_lock(&g_mu); vka_shader *have = d->many[gl]; int no = d->many_no; pthread_mutex_unlock(&g_mu);
+    gl = gl && (s->e->flags & DMSH_VK_F_GL_DEPTH); soa = soa && !d->L.task;
+    pthread_mutex_lock(&g_mu); vka_shader *have = d->many[gl][soa]; int no = d->many_no[soa]; pthread_mutex_unlock(&g_mu);
     if (have || no) return have;
-    vka_shader *v = memu_make_cs(s, gl, 0, 1, 1);
+    vka_shader *v = memu_make_cs(s, gl, soa, 1, 1);
     pthread_mutex_lock(&g_mu);
-    if (!v) d->many_no = 1;
-    else if (d->many[gl]) { vka_shader *h = d->many[gl]; pthread_mutex_unlock(&g_mu); vka_memu_free_cs(v); return h; }
-    else d->many[gl] = v;
+    if (!v) d->many_no[soa] = 1;
+    else if (d->many[gl][soa]) { vka_shader *h = d->many[gl][soa]; pthread_mutex_unlock(&g_mu); vka_memu_free_cs(v); return h; }
+    else d->many[gl][soa] = v;
     pthread_mutex_unlock(&g_mu);
     return v;
 }
+vka_shader *vka_memu_many_of(vka_shader *s, int gl) { return vka_memu_many_of_soa(s, gl, 0); }
 vka_shader *vka_memu_form_of(vka_shader *s, int i) {
-    return vka_memu_tag_vs(i) ? vka_memu_vs_of(s, vka_memu_tag_form(i)) : vka_memu_tag_many(i) ? vka_memu_many_of(s, vka_memu_tag_gl(i)) : vka_memu_cs_of(s, vka_memu_tag_gl(i), vka_memu_tag_soa(i));
+    return vka_memu_tag_vs(i) ? vka_memu_vs_of(s, vka_memu_tag_form(i)) : vka_memu_tag_many(i) ? vka_memu_many_of_soa(s, vka_memu_tag_gl(i), vka_memu_tag_soa(i)) : vka_memu_cs_of(s, vka_memu_tag_gl(i), vka_memu_tag_soa(i));
 }
 vka_shader *vka_memu_vs_of(vka_shader *s, int form) {
     vka_memu_sh *d = vka_memu_of(s); if (!d || d->L.task || ((form & VKA_MEMU_VS_IDS) && !d->L.idv)) return NULL;
@@ -204,7 +205,8 @@ uint32_t *vka_memu_vs_words(const vka_shader *v, size_t *nb, char *err, size_t e
 }
 vka_shader *vka_memu_vs_for(vka_shader *vs, vka_shader *fs) {
     if (!vs || vs->memu != 2 || vs->memu_ids != 1 || vka_memu_fragment_slot(vs, fs) <= 0) return vs;
-    return vka_memu_vs_of(vs->memu_ms, (vs == vs->memu_ms->memu_d->vs[1]) | VKA_MEMU_VS_IDS);
+    int soa = (int)(vs->e - vs->memu_ms->memu_d->ve) & 1;
+    return vka_memu_vs_of(vs->memu_ms, soa | VKA_MEMU_VS_IDS);
 }
 vka_shader *vka_memu_by_key(uint64_t key) {
     for (int i = 0; i < VKA_MEMU_NTAG; i++) {
@@ -409,7 +411,7 @@ unsigned vka_memu_orders(vka_shader *s) {
     char err[256] = ""; vka_memu_sh info = {0};
     memu_describe(s, &info, err, sizeof err);
     if (info.state < 0) return 0;
-    if (info.L.task || !VKA_ENV("DM_VK_MESH_EMU_SOA", 0)) return 1;
+    if (info.L.task || !VKA_ENV("DM_VK_MESH_EMU_SOA", 1)) return 1;
     uint32_t start, maxw, limit = V.props.limits.maxDrawIndexedIndexValue;
     arena_limits(&start, &maxw);
     return (!vka_memu_soa_fits(&info.L, maxw, limit)) | (vka_memu_soa_fits(&info.L, start, limit) << 1);
@@ -432,7 +434,7 @@ int vka_memu_arena(vka_memu_plan *plan) {
         if (k < 0) { VRED_ONCE("mesh draws through compute: more than %d submissions in flight with them; the draws of this one are skipped", NARENA); return 0; }
         if (!predict) { want = g_big.words > start ? g_big.words : start; if (g_grow > want) want = g_grow; }
         if (g_big.words < want) { uint32_t q = g_big.words + g_big.words / 4; if (q > want) want = q < maxw ? q : maxw; }
-        *plan = (vka_memu_plan){slot, k, predict, want, maxw, f};
+        *plan = (vka_memu_plan){slot, k, predict, want, maxw, g_big.words, f};
         return 2;
     }
     return 1;
@@ -452,7 +454,9 @@ int vka_memu_take(const vka_memu_plan *plan, uint64_t need, VkCommandBuffer cb, 
         if (!arena_ctl(a)) { VRED_ONCE("mesh draws through compute: no control buffer; the mesh draws are skipped"); return 0; }
         a->words = g_big.words;
         a->used = 1; a->seen = 0; a->grow = 0; a->prof_n = 0; a->slot = slot; a->frame = f; g_cur = k; fresh = 1; a->bcap = vka_memu_batch_cap();
-        vk.vkCmdFillBuffer(cb, a->ctl, 0, 64, 0);   // (outside a pass; the batch's barrier after it)
+        // a->ctl is host-visible + host-coherent and idle (fence <= done); zero only the 5 control words (20 B) on CPU, avoiding a GPU vkCmdFillBuffer transfer
+        (void)cb;
+        for (int c = 0; c < 5; c++) a->cp[c] = 0;
     }
     arena *a = &g_ar[g_cur]; *buf = g_big.buf; *ctl = a->ctl; *cap = a->words;
     return fresh ? 2 : 1;
@@ -478,13 +482,28 @@ int vka_memu_helpers(VkPipeline *setup, VkPipeline *dist, VkPipelineLayout *layo
         if (!V.push_desc || vk.vkCreateDescriptorSetLayout(V.dev, &li, NULL, &sl)) { VRED("mesh draws through compute: no push descriptors for the helper passes; the mesh draws are skipped"); return 0; }
         VkPipelineLayoutCreateInfo pi = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &sl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pr};
         if (vk.vkCreatePipelineLayout(V.dev, &pi, NULL, &pl)) return 0;
-        const uint32_t *code[2] = {SPV_MEMU_SETUP, SPV_MEMU_DIST}; size_t len[2] = {sizeof SPV_MEMU_SETUP, sizeof SPV_MEMU_DIST}; VkPipeline *out[2] = {&ps, &pd};
+        int dist_sg = (V.subgroup_stages & VK_SHADER_STAGE_COMPUTE_BIT) && (V.subgroup_ops & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) && V.subgroup_size >= 4;
+        const uint32_t *code[2] = {SPV_MEMU_SETUP, dist_sg ? SPV_MEMU_DIST_SG : SPV_MEMU_DIST};
+        size_t len[2] = {sizeof SPV_MEMU_SETUP, dist_sg ? sizeof SPV_MEMU_DIST_SG : sizeof SPV_MEMU_DIST};
+        VkPipeline *out[2] = {&ps, &pd};
         for (int i = 0; i < 2; i++) {
-            VkShaderModule m = make_module(code[i], len[i] / 4); if (!m) return 0;
-            VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = pl, .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"}};
-            VkResult r = vk.vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &ci, NULL, out[i]); vk.vkDestroyShaderModule(V.dev, m, NULL);
+            VkShaderModule m = make_module(code[i], len[i] / 4);
+            VkResult r = VK_ERROR_INITIALIZATION_FAILED;
+            if (m) {
+                VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = pl, .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"}};
+                r = vk.vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &ci, NULL, out[i]); vk.vkDestroyShaderModule(V.dev, m, NULL);
+            }
+            if (r && i == 1 && dist_sg) {   // fall back to shared-memory scan if subgroup pipeline fails
+                dist_sg = 0;
+                m = make_module(SPV_MEMU_DIST, sizeof SPV_MEMU_DIST / 4);
+                if (m) {
+                    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = pl, .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"}};
+                    r = vk.vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &ci, NULL, out[i]); vk.vkDestroyShaderModule(V.dev, m, NULL);
+                }
+            }
             if (r) { VRED("mesh draws through compute: helper pipeline %d: %d", i, r); return 0; }
         }
+        VLOGQ(draw, "mesh draws through compute: distribution pass uses %s scan (subgroup size %u)", dist_sg ? "subgroup-accelerated" : "shared-memory", V.subgroup_size);
         state = 1;
     }
     if (state < 0) return 0;

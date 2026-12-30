@@ -41,15 +41,18 @@
 #define VKA_MEMU_R_PBASE 26       // out: arena word of the primitive region (an indexed draw's index buffer: firstIndex)
 #define VKA_MEMU_R_WANT 27        // out: mesh workgroups asked for, before the arena's room cut them
 #define VKA_MEMU_R_MESH_XA 28     // out: the mesh dispatch {x, y, z} again (words 28-30), at a 16-byte boundary of the record: an indirect dispatch whose arguments are not at one costs Turnip two waits for an idle GPU each (DM_VK_MEMU_ARG_ALIGN)
+#define VKA_MEMU_R_LUT 31         // out: arena word of the O(1) mesh-workgroup-to-task lookup table (packed (rel << 16) | task_id), valid when VKA_MEMU_F_LUT is set
 
 #define VKA_MEMU_F_TASK 1         // a task program runs first (its mesh workgroups found by the distribution pass)
 #define VKA_MEMU_F_INDEXED 2      // indexed triangles: the vertex and index regions apart, the indices the arena's vertex numbers (VBASE / VW + workgroup x MAXV + v)
 #define VKA_MEMU_F_INTERLEAVED 4  // one slot of VSTRIDE words per mesh workgroup (vertices, then primitives), its base a multiple of the slot: the vertex shader finds it from VertexIndex
-#define VKA_MEMU_F_SEARCH_FULL 8  // a mesh workgroup finds its task in all 17 steps of the search (DM_VK_MESH_EMU_SEARCH=0), not only the log2(tasks) + 1 it needs
+#define VKA_MEMU_F_SEARCH_FULL 8  // a mesh workgroup finds its task in all 17 steps of the search (DM_VK_MESH_EMU_SEARCH=0), not the O(1) LUT or ceil(log2(tasks)) loop
 #define VKA_MEMU_F_PAIR_MESH 16   // the mesh program's compute form runs two of the draw's workgroups in one (DM_VK_MEMU_PAIR): half as many are dispatched, rounded up
 #define VKA_MEMU_F_PAIR_TASK 32   // the task program's does
 #define VKA_MEMU_F_IDS 64         // indexed, with the primitives' numbers behind each workgroup's vertices (DM_VK_MEMU_SHARE): VBASE a multiple of VSTRIDE and PBASE of DRAWV, by which a draw that reads the numbers finds them
 #define VKA_MEMU_F_XYZ 128       // an indirect draw in three dimensions: {x, y, z} in words 0-2 before the setup pass, which makes COUNT their product
+#define VKA_MEMU_F_LUT 256        // memu_dist built the O(1) task lookup table at VKA_MEMU_R_LUT (total mesh workgroups <= VKA_MEMU_LUT_MAX, nt > 1, DM_VK_MESH_EMU_SEARCH=1)
+#define VKA_MEMU_LUT_MAX 16384    // max mesh workgroups for the O(1) direct task LUT (at most 64 KiB in the arena; fits rel in 16 bits alongside 16-bit task_id)
 // Bits 16-23 and 24-31: the mesh and the task dispatch this draw shares with other draws of its shader + 1 (DM_VK_MEMU_MANY; 0 its own alone)
 #define VKA_MEMU_MESH_GROUP_AT 16
 #define VKA_MEMU_TASK_GROUP_AT 24
@@ -61,8 +64,9 @@
 #define VKA_MEMU_GROUPS 4096      // word: VKA_MEMU_RECS x VKA_MEMU_REC_WORDS
 #define VKA_MEMU_MEMBERS 4608     // word: VKA_MEMU_GROUPS + 4 x VKA_MEMU_GROUPS_MAX
 #define VKA_MEMU_REC_BUF_WORDS 4864   // the members: two a record
-// The vertex region's order is the module's, not a record word: a compute form and vertex shader made component-major (DM_VK_MESH_EMU_SOA; vka_memu_spv.h
-// vka_memu_vword) store word w of a workgroup's vertex v at slot + w x MAXV + v, and an indexed draw's indices are (VBASE / VW << VKA_MEMU_VBITS) + v
+// The vertex region's order is the module's, not a record word: a compute form and vertex shader made SoA (DM_VK_MESH_EMU_SOA; vka_memu_spv.h
+// vka_memu_vword) pack vec4 attributes contiguously per workgroup (slot + (w & ~3) x MAXV + 4 x v + (w & 3)) for coalesced 128-bit uvec4 loads/stores when 16-byte aligned
+// (scalar component-major slot + w x MAXV + v otherwise), and an indexed draw's indices are (VBASE / VW << vka_memu_vbits) + v
 
 #define VKA_MEMU_CTL_COUNTER 0    // control buffer words: the arena words handed out in this batch (cleared before each batch; DM_VK_MESH_EMU_RESET=0: in this submission)
 #define VKA_MEMU_CTL_ASKED 1      // the most the counter would have reached in this submission (the room asked for: its largest batch's)

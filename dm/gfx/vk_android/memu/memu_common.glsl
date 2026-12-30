@@ -10,17 +10,36 @@ layout(push_constant) uniform P { uint first, n, cap, pad; } pc;   // the batch'
 
 // words arena words aligned to align, or ~0 when the arena has no room (the counter keeps growing past it: the host reads how much the submission wanted)
 uint alloc(uint words, uint align) {
+    if (align <= 1u) {
+        uint b = atomicAdd(ctl[VKA_MEMU_CTL_COUNTER], words);
+        atomicMax(ctl[VKA_MEMU_CTL_ASKED], b + words);
+        return b <= pc.cap && words <= pc.cap - b ? b : 0xffffffffu;
+    }
     uint want = words + align - 1u;
     uint b = atomicAdd(ctl[VKA_MEMU_CTL_COUNTER], want);
     atomicMax(ctl[VKA_MEMU_CTL_ASKED], b + want);
     uint o = (b + align - 1u) / align * align;
     return b <= pc.cap && want <= pc.cap - b ? o : 0xffffffffu;
 }
+// Optional arena allocation (O(1) task LUT): never overflows pc.cap or inflates CTL_ASKED past it
+uint alloc_opt(uint words) {
+    uint cur = atomicAdd(ctl[VKA_MEMU_CTL_COUNTER], 0u);
+    while (cur <= pc.cap && words <= pc.cap - cur) {
+        uint prev = atomicCompSwap(ctl[VKA_MEMU_CTL_COUNTER], cur, cur + words);
+        if (prev == cur) {
+            atomicMax(ctl[VKA_MEMU_CTL_ASKED], cur + words);
+            return cur;
+        }
+        cur = prev;
+    }
+    return 0xffffffffu;
+}
 // The dispatch a draw shares with others (DM_VK_MEMU_MANY; group: 0 none) covers its x and y
 void many(uint group, uint x, uint y) {
-    if ((group & 255u) == 0u) return;
+    if (x == 0u || (group & 255u) == 0u) return;
     uint G = VKA_MEMU_GROUPS + ((group & 255u) - 1u) * 4u;
-    atomicMax(r[G], x); atomicMax(r[G + 1u], y);
+    atomicMax(r[G], x);
+    if (y > 1u) atomicMax(r[G + 1u], y);
 }
 // The mesh output of record R for want mesh workgroups: its regions, its mesh dispatch and its draw. Nothing drawn when the arena has no room
 void place(uint R, uint want) {

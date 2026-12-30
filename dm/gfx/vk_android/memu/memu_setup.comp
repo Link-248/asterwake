@@ -23,8 +23,10 @@ void main() {
         r[R + VKA_MEMU_R_TOTAL] = 0u; r[R + VKA_MEMU_R_MESH_X] = 0u; r[R + VKA_MEMU_R_MESH_X + 1] = 1u; r[R + VKA_MEMU_R_MESH_X + 2] = 1u;
         r[R + VKA_MEMU_R_MESH_XA] = 0u; r[R + VKA_MEMU_R_MESH_XA + 1] = 1u; r[R + VKA_MEMU_R_MESH_XA + 2] = 1u;
         r[R + VKA_MEMU_R_DRAW] = 0u; r[R + VKA_MEMU_R_DRAW + 1] = 1u; r[R + VKA_MEMU_R_DRAW + 2] = 0u; r[R + VKA_MEMU_R_DRAW + 3] = 0u; r[R + VKA_MEMU_R_DRAW + 4] = 0u;
+        r[R + VKA_MEMU_R_LUT] = 0u;
     } else {
         r[R + VKA_MEMU_R_NTASK] = 0u;
+        r[R + VKA_MEMU_R_LUT] = 0u;
         place(R, count);
     }
 }

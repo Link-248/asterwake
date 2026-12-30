@@ -341,7 +341,7 @@
     X(DM_VK_MEMU_MANY,           1, live, shader, "", 0, "1: up to 32 draws of one mesh or task shader share one compute dispatch, each workgroup picking its draw's buffers, once its pipeline is made. 2: makes the pipeline at once (tests)") \
     X(DM_VK_MEMU_PAIR,           1, restart, shader, "", 0, "0: a mesh or task shader run through compute has one of its 32-lane workgroups in a 64-lane one, half of it empty") \
     X(DM_VK_MEMU_PRODUCERS,     1, live, shader, "", 0, "Skip distribution, mesh work and draws missing a required dispatch. 0 restores the previous recording path.") \
-    X(DM_VK_MEMU_SHARE,          0, restart, shader, "", 0, "1: a mesh shader that writes the primitive's number is drawn with shared vertices where the pixel shader does not read it") \
+    X(DM_VK_MEMU_SHARE,          1, restart, shader, "", 0, "0: a mesh shader that writes the primitive's number is drawn expanded; with 1 (default) vertices are shared when the pixel shader does not use it") \
     X(DM_VK_MEMU_SINK,           VKS_AT_USE, env, shader, "", 0, "0 disables moving guest memory loads closer to their uses during task and mesh conversion.") \
     X(DM_VK_MEMU_TASK_GUARD,     1, restart, shader, "", 0, "0: restore speculative arena reads for comparison. 1: read only allocated task offsets and payload words.") \
     X(DM_VK_MEMU_VSTORE,         1, restart, shader, "", 0, "0: a mesh shader run through compute keeps a copy of its vertices in workgroup memory until its end") \
@@ -355,8 +355,8 @@
     X(DM_VK_MESH_EMU_MB,         256, live, shader, "", 0, "=<MiB>: the most arena one batch of mesh draws through compute may take (one submission's with...") \
     X(DM_VK_MESH_EMU_PREDICT,    1, live, shader, "", 0, "0: the old arena sizing for an A/B: each arena starts at DM_VK_MESH_EMU_START_MB and doubles only after a...") \
     X(DM_VK_MESH_EMU_RESET,      1, restart, shader, "", 0, "0: mesh draws through compute hand out their arena across the whole submission, as before 2026-11-23; with 1...") \
-    X(DM_VK_MESH_EMU_SEARCH,     0, live, shader, "", 0, "0: each mesh workgroup through compute finds its task in all 17 steps of the binary search, as before...") \
-    X(DM_VK_MESH_EMU_SOA,        0, live, shader, "", 0, "0: the mesh draws through compute write their vertices vertex-major (word w of vertex v at v x words + w), as...") \
+    X(DM_VK_MESH_EMU_SEARCH,     1, live, shader, "", 0, "0: each mesh workgroup through compute finds its task in all 17 steps of the binary search; with 1 (default) uses an O(1) direct task LUT (<=16384 groups) or dynamic ceil(log2(tasks)) loop") \
+    X(DM_VK_MESH_EMU_SOA,        1, live, shader, "", 0, "0: the mesh draws through compute write their vertices vertex-major (word w of vertex v at v x words + w); with 1 (default) uses coalesced attribute-major vec4 SoA") \
     X(DM_VK_MESH_EMU_START_MB,   16, live, shader, "", 0, "=<MiB>: the least arena a submission's mesh draws through compute get, the size every arena had at the start...") \
     X(DM_VK_MESH_EMU_VCUT,       0, live, shader, "", 0, "1: a mesh draw that Lower vegetation detail omits (DM_VK_VEGETATION=0, the profile's mesh_vegetation_cut...") \
     X(DM_VK_MESH_IND,            1, live, shader, "", 0, "0: draws an indirect mesh draw from its NVN2 record itself (x = count, y = first workgroup: nothing drawn)...") \

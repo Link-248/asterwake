@@ -28,6 +28,24 @@ typedef struct {
 } vka_memu_layout;
 extern int vka_memu_share;          // DM_VK_MEMU_SHARE as the first layout read found it, for the whole process; a test sets it (0, 1) before
 #define VKA_MEMU_VS_IDS 2           // vka_memu_vs form: of a layout with idv, the expanded draw that hands the pixel shader the number. Without it: the indexed draw, no number
+#define VKA_MEMU_KEY_CS 0x4d454d555f43535full   // a compute form's key: the shader's key XOR this (XOR VKA_MEMU_KEY_GL for GL depth): no library key
+#define VKA_MEMU_KEY_GL 0x00000000474c3130ull
+#define VKA_MEMU_KEY_VS 0x4d454d555f56535full
+#define VKA_MEMU_KEY_SOA 0x0000000000534f41ull   // XORed into a mesh shader's compute form and vertex shader made component-major (vka_memu_vword)
+// The derived forms by key tag: the compute form (GL depth 0, 1) and the vertex shader, each vertex-major, then component-major (prewarm: vka_memu_by_key, vka_pwshader.inc)
+#define VKA_MEMU_KEY_IDS 0x0000000000494453ull   // XORed into the vertex shader that hands over the primitive's number, of a layout with idv (DM_VK_MEMU_SHARE)
+#define VKA_MEMU_KEY_MANY 0x000000004d414e59ull   // XORed into the compute form that runs several draws in one dispatch (DM_VK_MEMU_MANY)
+#define VKA_MEMU_NTAG 12
+// (form i: 0..5 cs(gl, soa) and vs(soa); 6..7 vs with VKA_MEMU_KEY_IDS in each order; 8..9 many with soa=0 (gl 0, 1); 10..11 many with soa=1 (gl 0, 1))
+static inline int vka_memu_tag_many(int i) { return i >= 8; }
+static inline int vka_memu_tag_ids(int i) { return i == 6 || i == 7; }
+static inline int vka_memu_tag_vs(int i) { return i < 6 ? i % 3 == 2 : i < 8; }
+static inline int vka_memu_tag_gl(int i) { return i < 6 ? i % 3 == 1 : i >= 8 && (i & 1); }
+static inline int vka_memu_tag_soa(int i) { return i < 6 ? i >= 3 : i == 7 || i >= 10; }
+static inline int vka_memu_tag_form(int i) { return vka_memu_tag_soa(i) | (vka_memu_tag_ids(i) ? VKA_MEMU_VS_IDS : 0); }   // a vertex shader's form (vka_memu_vs)
+static inline uint64_t vka_memu_tag(int i) {
+    return (vka_memu_tag_vs(i) ? VKA_MEMU_KEY_VS : VKA_MEMU_KEY_CS ^ (vka_memu_tag_gl(i) ? VKA_MEMU_KEY_GL : 0)) ^ (vka_memu_tag_soa(i) ? VKA_MEMU_KEY_SOA : 0) ^ (vka_memu_tag_ids(i) ? VKA_MEMU_KEY_IDS : 0) ^ (vka_memu_tag_many(i) ? VKA_MEMU_KEY_MANY : 0);
+}
 
 // The layout of a task or mesh module. 1 = known; 0 with the reason in err (a form the emulation does not take: lines, other built-in outputs, 16-bit outputs)
 int vka_memu_layout_of(const uint32_t *w, size_t nw, vka_memu_layout *L, char *err, size_t errn);
@@ -59,13 +77,24 @@ uint32_t *vka_spv_lanes32(const uint32_t *w, size_t n, uint32_t shared_max, size
 uint32_t *vka_memu_vs(const vka_memu_layout *L, int form, size_t *out_nw, char *err, size_t errn);   // form: soa, | VKA_MEMU_VS_IDS
 
 // Where a vertex's words are, shared by the compute form (which stores them), the vertex shader (which reads them) and the tests (t_android_memu checks that the two
-// agree for every vertex and word). A workgroup's vertex region starts at word slot (a multiple of vw: of the slot for an expanded draw). Vertex-major (soa 0, the
-// old form): word w of vertex v at slot + v x vw + w, so one store of the 32 lanes (vertex lid) touches 32 places vw words apart. Component-major (soa 1,
-// DM_VK_MESH_EMU_SOA): at slot + w x max_v + v, so the lanes' store is 32 words in a row, and so are the vertex shader's reads of neighbouring vertices.
-// An indexed draw's index of vertex v is slot / vw + v vertex-major; component-major it is (slot / vw << vka_memu_vbits) + v, from which the vertex shader takes the slot
+// agree for every vertex and word). A workgroup's vertex region starts at word slot (a multiple of vw: of the slot for an expanded draw). Vertex-major (soa 0):
+// word w of vertex v at slot + v x vw + w, so one store of the 32 lanes (vertex lid) touches 32 places vw words apart. SoA (soa 1, DM_VK_MESH_EMU_SOA):
+// when the layout is 16-byte (4-word) aligned (vka_memu_v4_aligned: no PointSize and interleaved slot divisible by 4), attribute-major vec4 SoA places attribute a = w >> 2
+// of vertex v at slot + (w & ~3) x max_v + 4 x v + (w & 3) so adjacent lanes write and pull coalesced 16-byte uvec4 slots in one 128-bit memory op; otherwise
+// scalar component-major at slot + w x max_v + v.
+// An indexed draw's index of vertex v is slot / vw + v vertex-major; SoA it is (slot / vw << vka_memu_vbits) + v, from which the vertex shader takes the slot
 // and v back (the slot need not be a multiple of the region)
+static inline int vka_memu_v4_aligned(const vka_memu_layout *L) {
+    if (!L || L->task || (L->vw & 3u)) return 0;
+    if (!L->indexed && (((uint64_t)L->max_v * L->vw + (uint64_t)L->max_p * L->pw) & 3u)) return 0;
+    return 1;
+}
 static inline uint32_t vka_memu_vbits(const vka_memu_layout *L) { uint32_t k = 0; while ((1u << k) < L->max_v) k++; return k; }
-static inline uint32_t vka_memu_vword(const vka_memu_layout *L, int soa, uint32_t slot, uint32_t v, uint32_t w) { return soa ? slot + w * L->max_v + v : slot + v * L->vw + w; }
+static inline uint32_t vka_memu_vword(const vka_memu_layout *L, int soa, uint32_t slot, uint32_t v, uint32_t w) {
+    if (!soa) return slot + v * L->vw + w;
+    if (vka_memu_v4_aligned(L)) return slot + (w & ~3u) * L->max_v + (v << 2) + (w & 3u);
+    return slot + w * L->max_v + v;
+}
 static inline uint32_t vka_memu_vindex(const vka_memu_layout *L, int soa, uint32_t slot, uint32_t v) { return soa ? ((slot / L->vw) << vka_memu_vbits(L)) + v : slot / L->vw + v; }
 // The vertex shader's side of an indexed draw: word w of the vertex of index n
 static inline uint32_t vka_memu_vread(const vka_memu_layout *L, int soa, uint32_t n, uint32_t w) {

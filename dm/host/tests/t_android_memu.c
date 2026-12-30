@@ -94,10 +94,12 @@ static void t_vaddr(const vka_memu_layout *L, const char *tag) {
             uint32_t a = vka_memu_vword(L, soa, slot, v, w);
             if (a < slot || a - slot >= region || seen[a - slot]++) bad++;
             if (L->indexed && vka_memu_vread(L, soa, vka_memu_vindex(L, soa, slot, v), w) != a) bad++;
+            if (soa && vka_memu_v4_aligned(L) && ((a & 3u) != (w & 3u) || a != slot + (w & ~3u) * L->max_v + (v << 2) + (w & 3u))) bad++;
         }
         CHECK(!bad, "%s: vertex words placed and found again (soa %d, slot %u): %d wrong", tag, soa, slot, bad);
     }
     free(seen);
+    CHECK(vka_memu_v4_aligned(L) == (!(L->vw & 3u) && (L->indexed || !(sw & 3u))), "%s: v4_aligned=%d", tag, vka_memu_v4_aligned(L));
     // the indices fit: OoT's arena limit (256 MiB) and the device's limit; an arena too large for them falls back to the vertex-major order
     CHECK(vka_memu_soa_fits(L, 256u << 18, 0xffffffffu), "%s: component-major indices of a 256 MiB arena fit", tag);
     if (L->indexed) CHECK(!vka_memu_soa_fits(L, 0xffffffffu, 0xffffffffu) && !vka_memu_soa_fits(L, 256u << 18, 0xffffffu), "%s: indices past 32 bits or the device's limit do not", tag);
@@ -314,31 +316,33 @@ static void t_sink_mods(const char *dir) {
     CHECK(nmod && !bad, "every module of %s reordered inside blocks, converted with and without the pass, and valid with it where valid without", dir);
 }
 
-// The triangle fixture reads a payload. In its generated entry point the arena loads are the task search, the final offset and the payload copy.
+// The triangle fixture reads a payload. In its generated entry point the arena loads are the O(1) LUT fast path,
+// the OpLoopMerge dynamic binary search + final offset, and (without direct payload) the payload copy.
 // A taskless draw has no offsets, and a short payload has no words past its end. Selecting zero after a load still reads a live output slot.
 static void t_task_reads(const uint32_t *w, size_t n, int direct) {
-    uint32_t entry = 0, arena = 0, fn = 0, task = 0, use = 0, task_end = 0, copy_end = 0;
-    int search = 0, copy = 0, unguarded = 0;
+    uint32_t entry = 0, arena[2] = {0}, na = 0, fn = 0, task = 0, use = 0, task_end = 0, copy_end = 0;
+    int search = 0, copy = 0, unguarded = 0, loops = 0;
     for (size_t i = 5; i < n; i += w[i] >> 16) {
         const uint32_t *p = w + i;
         uint32_t op = p[0] & 0xffff;
         if (op == 15) entry = p[2];   // OpEntryPoint
-        if (op == 71 && p[2] == 33 && p[3] == VKA_MEMU_ARENA_BINDING) arena = p[1];
+        if (op == 71 && p[2] == 33 && p[3] == VKA_MEMU_ARENA_BINDING && na < 2) arena[na++] = p[1];
         if (op == 54) fn = p[2];
         if (!entry || fn != entry) continue;
+        if (op == 246) loops++;   // OpLoopMerge (dynamic binary search)
         if (op == 171 && !task) task = p[2];   // first OpINotEqual: (flags & TASK) != 0
         if (op == 167 && p[3] == task) use = p[2];   // OpLogicalAnd: has a task and i < payload words
         if (op == 250 && p[1] == task) task_end = p[3];   // OpBranchConditional: false edge
         if (op == 250 && p[1] == use) copy_end = p[3];
         if (op == 248 && p[1] == task_end) task_end = 0;
         if (op == 248 && p[1] == copy_end) copy_end = 0;
-        if (op == 65 && p[3] == arena) {   // OpAccessChain
+        if (op == 65 && (p[3] == arena[0] || (na > 1 && p[3] == arena[1]))) {   // OpAccessChain on either arena view
             if (task_end) search++;
             else if (copy_end) copy++;
             else unguarded++;
         }
     }
-    CHECK(search == 18 && (direct ? copy == 0 : copy > 0) && !unguarded, "mesh arena reads: %d in task lookup, %d in payload range, %d unguarded", search, copy, unguarded);
+    CHECK(search == 3 && loops == 1 && (direct ? copy == 0 : copy > 0) && !unguarded, "mesh arena reads: %d in task lookup (loops %d), %d in payload range, %d unguarded", search, loops, copy, unguarded);
 }
 
 // Give the triangle and pixel fixtures a matching PrimitiveId. Move the pixel fixture's second vector to the mesh's location 2,
@@ -393,12 +397,11 @@ static size_t with_primitive_id(uint32_t *w, const uint32_t *src, size_t n, int 
     return j;
 }
 
-// DM_VK_MEMU_SHARE: the same mesh indexed, its numbers behind the vertices. The plain vertex shader writes no number, the other form does; both orders are valid SPIR-V
+// DM_VK_MEMU_SHARE (default 1): the same mesh indexed, its numbers behind the vertices. The plain vertex shader writes no number, the other form does; both orders are valid SPIR-V
 static void t_shared_id(const uint32_t *mesh, size_t m) {
     vka_memu_layout L; char err[256]; uint32_t rec[32] = {0};
     vka_memu_share = 1;
     int ok = convert(mesh, m, 0, "tri_id_shared", &L);
-    vka_memu_share = 0;
     CHECK(ok && L.indexed && L.idv == 11 && L.id_slot == 2, "indexed, 126 numbers in the room of 11 vertices of 12 words (%u)", L.idv);
     if (!ok) return;
     vka_memu_rec_mesh(&L, rec);
@@ -418,9 +421,14 @@ static void t_primitive_id(void) {
     size_t n = with_primitive_id(fs, MEMU_FS_PRIM, sizeof MEMU_FS_PRIM / 4, 0);
     char err[256]; vka_memu_layout L; uint64_t in; int pid;
     CHECK(validate(mesh, m, "mesh_id") && validate(fs, n, "fs_id"), "valid PrimitiveId fixtures");
+    // Default (DM_VK_MEMU_SHARE unset): shared indexed triangles with idv > 0
+    unsetenv("DM_VK_MEMU_SHARE");
+    CHECK(vka_memu_layout_of(mesh, m, &L, err, sizeof err) && L.indexed && L.idv == 11 && L.id_slot == 2, "DM_VK_MEMU_SHARE defaults to 1 (shared indexed vertices, idv=%u)", L.idv);
+    // Explicit DM_VK_MEMU_SHARE=0: expanded triangles with flat PrimitiveId at location 1
+    vka_memu_share = 0;
     int ok = convert(mesh, m, 0, "tri_id", &L);
     CHECK(ok, "convert triangles with PrimitiveId in both vertex orders");
-    if (!ok) return;
+    if (!ok) { vka_memu_share = 1; return; }
     CHECK(!L.indexed && L.pw == 4 && L.id_slot == 2 && vka_memu_vs_locs(&L) == 5, "expanded triangles, separate ID at location 1");
     size_t words = 0;
     uint32_t *vs = vka_memu_vs(&L, 0, &words, err, sizeof err);
@@ -442,6 +450,20 @@ static void t_primitive_id(void) {
     free(cs);
 
     CHECK(vka_memu_fs_inputs(fs, n, &in, &pid) && in == 5 && pid, "pixel shader reads 0, 2 and PrimitiveId");
+    // Dead PrimitiveId declaration (declared in interface, never loaded in function body): pid must be 0 so vertices stay shared!
+    {
+        uint32_t fs_dead[sizeof fs / 4]; size_t nd = 0;
+        uint32_t pid_var = 0;
+        for (size_t i = 5; i < n; i += fs[i] >> 16) if ((fs[i] & 0xffff) == 71 && fs[i + 2] == 11 && fs[i + 3] == 7) pid_var = fs[i + 1];
+        memcpy(fs_dead, fs, 20); nd = 5;
+        for (size_t i = 5; i < n; i += fs[i] >> 16) {
+            uint32_t op = fs[i] & 0xffff, len = fs[i] >> 16;
+            if (op == 61 && fs[i + 3] == pid_var) continue;   // strip OpLoad of PrimitiveId
+            memcpy(fs_dead + nd, fs + i, len * 4); nd += len;
+        }
+        CHECK(validate(fs_dead, nd, "fs_id_dead") && vka_memu_fs_inputs(fs_dead, nd, &in, &pid) && in == 5 && !pid,
+              "pixel shader with unused PrimitiveId declaration keeps shared vertices (pid=%d)", pid);
+    }
     uint32_t *flat = vka_memu_fs_flat(fs, n, &words, err, sizeof err);
     CHECK(flat && words <= n, "flat PrimitiveId (%s)", err);
     if (flat && words <= n) {
@@ -521,11 +543,162 @@ static void t_pair(const uint32_t *w, size_t n, const char *tag) {   // two work
     free(m);
 }
 
-static void t_many(const uint32_t *w, size_t n, const char *tag) {   // draws that share a dispatch: the form valid, a module that was not converted refused
-    char err[256] = ""; size_t on = 0, mn = 0; uint32_t *o = vka_memu_cs(w, n, 0, &on, err, sizeof err), *m = o ? vka_memu_many(o, on, &mn, err, sizeof err) : NULL;
-    CHECK(m && validate(m, mn, tag) && count_op(m, mn, 17) == count_op(o, on, 17) + 2, "%s: the shared form valid, with two capabilities more (%s)", tag, err);
-    CHECK(!vka_memu_many(w, n, &mn, err, sizeof err) && err[0], "%s: a module that was not converted is refused", tag);
-    free(m); free(o);
+static void t_many(const uint32_t *w, size_t n, const char *tag) {   // draws that share a dispatch: valid in both AoS and SoA, unconverted refused
+    char err[256] = "";
+    for (int soa = 0; soa < 2; soa++) {
+        size_t on = 0, mn = 0; uint32_t *o = vka_memu_cs(w, n, soa, &on, err, sizeof err), *m = o ? vka_memu_many(o, on, &mn, err, sizeof err) : NULL;
+        char t2[64]; snprintf(t2, sizeof t2, "%s_soa%d", tag, soa);
+        CHECK(m && validate(m, mn, t2) && count_op(m, mn, 17) == count_op(o, on, 17) + 2, "%s: the shared form valid, with two capabilities more (%s)", t2, err);
+        free(m); free(o);
+    }
+    size_t mn = 0; CHECK(!vka_memu_many(w, n, &mn, err, sizeof err) && err[0], "%s: a module that was not converted is refused", tag);
+}
+
+// Verify NoContraction is restricted strictly to FP ops feeding an Invariant Position output (zero blanket tags on task shaders, non-Invariant meshes, or non-Position attributes)
+static void t_no_contraction(void) {
+    char err[256] = ""; size_t n = 0;
+    // 1. Task shader with FP math added: 0 NoContraction!
+    {
+        uint32_t task[sizeof MEMU_TASK / 4 + 32]; size_t j = 5;
+        uint32_t id = MEMU_TASK[3], t_f32 = id, cf1 = id + 1, f0 = id + 2, f1 = id + 3, f2 = id + 4, u32 = 0, wg_val = 0;
+        memcpy(task, MEMU_TASK, 20); task[3] = id + 5;
+        for (size_t i = 5; i < sizeof MEMU_TASK / 4; i += MEMU_TASK[i] >> 16) {
+            const uint32_t *p = MEMU_TASK + i; uint32_t op = p[0] & 0xffff, len = p[0] >> 16;
+            if (op == 21 && !p[3]) u32 = p[1];
+            if (op == 54 && t_f32 == id) {   // declare float + constant before first function
+                uint32_t d1[] = {3u << 16 | 22, t_f32, 32}; memcpy(task + j, d1, sizeof d1); j += 3;
+                uint32_t one_bits = 0x3f800000u; uint32_t d2[] = {4u << 16 | 43, t_f32, cf1, one_bits}; memcpy(task + j, d2, sizeof d2); j += 4;
+                t_f32 = 0;   // emitted once
+            }
+            memcpy(task + j, p, len * 4); j += len;
+            if (op == 81 && !wg_val) {   // right after %wgx = OpCompositeExtract: add OpConvertUToF + OpFMul + OpFAdd
+                wg_val = p[2];
+                uint32_t c1[] = {4u << 16 | 112, id, f0, wg_val}; memcpy(task + j, c1, sizeof c1); j += 4;
+                uint32_t c2[] = {5u << 16 | 133, id, f1, f0, cf1}; memcpy(task + j, c2, sizeof c2); j += 5;
+                uint32_t c3[] = {5u << 16 | 129, id, f2, f1, cf1}; memcpy(task + j, c3, sizeof c3); j += 5;
+            }
+        }
+        (void)u32;
+        CHECK(validate(task, j, "task_fp_in"), "task fixture with FP math valid");
+        uint32_t *cs = vka_memu_cs(task, j, 0, &n, err, sizeof err);
+        CHECK(cs && validate(cs, n, "task_fp_cs") && count_dec(cs, n, 42) == 0, "task shader gets 0 NoContraction (got %d)", cs ? count_dec(cs, n, 42) : -1);
+        free(cs);
+    }
+    // 2. Mesh shader WITHOUT Invariant on Position (mesh_pts + OpFMul/OpFAdd): 0 NoContraction!
+    {
+        uint32_t pts[sizeof MEMU_MESH_PTS / 4 + 20]; size_t j = 5;
+        uint32_t id = MEMU_MESH_PTS[3], fm = id, fa = id + 1, t_f32 = 0, fl = 0, cf1 = 0;
+        memcpy(pts, MEMU_MESH_PTS, 20); pts[3] = id + 2;
+        for (size_t i = 5; i < sizeof MEMU_MESH_PTS / 4; i += MEMU_MESH_PTS[i] >> 16) {
+            const uint32_t *p = MEMU_MESH_PTS + i; uint32_t op = p[0] & 0xffff, len = p[0] >> 16;
+            if (op == 22) t_f32 = p[1];
+            if (op == 43 && p[1] == t_f32 && p[3] == 0x3f800000u) cf1 = p[2];
+            memcpy(pts + j, p, len * 4); j += len;
+            if (op == 112 && !fl) {   // after %fl = OpConvertUToF
+                fl = p[2];
+                uint32_t c1[] = {5u << 16 | 133, t_f32, fm, fl, cf1}; memcpy(pts + j, c1, sizeof c1); j += 5;
+                uint32_t c2[] = {5u << 16 | 129, t_f32, fa, fm, cf1}; memcpy(pts + j, c2, sizeof c2); j += 5;
+            }
+        }
+        CHECK(validate(pts, j, "pts_fp_in"), "non-Invariant mesh fixture with FP math valid");
+        uint32_t *cs = vka_memu_cs(pts, j, 1, &n, err, sizeof err);
+        CHECK(cs && validate(cs, n, "pts_fp_cs") && count_dec(cs, n, 42) == 0, "non-Invariant mesh gets 0 NoContraction (got %d)", cs ? count_dec(cs, n, 42) : -1);
+        free(cs);
+    }
+    // 3. Mesh shader WITH Invariant on Position (mesh_tri + extra OpFMul/OpFAdd feeding ONLY out0, NOT Position):
+    // Position-feeding %fy gets NoContraction (+ pre-existing %fz1 = 2), while out0-only %attr_mul/%attr_add stay free for FMA fusion!
+    {
+        uint32_t tri[sizeof MEMU_MESH_TRI / 4 + 32]; size_t j = 5;
+        uint32_t id = MEMU_MESH_TRI[3], amul = id, aadd = id + 1, avec = id + 2, t_f32 = 0, t_v4f = 0, fx = 0, cf1 = 0, out0_var = 0, out0_ptr = 0;
+        memcpy(tri, MEMU_MESH_TRI, 20); tri[3] = id + 3;
+        for (size_t i = 5; i < sizeof MEMU_MESH_TRI / 4; i += MEMU_MESH_TRI[i] >> 16) {
+            const uint32_t *p = MEMU_MESH_TRI + i; uint32_t op = p[0] & 0xffff, len = p[0] >> 16;
+            if (op == 71 && p[2] == 30 && p[3] == 0) out0_var = p[1];
+            if (op == 22) t_f32 = p[1];
+            if (op == 23 && p[2] == t_f32 && p[3] == 4) t_v4f = p[1];
+            if (op == 43 && p[1] == t_f32 && p[3] == 0x3f800000u) cf1 = p[2];
+            if (op == 112 && !fx) fx = p[2];
+            if (op == 65 && p[3] == out0_var) out0_ptr = p[2];
+            if (op == 62 && p[1] == out0_ptr) {
+                uint32_t c1[] = {5u << 16 | 133, t_f32, amul, fx, cf1}; memcpy(tri + j, c1, sizeof c1); j += 5;
+                uint32_t c2[] = {5u << 16 | 129, t_f32, aadd, amul, cf1}; memcpy(tri + j, c2, sizeof c2); j += 5;
+                uint32_t c3[] = {7u << 16 | 80, t_v4f, avec, aadd, aadd, aadd, cf1}; memcpy(tri + j, c3, sizeof c3); j += 7;
+                uint32_t c4[] = {3u << 16 | 62, out0_ptr, avec}; memcpy(tri + j, c4, sizeof c4); j += 3;
+                continue;
+            }
+            memcpy(tri + j, p, len * 4); j += len;
+        }
+        CHECK(validate(tri, j, "tri_attr_fp_in"), "Invariant mesh with out0-only FP math valid");
+        uint32_t *cs = vka_memu_cs(tri, j, 1, &n, err, sizeof err);
+        int nc_total = cs ? count_dec(cs, n, 42) : -1;
+        int nc_attr = 0;
+        for (size_t i = 5; cs && i < n; i += cs[i] >> 16)
+            if ((cs[i] & 0xffff) == 71 && cs[i + 2] == 42 && (cs[i + 1] == amul || cs[i + 1] == aadd)) nc_attr++;
+        CHECK(cs && validate(cs, n, "tri_attr_fp_cs") && nc_total == 2 && nc_attr == 0,
+              "Invariant mesh: only Position FP ops NoContraction (total=%d, out0-only=%d)", nc_total, nc_attr);
+        free(cs);
+    }
+    // 4. Invariant mesh_copy (Position flows through helper %store + Workgroup array %copy) with FP op feeding Position:
+    // verify backward interprocedural + Workgroup slice marks the Position-feeding OpFMul!
+    {
+        uint32_t mc[sizeof MEMU_MESH_COPY / 4 + 32]; size_t j = 5;
+        uint32_t id = MEMU_MESH_COPY[3], pmul = id, t_f32 = 0, cf1 = 0, fv = 0, pv = 0; int done = 0;
+        memcpy(mc, MEMU_MESH_COPY, 20); mc[3] = id + 1;
+        for (size_t i = 5; i < sizeof MEMU_MESH_COPY / 4; i += MEMU_MESH_COPY[i] >> 16) {
+            const uint32_t *p = MEMU_MESH_COPY + i; uint32_t op = p[0] & 0xffff, len = p[0] >> 16;
+            if (op == 72 && p[2] == 0 && p[3] == 11 && p[4] == 0) pv = p[1];
+            if (op == 22) t_f32 = p[1];
+            if (op == 43 && p[1] == t_f32 && p[3] == 0x3f800000u) cf1 = p[2];
+            if (op == 19 && pv) { uint32_t inv[] = {4u << 16 | 72, pv, 0, 18}; memcpy(mc + j, inv, sizeof inv); j += 4; pv = 0; }
+            if (op == 124 && !done && fv && p[3] == fv) {   // %vx = OpBitcast %uint %fv -> insert %pmul = OpFMul %fv %float_1 and bitcast %pmul
+                uint32_t c1[] = {5u << 16 | 133, t_f32, pmul, fv, cf1}; memcpy(mc + j, c1, sizeof c1); j += 5;
+                uint32_t bc[] = {p[0], p[1], p[2], pmul}; memcpy(mc + j, bc, sizeof bc); j += 4;
+                done = 1;
+                continue;
+            }
+            if (op == 112 && !fv) fv = p[2];
+            memcpy(mc + j, p, len * 4); j += len;
+        }
+        CHECK(validate(mc, j, "copy_inv_in"), "Invariant mesh_copy with FP op valid");
+        uint32_t *cs = vka_memu_cs(mc, j, 1, &n, err, sizeof err);
+        int got_pmul = 0;
+        for (size_t i = 5; cs && i < n; i += cs[i] >> 16)
+            if ((cs[i] & 0xffff) == 71 && cs[i + 2] == 42 && cs[i + 1] == pmul) got_pmul = 1;
+        CHECK(cs && validate(cs, n, "copy_inv_cs") && got_pmul && count_dec(cs, n, 42) == 1,
+              "Invariant mesh_copy: backward slice across helper + Workgroup marks Position OpFMul (got=%d, total=%d)", got_pmul, cs ? count_dec(cs, n, 42) : -1);
+        free(cs);
+    }
+}
+
+// Verify coalesced 128-bit uvec4 stores in vka_memu_cs and 128-bit uvec4 loads in vka_memu_vs, plus VKA_MEMU_NTAG uniqueness
+static void t_vec4_and_tags(void) {
+    char err[256] = ""; vka_memu_layout L; size_t cn = 0, vn = 0;
+    CHECK(VKA_MEMU_NTAG == 12, "VKA_MEMU_NTAG includes MANY+SoA forms");
+    uint64_t tags[VKA_MEMU_NTAG];
+    for (int i = 0; i < VKA_MEMU_NTAG; i++) {
+        tags[i] = vka_memu_tag(i);
+        for (int j = 0; j < i; j++) CHECK(tags[i] != tags[j], "vka_memu_tag(%d) == vka_memu_tag(%d)", i, j);
+    }
+    CHECK(vka_memu_layout_of(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, &L, err, sizeof err) && vka_memu_v4_aligned(&L), "mesh_tri is 16-byte aligned");
+    for (int soa = 0; soa < 2; soa++) {
+        uint32_t *cs = vka_memu_cs(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, soa, &cn, err, sizeof err);
+        uint32_t *vs = vka_memu_vs(&L, soa, &vn, err, sizeof err);
+        CHECK(cs && vs && validate(cs, cn, "v4_cs") && validate(vs, vn, "v4_vs"), "v4 cs/vs valid (soa=%d)", soa);
+        // Count ArrayStride 16 (uvec4 storage view) and OpLoad count in VS (3 uvec4 loads + 1 VertexIndex load = 4 total, down from 13!)
+        int cs_s16 = 0, cs_aliased = 0, vs_s16 = 0, vs_loads = 0, vs_sb = 0;
+        for (size_t i = 5; cs && i < cn; i += cs[i] >> 16) {
+            if ((cs[i] & 0xffff) == 71 && cs[i + 2] == 6 && cs[i + 3] == 16) cs_s16++;
+            if ((cs[i] & 0xffff) == 71 && cs[i + 2] == 20) cs_aliased++;
+        }
+        for (size_t i = 5; vs && i < vn; i += vs[i] >> 16) {
+            if ((vs[i] & 0xffff) == 71 && vs[i + 2] == 6 && vs[i + 3] == 16) vs_s16++;
+            if ((vs[i] & 0xffff) == 61) vs_loads++;
+            if ((vs[i] & 0xffff) == 59 && vs[i + 3] == 12) vs_sb++;
+        }
+        CHECK(cs_s16 == 1 && cs_aliased == 2, "cs has aliased uvec4 arena view (soa=%d: stride16=%d aliased=%d)", soa, cs_s16, cs_aliased);
+        CHECK(vs_s16 == 1 && vs_sb == 1 && vs_loads == 4, "indexed vs uses single uvec4 arena view and 3 uvec4 loads + 1 VertexIndex (soa=%d: stride16=%d sb=%d loads=%d)", soa, vs_s16, vs_sb, vs_loads);
+        free(cs); free(vs);
+    }
 }
 static void t_join(void) {   // ordinary jobs in one dispatch: a shader that never read its workgroup gets it; a binding that is the same for all stays; a push constant is refused
     char err[256] = ""; const size_t n = sizeof SPV_FILL_COMP / 4; size_t on = 0;
@@ -574,6 +747,8 @@ int main(void) {
     t_lanes32(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, "mesh_lanes", 0x4b85610f0e40950full);
     t_pair(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, "pair_mesh"); t_pair(MEMU_TASK, sizeof MEMU_TASK / 4, "pair_task");
     t_many(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, "many_mesh"); t_many(MEMU_TASK, sizeof MEMU_TASK / 4, "many_task");
+    t_no_contraction();
+    t_vec4_and_tags();
     t_join();
     t_vstore();
     char err[256]; vka_memu_layout L; size_t on;
@@ -669,25 +844,28 @@ int main(void) {
         CHECK(var && set0 && sb && ifc, "converted task module: its set 0 binding %d storage buffer kept, in the interface (var %u set %d storage %d interface %d)", VKA_MEMU_OCC_BINDING, var, set0, sb, ifc);
         free(o);
     }
-    {   // the converted triangle mesh stores every word of its outputs into the arena: 4 (position) + 1 (z again) + 4 (location 0) + 1 (location 2's component) + 3 (indices)
+    {   // the converted triangle mesh stores every output into the arena: 2 coalesced uvec4 stores (position, location 0) + 1 (z again) + 1 (location 2's component) + 3 (indices)
         const char *env = getenv("DM_VK_MESH_PAYLOAD_DIRECT");
         char *saved = env ? strdup(env) : NULL;
         setenv("DM_VK_MESH_PAYLOAD_DIRECT", "0", 1);
         size_t n; uint32_t *o = vka_memu_cs(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, 0, &n, err, sizeof err);
-        CHECK(o && count_op(o, n, 62) >= 13, "13 word stores into the arena at least (%d stores)", o ? count_op(o, n, 62) : -1);
+        CHECK(o && count_op(o, n, 62) >= 7, "coalesced uvec4 + scalar stores into the arena (%d total stores)", o ? count_op(o, n, 62) : -1);
         if (o) t_task_reads(o, n, 0);
-        int bind = 0; for (size_t i = 5; o && i < n; i += o[i] >> 16) if ((o[i] & 0xffff) == 71 && o[i + 2] == 33 && (o[i + 3] == VKA_MEMU_ARENA_BINDING || o[i + 3] == VKA_MEMU_REC_BINDING || o[i + 3] == VKA_MEMU_CTL_BINDING)) bind++;
-        CHECK(bind == 3, "the arena, the records and the control words bound at VKA_MEMU_ARENA_BINDING / _REC_BINDING / _CTL_BINDING");
+        int bind_mask = 0; for (size_t i = 5; o && i < n; i += o[i] >> 16) if ((o[i] & 0xffff) == 71 && o[i + 2] == 33) {
+            if (o[i + 3] == VKA_MEMU_ARENA_BINDING) bind_mask |= 1;
+            else if (o[i + 3] == VKA_MEMU_REC_BINDING) bind_mask |= 2;
+            else if (o[i + 3] == VKA_MEMU_CTL_BINDING) bind_mask |= 4;
+        }
+        CHECK(bind_mask == 7, "the arena, the records and the control words bound at VKA_MEMU_ARENA_BINDING / _REC_BINDING / _CTL_BINDING");
         CHECK(o && count_op(o, n, 234) == 1, "one OpAtomicIAdd: the workgroup count of the statistics (%d)", o ? count_op(o, n, 234) : -1);
         {   // added once a draw (its first workgroup), the draw's count: the atomic's value is no constant (a constant 1 would be once a workgroup)
             int one = 0; for (size_t i = 5; o && i < n; i += o[i] >> 16) if ((o[i] & 0xffff) == 234) { uint32_t v = o[i + 6]; for (size_t j = 5; j < i; j += o[j] >> 16) one |= (o[j] & 0xffff) == 43 && o[j + 2] == v; }
             CHECK(!one, "the workgroup count adds the draw's workgroups, not 1 a workgroup");
         }
-        // the search: 17 steps, each one a selection on the tasks left (DM_VK_MESH_EMU_SEARCH), so at least 17 more merges than the task module's own
-        CHECK(o && count_op(o, n, 247) >= 17, "the search's 17 guarded steps (%d selection merges)", o ? count_op(o, n, 247) : -1);
-        int shl0 = o ? count_op(o, n, 196) : -1;
+        // Task lookup: O(1) LUT selection + 1 OpLoopMerge dynamic binary search (replaces 17 unrolled selection merges!)
+        CHECK(o && count_op(o, n, 246) == 1 && count_op(o, n, 247) < 12, "compact O(1) LUT + OpLoopMerge task lookup (%d loops, %d selections)", o ? count_op(o, n, 246) : -1, o ? count_op(o, n, 247) : -1);
         size_t n1; uint32_t *o1 = vka_memu_cs(MEMU_MESH_TRI, sizeof MEMU_MESH_TRI / 4, 1, &n1, err, sizeof err);
-        CHECK(o1 && count_op(o1, n1, 196) == shl0 + 1 && count_op(o1, n1, 62) == count_op(o, n, 62), "component-major: the index bias shifted (vka_memu_vindex), as many stores");
+        CHECK(o1 && validate(o1, n1, "tri_soa_check") && count_op(o1, n1, 62) == count_op(o, n, 62), "vec4 SoA valid with same store count");
         free(o1);
         // The guard is fixed at first conversion. Direct payload reads bypass the copy loop.
         setenv("DM_VK_MEMU_TASK_GUARD", "0", 1);
@@ -700,8 +878,8 @@ int main(void) {
         if (saved) setenv("DM_VK_MESH_PAYLOAD_DIRECT", saved, 1);
         else unsetenv("DM_VK_MESH_PAYLOAD_DIRECT");
         free(saved);
-        // position invariance: each floating-point result NoContraction, once (the fixture's OpFMul, and its OpFAdd that already was)
-        CHECK(o && count_dec(o, n, 42) == 2, "the OpFMul and the OpFAdd NoContraction, each once (%d)", o ? count_dec(o, n, 42) : -1);
+        // position invariance: only the Position-feeding OpFMul gets NoContraction (+ the pre-existing OpFAdd = 2)
+        CHECK(o && count_dec(o, n, 42) == 2, "the Position OpFMul and pre-existing OpFAdd NoContraction, each once (%d)", o ? count_dec(o, n, 42) : -1);
         free(o);
     }
     {   // the pixel shader made flat

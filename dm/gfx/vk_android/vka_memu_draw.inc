@@ -318,12 +318,12 @@ _Static_assert(MEMU_MAX == VKA_MEMU_RECS && VKA_MEMU_GROUPS == VKA_MEMU_RECS * V
 static void memu_group(int st) {
     for (int i = 0; i < MB.o.n; i++) {
         #define GRP(e) (st == 6 ? &(e)->tgrp : &(e)->mgrp)
-        #define FIT(e) ((e)->ok && !(e)->c0[0].buf && !(e)->c0[1].buf && !(e)->soa && !*GRP(e) && (st == 7 || ((e)->ts && !(e)->occ)))
+        #define FIT(e) ((e)->ok && !(e)->c0[0].buf && !(e)->c0[1].buf && !*GRP(e) && (st == 7 || ((e)->ts && !(e)->occ)))
         memu_ent *a = &MB.e[i]; if (!FIT(a)) continue;
         vka_shader *own = st == 6 ? a->tcs : a->mcs; int most = 0;
         for (int j = i; j < MB.o.n && most < VKA_MEMU_MANY_MAX; j++) most += FIT(&MB.e[j]) && (st == 6 ? MB.e[j].tcs : MB.e[j].mcs) == own;
         if (most < 2 || MG.n == VKA_MEMU_GROUPS_MAX) continue;
-        vka_shader *sh[VKA_NSTAGE] = {[5] = vka_memu_many_of(st == 6 ? a->ts : a->ms, st == 7 && !vka_depth_zero() && !V.clip_ctl)};
+        vka_shader *sh[VKA_NSTAGE] = {[5] = vka_memu_many_of_soa(st == 6 ? a->ts : a->ms, st == 7 && !vka_depth_zero() && !V.clip_ctl, st == 7 ? a->soa : 0)};
         memu_grp *g = &MG.g[MG.n]; *g = (memu_grp){.cs = sh[5], .st = st, .at = MG.members};
         if (!g->cs || g->cs->memu_pair != own->memu_pair || !vka_layout_of(sh, 1, &g->lay) || !(g->p = vka_memu_many_now() > 1 ? vka_cs_pipeline(g->cs, &g->lay) : vka_cs_pipeline_spare(g->cs, &g->lay))) continue;
         MG.n++; MG.members += most;
@@ -411,10 +411,24 @@ static int memu_helper(int dist) {
 // A batch without a task draw has no distribution step (its setup places every mesh output), so its mesh dispatches follow the setup's barrier: two barriers and a
 // dispatch fewer
 static void memu_bar(int last) {
-    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | (last ? VK_ACCESS_TRANSFER_WRITE_BIT : 0),
-                          .dstAccessMask = last ? VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT};
-    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | (last ? VK_PIPELINE_STAGE_TRANSFER_BIT : 0),
-                            last ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    VkPipelineStageFlags dst_st = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+    VkAccessFlags dst_acc = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    if (last) {
+        if (MB.writes) {
+            dst_st = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            dst_acc = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        } else {
+            // Read-only mesh/task batch: only writes MB.arena, MB.rec, MB.ctl (plus any texture init transfer);
+            // omit COLOR_ATTACHMENT_OUTPUT / DEPTH_STENCIL so Turnip avoids flushing/invalidating CCU.
+            dst_st = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                     (V.geom ? VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT : 0);
+            dst_acc = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
+                      VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        }
+    }
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | (last ? VK_ACCESS_TRANSFER_WRITE_BIT : 0), .dstAccessMask = dst_acc};
+    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | (last ? VK_PIPELINE_STAGE_TRANSFER_BIT : 0), dst_st, 0, 1, &mb, 0, NULL, 0, NULL);
     vka_memu_n_nbar++;
     if (vka_gp_active) vka_gp_mark(g_cb, __FILE_NAME__, __LINE__ + last);   // (DM_VK_GPUPROF: a step ends here)
 }
@@ -435,7 +449,7 @@ enum { MEMU_BEGIN, MEMU_ADD, MEMU_SETUP, MEMU_TASK, MEMU_DIST, MEMU_MESH, MEMU_E
 int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8_t *p, int idx, int bars, int cond) {
     if (phase == MEMU_BEGIN) {
         vka_memu_order_reset(&MB.o); MB.live = 0; MB.ntask = 0; MB.bars = MB.writes = 0; MB.fresh = 0; g_memu_cur = NULL;
-        MB.soa = VKA_ENV("DM_VK_MESH_EMU_SOA", 0) != 0; MB.search = VKA_ENV("DM_VK_MESH_EMU_SEARCH", 0) != 0;
+        MB.soa = VKA_ENV("DM_VK_MESH_EMU_SOA", 1) != 0; MB.search = VKA_ENV("DM_VK_MESH_EMU_SEARCH", 1) != 0;
         MB.occ_on = DM_GAME_NMESH_OCCLUSION && VKA_ENV("DM_VK_MESH_OCCLUSION", 0) != 0;
         MB.occ_rt = NULL; MB.occ_clr = MB.occ_dep = MB.occ_n = MB.occ_levels = 0; MB.occ_hs = 0; MB.occ_none = (vka_span){0};
         return 1;
@@ -458,13 +472,12 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
             if (!vka_scratch(VKA_MEMU_REC_BUF_WORDS * 4, (VkDeviceSize)sa, &MB.rec)) return 1;
             int got = vka_memu_arena(&MB.plan); if (!got) return 1;
             MB.direct = 0;
-            // Component-major shader choice depends on capacity. Keep its existing early acquisition.
-            if ((MB.soa || got == 1) && !vka_memu_take(&MB.plan, 0, g_cb, &MB.arena, &MB.ctl, &MB.cap)) return 1;
+            // First batch defers arena take until MEMU_SETUP so direct mesh draws contribute to MB.direct sizing even with SoA enabled.
+            if (got == 1 && !vka_memu_take(&MB.plan, 0, g_cb, &MB.arena, &MB.ctl, &MB.cap)) return 1;
             MB.guard = VKA_ENV("DM_VK_MEMU_PRODUCERS", 1) != 0;
             MB.hollow = VKA_ENV("DM_VK_MESH_EMU_HOLLOW", 0) != 0;
             MB.setup = MB.dist = MB.pending = 0;
             MB.fresh = got == 2;   // the submission's first batch
-            vka_disp_settle(g_cb);   // (the dispatches before write what the batch reads: indirect records, buffers)
             MB.live = 1;
         }
         if (MB.live < 0) return 1;
@@ -484,8 +497,9 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         }
         vka_memu_sh *mi = vka_memu_of(ms), *ti = ts ? vka_memu_of(ts) : NULL;
         if (!mi || (ts && !ti)) return 1;
-        // Component-major where the batch says so and an indexed draw's indices fit (vka_memu_soa_fits: the arena's size, the device's maxDrawIndexedIndexValue)
-        E->soa = MB.soa && vka_memu_soa_fits(&mi->L, MB.cap, V.props.limits.maxDrawIndexedIndexValue);
+        // SoA where the batch says so and an indexed draw's indices fit (vka_memu_soa_fits: bounded by max(have, maxw) for a deferred first batch)
+        uint32_t soa_cap = MB.fresh ? (MB.plan.have > MB.plan.maxw ? MB.plan.have : MB.plan.maxw) : MB.cap;
+        E->soa = MB.soa && vka_memu_soa_fits(&mi->L, soa_cap, V.props.limits.maxDrawIndexedIndexValue);
         E->ts = ts; E->ms = ms; E->vs = vka_memu_vs_of(ms, E->soa); E->mcs = vka_memu_cs_of(ms, !vka_depth_zero() && !V.clip_ctl, E->soa); E->tcs = ts ? vka_memu_cs_of(ts, 0, 0) : NULL;
         if (!E->vs || !E->mcs || (ts && !E->tcs)) return 1;
         vka_shader *c5[VKA_NSTAGE] = {0};
@@ -494,6 +508,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         vka_memu_rec_mesh(&mi->L, r);
         r[VKA_MEMU_R_FLAGS] |= (ts ? VKA_MEMU_F_TASK : 0) | (MB.search ? 0 : VKA_MEMU_F_SEARCH_FULL) | (E->mcs->memu_pair ? VKA_MEMU_F_PAIR_MESH : 0) | (ts && E->tcs->memu_pair ? VKA_MEMU_F_PAIR_TASK : 0); r[VKA_MEMU_R_WT] = ts ? ti->L.payload_words : 0;
         r[VKA_MEMU_R_MAXG] = V.cs_groups < 65535 ? V.cs_groups : 65535;
+        if (dw->ind) vka_disp_settle(g_cb);   // settle prior compute dispatches only when reading indirect records from guest RAM
         if (dw->ind) {   // {count, first}, as the GPU holds it now
             VkDeviceSize dst = MB.rec.off + ((VkDeviceSize)E->rec * VKA_MEMU_REC_WORDS + VKA_MEMU_R_COUNT) * 4;
             int d3 = dw->instances == NVN_MESH_3D_IND, copied;
@@ -514,7 +529,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
                 VkBufferCopy cc = {co, dst + (VKA_MEMU_R_TOTAL - VKA_MEMU_R_COUNT) * 4, 4}; vk.vkCmdCopyBuffer(g_cb, cb, MB.rec.buf, 1, &cc);
             }
         } else { r[VKA_MEMU_R_COUNT] = dw->count > 0 ? (uint32_t)dw->count : 0; r[VKA_MEMU_R_FIRST] = dw->first > 0 ? (uint32_t)dw->first : 0; }
-        if (MB.fresh && !MB.soa && !ts && !dw->ind && dw->count > 0) {
+        if (MB.fresh && !ts && !dw->ind && dw->count > 0) {
             uint32_t groups = (uint32_t)dw->count;
             MB.direct += vka_memu_size_direct(&mi->L, groups);
         }
@@ -531,7 +546,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
     switch (phase) {
     case MEMU_SETUP:
         // No arena binding has been recorded yet for the first batch. Later batches must keep its buffer until retirement.
-        if (MB.fresh && !MB.soa && !vka_memu_take(&MB.plan, MB.direct, g_cb, &MB.arena, &MB.ctl, &MB.cap)) {
+        if (MB.fresh && !vka_memu_take(&MB.plan, MB.direct, g_cb, &MB.arena, &MB.ctl, &MB.cap)) {
             vka_barrier(g_cb);   // MEMU_ADD may have recorded indirect argument copies
             vka_memu_order_reset(&MB.o); MB.live = -1; return 1;
         }
@@ -550,7 +565,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         break;
     case MEMU_DIST:
         memu_many(6);
-        if (MB.ntask && (!MB.guard || MB.setup)) {
+        if (MB.ntask && (!MB.guard || (MB.setup && (MB.hollow || MB.pending < MB.ntask)))) {
             memu_bar(0);
             MB.dist = memu_helper(1); memu_bar(0);
         }
