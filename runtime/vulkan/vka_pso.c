@@ -1062,11 +1062,7 @@ static int unf_read(const char *path, vkpb_set *s) {
 }
 // Set once before the workers start. Leave both markers untouched if the
 // interrupted set could not be read or safely transferred to .unfinished.
-#if DM_VK_HC_RETRY
-static int g_unf_blocked;
-#else
-enum { g_unf_blocked = 0 };
-#endif
+static int g_unf_blocked;   // (only DM_VK_HC_RETRY sets it)
 static int unf_has(uint64_t k) { if (g_unf_blocked) return 1; if (!k || !atomic_load(&g_unf_n)) return 0; pthread_mutex_lock(&g_unf_mu); int r = vkpb_has(&g_unf, k); pthread_mutex_unlock(&g_unf_mu); return r; }
 // Optional exception for the library compute hold only. All interrupted keys
 // stay in .unfinished, including during the retry. Losing this process loses
