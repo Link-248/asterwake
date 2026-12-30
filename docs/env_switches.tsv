@@ -87,6 +87,7 @@ DM_ENV_FILE	path	`=<file>` makes `build_ipa.sh` bake its `KEY=VALUE` lines into 
 DM_ENV_FILE_KEYS	switch	Set by the iOS app and the Mac launcher at launch to the space-separated names an env file set; the settings screen keeps those values and shows them greyed out
 DM_ENV_LAUNCH_KEYS	switch	Set at launch by the Mac launcher (the launcher settings already in the environment) and the iOS app (every DM_* variable already in it) to the space-separated names; the settings screen keeps those values and shows them greyed out
 DM_FASTBOOT	switch	`1` (test runs) sets the game profile's `fastboot_env` switches that are not set already: for Donkey Kong Bananza, A every 12 presented frames from the first one, `DM_MARK_DRAWS=3000` and `DM_MARK_KEYS_STOP=1`, so a run reaches the first level as fast as the game allows and logs when (android/TESTING.md, Fast test runs)
+DM_FAST_GATE	switch	`0` (default 1) disables the `_dm_gate` inline ARM64 assembly fast paths for `cntpct_el0`/`cntvct_el0`, `G_SPIN` and disabled `G_OBS`, routing every gate through the full C slow path
 DM_FD_LOG	diagnostic	`=<seconds>` logs, every that many seconds, the number and kinds of file descriptors the process has open
 DM_FG_ENGINE	switch	Launcher-selected frame generation engine (fsr4 for compatible motion inputs, unavailable for a refused request, otherwise LSFG)
 DM_FIXED_TIME	switch	`=<seconds>`: the user clock always returns that time and the host time zone is pinned to UTC, for deterministic comparison
@@ -479,6 +480,7 @@ DM_RUMBLE_GAIN	player	`=0..3` scales the rumble strength (default 1, `0` is sile
 DM_RUMBLE_JOYDUAL	switch	`0` requires a connected Joy-Con pair for paired rumble handles. By default games can cache a pair at startup and use both motors of a full controller in docked or handheld mode.
 DM_RUMBLE_LOG	diagnostic	`=1` logs the game's vibration handle requests and, once a second, the values it sent, how many had no routed output and the peak amplitude
 DM_RUMBLE_MIN	player	`=0..0.9`: controller rumble levels below it stay silent and the rest is stretched over the full range (default 0; the phone is unaffected); for games whose quiet HD rumble texture keeps rotating motors running (Mario Kart 8 Deluxe: 0.45); launcher setting
+DM_SAFE_READ	switch	`0` (Android, default 1) disables the fault-protected userspace `plat_safe_copy` fast path in `plat_mem_read` and routes every read through `process_vm_readv`
 DM_SAVE	path	This run's save folder (must be set); the device save is `<DM_SAVE>_device`, and `pso_user.tsv` goes in its parent folder; the Mac launcher, the iOS app and the NSP script set it
 DM_SAVED_CHOICES	switch	`0` ignores the player's saved choices (launcher.<VAR> in the app's preferences) and leaves them saved; the Mac launcher and the iOS settings screen
 DM_SAVE_NAME_HELD	switch	`0` (on) a save mounted again under a name the game has not unmounted succeeds, as before 2026-12-24; on, it fails with `0x7802` (mount name already exists) until `Unmount`, as on the console

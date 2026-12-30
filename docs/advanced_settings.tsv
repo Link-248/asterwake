@@ -89,6 +89,7 @@ DM_ENV_FILE	developer	Diagnostics			text			both
 DM_ENV_FILE_KEYS	internal	Input			text			both						Mac or iOS only	
 DM_ENV_LAUNCH_KEYS	internal	Input			text			both						Mac or iOS only	
 DM_FASTBOOT	developer	Game			text			both							
+DM_FAST_GATE	developer	Game			text			both							
 DM_FD_LOG	developer	Diagnostics			text			both							
 DM_FG_ENGINE	internal	Performance			text			both						Selected by the launcher	
 DM_FIXED_TIME	developer	Game			text			both							
@@ -481,6 +482,7 @@ DM_RUMBLE_GAIN	developer	Input			text			both
 DM_RUMBLE_JOYDUAL	developer	Input			text			both							
 DM_RUMBLE_LOG	developer	Diagnostics			text			both							
 DM_RUMBLE_MIN	developer	Input			text			both							
+DM_SAFE_READ	developer	Game			text			both							
 DM_SAVE	internal	Diagnostics			text			both						Mac or iOS only	
 DM_SAVED_CHOICES	internal	Game			text			both						Mac or iOS only	
 DM_SAVE_NAME_HELD	developer	Diagnostics			text			both							
