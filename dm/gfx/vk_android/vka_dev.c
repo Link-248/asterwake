@@ -1528,6 +1528,12 @@ static sblk *g_open[2], *g_busy;
 static _Atomic uint64_t g_scratch_bytes; static _Atomic uint32_t g_scratch_n;
 static pthread_mutex_t g_smu = PTHREAD_MUTEX_INITIALIZER;
 _Thread_local int vka_scr_up;
+// Lock-free replay-thread scratch sub-allocator: a 128 KiB chunk per class (0: submission, 1: upload batch)
+// carved from g_open[c] under g_smu, then bumped with zero mutexes and zero atomics on the replay thread.
+enum { SCR_CHUNK_BYTES = 128u << 10 };
+typedef struct { VkBuffer buf; uint8_t *base; VkDeviceSize cur, end; } scr_chunk_t;
+static _Alignas(64) scr_chunk_t g_scr_tls[2];
+static inline void scr_tls_reset(int c) { g_scr_tls[c] = (scr_chunk_t){0}; }
 static VkSemaphore g_utl;   // the upload timeline: value n = upload batch n has completed
 static VkDeviceSize g_ubytes;   // staging taken by the open upload batch (under g_smu)
 static uint64_t up_done(void) {   // the upload timeline's value (every batch counts as done after a GPU hang)
@@ -1646,14 +1652,55 @@ static sblk *ready_take(void) {   // under g_smu: a ready block, or NULL (the he
     if (g_rstate == 1) pthread_cond_signal(&g_rcv);
     return b;
 }
+static _Atomic(void *) g_scr_rec_tp;
+static int g_scr_up_rec;   // replay-thread mirror of vka_scr_up (avoids TLSDESC on Android hot path)
+static inline void *scr_self_tp(void) {
+#if defined(__aarch64__) && (defined(__ANDROID__) || defined(__linux__))
+    return __builtin_thread_pointer();
+#else
+    return (void *)(uintptr_t)pthread_self();
+#endif
+}
+static inline VkDeviceSize scr_align_up(VkDeviceSize v, VkDeviceSize align) {
+    if (__builtin_expect((align & (align - 1)) == 0, 1))
+        return (v + align - 1) & ~(align - 1);
+    return ((v + align - 1) / align) * align;
+}
+static inline int scr_tls_try(int c, VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+    scr_chunk_t *ch = &g_scr_tls[c];
+    VkDeviceSize cur = ch->cur, end = ch->end;
+    if (__builtin_expect(cur >= end, 0)) return 0;
+    VkDeviceSize o = scr_align_up(cur, align);
+    if (__builtin_expect(o < cur || o > end || n > end - o, 0)) return 0;
+    ch->cur = o + n;
+    *out = (vka_span){ch->buf, ch->base + o, o};
+    return 1;
+}
+static inline void scr_rec_thread_enter(void) {
+    void *self = scr_self_tp();
+    if (__builtin_expect(atomic_load_explicit(&g_scr_rec_tp, memory_order_relaxed) == self, 1)) return;
+    pthread_mutex_lock(&g_smu);
+    if (atomic_load_explicit(&g_scr_rec_tp, memory_order_relaxed) != self) {
+        scr_tls_reset(0);
+        scr_tls_reset(1);
+        g_scr_up_rec = vka_scr_up;
+        atomic_store_explicit(&g_scr_rec_tp, self, memory_order_release);
+    }
+    pthread_mutex_unlock(&g_smu);
+}
 // Keep the usual allocator's block lookup free of index-usage tests.
 static inline __attribute__((always_inline)) int scratch_span(VkDeviceSize n, VkDeviceSize align, vka_span *out, int indices, int indirect) {
     if (!align) align = 16;
-    int c = !indices && vka_scr_up ? 1 : 0;
+    int is_rec = !indices && scr_self_tp() == atomic_load_explicit(&g_scr_rec_tp, memory_order_relaxed);
+    if (__builtin_expect(is_rec, 1)) {
+        int c = g_scr_up_rec;
+        if (__builtin_expect(scr_tls_try(c, n, align, out), 1)) return 1;
+    }
+    int c = !indices && (is_rec ? g_scr_up_rec : vka_scr_up) ? 1 : 0;
     pthread_mutex_lock(&g_smu);
     sblk *b = g_open[c];
-    VkDeviceSize o = b ? (b->used + align - 1) / align * align : 0;
-    if (!b || o + n > b->size || (indices && !b->indices)) {
+    VkDeviceSize o = b ? scr_align_up(b->used, align) : 0;
+    if (!b || o < b->used || o > b->size || n > b->size - o || (indices && !b->indices)) {
         // Best fit among the idle blocks (a 144 MiB block kept for a 1 KB request stays alive), then the idle ones beyond the budget freed, then a ready block (above)
         uint64_t done = vka_done(), udone = up_done(); sblk **best = NULL;
         if (vka_hung()) { pthread_mutex_unlock(&g_smu); return 0; }   // no reuse on synthetic completions
@@ -1674,7 +1721,20 @@ static inline __attribute__((always_inline)) int scratch_span(VkDeviceSize n, Vk
         b->used = 0; b->up = c; b->next = g_open[c]; g_open[c] = b; o = 0;
     }
     b->used = o + n; *out = (vka_span){b->buf, b->ptr + o, o};
-    if (c) g_ubytes += n;
+    VkDeviceSize used_add = n;
+    if (is_rec && n < (SCR_CHUNK_BYTES >> 1)) {
+        VkDeviceSize rem = g_scr_tls[c].end - g_scr_tls[c].cur;
+        if (rem < (SCR_CHUNK_BYTES >> 3) && b->used < b->size) {
+            VkDeviceSize avail = b->size - b->used;
+            if (avail > rem) {
+                VkDeviceSize carve = avail > SCR_CHUNK_BYTES ? SCR_CHUNK_BYTES : avail;
+                g_scr_tls[c] = (scr_chunk_t){b->buf, b->ptr, b->used, b->used + carve};
+                b->used += carve;
+                used_add += carve;
+            }
+        }
+    }
+    if (c) g_ubytes += used_add;
     pthread_mutex_unlock(&g_smu);
     return 1;
 }
@@ -1683,6 +1743,7 @@ int vka_scratch_indirect(VkDeviceSize n, vka_span *out) { return scratch_span(n,
 int vka_scratch_indices(VkDeviceSize n, VkDeviceSize align, vka_span *out) { return scratch_span(n, align, out, 1, 0); }
 static void retire(int c, uint64_t value) {
     pthread_mutex_lock(&g_smu);
+    scr_tls_reset(c);
     while (g_open[c]) { sblk *b = g_open[c]; g_open[c] = b->next; b->fence = value; b->next = g_busy; g_busy = b; }
     if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done(), sblk_cap()); }
     else {
@@ -1765,14 +1826,14 @@ VkCommandBuffer vka_up_begin(void) {
         if (vk.vkBeginCommandBuffer(g_ub[k].cb, &bi)) return VK_NULL_HANDLE;
         g_ui = (int)k;
     }
-    vka_scr_up = 1;
+    vka_scr_up = 1; g_scr_up_rec = 1;
     return g_ub[g_ui].cb;
 }
-void vka_up_end(void) { vka_scr_up = 0; }
+void vka_up_end(void) { vka_scr_up = 0; g_scr_up_rec = 0; }
 static int is_batch(VkCommandBuffer cb) { for (int i = 0; i < NUP; i++) if (cb && g_ub[i].cb == cb) return 1; return 0; }
 // No batch can be begun (a slot's batch still runs after the hang time): the upload goes on in the submission being recorded, with its staging (the batch before it was sent,
 // so its image's first barrier and copies come before; an upload stopped half-way would leave a tracked image with part of its content for good)
-static VkCommandBuffer up_fallback(void) { vka_scr_up = 0; return vka_rp_cb(); }
+static VkCommandBuffer up_fallback(void) { vka_scr_up = 0; g_scr_up_rec = 0; return vka_rp_cb(); }
 VkCommandBuffer vka_up_cur(VkCommandBuffer cb) {   // the open batch when cb was one (vka_up_point may have sent it), else cb
     if (!is_batch(cb)) return cb;
     if (g_ui >= 0) return g_ub[g_ui].cb;
@@ -2151,6 +2212,7 @@ void vka_floor_done(int counted) {     // the completion thread, that submission
     if (floor_mode() == 2) floor_set_(floor_top(), 1, 0);
 }
 void vka_gpu_floor(void) {
+    scr_rec_thread_enter();
     int mode = floor_mode(); if (mode < 0 || mode == 2) return;
     int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); if (s < 0) s = 0; if (s > 100) s = 100;
     uint64_t vka_frame(void);
