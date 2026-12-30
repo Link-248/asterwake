@@ -189,7 +189,57 @@ static void differential_shapes(void) {
     // Sparse levels wide enough for padded GOB columns, followed by their mip tails.
     nvn_texdesc sparse = {1, 0x7D, 0x20, 0, 1024, 1024, 1, 5, 0, 0};
     for (unsigned l = 0; l < sparse.levels; l++) { differential(&sparse, l, 0); cases++; }
-    printf("  D %u layouts: both directions equal byte-address oracle, including pitch padding and tails\n", cases);
+    // Verify Switch 2 GOB order across all formats (1/2/4/8/16 Bpp, compressed BC/ASTC), block heights 1..32 (th=0..5),
+    // partial row slices (nvn_deswizzle_rows), and partial boxes (nvn_deswizzle_box) against byte-address oracle.
+    nvn_gob_switch2 = 1;
+    static const int fmt2[] = {0x01, 0x0D, 0x25, 0x29, 0x2E, 0x42, 0x44, 0x50, 0x82, 0x8B};
+    for (unsigned i = 0; i < 128; i++) {
+        nvn_texdesc d = {0};
+        d.target = targets[i % 8]; d.format = fmt2[(i / 8) % 10];
+        d.width = widths[rnd() % 14]; d.height = 1 + rnd() % 131; d.depth = 1 + rnd() % 9; d.levels = 3;
+        if (d.target == 3) d.height = 3;
+        if (d.target == 9) d.depth = 12;
+        d.pkg_layout = 1 + (i % 6) + (d.target == 2 ? (rnd() % 4) * 16 : 0);   // block heights 1..32 (th=0..5)
+        nvn_texlayout L; nvn_tex_layout(&d, &L);
+        for (unsigned l = 0; l < d.levels; l++) { differential(&d, l, L.layers - 1); cases++; }
+    }
+    // Partial row & 3D box fuzzing under both X1 and Switch 2 GOB orders (arbitrary unaligned y0/y1, z0/z1, padded pitch).
+    for (int sw2 = 0; sw2 <= 1; sw2++) {
+        nvn_gob_switch2 = sw2;
+        for (unsigned i = 0; i < 64; i++) {
+            nvn_texdesc d = {0};
+            d.target = (i & 1) ? 2 : 1; d.format = fmt2[i % 10];
+            d.width = 1 + rnd() % 193; d.height = 1 + rnd() % 137; d.depth = d.target == 2 ? (1 + rnd() % 19) : 1;
+            d.levels = 2; d.pkg_layout = 1 + (i % 6) + (d.target == 2 ? (i % 4) * 16 : 0);
+            uint32_t rb, rows, slices, bpb; uint64_t base; unsigned th, td;
+            if (nvn_deswizzle_geom(&d, 0, 0, &rb, &rows, &slices, &base, &th, &td, &bpb)) continue;
+            nvn_texlayout L; nvn_tex_layout(&d, &L);
+            uint32_t lb = nvn_tex_level_gobs(&d, 0) * 64; if (lb < rb) lb = rb;
+            size_t pitch = rb + (rnd() & 31);
+            uint8_t *st = malloc(L.size + 16);
+            for (size_t k = 0; k < L.size + 16; k++) st[k] = rnd();
+            uint32_t y0 = rnd() % rows, y1 = y0 + 1 + (rnd() % (rows - y0));
+            uint32_t z0 = rnd() % slices, z1 = z0 + 1 + (rnd() % (slices - z0));
+            size_t box_n = (size_t)(z1 - z0) * (y1 - y0) * pitch;
+            uint8_t *got = malloc(box_n + 32), *want = malloc(box_n + 32);
+            memset(got, 0xCC, box_n + 32); memset(want, 0xCC, box_n + 32);
+            for (uint32_t z = z0; z < z1; z++) for (uint32_t y = y0; y < y1; y++) for (uint32_t x = 0; x < rb; x++)
+                want[((size_t)(z - z0) * (y1 - y0) + (y - y0)) * pitch + x] = st[base + nvn_bl_offset(x, y, z, lb, rows, th, td)];
+            CHECK(!nvn_deswizzle_box(&d, 0, 0, st, got, pitch, y0, y1, z0, z1) && !memcmp(got, want, box_n + 32),
+                  "D box differs sw2=%d fmt=%#x %ux%ux%u y=[%u,%u) z=[%u,%u)", sw2, d.format, d.width, d.height, d.depth, y0, y1, z0, z1);
+            size_t full_n = (size_t)slices * rows * pitch;
+            uint8_t *rgot = malloc(full_n + 32), *rwant = malloc(full_n + 32);
+            memset(rgot, 0xDD, full_n + 32); memset(rwant, 0xDD, full_n + 32);
+            for (uint32_t z = 0; z < slices; z++) for (uint32_t y = y0; y < y1; y++) for (uint32_t x = 0; x < rb; x++)
+                rwant[((size_t)z * rows + y) * pitch + x] = st[base + nvn_bl_offset(x, y, z, lb, rows, th, td)];
+            CHECK(!nvn_deswizzle_rows(&d, 0, 0, st, rgot, pitch, y0, y1) && !memcmp(rgot, rwant, full_n + 32),
+                  "D rows differs sw2=%d fmt=%#x %ux%ux%u y=[%u,%u)", sw2, d.format, d.width, d.height, d.depth, y0, y1);
+            free(st); free(got); free(want); free(rgot); free(rwant);
+            cases++;
+        }
+    }
+    nvn_gob_switch2 = 0;
+    printf("  D %u layouts: both directions equal byte-address oracle, including pitch padding, tails, Switch 2 GOB, and boxes\n", cases);
 }
 
 int main(void) {

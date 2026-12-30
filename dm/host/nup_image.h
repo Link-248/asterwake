@@ -56,6 +56,7 @@ static inline uint64_t dm_now_ns_nup(void) { struct timespec t; clock_gettime(CL
 typedef struct {
     uint64_t off, stored, size;
     uint32_t block;
+    uint64_t id;   // unique non-zero file identity for the LZ4B block cache (0 = standalone uncached read)
 } nup_lz4b;
 
 typedef struct {
@@ -150,31 +151,127 @@ static int nup_lz4b_index(int fd, nup_lz4b *f) {
     return prev == f->stored;
 }
 
-// A request owns its scratch buffers, so independent reads need no lock. Recheck the offsets fetched for each block.
+// Thread-safe 2-way 64-slot x 64 KiB (4 MiB) lazily-allocated decompressed block cache + reusable scratch pool.
+// Sequential sub-block reads (e.g. 16 x 4 KiB reads across a 64 KiB block) hit RAM cache with zero malloc/free,
+// zero pread syscalls, and zero redundant LZ4 decodes; I/O and decompression run outside the per-set lock and
+// commit via zero-copy pointer swap.
+enum { NUP_LZ4B_MAX_BLK = 65536, NUP_LZ4B_SETS = 32, NUP_LZ4B_WAYS = 2, NUP_LZ4B_POOL_CAP = 16 };
+typedef struct {
+    uint64_t fid, blk;
+    uint32_t valid_n;
+    uint8_t *data;
+} nup_lz4b_way;
+typedef struct {
+    pthread_mutex_t mu;
+    uint8_t lru;
+    nup_lz4b_way w[NUP_LZ4B_WAYS];
+} nup_lz4b_set;
+static nup_lz4b_set g_lz4b_cache[NUP_LZ4B_SETS];
+static struct {
+    pthread_mutex_t mu;
+    uint8_t *buf[NUP_LZ4B_POOL_CAP];
+    int n;
+} g_lz4b_pool = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static pthread_once_t g_lz4b_once = PTHREAD_ONCE_INIT;
+static uint64_t g_lz4b_next_id;
+
+static void nup_lz4b_cache_init(void) {
+    for (int i = 0; i < NUP_LZ4B_SETS; i++) pthread_mutex_init(&g_lz4b_cache[i].mu, NULL);
+}
+static uint8_t *nup_lz4b_buf_get(void) {
+    uint8_t *p = NULL;
+    pthread_mutex_lock(&g_lz4b_pool.mu);
+    if (g_lz4b_pool.n > 0) p = g_lz4b_pool.buf[--g_lz4b_pool.n];
+    pthread_mutex_unlock(&g_lz4b_pool.mu);
+    return p ? p : (uint8_t *)malloc(NUP_LZ4B_MAX_BLK);
+}
+static void nup_lz4b_buf_put(uint8_t *p) {
+    if (!p) return;
+    pthread_mutex_lock(&g_lz4b_pool.mu);
+    if (g_lz4b_pool.n < NUP_LZ4B_POOL_CAP) { g_lz4b_pool.buf[g_lz4b_pool.n++] = p; p = NULL; }
+    pthread_mutex_unlock(&g_lz4b_pool.mu);
+    free(p);
+}
+
+// Block-cached zero-malloc LZ4B reader. Rechecks on-disk offsets on miss; hits never syscall or decompress.
 static int nup_lz4b_read(int fd, const nup_lz4b *f, uint64_t pos, void *buf, size_t len) {
-    if (pos > f->size || len > f->size - pos) return 0;
+    if (!f->block || f->block > NUP_LZ4B_MAX_BLK || pos > f->size || len > f->size - pos) return 0;
+    if (!len) return 1;
+    pthread_once(&g_lz4b_once, nup_lz4b_cache_init);
     uint64_t first = 16 + 8 * ((f->size - 1) / f->block + 2);
-    uint8_t *temp = malloc(2 * f->block), *dst = buf;
-    if (!temp) return 0;
+    uint8_t *dst = (uint8_t *)buf;
+    uint8_t *src_buf = NULL, *dec_buf = NULL;
+    uint64_t fid = f->id;
+    uint64_t fid_hash = fid * 0x9E3779B97F4A7C15ull >> 32;
     while (len) {
-        uint64_t i = pos / f->block, left = f->size - i * f->block, pair[2];
-        size_t size = left < f->block ? (size_t)left : f->block, at = pos % f->block;
+        uint64_t i = pos / f->block, left = f->size - i * f->block;
+        size_t size = left < f->block ? (size_t)left : f->block, at = (size_t)(pos % f->block);
         size_t take = len < size - at ? len : size - at;
+
+        // 1. Check 2-way per-set block cache (consecutive blocks xor into distinct sets for zero conflict misses).
+        nup_lz4b_set *set = fid ? &g_lz4b_cache[(fid_hash ^ i) & (NUP_LZ4B_SETS - 1)] : NULL;
+        if (set) {
+            int hit = 0;
+            pthread_mutex_lock(&set->mu);
+            for (int w = 0; w < NUP_LZ4B_WAYS; w++) {
+                if (set->w[w].fid == fid && set->w[w].blk == i && set->w[w].valid_n == size && set->w[w].data) {
+                    memcpy(dst, set->w[w].data + at, take);
+                    set->lru = (uint8_t)(w ^ 1);
+                    hit = 1;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&set->mu);
+            if (hit) { dst += take; pos += take; len -= take; continue; }
+        }
+
+        // 2. Cache miss: read offsets and payload from disk unlocked using pooled 64 KiB scratch buffers.
+        uint64_t pair[2];
         if (!romfs_image_read(fd, pair, 16, (off_t)(f->off + 16 + 8 * i))) break;
         if (pair[0] < first || pair[1] <= pair[0] || pair[1] > f->stored || pair[1] - pair[0] > size) break;
         size_t stored = (size_t)(pair[1] - pair[0]);
         off_t start = (off_t)(f->off + pair[0]);
+        if (!set && stored == size) {
+            // Standalone uncached raw block (e.g. sparse extent read): read only the requested slice.
+            if (!romfs_image_read(fd, dst, take, start + (off_t)at)) break;
+            dst += take; pos += take; len -= take;
+            continue;
+        }
+        if (!dec_buf && !(dec_buf = nup_lz4b_buf_get())) break;
         if (stored == size) {
-            if (!romfs_image_read(fd, temp, take, start + (off_t)at)) break;
-            memcpy(dst, temp, take);
+            if (!romfs_image_read(fd, dec_buf, size, start)) break;
         } else {
-            uint8_t *data = temp + f->block;
-            if (!romfs_image_read(fd, temp, stored, start) || lz4_block_decode(temp, stored, data, size, 1)) break;
-            memcpy(dst, data + at, take);
+            if (!src_buf && !(src_buf = nup_lz4b_buf_get())) break;
+            if (!romfs_image_read(fd, src_buf, stored, start) || lz4_block_decode(src_buf, stored, dec_buf, size, 1)) break;
+        }
+        memcpy(dst, dec_buf + at, take);
+
+        // 3. Insert decoded block into cache via zero-copy pointer swap (recycle evicted buffer into dec_buf).
+        if (set) {
+            pthread_mutex_lock(&set->mu);
+            int dup = -1, empty = -1;
+            for (int w = 0; w < NUP_LZ4B_WAYS; w++) {
+                if (set->w[w].fid == fid && set->w[w].blk == i) { dup = w; break; }
+                if (!set->w[w].fid && empty < 0) empty = w;
+            }
+            if (dup >= 0) {
+                set->lru = (uint8_t)(dup ^ 1);
+            } else {
+                int slot = empty >= 0 ? empty : (int)set->lru;
+                uint8_t *old = set->w[slot].data;
+                set->w[slot].data = dec_buf;
+                set->w[slot].fid = fid;
+                set->w[slot].blk = i;
+                set->w[slot].valid_n = (uint32_t)size;
+                set->lru = (uint8_t)(slot ^ 1);
+                dec_buf = old;
+            }
+            pthread_mutex_unlock(&set->mu);
         }
         dst += take; pos += take; len -= take;
     }
-    free(temp);
+    nup_lz4b_buf_put(src_buf);
+    nup_lz4b_buf_put(dec_buf);
     return len == 0;
 }
 
@@ -223,7 +320,7 @@ static uint64_t nup_program_id(const nup_tables *t, int fd, uint32_t exe) {
     uint8_t *data = malloc(size + (codec == 1 ? stored : 0)), hash[32];
     if (!data) return 0;
     if (codec == 2) {
-        nup_lz4b f = {off, stored, size, 0};
+        nup_lz4b f = {off, stored, size, 0, 0};
         if (nup_lz4b_index(fd, &f) != 1 || !nup_lz4b_read(fd, &f, 0, data, size)) goto done;
     } else if (!romfs_image_read(fd, data + (codec ? size : 0), stored, (off_t)off)) goto done;
     if (codec == 1) {
@@ -416,7 +513,7 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
                   if (r[0x40] == 1) { nup_z *z = &aux->z[zi]; z->off = nup_u64(r + 0x10); z->stored = nup_u64(r + 0x18); z->size = x->b; x->a = zi++; x->flags = IMG_ENT_ZSTD; }
                   else if (r[0x40] == 2) {
                       nup_lz4b *f = &aux->blocks[bi];
-                      *f = (nup_lz4b){nup_u64(r + 0x10), nup_u64(r + 0x18), x->b, 0};
+                      *f = (nup_lz4b){nup_u64(r + 0x10), nup_u64(r + 0x18), x->b, 0, __atomic_add_fetch(&g_lz4b_next_id, 1, __ATOMIC_RELAXED)};
                       int ok = nup_lz4b_index(m->fd, f);
                       if (ok <= 0) {
                           free(ent_of);

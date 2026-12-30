@@ -44,8 +44,46 @@ static uint64_t block_bytes(void) {
     return b;
 }
 #define BLOCK block_bytes()
-typedef struct iblock { struct iblock *next; VkDeviceMemory dm; uint32_t type, runs; int kind, draining; uint64_t failed; vke_list free; } iblock;   // runs: the images in it; kind: vksp_blk_takes
+typedef struct iblock { struct iblock *next; VkDeviceMemory dm; uint32_t type, runs; int kind, draining, sidx; uint64_t failed; vke_list free; } iblock;   // runs: the images in it; kind: vksp_blk_takes; sidx: index in g_sorted[type]
 static iblock *g_blocks[VK_MAX_MEMORY_TYPES];
+// Blocks per memory type kept sorted descending by free.used under g_imu so place() finds the fullest eligible block in O(log N) with zero qsort().
+static struct { iblock **v; int n, cap; } g_sorted[VK_MAX_MEMORY_TYPES];
+static void sorted_sift_up(iblock *b) {
+    iblock **v = g_sorted[b->type].v;
+    int i = b->sidx;
+    if (i < 0) return;
+    uint32_t u = b->free.used;
+    while (i > 0 && v[i - 1]->free.used < u) { v[i] = v[i - 1]; v[i]->sidx = i; i--; }
+    v[i] = b; b->sidx = i;
+}
+static void sorted_sift_down(iblock *b) {
+    iblock **v = g_sorted[b->type].v;
+    int n = g_sorted[b->type].n, i = b->sidx;
+    if (i < 0) return;
+    uint32_t u = b->free.used;
+    while (i + 1 < n && v[i + 1]->free.used > u) { v[i] = v[i + 1]; v[i]->sidx = i; i++; }
+    v[i] = b; b->sidx = i;
+}
+static void sorted_insert(iblock *b) {
+    typeof(g_sorted[0]) *s = &g_sorted[b->type];
+    if (s->n == s->cap) {
+        int cap = s->cap ? s->cap * 2 : 32;
+        iblock **nv = realloc(s->v, (size_t)cap * sizeof *nv);
+        if (!nv) { b->sidx = -1; return; }
+        s->v = nv; s->cap = cap;
+    }
+    int i = s->n++;
+    s->v[i] = b; b->sidx = i;
+    sorted_sift_up(b);
+}
+static void sorted_remove(iblock *b) {
+    typeof(g_sorted[0]) *s = &g_sorted[b->type];
+    int i = b->sidx;
+    if (i < 0 || i >= s->n || s->v[i] != b) return;
+    for (int j = i; j + 1 < s->n; j++) { s->v[j] = s->v[j + 1]; s->v[j]->sidx = j; }
+    s->n--;
+    b->sidx = -1;
+}
 static uint64_t g_layout[VK_MAX_MEMORY_TYPES];   // changes to committed runs only, under g_imu
 static pthread_mutex_t g_imu = PTHREAD_MUTEX_INITIALIZER;
 // Stats (under g_imu): blocks, images in blocks (count, units' bytes, the images' own sizes), dedicated allocations (count, bytes), blocks freed, block allocations that failed
@@ -234,6 +272,7 @@ static int take(iblock *b, int kind, uint32_t n, uint32_t al, const VkMemoryRequ
     int64_t u = vke_alloc(&b->free, n, al);
     if (u < 0) return 0;
     if (was_empty) b->kind = kind > 0;   // (an empty block is the kind of its first image)
+    sorted_sift_up(b);
     S.runs++; S.run_bytes += n * UNIT; S.req_bytes += mr->size; b->runs++;
     m->dm = b->dm; m->off = (uint64_t)u * UNIT; m->blk = b; m->units = n; m->align_units = al; m->size = mr->size;
     return 1;
@@ -243,20 +282,31 @@ enum { NAVOID = 64 };
 static const void *g_avoid[NAVOID]; static int g_navoid;
 static int avoided(const iblock *b) { if (b->draining) return 1; for (int i = 0; i < g_navoid; i++) if (g_avoid[i] == b) return 1; return 0; }
 void vka_imem_avoid(const void *const *blks, int n) { pthread_mutex_lock(&g_imu); g_navoid = 0; for (int i = 0; i < n && i < NAVOID; i++) g_avoid[g_navoid++] = blks[i]; pthread_mutex_unlock(&g_imu); }
-static int by_used(const void *a, const void *b) {   // fullest first
-    uint32_t x = (*(iblock *const *)a)->free.used, y = (*(iblock *const *)b)->free.used;
-    return x < y ? 1 : x > y ? -1 : 0;
-}
 // n units in a block of the memory type (caller holds g_imu): the fullest block they fit (DM_VK_IMGMEM_FIT=1, default), or the newest first (0, before 2026-12-08). 1, or 0
 static int split_kind(int kind) { int v = VKA_ENV("DM_VK_IMGMEM_SPLIT", -1); return (v < 0 ? VKA_ENV("DM_VK_RAM_SAVER", 0) > 0 : v > 0) ? kind > 0 : -1; }   // -1: one list
 static int place(const iblock *src, uint32_t type, int kind, uint32_t n, uint32_t al, const VkMemoryRequirements *mr, vka_imem *m) {
     static int fit = -1;
     if (fit < 0) fit = VKA_ENV("DM_VK_IMGMEM_FIT", 1);
     if (!fit && !src) { for (iblock *b = g_blocks[type]; b; b = b->next) if (!avoided(b) && vksp_blk_takes(b->kind, vke_empty(&b->free), kind) && take(b, kind, n, al, mr, m)) return 1; return 0; }
-    enum { MAXB = 1024 }; iblock *o[MAXB]; int k = 0;   // ponytail: past 1,024 blocks with room the rest are not tried (a new block instead)
-    for (iblock *b = g_blocks[type]; b && k < MAXB; b = b->next) if ((!src || b->free.used >= src->free.used) && b->free.units - b->free.used >= n && !avoided(b) && vksp_blk_takes(b->kind, vke_empty(&b->free), kind)) o[k++] = b;
-    qsort(o, (size_t)k, sizeof *o, by_used);
-    for (int i = 0; i < k; i++) if (take(o[i], kind, n, al, mr, m)) return 1;
+    iblock **v = g_sorted[type].v;
+    int cnt = g_sorted[type].n;
+    if (!cnt) return 0;
+    uint32_t units = v[0]->free.units;
+    if (n > units) return 0;
+    uint32_t max_used = units - n;
+    // Binary search descending by free.used to the fullest block with >= n free units (zero qsort).
+    int lo = 0, hi = cnt;
+    while (lo < hi) {
+        int mid = lo + ((hi - lo) >> 1);
+        if (v[mid]->free.used > max_used) lo = mid + 1;
+        else hi = mid;
+    }
+    for (int i = lo; i < cnt; i++) {
+        iblock *b = v[i];
+        if (src && b->free.used < src->free.used) break;
+        if (avoided(b) || !vksp_blk_takes(b->kind, vke_empty(&b->free), kind)) continue;
+        if (take(b, kind, n, al, mr, m)) return 1;
+    }
     return 0;
 }
 
@@ -279,12 +329,12 @@ static iblock *block_new(uint32_t type) {   // not in the list yet; NULL: no mem
     iblock *b = calloc(1, sizeof *b);
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = anon_hint(), .allocationSize = BLOCK, .memoryTypeIndex = type};
     if (!b) return NULL;
-    b->type = type;
+    b->type = type; b->sidx = -1;
     if (!vke_init(&b->free, (uint32_t)(BLOCK / UNIT))) { free(b); return NULL; }
     if (vk.vkAllocateMemory(V.dev, &ai, NULL, &b->dm)) { vke_fini(&b->free); free(b); return NULL; }
     return b;
 }
-static void block_add(iblock *b) { b->next = g_blocks[b->type]; g_blocks[b->type] = b; S.blocks++; }   // under g_imu
+static void block_add(iblock *b) { b->next = g_blocks[b->type]; g_blocks[b->type] = b; sorted_insert(b); S.blocks++; }   // under g_imu
 static void *ready_main(void *a) {
     uint32_t type = (uint32_t)(uintptr_t)a;
     pthread_setname_np(pthread_self(), "vk-imgmem");
@@ -428,11 +478,12 @@ static iblock *give_run(const vka_imem *m) {
     int fr = vke_free(&b->free, (uint32_t)(m->off / UNIT), m->units);
     if (fr == -2) VRED_ONCE("image memory block: units %llu+%u given back twice or never given (left as they are)", (unsigned long long)(m->off / UNIT), m->units);
     else if (fr) { VRED_ONCE("image memory block: free extent list not grown, %u units lost to reuse until the block empties", m->units); b->free.used -= m->units; }   // still counted free: the block can be released
-    if (fr != -2) { S.runs--; S.run_bytes -= m->units * UNIT; S.req_bytes -= m->size; b->runs--; }   // a bad free was never a run
+    if (fr != -2) { S.runs--; S.run_bytes -= m->units * UNIT; S.req_bytes -= m->size; b->runs--; sorted_sift_down(b); }   // a bad free was never a run
     if (vke_empty(&b->free)) {   // freed unless it is the memory type's only empty block
         int empties = 0; for (iblock *x = g_blocks[b->type]; x; x = x->next) empties += vke_empty(&x->free);
         if (empties > 1) {
             for (iblock **p = &g_blocks[b->type]; *p; p = &(*p)->next) if (*p == b) { *p = b->next; break; }
+            sorted_remove(b);
             S.blocks--; S.freed++; return b;
         }
         b->draining = 0;   // reuse the one spare even if a move emptied it
@@ -531,7 +582,7 @@ static int ready_drop(void) {   // frees the empty blocks
     for (int t = 0; t < VK_MAX_MEMORY_TYPES; t++) for (iblock **p = &g_blocks[t]; *p;) {
         iblock *b = *p;
         if (!vke_empty(&b->free)) { p = &b->next; continue; }
-        *p = b->next; b->next = gone; gone = b; S.blocks--; S.freed++; n++;
+        *p = b->next; sorted_remove(b); b->next = gone; gone = b; S.blocks--; S.freed++; n++;
     }
     pthread_mutex_unlock(&g_imu);
     while (gone) { iblock *b = gone; gone = b->next; block_release(b); }

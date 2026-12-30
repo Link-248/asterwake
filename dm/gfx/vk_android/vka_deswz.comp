@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Vulkan compute block-linear -> linear texture deswizzle (Tegra X1 & Switch 2 GOB orders).
+// Mirroring dm/gfx/msl/deswz.metal; included via vka_deswz.inc in vka_tex.c.
+// Compile & validate:
+//   glslangValidator -V --target-env vulkan1.1 -Os -g0 --vn deswz_spv -o deswz.tmp dm/gfx/vk_android/vka_deswz.comp
+//   glslangValidator -V --target-env vulkan1.1 -Os -g0 -o deswz.spv dm/gfx/vk_android/vka_deswz.comp && spirv-val --target-env vulkan1.1 deswz.spv
+#version 450
+
+// 64 threads = 2 GOBs (32 x 16B sectors per GOB): matches Adreno wave64 occupancy.
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, binding = 0) readonly  buffer SrcBuf { uint src[]; };
+layout(std430, binding = 1) writeonly buffer DstBuf { uint dst[]; };
+
+layout(push_constant) uniform Params {
+    uint src_word_off;    // 32-bit word offset of level/first layer from binding 0 base
+    uint dst_word_off;    // 32-bit word offset of linear dst from binding 1 base
+    uint row_bytes;       // visible bytes per block row (multiple of 4)
+    uint rows;            // block rows per slice
+    uint slices;          // 3D depth slices (layer_src_words == 0) or batched array layers
+    uint pitch_words;     // linear row pitch in 32-bit words
+    uint th;              // log2(block height in GOBs)
+    uint td;              // log2(block depth in GOBs)
+    uint gobs_x;          // GOB columns as laid out (nvn_tex_level_gobs)
+    uint gob2;            // 0 = Tegra X1 GOB order, 1 = Switch 2 (NVN2) GOB order
+    uint layer_src_words; // 0 = single layer / 3D; >0 = array layer stride in src (words)
+    uint layer_dst_words; // array layer stride in dst (words)
+} p;
+
+void main() {
+    uint gid_x = gl_GlobalInvocationID.x;
+    uint tid   = gid_x & 31u;     // 0..31: 16-byte sector within GOB
+    uint gob_x = gid_x >> 5u;     // GOB column
+    uint gob_y = gl_GlobalInvocationID.y;
+    uint gid_z = gl_GlobalInvocationID.z;
+    if (gid_z >= p.slices) return;
+
+    uint xseg, y_in_gob;
+    if (p.gob2 != 0u) {
+        xseg     = ((tid >> 4u) << 1u) | ((tid >> 2u) & 1u);
+        y_in_gob = (((tid >> 3u) & 1u) << 2u) | (tid & 3u);
+    } else {
+        xseg     = ((tid >> 4u) << 1u) | ((tid >> 1u) & 1u);
+        y_in_gob = (((tid >> 2u) & 3u) << 1u) | (tid & 1u);
+    }
+    uint x = (gob_x << 6u) | (xseg << 4u);
+    uint y = (gob_y << 3u) | y_in_gob;
+    if (x >= p.row_bytes || y >= p.rows) return;
+
+    bool batched = p.layer_src_words != 0u;
+    uint z = batched ? 0u : gid_z;
+    uint src_base = p.src_word_off + (batched ? gid_z * p.layer_src_words : 0u);
+    uint dst_base = p.dst_word_off + (batched ? gid_z * p.layer_dst_words : 0u);
+
+    uint bh = 1u << p.th;
+    uint bd = 1u << p.td;
+    uint blocks_y = (p.rows + (bh << 3u) - 1u) >> (3u + p.th);
+    uint block_words = 128u << (p.th + p.td);
+    uint gob_in_block = ((z & (bd - 1u)) << p.th) + (gob_y & (bh - 1u));
+    uint block_idx = ((z >> p.td) * blocks_y + (gob_y >> p.th)) * p.gobs_x + gob_x;
+
+    uint so_w = src_base + block_idx * block_words + (gob_in_block << 7u) + (tid << 2u);
+    uint do_w = dst_base + (z * p.rows + y) * p.pitch_words + (x >> 2u);
+
+    uint nwords = min(4u, (p.row_bytes - x) >> 2u);
+    if (nwords == 4u) {
+        dst[do_w]      = src[so_w];
+        dst[do_w + 1u] = src[so_w + 1u];
+        dst[do_w + 2u] = src[so_w + 2u];
+        dst[do_w + 3u] = src[so_w + 3u];
+    } else {
+        for (uint i = 0u; i < nwords; i++) dst[do_w + i] = src[so_w + i];
+    }
+}

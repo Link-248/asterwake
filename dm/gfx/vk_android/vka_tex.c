@@ -1384,22 +1384,47 @@ enum { GW_COPY, GW_FILL, GW_UPDATE, GW_OPAQUE };
 typedef struct { uint64_t lo, hi, src, seq, fence; uint32_t kind, value; uint8_t *data; } gw_t;
 static gw_t *g_gw; static int g_ngw, g_gwcap; static uint64_t g_gwseq = 1, g_gw_over, g_gw_late;
 static _Atomic uint64_t g_ub_write_epoch;
-// Where pending writes with known bytes (updates, fills, copies) lie, for vka_tex_storage_pointer: a draw asks for every buffer address it keeps in a uniform buffer
-// (PRAGMATA's shaders hold 3 on average), and nearly none is under such a write. One bit for each 256 bytes, the address taken modulo 4 MiB; ranges over 256 KiB in a list.
-// A wrong hit only costs the full look. Written with g_tmu held, by the recording thread, which is also the only one that asks
-enum { GWK_BITS = 1 << 14, GWK_BIG = 16 };
-static struct gwk { uint64_t bit[GWK_BITS / 64], big[GWK_BIG][2]; int nbig; } g_gwk;   // nbig past GWK_BIG: anything may lie under one
-static void gwk_note(uint64_t lo, uint64_t hi) {
+// Where pending GPU writes lie (bloom filter + O(1) bounding box):
+//   g_gwk: known-byte writes (GW_COPY, GW_FILL, GW_UPDATE) — also checked unlocked by vka_tex_storage_pointer
+//   g_gwa: ALL writes in g_gw[] (including GW_OPAQUE) — fast O(1) rejection in gw_content, gw_overlay, gw_source, gw_over, probe_gpu, vka_tex_index_read
+enum { GWK_BITS = 1 << 14, GWK_MASK = GWK_BITS - 1, GWK_BIG = 16 };
+typedef struct gwk { uint64_t bit[GWK_BITS / 64], big[GWK_BIG][2], min_lo, max_hi; int nbig, n; } gwk_t;
+static gwk_t g_gwk, g_gwa;
+static void gwk_note_to(gwk_t *f, uint64_t lo, uint64_t hi) {
     if (hi <= lo) return;
-    if (hi - lo > 256u << 10) { if (g_gwk.nbig < GWK_BIG) { g_gwk.big[g_gwk.nbig][0] = lo; g_gwk.big[g_gwk.nbig][1] = hi; } if (g_gwk.nbig <= GWK_BIG) g_gwk.nbig++; return; }
-    for (uint64_t b = lo >> 8; b <= (hi - 1) >> 8; b++) g_gwk.bit[b % GWK_BITS / 64] |= 1ull << (b & 63);
+    if (!f->n || lo < f->min_lo) f->min_lo = lo;
+    if (!f->n || hi > f->max_hi) f->max_hi = hi;
+    f->n++;
+    if (hi - lo > (256u << 10)) { if (f->nbig < GWK_BIG) { f->big[f->nbig][0] = lo; f->big[f->nbig][1] = hi; } if (f->nbig <= GWK_BIG) f->nbig++; return; }
+    for (uint64_t b = lo >> 8; b <= (hi - 1) >> 8; b++) f->bit[(b & GWK_MASK) >> 6] |= 1ull << (b & 63);
 }
-static int gwk_over(uint64_t a, uint64_t n) {
-    for (uint64_t b = a >> 8; b <= (a + n - 1) >> 8; b++) if (g_gwk.bit[b % GWK_BITS / 64] >> (b & 63) & 1) return 1;
-    if (g_gwk.nbig > GWK_BIG) return 1;
-    for (int i = 0; i < g_gwk.nbig; i++) if (g_gwk.big[i][0] < a + n && a < g_gwk.big[i][1]) return 1;
+static int gwk_over_in(const gwk_t *f, uint64_t a, uint64_t n) {
+    if (!f->n || !n) return 0;
+    uint64_t e = a + n;
+    if (e < a) return 1;
+    if (e <= f->min_lo || a >= f->max_hi) return 0;
+    if (f->nbig > GWK_BIG) return 1;
+    for (int i = 0; i < f->nbig; i++) if (f->big[i][0] < e && a < f->big[i][1]) return 1;
+    uint64_t b0 = a >> 8, b1 = (e - 1) >> 8;
+    if (b1 - b0 >= GWK_BITS) {
+        for (int w = 0; w < GWK_BITS / 64; w++) if (f->bit[w]) return 1;
+        return 0;
+    }
+    for (uint64_t b = b0; b <= b1;) {
+        uint64_t idx = (b & GWK_MASK) >> 6;
+        unsigned bit0 = (unsigned)(b & 63);
+        uint64_t rem = b1 - b + 1;
+        unsigned take = rem < (uint64_t)(64 - bit0) ? (unsigned)rem : (unsigned)(64 - bit0);
+        uint64_t mask = (take == 64 ? ~0ull : ((1ull << take) - 1)) << bit0;
+        if (f->bit[idx] & mask) return 1;
+        b += take;
+    }
     return 0;
 }
+static void gwk_note(uint64_t lo, uint64_t hi) { gwk_note_to(&g_gwk, lo, hi); }
+static void gwa_note(uint64_t lo, uint64_t hi) { gwk_note_to(&g_gwa, lo, hi); }
+static int gwk_over(uint64_t a, uint64_t n) { return gwk_over_in(&g_gwk, a, n); }
+static int gwa_over(uint64_t a, uint64_t n) { return gwk_over_in(&g_gwa, a, n); }
 uint64_t vka_ub_write_epoch(void) { return atomic_load_explicit(&g_ub_write_epoch, memory_order_acquire); }
 static int g_gw_due;   // a buffer copy or fill was recorded that no image over it has yet (vka_tex_gw_apply): replay thread
 static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t value, const void *data) {
@@ -1430,6 +1455,7 @@ static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t va
             }
             if (g_gw[i].lo < dst + n && dst < g_gw[i].hi) break;
         }
+    gwa_note(dst, dst + n);
     if (kind != GW_OPAQUE) gwk_note(dst, dst + n);
     uint8_t *cp = kind == GW_COPY ? (uint8_t *)data : NULL;   // an optional snapshot owned by the copy, freed with the write
     if (kind == GW_UPDATE && (cp = malloc(n))) memcpy(cp, data, n); else if (kind == GW_UPDATE) kind = GW_OPAQUE;
@@ -1534,11 +1560,13 @@ static void gml_entry(void *arg, int k) {
     for (int j = g_ngw - 1; j >= 0 && j >= g_ngw - 32; j--)
         if (g_gw[j].kind == GW_OPAQUE && !g_gw[j].value && g_gw[j].fence == log->fence && g_gw[j].lo <= a && g_gw[j].hi >= b) return;
     vka_staging_gpu(a, b - a);
+    gwa_note(a, b);
     gw_grow(); g_gw[g_ngw++] = (gw_t){a, b, 0, g_gwseq++, log->fence, GW_OPAQUE, 0, NULL}; g_gml_pages += (b - a) >> 12;
 }
 static void gml_page(void *arg, uint64_t a) {   // the page-hash set of an older ABI: the 4 KiB page at a was written
     const gml_log *log = arg;
     vka_staging_gpu(a, 4096);
+    gwa_note(a, a + 4096);
     gw_grow(); g_gw[g_ngw++] = (gw_t){a, a + 4096, 0, g_gwseq++, log->fence, GW_OPAQUE, 0, NULL}; g_gml_pages++;
 }
 static void gml_poll(void) {   // caller holds g_tmu
@@ -1683,7 +1711,9 @@ static uint64_t gw_base(uint8_t *dst, uintptr_t a, uint64_t n, uint64_t done) {
 // The storage [mem, mem + n) as the GPU sees it after the writes recorded so far: NULL = memory as it is (no pending write over it), else a malloc'd copy with the pending writes
 // applied in order. *seen = the newest write the content includes with every older one (the writes not done and not applied, opaque ones, cap it). Caller holds g_tmu
 static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen) {
-    uint64_t a = (uint64_t)(uintptr_t)mem, b = a + n, done = vka_done(), cap = g_gwseq - 1; uint8_t *c = NULL;
+    uint64_t a = (uint64_t)(uintptr_t)mem, b = a + n;
+    if (!gwa_over(a, n)) { *seen = g_gwseq - 1; return NULL; }
+    uint64_t done = vka_done(), cap = g_gwseq - 1; uint8_t *c = NULL;
     for (int i = 0; i < g_ngw; i++) {
         gw_t *w = &g_gw[i];
         if (w->fence && w->fence <= done) continue;   // landed: memory has it
@@ -1698,9 +1728,11 @@ static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen) {
         if (w->kind == GW_FILL) { for (uint64_t k = lo; k < hi; k++) { uint32_t v = w->value; c[k - a] = ((const uint8_t *)&v)[(k - w->lo) & 3]; } }
         else if (w->kind == GW_UPDATE) memcpy(c + (lo - a), w->data + (lo - w->lo), hi - lo);
         else {   // a copy: its source as the GPU will read it, which an earlier pending write over the source would change (then the write lands later: re-uploaded)
-            const uint8_t *s = (const uint8_t *)(uintptr_t)(w->src + (lo - w->lo));
-            for (int j = 0; j < i; j++) { const gw_t *x = &g_gw[j]; if ((!x->fence || x->fence > done) && x->lo < w->src + (hi - w->lo) && x->hi > w->src + (lo - w->lo)) { if (w->seq - 1 < cap) cap = w->seq - 1; break; } }
-            memmove(c + (lo - a), s, hi - lo);
+            uint64_t saddr = w->src + (lo - w->lo), slen = hi - lo;
+            const uint8_t *s = (const uint8_t *)(uintptr_t)saddr;
+            if (gwa_over(saddr, slen))
+                for (int j = 0; j < i; j++) { const gw_t *x = &g_gw[j]; if ((!x->fence || x->fence > done) && x->lo < saddr + slen && x->hi > saddr) { if (w->seq - 1 < cap) cap = w->seq - 1; break; } }
+            memmove(c + (lo - a), s, slen);
         }
     }
     *seen = cap;
@@ -1771,6 +1803,7 @@ unknown:
 // A full shadow still rejects any pending source write, even a known one.
 static const gw_t *gw_source(int before, uint64_t *src, uint64_t *len, uint64_t done, int follow,
                              int (*pending_store)(uint64_t, uint64_t, uint64_t)) {
+    if (!gwa_over(*src, *len)) return NULL;
     int base_copy = -1;
     for (int i = before - 1; i >= 0; i--) {
         const gw_t *w = &g_gw[i];
@@ -1834,8 +1867,10 @@ static _Atomic uint64_t g_gwo_calls, g_gwo_scan;   // walks over the pending wri
 void vka_tex_overlay_counts(uint64_t *calls, uint64_t *scan) { *calls = atomic_load(&g_gwo_calls); *scan = atomic_load(&g_gwo_scan); }
 static int gw_overlay(uint64_t a, uint64_t n, uint8_t *c, uint64_t done, uint64_t *retry,
                       int (*pending_store)(uint64_t, uint64_t, uint64_t)) {
+    atomic_fetch_add_explicit(&g_gwo_calls, 1, memory_order_relaxed);
+    if (!gwa_over(a, n)) return 1;
     uint64_t b = a + n;
-    atomic_fetch_add_explicit(&g_gwo_calls, 1, memory_order_relaxed); atomic_fetch_add_explicit(&g_gwo_scan, (uint64_t)g_ngw, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_gwo_scan, (uint64_t)g_ngw, memory_order_relaxed);
     static uint8_t unknown[65536];   // one byte per UBO byte, used only for partial handle tables
     int partial = 0;
     for (int i = 0; i < g_ngw; i++) {
@@ -1941,11 +1976,12 @@ const char *vka_tex_index_read(uint64_t addr, size_t n, void *out) {
     const char *why = NULL;
     // Like read_indices in vka_draw.c, this CPU snapshot cannot account for unlogged raw GPU stores.
     if (gml_may_write(addr, n, done)) why = "a pending global memory store can reach the index buffer";
-    for (int i = 0; i < g_ngw && !why; i++) {
-        const gw_t *w = &g_gw[i];
-        if ((!w->fence || w->fence > done) && w->lo < addr + n && addr < w->hi)
-            why = "index buffer has an unresolved GPU write";
-    }
+    if (!why && gwa_over(addr, n))
+        for (int i = 0; i < g_ngw && !why; i++) {
+            const gw_t *w = &g_gw[i];
+            if ((!w->fence || w->fence > done) && w->lo < addr + n && addr < w->hi)
+                why = "index buffer has an unresolved GPU write";
+        }
     int gated = 0;
     if (!why) {
         // The snapshot is taken at record time, like read_indices and ubo_desc. CPU writes between recording and the gate's signal are not seen.
@@ -2049,6 +2085,7 @@ static _Atomic uint64_t g_first_prot_ns, g_first_edge_ns, g_first_batch_ns;   //
 // Even a completed guest write can still be waiting for prepare to fold it into the image.
 static int probe_gpu(uintptr_t a, uint64_t n) {
     if (gml_may_write(a, n, 0)) return 1;
+    if (!gwa_over(a, n)) return 0;
     for (int i = 0; i < g_ngw; i++) if (g_gw[i].lo < a + n && g_gw[i].hi > a) return 1;
     return 0;
 }
@@ -2139,11 +2176,12 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
     // Only the whole upload merges pending buffer writes with CPU edits.
     // A plain row copy could undo a fill already applied to this image.
     uintptr_t a = (uintptr_t)t->mem;
-    for (int i = 0; i < g_ngw; i++) {
-        const gw_t *w = &g_gw[i];
-        if (w->hi <= a || w->lo >= a + t->L.size) continue;
-        if (w->kind != GW_OPAQUE && !(w->kind == GW_COPY && w->data)) return 0;
-    }
+    if (gwk_over(a, t->L.size))
+        for (int i = 0; i < g_ngw; i++) {
+            const gw_t *w = &g_gw[i];
+            if (w->hi <= a || w->lo >= a + t->L.size) continue;
+            if (w->kind != GW_OPAQUE && !(w->kind == GW_COPY && w->data)) return 0;
+        }
     uint64_t start = now_ns();
     im->stamp = stamp; nvn_dirty_protect(t->mem, t->L.size);
     img_edges_take(im);
@@ -2607,9 +2645,16 @@ static unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with 
     }
     return nid;
 }
+// Invalidate all texture IDs and recording-thread view memo entries for `im` without wiping all 8,192 g_vm entries
+// when scoped invalidation is active (redirty_ids bumps per-ID g_tver[id]); falls back to memo_flush() if un-scoped,
+// g_tver is absent, V.descriptor_join is active, or im has level children whose serials map separately.
+static unsigned redirty_image_ids(vka_img *im) {
+    unsigned nid = redirty_ids(im);
+    if (!g_scoped || !g_tver || im->nkids || V.descriptor_join) memo_flush();
+    return nid;
+}
 static void sparse_redirty(vka_img *im) {
-    memo_flush();
-    redirty_ids(im);
+    redirty_image_ids(im);
 }
 static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem; t.pool = (pool_t *)im->vpool;   // (the pool: a sparse residency image again)
@@ -2639,8 +2684,7 @@ static int img_rebase(vka_img *im, uint32_t base, VkCommandBuffer cb) {
     if (zomb_keep_locked(old)) g_zomb[g_nzomb - 1].swapped = 1;   // (a slot may name it a little longer: slot_late_locked)
     else vka_retire(vka_fence_last() + 1, img_retired, old);
     vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    memo_flush();
-    unsigned nid = redirty_ids(im);
+    unsigned nid = redirty_image_ids(im);
     if (g_rebase++ < 32) VLOGQ(tex, "sparse texture serial %llu %ux%u format %#x: levels %u+%u → %u+%u (%.1f → %.1f MiB of image memory, %u texture IDs written again)", (unsigned long long)im->serial, im->d.width, im->d.height,
                               im->d.format, ob, ol, im->base, im->levels, obytes / 1048576.0, im->bytes / 1048576.0, nid);
     return 1;
@@ -2771,8 +2815,7 @@ static int img_own(vka_img *im, VkCommandBuffer cb) {   // caller holds g_tmu; 1
     n->img = oi; n->m = om; n->views = ov; n->bytes = 0;
     if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may read im->img unlocked: the old image stays until it lets go, vka_tex_drop)
     else vka_retire(vka_fence_last() + 1, img_retired, n);   // (after the submission being recorded, which may hold commands that read it)
-    memo_flush();
-    unsigned nid = redirty_ids(im);
+    unsigned nid = redirty_image_ids(im);
     vka_imem_zowned();
     if (g_zown++ < 16) VLOGQ(tex, "zero-shared image serial %llu %ux%u layers %u format %#x: memory of its own at its first write (%.1f MiB, frame %llu, %u texture IDs written again)", (unsigned long long)im->serial,
                             im->w, im->h, im->layers, im->d.format, im->bytes / 1048576.0, (unsigned long long)vka_frame(), nid);
@@ -3143,8 +3186,7 @@ static int soft_harden(vka_img *im, VkCommandBuffer cb, const char *why) {
     if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may read im->img unlocked: the old image stays until it lets go, vka_tex_drop)
     else vka_retire(vka_fence_last() + 1, img_retired, n);   // (after the submission being recorded, which may hold commands that read it)
     im->soft = 0; g_soft_n--; g_soft_bytes -= im->soft_saved; g_soft_whole++;
-    memo_flush();
-    unsigned nid = redirty_ids(im);
+    unsigned nid = redirty_image_ids(im);
     if (!im->gpu_owned) {
         vka_img_barrier(rc, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         if (im->track) upload_tracked(im, &t, rc, 0); else upload_fill(im, &t, rc);
@@ -3513,15 +3555,17 @@ static void img_saver_log(int requested) {   // caller holds g_tmu
 static void img_limit_update(uint64_t cur_frame, vktl_cfg cfg);
 void vka_tex_cache_stats(char *b, size_t n) {   // the `ctl stats` line's texture-cache state (vka_ctl.c): the same numbers as img_diag, plus the counters since start
     vktl_cfg c = img_cfg();
+    uint64_t mem_total = 0, mem_avail = 0;
+    double psi_some10 = -1, full = -1;
+    vka_ram_now(&mem_total, &mem_avail);
+    if (c.psi) psi_read(&psi_some10, &full);
     pthread_mutex_lock(&g_tmu);
     if (c.saver > 0) {
         if (g_img_saver.cap) img_saver_log(1);
         else img_limit_update(vka_frame(), c);   // the first limit update logs its sample
         if (vklr_strong(c.saver) && VKA_ENV("DM_VK_RAM_SAVER_DIAG", 0)) saver_diag_log();
     }
-    vktl_in in = {.img_bytes = g_img_bytes + vka_imem_zbytes(), .ws_bytes = g_img_ws, .fb_bytes = img_fb_bytes()};
-    vka_ram_now(&in.mem_total, &in.mem_avail);
-    double full = -1; if (c.psi) psi_read(&in.psi_some10, &full);
+    vktl_in in = {.img_bytes = g_img_bytes + vka_imem_zbytes(), .ws_bytes = g_img_ws, .fb_bytes = img_fb_bytes(), .mem_total = mem_total, .mem_avail = mem_avail, .psi_some10 = psi_some10};
     int pressed = g_psi.pressed;
     snprintf(b, n, "texture cache: limit %.0f MiB, images %.0f MiB in %d (working set %.0f MiB, kept %.0f MiB), MemAvailable %.0f of %.0f MiB (reserve %.0f, %s; file-backed pools %.0f MiB, %s), PSI some avg10 %.1f %% / full %.1f %% (%s); made %llu images (%.0f MiB), evicted %llu (%.0f MiB); GPU since start load=%llu gate=%llu regret=%llu",
              g_img_lim / 1048576.0, in.img_bytes / 1048576.0, g_nlive, g_img_ws / 1048576.0, g_img_keep / 1048576.0, in.mem_avail / 1048576.0, in.mem_total / 1048576.0,
@@ -3567,7 +3611,8 @@ static int mem_need(uint64_t mem_total) {
     VLOGQ(mem, "RAM saver: the game %s this device's memory (at most %.0f of %.0f MiB in %.0f s of play), noted for the next start", need == VKLR_NEEDS ? "needs" : "fits easily in", peak / 1048576.0, mem_total / 1048576.0, secs);
     return need == VKLR_NEEDS;
 }
-static void img_limit_update(uint64_t cur_frame, vktl_cfg cfg) {   // caller holds g_tmu
+static void img_limit_update(uint64_t cur_frame, vktl_cfg cfg) {   // caller holds g_tmu; temporarily unlocks g_tmu for all /proc, sysfs, and Vulkan driver queries
+    static int g_lim_sampling;
     int env = VKA_ENV("DM_VK_IMG_LIMIT_MB", 0);
     g_img_pinned = env > 0;
     // DM_VK_IMG_UPDATE_MS=<ms> (live, default 0 = off): also measured again once that much time went by, whatever the frame count (60 frames at 9 fps are 6.6 s, in which a
@@ -3576,49 +3621,70 @@ static void img_limit_update(uint64_t cur_frame, vktl_cfg cfg) {   // caller hol
     int ums = VKA_ENV("DM_VK_IMG_UPDATE_MS", 0), saver = cfg.saver > 0;
     uint64_t tnow = ums > 0 || saver ? now_ns() : 0;
     int saver_log_due = saver && (!saver_log_ns || tnow - saver_log_ns >= 30000000000ull);
+    if (g_lim_sampling) return;
     if (g_img_lim && !saver_log_due && saver == (g_img_saver.cap != 0) && cur_frame < g_lim_frame + (g_psi.pressed || g_img_load.frame ? 15 : 60)
         && !(ums > 0 && tnow - lim_ns >= (uint64_t)ums * 1000000ull)) return;
+    g_lim_sampling = 1;
     g_lim_frame = cur_frame; lim_ns = tnow;
-    uint64_t imgs = g_img_bytes + vka_imem_zbytes();
-    vktl_in in = {.img_bytes = imgs, .psi_some10 = -1};
-    int keep_frames = 0;
-    uint64_t gpu_bytes = 0;
-    const char *gpu_source = NULL;
+    int had_kgsl_prev = g_img_saver.kgsl.known;
+    uint32_t heap = V.local_type < V.memp.memoryTypeCount ? V.memp.memoryTypes[V.local_type].heapIndex : 0;
+    pthread_mutex_unlock(&g_tmu);
+
+    // Perform all procfs (/proc/meminfo, /proc/pressure/memory, /proc/self/status), KGSL sysfs, and Vulkan budget queries unlocked so present/game threads never block on g_tmu.
+    uint64_t s_kgsl_mapped = 0, s_kgsl_unmapped = 0; int s_kgsl_ok = 0;
+    uint64_t s_mem_total = 0, s_mem_avail = 0, s_vka_total = 0; int s_need = 0;
+    double s_psi_some10 = -1;
+    uint64_t s_heap_size = 0, s_heap_budget = 0, s_heap_usage = 0, s_vk_gpu = 0;
+    uint64_t s_anon = 0, s_swap = 0; int s_cpu_known = 0;
     if (saver) {
-        uint64_t mapped = 0, unmapped = 0;
-        int ok = vka_kgsl_counter("gpumem_mapped", &mapped) && vka_kgsl_counter("gpumem_unmapped", &unmapped);
-        if (vktl_kgsl_update(&g_img_saver.kgsl, ok, mapped + unmapped)) {
-            gpu_bytes = g_img_saver.kgsl.bytes;
-            gpu_source = ok ? "KGSL" : "last KGSL sample";
-        }
+        s_kgsl_ok = vka_kgsl_counter("gpumem_mapped", &s_kgsl_mapped) && vka_kgsl_counter("gpumem_unmapped", &s_kgsl_unmapped);
+        s_cpu_known = vkrs_status(&s_anon, &s_swap);
+        s_vka_total = vka_mem_total();
     }
     if (env <= 0) {
-        vka_ram_now(&in.mem_total, &in.mem_avail);
-        const char *rs = getenv("DM_VK_RAM_SAVER");
-        int need = mem_need(in.mem_total);
-        if (vklr_auto(VKA_ENV("DM_VK_RAM_SAVER_AUTO", 1), rs && *rs, need ? 1 : in.mem_avail)) {   // (as a live "env" line does: every call site reads it at its next call, this update's cfg at the next one)
-            setenv("DM_VK_RAM_SAVER", "1", 1); atomic_fetch_add(&vka_env_gen, 1);
-            VLOGQ(mem, "RAM saver: on by itself for the rest of this run, %sMemAvailable %.0f of %.0f MiB (DM_VK_RAM_SAVER_AUTO)", need ? "the game reached its budget, " : "", in.mem_avail / 1048576.0, in.mem_total / 1048576.0);
-        }
-        in.fb_bytes = img_fb_bytes();   // (vktl_fb_counted: off MemAvailable in the RAM rule only)
-        // Memory pressure (vktl_pressure_limit): /proc/pressure/memory, read before the limit so the reserve rule and the pressure term decide on the same state
-        if (cfg.psi) psi_read(&in.psi_some10, NULL);
+        vka_ram_now(&s_mem_total, &s_mem_avail);
+        s_need = mem_need(s_mem_total);
+        if (cfg.psi) psi_read(&s_psi_some10, NULL);
     }
-    if (env <= 0 || (saver && !gpu_source)) {
-        uint32_t heap = V.local_type < V.memp.memoryTypeCount ? V.memp.memoryTypes[V.local_type].heapIndex : 0;
-        if (heap < V.memp.memoryHeapCount) in.heap_size = V.memp.memoryHeaps[heap].size;
+    if (env <= 0 || (saver && !s_kgsl_ok && !had_kgsl_prev)) {
+        if (heap < V.memp.memoryHeapCount) s_heap_size = V.memp.memoryHeaps[heap].size;
         static PFN_vkGetPhysicalDeviceMemoryProperties2 gmp2;
         if (V.mem_budget && !gmp2) gmp2 = (PFN_vkGetPhysicalDeviceMemoryProperties2)vk.vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceMemoryProperties2");
         if (V.mem_budget && gmp2 && heap < VK_MAX_MEMORY_HEAPS) {
             VkPhysicalDeviceMemoryBudgetPropertiesEXT bp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
             VkPhysicalDeviceMemoryProperties2 mp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &bp};
-            gmp2(V.pd, &mp); in.heap_budget = bp.heapBudget[heap]; in.heap_usage = bp.heapUsage[heap];
-            if (saver && !gpu_source) {
+            gmp2(V.pd, &mp); s_heap_budget = bp.heapBudget[heap]; s_heap_usage = bp.heapUsage[heap];
+            if (saver && !s_kgsl_ok && !had_kgsl_prev) {
                 for (uint32_t h = 0; h < mp.memoryProperties.memoryHeapCount; h++)
-                    if (mp.memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) gpu_bytes += bp.heapUsage[h];
-                if (gpu_bytes) gpu_source = "VK_EXT_memory_budget";
+                    if (mp.memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) s_vk_gpu += bp.heapUsage[h];
             }
         }
+    }
+
+    pthread_mutex_lock(&g_tmu);
+    g_lim_sampling = 0;
+    uint64_t imgs = g_img_bytes + vka_imem_zbytes();
+    vktl_in in = {.img_bytes = imgs, .psi_some10 = s_psi_some10, .mem_total = s_mem_total, .mem_avail = s_mem_avail,
+                  .heap_size = s_heap_size, .heap_budget = s_heap_budget, .heap_usage = s_heap_usage};
+    int keep_frames = 0;
+    uint64_t gpu_bytes = 0;
+    const char *gpu_source = NULL;
+    if (saver) {
+        if (vktl_kgsl_update(&g_img_saver.kgsl, s_kgsl_ok, s_kgsl_mapped + s_kgsl_unmapped)) {
+            gpu_bytes = g_img_saver.kgsl.bytes;
+            gpu_source = s_kgsl_ok ? "KGSL" : "last KGSL sample";
+        } else if (s_vk_gpu) {
+            gpu_bytes = s_vk_gpu;
+            gpu_source = "VK_EXT_memory_budget";
+        }
+    }
+    if (env <= 0) {
+        const char *rs = getenv("DM_VK_RAM_SAVER");
+        if (vklr_auto(VKA_ENV("DM_VK_RAM_SAVER_AUTO", 1), rs && *rs, s_need ? 1 : in.mem_avail)) {   // (as a live "env" line does: every call site reads it at its next call, this update's cfg at the next one)
+            setenv("DM_VK_RAM_SAVER", "1", 1); atomic_fetch_add(&vka_env_gen, 1);
+            VLOGQ(mem, "RAM saver: on by itself for the rest of this run, %sMemAvailable %.0f of %.0f MiB (DM_VK_RAM_SAVER_AUTO)", s_need ? "the game reached its budget, " : "", in.mem_avail / 1048576.0, in.mem_total / 1048576.0);
+        }
+        in.fb_bytes = img_fb_bytes();   // (vktl_fb_counted: off MemAvailable in the RAM rule only)
     }
     if (env <= 0 || saver) in.ws_bytes = img_ws_bytes(cur_frame);
     int loaded = g_img_load.on, load = vktl_load_update(&g_img_load, env <= 0 && saver && VKA_ENV("DM_VK_IMG_LOAD_DROP", 1), cur_frame, imgs, in.ws_bytes, g_img_made_b);
@@ -3675,9 +3741,9 @@ static void img_limit_update(uint64_t cur_frame, vktl_cfg cfg) {   // caller hol
         g_img_saver.keep_frames = frames;
         g_img_saver.keep = vktl_saver_keep(&in);
         g_img_saver.dry_bytes = 0;
-        g_img_saver.anon = g_img_saver.swap = 0;
-        g_img_saver.cpu_known = vkrs_status(&g_img_saver.anon, &g_img_saver.swap);
-        in.saver_budget = vktl_saver_budget(&cfg, VKA_ENV("DM_VK_RAM_BUDGET_MB", 0), vka_mem_total());
+        g_img_saver.anon = s_anon; g_img_saver.swap = s_swap;
+        g_img_saver.cpu_known = s_cpu_known;
+        in.saver_budget = vktl_saver_budget(&cfg, VKA_ENV("DM_VK_RAM_BUDGET_MB", 0), s_vka_total);
         in.cache_allocated = vka_imem_cache_bytes(&g_img_saver.slack);
         uint64_t cpu_bytes = g_img_saver.anon + g_img_saver.swap;
         // Image memory of the app's own pages is in cpu_bytes: only KGSL's counters leave it out, so the other two estimates must not add it again
@@ -4378,13 +4444,26 @@ static void img_drain_blocks(uint64_t cur_frame, VkCommandBuffer cb) {   // call
             img_evict_(sel[k].im, !rd, RC_DRAIN); nev++; continue;
         }
         uint64_t b = sel[k].im->bytes;
-        if (img_move(sel[k].im, cb, pack ? reserved[k] : NULL, &slots)) { nmoved++; moved_b += b; } else nmfail++;
+        if (img_move(sel[k].im, cb, pack ? reserved[k] : NULL, &slots)) { sel[k].im->pk = 1; nmoved++; moved_b += b; } else nmfail++;
     }
     free(slots.links[0]); free(slots.links[2]);
     if (nav) vka_imem_avoid(NULL, 0);
     uint64_t dt = now_ns() - t0;
-    if (nmoved) { vka_barrier(cb); memo_flush(); }   // (the copies before anything later in the submission writes or reads the
-    // new images; views made of the old ones are gone: the recording memo is made again)
+    if (nmoved) {
+        vka_barrier(cb);   // (the copies before anything later in the submission writes or reads the new images)
+        if (!g_scoped || !g_tver || V.descriptor_join) {
+            memo_flush();
+        } else {
+            // Bump per-ID g_tver only for moved images instead of wiping all 8,192 g_vm entries via memo_flush().
+            for (int id = 1; id < g_ntreg; id++) {
+                if (!g_treg[id].t.serial) continue;
+                smap_ent *se = map_get(g_treg[id].t.serial);
+                if (se && se->im && (se->im->pk || (se->im->par && se->im->par->pk)))
+                    atomic_fetch_add_explicit(&g_tver[id], 1, memory_order_release);
+            }
+        }
+        for (int k = 0; k < ns; k++) if (sel[k].gpu) sel[k].im->pk = 0;
+    }
     if (idle) {
         uint64_t retired; vka_imem_returns(NULL, &retired);
         VLOGQ(tex, "image idle pack: frame %llu, %d images, %.2f MiB copied, %.1f MiB free before, %.2f ms, %.0f MiB returned by earlier idle moves",
@@ -4416,11 +4495,13 @@ static void vka_tex_prune_locked(uint64_t request) {   // bytes about to be made
     img_overwritten_out(cur_frame);
     int pressed = g_psi.pressed;
     uint64_t total_bytes = g_img_bytes + vka_imem_zbytes();
-    // DM_VK_PRUNE_MS=<ms> (0, the default: all at once): the most replay-thread time a frame gives to evictions. A prune takes the cache from its limit down a sixteenth,
-    // about 900 images in Mario Kart World at a 2300 MiB limit, and that took 0.8-1.2 s in one frame on Turnip (Adreno 740; each race lap met one). With a budget the
-    // evictions go on in the next frames until the target is reached; the cache is over its limit by what was made meanwhile
+    // DM_VK_PRUNE_MS=<ms> (default 2 ms/frame; 0 = all at once): the most replay-thread time a frame gives to evictions.
+    // Prevents 60-1,200 ms freezes when pruning hundreds of images at once; lifted automatically under critical low-RAM emergency
+    // (Strong tight, GPU-gate shrink, or MemAvailable < 256 MiB) so urgent reclamation completes before lmkd kills the process.
     static uint64_t prune_frame, prune_ns; static int base_more, saver_more;
-    uint64_t budget_ns = (uint64_t)VKA_ENV("DM_VK_PRUNE_MS", 0) * 1000000ull, t_prune = 0;
+    int pms = VKA_ENV("DM_VK_PRUNE_MS", 2);
+    int emergency = g_img_tight || g_psi_shrink || (g_ram_total && g_ram_avail && g_ram_avail < 256 * VKTL_MIB);
+    uint64_t budget_ns = (pms > 0 && !emergency) ? (uint64_t)pms * 1000000ull : 0, t_prune = 0;
     if (!budget_ns) base_more = saver_more = 0;
     uint64_t base_target = vktl_target(g_img_base_lim, g_img_keep, &cfg, pressed);
     int base_due = vktl_prune_due(total_bytes, g_img_base_lim, base_target, base_more);
@@ -4937,6 +5018,7 @@ static int upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nb
 // frames, 1-93 textures a frame, all deswizzled on the replay thread one after another
 #include "vka_uprun.h"
 #include "vka_upmt.h"   // the parts, their helper threads and the back-off after a late helper; whole uploads beside the recording
+#include "vka_deswz.inc"   // Vulkan compute block-linear -> linear deswizzle for GPU-placed pools (DM_VK_GPU_DESWZ)
 static up_job *g_up_job;   // set by upload_beside around upload(): upload_mt fills it and queues it (g_tmu, the replay thread)
 // The block-linear pieces of a texture of at least DM_VK_UPLOAD_MT_MIN bytes, deswizzled in parallel into their scratch spans and copied; 1 = complete, -1 = incomplete, 0 = not taken (the serial path does it)
 static int upload_mt(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
@@ -5010,7 +5092,7 @@ static int img_own(vka_img *im, VkCommandBuffer cb);
 // batch goes to the queue (vka_tex_uploads_wait). Only the plain case; 1 = queued, 0 = the caller uploads it here and now. Callers hold g_tmu
 static int upload_beside(vka_img *im, const tex_t *t, VkCommandBuffer cb) {
     if ((!vka_scr_up && !g_reup_beside) || !VKA_ENV("DM_VK_UPLOAD_ASYNC", 1) || im->vpool || im->half || im->m.z || im->is_video || !im->span || mip_moves || vka_nan_on() || vka_grid_enabled || vka_atlas_on() ||
-        t->L.size >= 2 * UPMT_SMALL || !up_job_ready()) return 0;
+        t->L.size >= 2 * UPMT_SMALL || !up_job_ready() || vka_deswz_eligible(im, t, cb)) return 0;
     uint8_t *c = gw_content(t->mem, t->L.size, &im->gw_seen);
     if (c || dm_guest_unmapped((uintptr_t)t->mem, t->L.size)) { free(c); return 0; }   // (its content is not simply its storage)
     up_job *j = calloc(1, sizeof *j); if (!j) return 0;
@@ -5054,6 +5136,10 @@ static int upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (calle
     return ok;
 }
 static int upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
+    if (!g_up_job && !im->vpool) {
+        int gpu = vka_deswz_upload(im, t, cb, nbytes);
+        if (gpu) return gpu > 0;
+    }
     int mt = im->vpool ? 0 : upload_mt(im, t, cb, nbytes);
     if (g_up_job) return 0;   // (not a shape for a job: upload_beside gives it back to upload_tracked)
     if (mt) return mt > 0;   // (a sparse pool's storage is read through its page table below, never at its address)
@@ -5195,7 +5281,8 @@ static uint32_t drawn_sample(const vka_img *im, uint32_t k) {
 static void drawn_take(vka_img *im) { im->watch = 1; im->stamp = nvn_dirty_now(); nvn_dirty_protect(im->mem, im->L.size); for (uint32_t k = 0; k < drawn_samples(im); k++) im->draw_h[k] = drawn_sample(im, k); }
 static int gw_over(uint64_t a, uint64_t n) {   // a buffer write recorded or on the GPU may still change the range
     uint64_t done = vka_done();
-    for (int i = 0; i < g_ngw; i++) if ((!g_gw[i].fence || g_gw[i].fence > done) && g_gw[i].lo < a + n && g_gw[i].hi > a) return 1;
+    if (gwa_over(a, n))
+        for (int i = 0; i < g_ngw; i++) if ((!g_gw[i].fence || g_gw[i].fence > done) && g_gw[i].lo < a + n && g_gw[i].hi > a) return 1;
     return gml_may_write(a, n, done);
 }
 static void drawn_watch(vka_img *im) {   // at a GPU write, g_tmu held
@@ -5332,6 +5419,7 @@ static void mip_published(vka_img *im) {
     if (V.ub_join || V.ub_shadows) atomic_fetch_add_explicit(&g_ub_write_epoch, 1, memory_order_release);
     gw_grow();
     im->gw_seen = g_gwseq++;
+    gwa_note(a, a + n);
     g_gw[g_ngw++] = (gw_t){a, a + n, 0, im->gw_seen, 0, GW_OPAQUE, 0, NULL};
 }
 void vka_tex_writeback(VkCommandBuffer cb, uint64_t fence) {
@@ -6179,10 +6267,8 @@ static int img_remake(vka_img *im, VkCommandBuffer cb, VkFormat need, int storag
     n->img = oi; n->m = od; n->views = ov; n->bytes = ob; g_img_bytes -= ob;
     if (im->holds) { n->zold = im->zold; im->zold = n; }
     else vka_retire(vka_fence_last() + 1, img_retired, n);
-    // Views made of the old image are gone with it: the recording memo (g_tgen) and the registered pool slots that name the image are made again
-    memo_flush();
-    int named = 0;
-    for (int id = 1; id < g_ntreg; id++) { smap_ent *e = g_treg[id].t.serial ? map_get(g_treg[id].t.serial) : NULL; if (e && e->im == im) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id); named++; } }
+    // Views made of the old image are gone with it: invalidate only the texture IDs (and their view memo entries) that name this image
+    int named = (int)redirty_image_ids(im);
     static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16)
         VLOGQ(tex, "texture serial %llu %ux%u format %#x (VkFormat %d) flags %#x: %s, remade with storage use%s (content copied, %d texture IDs rewritten)",
              (unsigned long long)im->serial, im->w, im->h, im->d.format, im->f.vk, im->d.flags, !storage ? "viewed in another format" : listed ? "bound as a shader image without the image flag" : "bound as a shader image through a view in another format", listed ? "" : " and that format in its list", named);
@@ -7831,7 +7917,8 @@ void vka_tex_prepare(VkCommandBuffer cb) {
         }
         #undef GW_TAKES
         g_ngw = k;
-        g_gwk = (struct gwk){0}; for (int i = 0; i < k; i++) if (g_gw[i].kind != GW_OPAQUE) gwk_note(g_gw[i].lo, g_gw[i].hi);
+        g_gwk = (gwk_t){0}; g_gwa = (gwk_t){0};
+        for (int i = 0; i < k; i++) { gwa_note(g_gw[i].lo, g_gw[i].hi); if (g_gw[i].kind != GW_OPAQUE) gwk_note(g_gw[i].lo, g_gw[i].hi); }
     }
     // Tracked images whose pages the CPU wrote since their last upload (a write to a protected page moves the dirty clock, so nothing is scanned while it stands still)
     // Sparse pools' textures also when a mapping request came since (the page table's generation moved)

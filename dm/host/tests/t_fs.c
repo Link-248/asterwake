@@ -142,12 +142,26 @@ static void nup_block_tests(const char *root, const uint8_t *base, size_t n) {
           !h_fs_GetFileSize(&size, h) && size == 8195, "LZ4B replacement opens at its logical size, with the inner .zs header");
     CHECK(!h_fs_ReadFile(&gotn, h, 8188, got, sizeof got) && gotn == 7 && !memcmp(got, "AAAAend", 7), "LZ4B compressed to raw, clipped to EOF");
     CHECK(!h_fs_ReadFile(&gotn, h, 4092, got, 8) && gotn == 8 && !memcmp(got, "rrrrAAAA", 8), "LZ4B seek back, raw to compressed");
+    // Verify repeated sequential sub-block reads hit the block cache with identical data.
+    {
+        uint8_t full[8195];
+        for (size_t off = 0; off < 8195; off += 512) {
+            size_t want_n = 8195 - off < 512 ? 8195 - off : 512;
+            CHECK(!h_fs_ReadFile(&gotn, h, (int64_t)off, full + off, want_n) && gotn == want_n, "LZ4B cached 512B chunk at %zu", off);
+        }
+        CHECK(!memcmp(full, "\x28\xb5\x2f\xfd", 4) && full[4095] == 'r' && full[4096] == 'A' && !memcmp(full + 8188, "AAAAend", 7),
+              "LZ4B cached sequential sub-block reads match expected payload");
+    }
+    h_fs_CloseFile(h); g_nmnt = 0;
     ext[4146] = 0; nup_write(path, b, total);
-    CHECK(!h_fs_ReadFile(&gotn, h, 8, got, 8) && gotn == 8 && h_fs_ReadFile(&gotn, h, 4096, got, 8) == RES_FAIL,
+    CHECK(!h_fs_MountRom("rom", NULL, 0) && !h_fs_OpenFile(&h, "rom:/file.zs", MODE_READ) &&
+          !h_fs_ReadFile(&gotn, h, 8, got, 8) && gotn == 8 && h_fs_ReadFile(&gotn, h, 4096, got, 8) == RES_FAIL,
           "LZ4B reads only selected blocks and rejects a bad match offset");
+    h_fs_CloseFile(h); g_nmnt = 0;
     memcpy(ext + 4144, "\x2f" "AA\1\0", 5); memset(ext + 4149, 255, 15);
     memcpy(ext + 4164, "\xf6\x40" "AAAA", 6); nup_write(path, b, total);
-    CHECK(h_fs_ReadFile(&gotn, h, 4096, got, 8) == RES_FAIL, "LZ4B rejects a match ending within the last five bytes");
+    CHECK(!h_fs_MountRom("rom", NULL, 0) && !h_fs_OpenFile(&h, "rom:/file.zs", MODE_READ) &&
+          h_fs_ReadFile(&gotn, h, 4096, got, 8) == RES_FAIL, "LZ4B rejects a match ending within the last five bytes");
     h_fs_CloseFile(h); g_nmnt = 0;
 
     // A block across the 32-bit boundary in a sparse extent. No whole-file decode or table allocation.

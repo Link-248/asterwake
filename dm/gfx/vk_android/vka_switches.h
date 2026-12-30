@@ -208,6 +208,7 @@
     X(DM_VK_GPUPROF_LIST,        0, live, perf, "", 0, "1: with DM_VK_GPUPROF, logs every step of the timed frame in order (source line, draws, ops, pass)") \
     X(DM_VK_GPUPROF_MESH,        0, live, perf, "", 0, "1: with DM_VK_GPUPROF, makes each task and mesh dispatch of the mesh draws through compute a step of its own...") \
     X(DM_VK_GPUPROF_SPLIT,       0, live, perf, "", 0, "=<n>: with DM_VK_GPUPROF, ends each render pass of the timed frame after every n draws and opens it again...") \
+    X(DM_VK_GPU_DESWZ,           1, live, tex, "", 0, "1: deswizzle large block-linear textures (>= 64 KiB) in GPU-placed pools with a Vulkan compute shader; 0: CPU NEON only") \
     X(DM_VK_GPU_FLOOR,           100, live, perf, "", 0, "=<pct>: the GPU clock floor: through VK_QCOM_queue_perf_hint in % of the highest clock (0 the driver's...") \
     X(DM_VK_GPU_FLOOR_ADPF,      1, live, perf, "", 0, "0: no GPU clock floor without VK_QCOM_queue_perf_hint; with 1 the ADPF session reports each frame's span and...") \
     X(DM_VK_GPU_FLOOR_AUTO,      0, live, perf, "", 0, "1 / 2: 1: the floor follows each frame's span (recording start to GPU end, p90 over 30 frames) against its...") \
@@ -475,7 +476,7 @@
     X(DM_VK_PROF,                0, live, perf, "", 0, "1: times the draw recording path's steps (resolve, layout, pipeline, sets, vertex buffers, draw; set writes...") \
     X(DM_VK_PROFILE_EDITS,       VKS_AT_USE, env, shader, "", 0, "1: applies this game profile’s shader edits after validating the module digests.") \
     X(DM_VK_PROFILE_EDITS_OPTIONAL, 1, env, shader, "", 0, "0: leaves out the profile's optional shader edits (shader_edits_optional.bin), which apply only with DM_VK_PROFILE_EDITS=1.") \
-    X(DM_VK_PRUNE_MS,            0, live, tex, "", 0, "=<ms>: the most replay-thread time one frame gives to texture cache evictions; a prune (from the limit down a...") \
+    X(DM_VK_PRUNE_MS,            2, live, tex, "", 0, "=<ms>: the most replay-thread time one frame gives to texture cache evictions (default 2 ms, lifted under critical memory pressure; 0 = unbounded)") \
     X(DM_VK_PSO_ASYNC,           0, restart, pso, "", 0, "=<n>: threads that make the graphics pipelines the frame path misses (a cache-only try still runs on the...") \
     X(DM_VK_PSO_ASYNC_BLEND,     1, restart, pso, "", 0, "0: every draw waits for a new graphics pipeline on the frame path; 1 a draw that can come late (it blends...") \
     X(DM_VK_PSO_ASYNC_LAYER,     1, restart, pso, "", 0, "0: only the blend rule decides which new pipelines are made in the background; 1 a program with a shader of...") \
