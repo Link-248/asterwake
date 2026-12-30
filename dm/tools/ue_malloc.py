@@ -70,7 +70,8 @@ def _kill_written(w, regs):
     regs.pop(w & 31, None)
 
 def find_fixed_ptrs(img, text_end, data_off, ctor, limit, rel):
-    """Find optional fixed-location globals written by FMallocBinned3's constructor: (ptr, fixed, error).
+    """Find optional fixed-location globals written by FMallocBinned3's constructor: (ptr, fixed, why not).
+    Several candidates give none and a reason: the constructor is cut all the same, as its pools would take the address space.
     ptr is the global FMalloc* receiving `this` (x0); fixed is the global FMalloc** (GFixedMallocLocationPtr) receiving &ptr."""
     word = lambda a: struct.unpack_from('<I', img, a)[0]
     end = min(text_end, limit, ctor + CTOR_SCAN_MAX)
@@ -134,11 +135,11 @@ def find_fixed_ptrs(img, text_end, data_off, ctor, limit, rel):
 
     if not ptr_stores: return None, None, None
     if len(ptr_stores) > 1:
-        return None, None, f'[RED] FMallocBinned3 constructor at {ctor:#x}: stores `this` to {len(ptr_stores)} globals (' + ', '.join(f'{x:#x}' for x in sorted(ptr_stores)) + ')'
+        return None, None, f'no global set: the constructor stores `this` to {len(ptr_stores)} globals (' + ', '.join(f'{x:#x}' for x in sorted(ptr_stores)) + ')'
     ptr = ptr_stores.pop()
     fixed_stores = {dst for dst, src in addr_stores if src == ptr and dst != ptr}
     if len(fixed_stores) > 1:
-        return None, None, f'[RED] FMallocBinned3 constructor at {ctor:#x}: stores &{ptr:#x} to {len(fixed_stores)} globals (' + ', '.join(f'{x:#x}' for x in sorted(fixed_stores)) + ')'
+        return ptr, None, f'its address not set: the constructor stores it to {len(fixed_stores)} globals (' + ', '.join(f'{x:#x}' for x in sorted(fixed_stores)) + ')'
     return ptr, (fixed_stores.pop() if fixed_stores else None), None
 
 def find(img, text_end, ro_off, data_off):
@@ -216,8 +217,9 @@ def find(img, text_end, ro_off, data_off):
     if not calls or b.get(c): return fail(f'[RED] FMallocBinned3 constructor at {c:#x}: {len(calls)} calls and {len(b.get(c, []))} jumps, not calls alone')
     limit = min((t for t in set(bl) | dtors if t > c), default=text_end)
     ptr, fixed, err = find_fixed_ptrs(img, text_end, data_off, c, limit, rel)
-    if err: return fail(err)
-    extra = (f'; global ptr {ptr:#x}' + (f', fixed {fixed:#x}' if fixed is not None else '')) if ptr is not None else ''
+    extra = f'; global ptr {ptr:#x}' if ptr is not None else ''
+    if fixed is not None: extra += f', fixed {fixed:#x}'
+    if err: extra += f'; {err}'
     return tuple(calls), vt, slot, ptr, fixed, f'FMallocBinned3 ({layout}): its constructor at {c:#x}, called at {", ".join(f"{x:#x}" for x in calls)}; its vtable {vt:#x}, the name getter slot {slot}{extra}'
 
 if __name__ == '__main__':

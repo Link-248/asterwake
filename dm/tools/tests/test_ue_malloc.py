@@ -168,7 +168,7 @@ class FindTest(unittest.TestCase):
         call, vt, slot, ptr, fixed, why = find(img)
         self.assertEqual((call, vt, slot, ptr, fixed), ((CALLER + 4,), VT, 26, PTR_BSS, None), why)
 
-    def test_ambiguous_ptr_stores_are_red(self):
+    def test_ambiguous_ptr_stores_still_cut_the_constructor(self):
         p = CTOR
         body = [
             ADRP(8, p, VT), ADDI(8, 8, VT & 0xfff), STRX(8, 0),
@@ -177,9 +177,9 @@ class FindTest(unittest.TestCase):
             RET,
         ]
         img = image(slot=26, ctor_insns=body)
-        call, _, _, _, _, why = find(img)
-        self.assertIsNone(call)
-        self.assertTrue(why.startswith('[RED] ') and '2 globals' in why, why)
+        call, vt, slot, ptr, fixed, why = find(img)
+        self.assertEqual((call, vt, slot, ptr, fixed), ((CALLER + 4,), VT, 26, None, None), why)
+        self.assertIn('2 globals', why)
 
     def test_epilogue_restore_kills_this(self):
         # Storing x19 after ldp x20, x19, [sp, ...] must not be mistaken for storing `this`.
