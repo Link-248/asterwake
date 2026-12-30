@@ -356,6 +356,8 @@ DM_NVN_WAITS	developer	Diagnostics			text			both
 DM_NVN_XV	developer	Graphics			text			both							
 DM_NVN_ZBLOCK	developer	Diagnostics			text			both							
 DM_NVN_ZSKIP	developer	Graphics			text			both							
+DM_NXFASTPREP	developer	Game			text			both							
+DM_NXFASTPREP_LIB	developer	Diagnostics			text			both							
 DM_OE_SCRIPT	developer	Diagnostics			text			both							
 DM_ONLINE	developer	Game			text			both							
 DM_OODLE_ADB	developer	Packing			text			both							
