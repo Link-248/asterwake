@@ -156,7 +156,10 @@ def variants(name, params, kinds):
     types = parse_mangled_params(tail) if tail else []
     if ''.join(types) != tail: raise SystemExit(f'arm32_thunks: cannot read the parameters of {name}: {types}')
     types = [] if types == ['v'] else types; result = head.endswith('EE')   # a template: its result type comes first
-    first = -1 if result else max(0, len(params) - len(types))   # more parameters than types: the object
+    # A method can omit unused trailing arguments in the host. Its explicit self still precedes every type in the name.
+    if result: first = -1
+    elif params and re.fullmatch(r'(?:const )?void \*\s*self', params[0]): first = 1
+    else: first = max(0, len(params) - len(types))   # more parameters than types: the object
     starts = [len(head) + sum(map(len, types[:i])) for i in range(len(types))]
     out = []
     for choice in itertools.product('jy', repeat=len(wide)):

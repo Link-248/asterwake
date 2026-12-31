@@ -22,3 +22,17 @@ class ServiceCalls(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertEqual(entries.get(name), (name, signature, 1))
+
+    def test_output_after_this_with_unused_trailing_arguments(self):
+        entries = arm32_thunks.collect()[0]
+        for host in (
+            '_ZN2nn3ssl7Context19RegisterInternalPkiEPmNS1_11InternalPkiE',
+            '_ZN2nn3ssl7Context15ImportClientPkiEPmPKcS4_jj',
+            '_ZN2nn3ssl7Context15ImportServerPkiEPmPKcjNS0_17CertificateFormatE',
+            '_ZN2nn3ssl7Context9ImportCrlEPmPKcj',
+            '_ZN2nn2ec9AsyncData3GetEPmlPvm',
+        ):
+            for width, signature in (('j', 'i_PZ'), ('y', 'i_PP')):
+                guest = host.replace('Pm', 'P' + width).replace('lPvm', 'xPvj')
+                with self.subTest(guest=guest):
+                    self.assertEqual(entries[guest], (host, signature, 1))
