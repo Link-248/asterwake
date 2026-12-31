@@ -12,6 +12,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md).
 - **Check:** measure before sizing (`DM_SVC=1`: the `SetHeapSize` request and the highest `MapPhysicalMemory` address).
 
+### A library requests the process heap
+
+- **Symptom:** SetHeapSize returns 0x10801 for a request above 256 MiB that fits the application pool. The NPDM declares no system resource and main has no SetMemoryHeapSize import.
+- **Cause:** the survey sized the heap from main's imports alone. A required subsdk or an NRO can make the same request for the whole process. The host rejected it at the address limit before checking the available pool.
+- **Fix:** count SetMemoryHeapSize imports of the modules the game keeps and its registered NROs. Reserve the same address space as for a direct import. The physical memory limit stays the same.
+- **Check:** `test_profile_guess.py` compares the heap capacity of a direct caller, a required library and an NRO. A library left out of the load list leaves the small heap alone.
+
 ### The first thread of a 32-bit program needs more than 4 MiB
 
 - **Symptom:** the first thread faults below the stack region even though MainThreadStackSize in main.npdm covers its stack use. QueryMemory reports only 4 MiB of stack.
