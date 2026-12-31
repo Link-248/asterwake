@@ -64,7 +64,7 @@ static void condition_order(void) {
     for (int i = 2; i >= 0; i--) {
         thr_t *t = &fifo_workers[i]; pthread_join(threads[i], NULL);
         pthread_mutex_lock(&G); assert(g_all == t); g_all = t->all;
-        g_h[t->handle - 0x1000].type = O_FREE; g_h[t->handle - 0x1000].obj = NULL;
+        h_free(h_slot(t->handle));
         pthread_mutex_unlock(&G);
         pthread_cond_destroy(&t->cv); pthread_cond_destroy(&t->pcv);
     }
@@ -146,7 +146,7 @@ static int delayed_wake(unsigned delay, int kind, int exclusion) {
     pthread_mutex_lock(&G); int ordered = atomic_load(&payload) == 2 && worker.exited; pthread_mutex_unlock(&G);
     pthread_join(d, NULL); pthread_join(w, NULL);
     pthread_mutex_lock(&G); g_all = worker.all;
-    unsigned slot = worker.handle - 0x1000; g_h[slot].type = O_FREE; g_h[slot].obj = NULL;
+    h_free(h_slot(worker.handle));
     pthread_mutex_unlock(&G);
     pthread_cond_destroy(&worker.cv); pthread_cond_destroy(&worker.pcv);
     r[0] = event_read; svc_thread(0x16, r);
@@ -171,7 +171,7 @@ static thr_t *scope_new(thr_t *t, int prio) {
 static void scope_free(thr_t *t) {
     pthread_mutex_lock(&G);
     for (thr_t **p = &g_all; *p; p = &(*p)->all) if (*p == t) { *p = t->all; break; }
-    g_h[t->handle - 0x1000].type = O_FREE; g_h[t->handle - 0x1000].obj = NULL;
+    h_free(h_slot(t->handle));
     pthread_mutex_unlock(&G);
     pthread_cond_destroy(&t->cv); pthread_cond_destroy(&t->pcv);
 }
@@ -334,7 +334,7 @@ static int service_request_start(int calls) {
     pthread_join(w, NULL);
     int seen = atomic_load(&request_seen), busy = atomic_load(&request_busy);
     pthread_mutex_lock(&G); g_all = t.all;
-    unsigned slot = t.handle - 0x1000; g_h[slot].type = O_FREE; g_h[slot].obj = NULL;
+    h_free(h_slot(t.handle));
     pthread_mutex_unlock(&G);
     pthread_cond_destroy(&t.cv); pthread_cond_destroy(&t.pcv);
     // Without a request the starter is held to the end, so the flag stays set (the old behaviour of every file system call); with one the worker sees the flag and clears it

@@ -26,9 +26,16 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Symptom:** a game that chooses from what it is allowed, or that relies on a refusal, waits forever or takes another path than on a console. No game is known yet: found by comparing the answers.
 - **Cause:** the host said that no thread priority is allowed (`GetInfo` 1), that no thread ever ran (`GetInfo` 25), put every main thread at priority 44 on core 0, and accepted every core, priority and mask. `WaitSynchronization` reported a cancel although an object was signalled.
 - **Fix:** priorities, main thread and process core come from the game's `main.npdm` (`Pack.npdmEnv`: `DM_NPDM_PRIO`, `DM_NPDM_MAIN`), and the calls refuse what Horizon refuses, with its results: `CreateThread`, `StartThread`, `SetThreadPriority`, `SetThreadCoreMask`, `SetThreadActivity`, `GetThreadContext3`, `WaitSynchronization`. Cores and priorities are refused only when the file is known. The host's own threads are exempt. A refusal is logged: `refused as Horizon does`.
-- **Open:** thread, event and handle limits are not enforced (their size on a Switch 2 is not known). `CloseHandle` accepts any handle.
+- **Open:** thread, event and handle limits are not enforced (their size on a Switch 2 is not known).
 - **Source:** Atmosphère libmesosphere `svc/kern_svc_thread.cpp`, `kern_svc_info.cpp`, `kern_svc_activity.cpp`, `kern_svc_synchronization.cpp`, `kern_k_capabilities.cpp`; switchbrew.org/wiki/NPDM. Switch 1; a Switch 2 is assumed to answer the same.
-- **Check:** `t_thread_answers` (75 answers), `t_svc_memory`, `test_nup.py` `test_jvm`. Not run on a device.
+- **Check:** `t_thread_answers`, `t_svc_memory`, `test_nup.py` `test_jvm`. Not run on a device.
+
+### A closed handle names a new object
+
+- **Symptom:** signalling a closed event wakes a waiter on an unrelated event, or a second close takes away the new owner's handle.
+- **Cause:** the number was the first free table slot plus a constant. A thread or event could reuse it while a caller still held a copy. Even a close of an unused slot reported success.
+- **Fix:** `handle_table.h` gives the slot a new generation on each use. Lookups, waits and closes check the complete number under the scheduler lock. The upper two bits stay free for mutex tags and pseudo handles. A stale handle returns `InvalidHandle` (0xe401). A wait already registered retains the original object. The host retires a slot at the end of its 15-bit generation range.
+- **Check:** `t_thread_answers` signals, waits, copies and closes through stale handles and exhausts one slot's generations. `t_sync_wait` and `t_sync_stress` replace a handle during a wait.
 
 ### Thread time uses a different rate from the system counter
 

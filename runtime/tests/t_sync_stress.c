@@ -175,7 +175,7 @@ static void run(void) {
         case REPLACE:
             call(0x16, reader[A]);
             current = OTHER; reader[OTHER] = hle_new_event(&writer[OTHER]);
-            assert(reader[OTHER] == reader[A]);
+            assert(reader[OTHER] != reader[A] && h_index(reader[OTHER]) == h_index(reader[A]));
             reader[A] = 0; break;
         case EXIT: {
             pthread_t pt;

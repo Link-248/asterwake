@@ -108,7 +108,7 @@ static void capacity(void) {
 static void reuse(void) {
     test_event ev = {0}; assert(!h_vi_VsyncEvent(&ev, NULL));
     uint32_t old_wh = ev.wh; destroy_event(&ev); hle_bind_system_event(&ev, 0);
-    assert(ev.wh == old_wh);   // Force reuse of both guest storage and the kernel handle number.
+    assert(ev.wh != old_wh && h_index(ev.wh) == h_index(old_wh));   // Same storage and slot, new generation.
     observe = &ev; run_job(0);
     assert(!observed_signal && (!ev.wh || !signalled(&ev)));
     if (ev.wh) destroy_event(&ev);
@@ -117,7 +117,7 @@ static void rebind(void) {
     test_event ev = {0}; assert(!h_vi_VsyncEvent(&ev, NULL)); destroy_event(&ev);
     assert(!h_vi_VsyncEvent(&ev, NULL));
     // The replacement vi registration must still tick after the old lifetime
-    // retires, including when it uses exactly the same storage and handles.
+    // retires, including when it uses the same storage and handle slots.
     observe = &ev;
     for (int i = 0; i < njobs; i++) run_job(i);
     assert(observed_signal);
