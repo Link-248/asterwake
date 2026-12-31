@@ -921,7 +921,7 @@ HLE_FORCE("_Z35nvnTextureInitializeFromNativeImageP10NVNtextureP14NVNnativeImage
 NVN_NOPROTO(nvnCommandBufferSetZCullZF32CompressionEnable, void, NVNcommandBuffer *c, uint32_t on) { (void)c; (void)on; }
 
 NVN_NOPROTO(nvnDirtyTileMapParametersSetDefaults, void, dirty_tile_t *p) {
-    *p = (dirty_tile_t){ .color2 = 1, .input2 = 16, .input3 = 16 };
+    *p = dirty_tile_defaults();
 }
 NVN_NOPROTO(nvnDirtyTileMapParametersSetTexture, void, dirty_tile_t *p, const NVNtexture *t, const NVNtextureView *v, const NVNcopyRegion *r) {
     p->texture = t; p->view = v; p->region = *r;

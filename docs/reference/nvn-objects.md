@@ -26,6 +26,14 @@ The game allocates NVN objects with the sizes of *its* SDK's headers, which shra
 - **Found on:** Assassin's Creed Brotherhood, by 3decker-NX (8909cf097, aab69715c). No game here has crashed so.
 - **Check:** `t_nvn` `program_copies`. Not run on a device.
 
+### Dirty tile commands leave an old change map
+
+- **Symptom:** A copy after `ComputeDirtyTileMap` or `ComputeDirtyTileMapEx` still sees the previous bytes. Consumers can skip changed tiles.
+- **Cause:** Both entry points returned without recording any writes.
+- **Fix:** `hle_nvntiles.c` records every tile as changed. The basic call packs 16 by 16 tiles into bits. Ex can also use one byte per tile. Aligned fills and short inline updates leave row and layer padding intact. The optional statistics block has no verified size, so the host reports it once and leaves it untouched.
+- **Found on:** synthetic NVN command lists.
+- **Check:** `t_nvn_tiles` copies the map after recording. For a 33 by 17 region with default tile sizes, expect two bytes of 0x07 in packed mode or six bytes of 0x01 in byte mode. Check the bytes around each row and layer and the final partial byte.
+
 ### Deferred buffer arrays change between submits
 
 - **Symptom:** draws keep stale uniforms or write to a previous storage buffer after a command list is submitted again.

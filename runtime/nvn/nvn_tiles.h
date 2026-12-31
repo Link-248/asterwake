@@ -19,3 +19,7 @@ _Static_assert(sizeof(dirty_tile_t) == 116 && offsetof(dirty_tile_t, region) == 
                offsetof(dirty_tile_t, color0) == 72 && offsetof(dirty_tile_t, color2) == 88 &&
                offsetof(dirty_tile_t, input0) == 100 && offsetof(dirty_tile_t, expand) == 112,
                "dirty tile parameter fields");
+
+static inline dirty_tile_t dirty_tile_defaults(void) {
+    return (dirty_tile_t){ .color2 = 1, .input2 = 16, .input3 = 16 };
+}
