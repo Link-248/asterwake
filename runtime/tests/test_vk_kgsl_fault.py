@@ -1,6 +1,7 @@
 """Going on after a GPU fault the Adreno kernel driver recovered from (runtime/vulkan/vka_kgsl_fault.h, DM_VK_KGSL_RECOVER), on a made-up kernel that answers as
 Qualcomm's source does: -EPROTO once, after the submission was queued and with nothing copied back; -EDEADLK for a context it gave up."""
 from pathlib import Path
+from tools.parts import take
 import shutil
 import subprocess
 import tempfile
@@ -114,6 +115,41 @@ class KgslFault(unittest.TestCase):
 
     def test_a_fault_on_an_adreno_8xx_turns_gpu_render_conditions_off(self):
         self.run_c(CONDITIONS)
+
+    def test_page_report_uses_live_device_addresses(self):
+        dev = (VKA / 'vka_dev.c').read_text()
+        self.run_c(TOOL[:TOOL.index('int main(')] + r'''
+#include <pthread.h>
+static pthread_rwlock_t g_rw = PTHREAD_RWLOCK_INITIALIZER;
+typedef struct { uint64_t lo, hi, bda; } seg_t;
+seg_t g_sg[] = {{0x1000, 0x2000, 0x9000}, {0x3000, 0x3002, 0x1000}, {0x4000, 0x8000, 0}};
+int g_nsg = 3;
+#define g_kf_ioctl kernel
+#define vka_done() 0
+#define vka_fence_queued() 1
+#define now_ns() 1
+#define vka_rcg_gpu_fault() ((void)0)
+#define pthread_getname_np(...) ((void)0)
+static char logline[6][256]; static int count;
+#define VRED(...) snprintf(logline[count++], 256, __VA_ARGS__)
+''' + take('runtime/vulkan/vka_mem.c', 'vka_mem_gpu_range') + dev[
+    dev.index('static _Atomic int g_kg_lost;'):dev.index('static int kg_ioctl_sys(')
+] + r'''
+int main(void) {
+    struct kgf_wait wait = {7};
+    dead = 1;
+    assert(kg_call(3, KGF_WAIT, &wait, 1) < 0 && errno == EDEADLK);
+    assert(strstr(logline[2], "guest 0x3001"));
+    assert(strstr(logline[3], "outside 2 live placed GPU ranges") && strstr(logline[3], "guest range"));
+    pthread_rwlock_wrlock(&g_rw);
+    count = 0; kg_call(3, KGF_WAIT, &wait, 1);
+    assert(strstr(logline[1], "busy"));
+    pthread_rwlock_unlock(&g_rw);
+    count = 0; kg_call(3, KGF_WAIT, &wait, 0);
+    assert(!strstr(logline[1], "guest"));
+    return puts("ok"), 0;
+}
+''')
 
     def run_c(self, source):
         with tempfile.TemporaryDirectory() as d:

@@ -693,6 +693,14 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Fix:** with Turnip on an Adreno 8xx the queue's kernel context asks for priority 1 (`vka_dev.c` `kg_ioctl`, `DM_VK_KGSL_PRIO`; 0 leaves it to the kernel). A kernel that refuses gets the driver's own flags again. At startup `GPU priority:` gives the last request and its context ID if accepted, the error if refused, or says there was no override. Only the kernel knows the effective priority. Other chips and drivers are unchanged.
 - **Open:** no Adreno 8xx here. The check is Ocarina of Time for 15 minutes with the notification shade pulled down and a screenshot taken now and then.
 
+### A GPU page fault address resembles a guest pointer
+
+- **Symptom:** (Android, Adreno) a kernel reset reports a read or write at an address that could fall in a game memory pool.
+- **Cause:** The kernel reports a GPU virtual address. Looking up the same number in the guest address table can name an unrelated buffer.
+- **Diagnostic:** On a game context fault with a nonzero address, the page line includes the matching live placed GPU range and guest byte, or the nearest range if outside. A separate guest match means only that the number falls in a guest range. The lookup in `vka_memswap.c` uses the first visible device byte and never waits for the placement lock.
+- **Limits:** This is a snapshot when the driver reports the reset. Sparse buffer views have their own addresses. Detached buffers, images and descriptors are outside the table. A miss alone cannot prove a bad access or an early free.
+- **Check:** `runtime/tests/test_vk_kgsl_fault.py` uses buffers ordered differently in the two address spaces and checks the last byte, the first byte past the end, a busy table and Android drawing.
+
 ### A GPU fault the kernel recovered from closes the game
 
 - **Symptom:** (Android, Adreno, most Turnip builds) `GPU hang: ... returned -4 (the device is lost)` with every earlier submission done, and the last of them often far longer than the ones before (issue 45, Adreno 725: 366 ms after a steady 36 ms; issue 72, Adreno 830: at once).

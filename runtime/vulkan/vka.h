@@ -367,8 +367,8 @@ void vks_queue_locked(uint32_t *nw, VkSemaphore *ws, uint64_t *wv, VkPipelineSta
 void vks_stats(char *b, size_t n);
 uint64_t vks_bytes_nolock(void);
 
-// ---------- Guest memory (vka_mem.c) ----------
-// Each NVN pool places a segment with one VkBuffer over anonymous guest RAM (mtl_pool_add). The same bytes are CPU-visible. mtl_pool_del returns it to anonymous RAM.
+// ---------- Guest memory (vka_mem.c). Each placed segment has one buffer over the same bytes visible to the CPU ----------
+const char *vka_mem_gpu_range(uint64_t addr, char *out, size_t n);   // GPU page fault, never waits for placement
 int vka_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off, VkDeviceAddress *bda);   // 1 = [addr, addr + len) lies in one placed segment
 int vka_mem_release(uintptr_t lo, uintptr_t hi);    // the host gives [lo, hi) back: segments there are given back first; 0 = the host releases the range itself
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY

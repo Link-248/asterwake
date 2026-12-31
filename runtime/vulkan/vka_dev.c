@@ -2010,10 +2010,8 @@ extern int dl_iterate_phdr(int (*)(struct kg_info *, size_t, void *), void *);
 struct kgsl_dcc { unsigned int flags, id; };
 #define KGSL_IOCTL_DRAWCTXT_CREATE _IOWR(0x09, 0x13, struct kgsl_dcc)
 enum { KGSL_CONTEXT_PWR_CONSTRAINT = 0x800, KGSL_CONTEXT_PRIORITY = 0xf000, KG_MARK = 1024 };
-// The kernel context's priority (1 the highest, 15 the lowest; 0: the kernel picks 8). Turnip names none, so Android's own drawing (the notification shade, a screenshot, a
-// recording) preempts the game's work half way, and on an Adreno 8xx Turnip does not always survive that: the device is lost, first seen by the app's own RenderThread (Ocarina
-// of Time on Adreno 825 and 830; issue 89). There the queue's context asks for 1. A kernel that refuses it gets the driver's own flags again.
-// DM_VK_KGSL_PRIO (restart): 1-15, 0 leaves it to the kernel
+// DM_VK_KGSL_PRIO (restart) requests priority 1 (highest) for Turnip on Adreno 8xx to limit preemption by Android drawing.
+// 15 is lowest, 0 leaves the kernel default (8). A refused request keeps the driver's original flags.
 static int g_kg_prio; static _Atomic int64_t g_kg_prio_got;   // priority requested; last result: context ID + 1, -errno if refused, 0 no request
 static _Atomic int g_floor_cur;   // (defined below)
 static int (*g_kf_ioctl)(int, int, ...);
@@ -2039,8 +2037,10 @@ static int kg_call(int fd, unsigned req, void *arg, int game) {
         VRED("GPU fault %u: %s reported a GPU reset on %s (kernel context %u, thread %s); %s. GPU done to %llu, %llu handed to the queue; %s (DM_VK_KGSL_RECOVER)",
              n, game ? "game driver" : "Android driver", op, ev.ctx, th, ev.went_on ? "the context lives, the game goes on" : ev.err == EDEADLK ? "the kernel gave the context up" : "the driver is told",
              (unsigned long long)vka_done(), (unsigned long long)vka_fence_queued(), age);
-        struct kgf_page p[KGF_PAGES]; int k = ev.err == EDEADLK ? kgf_pages(g_kf_ioctl, fd, ev.ctx, p) : 0;
-        for (int i = 0; i < k; i++) VRED("GPU fault %u: %s of address %#llx (type %#x)", n, p[i].type & 2 ? "write" : "read", (unsigned long long)p[i].addr, p[i].type);
+        char where[144]; struct kgf_page p[KGF_PAGES]; int k = ev.err == EDEADLK ? kgf_pages(g_kf_ioctl, fd, ev.ctx, p) : 0;
+        for (int i = 0; i < k; i++)
+            VRED("GPU fault %u: %s of address %#llx (type %#x)%s", n, p[i].type & 2 ? "write" : "read", (unsigned long long)p[i].addr,
+                 p[i].type, game && p[i].addr ? vka_mem_gpu_range(p[i].addr, where, sizeof where) : "");
     }
     errno = e;
     return r;
