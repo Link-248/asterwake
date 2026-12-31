@@ -18,10 +18,18 @@ _OOZ = None   # native attempt for this serial split, including its resumed resu
 DECODER_RESTART_LIMIT = 3
 _decoder_restarts = 0
 _PROBE_DECODER = True
+_NATIVE = ''   # the app's own decoder library, for a game whose program has none
+STOPPED = re.compile(r'(?:game called nn::diag abort|\[dm\] (?:FATAL |CRASH sig=|fault:))[^\n]*')   # the host's own word on why it ended
 
 def possible_decoder(img):
     return (b'LZ5_decompress_safe\0' in img or b'OodleLZ_Decompress\0' in img or
             b'oodlelzcompressors.cpp' in img and b'asked to decode Legacy compressor' in img)
+
+def choose_decoder(img, has_packages):
+    """On Android: the game's own decoder when its program can have one, else the app's, instead of a host that stops because it finds none"""
+    global _PROBE_DECODER, _NATIVE
+    own = possible_decoder(img)
+    _PROBE_DECODER, _NATIVE = bool(has_packages) and own, '' if own else os.environ.get('DM_OODLE_OOZ_LIB', '')
 
 def oodle_ask(comp, n):
     """Send one stream to the game's Oodle or LZ5 decoder (hle_oodle.c). Return (bytes or None, host gone)."""
@@ -38,7 +46,7 @@ def oodle_ask(comp, n):
                     with open(os.path.join(rd, 'decoder.active'), 'wb') as f: os.fsync(f.fileno())
                 if _OOZ: _OOZ.mark()
                 from android_oodle import Decoder
-                try: proc = Decoder(split_config.GAME, sys.argv[2], err, stage, _OOZ.library if _OOZ else '')
+                try: proc = Decoder(split_config.GAME, sys.argv[2], err, stage, _OOZ.library if _OOZ else _NATIVE)
                 except (OSError, ValueError, RuntimeError, ImportError, KeyError) as e:
                     err.seek(0)
                     detail = err.read().decode(errors='replace').strip()
@@ -89,22 +97,31 @@ def oodle_said():   # what the host wrote so far
 def oodle_red(comp, n, gone):
     output = oodle_said()
     if len(output) > 3000:
-        cause = re.search(r'(?:game called nn::diag abort|\[dm\] (?:FATAL |CRASH sig=|fault:))[^\n]*', output)
+        cause = STOPPED.search(output)
         middle = cause[0][:512] + '\n...\n' if cause and cause.end() > 1500 and cause.start() < len(output) - 1500 else ''
         output = output[:1500] + '\n...\n' + middle + output[-1500:]
     if gone and sys.platform == 'android':
         raise DecoderServiceError(f"[RED] archive decoder service exited or sent an incomplete reply on a {len(comp)} → {n} byte stream\n{output}")
-    red(f"the game's decoder in the host failed on a {len(comp)} → {n} byte stream; ---- host output ----\n" + output)
+    red(f"the {'native' if _NATIVE else 'game' + chr(39) + 's'} decoder in the host failed on a {len(comp)} → {n} byte stream that starts with {comp[:8].hex(' ')}; ---- host output ----\n" + output)
+
+def oodle_answer(comp, n):
+    """oodle_ask, once more in a new decoder when Android ended the last one: it left no word of its own, so the stream is not to blame"""
+    s, gone = oodle_ask(comp, n)
+    if not gone or sys.platform != 'android' or STOPPED.search(said := oodle_said()) or '[RED]' in said: return s, gone
+    try: oodle_red(comp, n, gone)
+    except DecoderServiceError as e: restart_decoder(e)   # raises it when this split takes no new decoder
+    print(f'split: the archive decoder ended without a fault of its own; asking a new one for the same {len(comp)} → {n} byte stream', flush=True)
+    return oodle_ask(comp, n)
 
 def oodle(comp, n):
-    s, gone = oodle_ask(comp, n)
+    s, gone = oodle_answer(comp, n)
     if s is None: oodle_red(comp, n, gone)
     return s
 
 def oodle_supposed(comp, n):
     """A stream a blind scan only supposes (uepak.shader_map_entries): None when the decoder refuses it, or main has no decoder to refuse it (hle_oodle.c lzd_find: OCTOPATH TRAVELER's Unreal 4.18 links no
     Oodle, desktop probe). Prepare requires a live reply for a credible candidate; a service exit leaves its contents unknown"""
-    s, gone = oodle_ask(comp, n)
+    s, gone = oodle_answer(comp, n)
     if gone and (sys.platform == 'android' or 'no streaming decoder to find' not in oodle_said()): oodle_red(comp, n, gone)
     return s
 

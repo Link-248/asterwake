@@ -17,7 +17,8 @@ class OodleProcess(unittest.TestCase):
         lifecycle = source[source.index('final class OodleService'):]
         a = lifecycle.index('    private static void serve(')
         b = lifecycle.index('    /** Owned by one serial split', a)
-        lifecycle = (lifecycle[:a] + '    private static void serve(Bundle r, Messenger reply) {}\n' +
+        lifecycle = (lifecycle[:a] + '    private static void serve(Bundle r, Messenger reply) {}\n'
+                     '    private static void logEnd(Context c, Handler main, int pid) {}\n' +
                      lifecycle[b:]).replace('final class OodleService', 'static final class OodleService', 1)
         self.assertNotIn('BIND_AUTO_CREATE', lifecycle)
         name = 'OodleServiceJvmTest.java'

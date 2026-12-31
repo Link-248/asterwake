@@ -55,6 +55,7 @@ class NativeSplit(unittest.TestCase):
         self.enterContext(patch.object(sys, 'platform', 'android'))
         self.enterContext(patch.object(split_config, 'GAME', self.game))
         self.enterContext(patch.object(split_decoder, '_PROBE_DECODER', True))
+        self.enterContext(patch.object(split_decoder, 'possible_decoder', return_value=True))
         self.enterContext(patch.dict(os.environ, J='1', DM_SPLIT_TARGETED='0', DM_OODLE_SOCKET='test', NX_PACK_VERSION='0',
                                     DM_OODLE_OOZ_LIB=str(self.lib), DM_SPLIT_RESUME=str(self.root / 'scan')))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))

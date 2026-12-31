@@ -2,6 +2,8 @@ package dev.nxnative.android;
 
 import dev.nxnative.android.library.GameHost;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
@@ -130,6 +132,17 @@ public final class OodleService extends Service {
         }
     }
 
+    /** Puts Android's own account of a decoder's end into the step's log. The record arrives shortly after the process is gone. */
+    private static void logEnd(Context c, Handler main, int pid) {
+        main.postDelayed(() -> {
+            try {
+                for (ApplicationExitInfo e : c.getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(c.getPackageName(), pid, 1))
+                    PackService.note("archive decoder ended: reason=" + e.getReason() + " status=" + e.getStatus() + " importance=" + e.getImportance()
+                            + " rssMiB=" + (e.getRss() >> 10) + " description=" + e.getDescription());
+            } catch (RuntimeException e) { Log.w("nxpack", "read the decoder's exit", e); }   // history is optional
+        }, 1000);
+    }
+
     /** Owned by one serial split in :pack. Binder messages run on the main looper. */
     static final class Session {
         private final Context context;
@@ -147,7 +160,8 @@ public final class OodleService extends Service {
         private int pid;   // the process behind remote
         private IBinder remote, retiring;
         private int logFd;
-        private String failure;
+        private String failure, refused;   // refused: what Android said when it last refused a start
+        private final Handler again = new Handler(Looper.getMainLooper());
 
         Session(Context context, String title, File directory, File profile, String socket) {
             this.context = context;
@@ -172,7 +186,9 @@ public final class OodleService extends Service {
                 start();
             }
             try {
-                if (!ready.await(30, TimeUnit.SECONDS)) stop("decoder service did not open its socket within 30 seconds");
+                boolean opened = ready.await(30, TimeUnit.SECONDS);
+                if (!opened && refused() != null) opened = ready.await(150, TimeUnit.SECONDS);   // start() goes on asking
+                if (!opened) stop(refused() != null ? refused() : "decoder service did not open its socket within 30 seconds");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 stop("interrupted while starting the decoder service");
@@ -180,11 +196,17 @@ public final class OodleService extends Service {
             synchronized (this) { return failure; }
         }
 
-        private void start() {
+        private synchronized String refused() { return refused; }
+
+        /** Android and some makers' power managers refuse a process for a while after its last one was killed ("process is bad") */
+        private synchronized void start() {
+            if (closed) return;
             try {
-                requested = context.startService(intent) != null;
-                if (!requested) stop("Android refused to start the decoder service");
-            } catch (IllegalStateException | SecurityException e) { stop("cannot start the decoder service: " + e); }
+                if (context.startService(intent) != null) { requested = true; return; }
+                refused = "Android refused to start the decoder service";
+            } catch (IllegalStateException | SecurityException e) { refused = "cannot start the decoder service: " + e; }
+            Log.w("nxpack", refused);
+            again.postDelayed(this::start, 3000);
         }
 
         private synchronized boolean receive(Message msg) {
@@ -232,6 +254,7 @@ public final class OodleService extends Service {
 
         private synchronized void died() {
             exited.countDown();
+            logEnd(context, again, pid);
             if (ready.getCount() != 0) stop("decoder exited before opening its socket");
         }
 

@@ -15,6 +15,7 @@ public class OodleServiceJvmTest {
         Handler(Looper l) {}
         Handler(Looper l, Callback c) { callback = c; }
         // Process-local posts vanish on exit. A Messenger delivery already queued in :pack survives.
+        void postDelayed(Runnable r, long ms) { new Thread(r).start(); }
         void post(Runnable r) { pending.add(() -> { if (!Process.helperDead) r.run(); }); }
     }
     static class IBinder {
@@ -49,8 +50,12 @@ public class OodleServiceJvmTest {
     }
     static class Context {
         final BlockingQueue<Intent> starts = new LinkedBlockingQueue<>();
-        int stops;
-        Object startService(Intent intent) { starts.add(intent); return this; }
+        int stops, refusals;
+        Object startService(Intent intent) {
+            if (refusals-- > 0) throw new SecurityException("process is bad");
+            starts.add(intent);
+            return this;
+        }
         int binds;
         void stopService(Intent intent) { check(binds == 0); stops++; }
         boolean bindService(Intent intent, ServiceConnection c, int flags) { check(flags == 0); binds++; return true; }
@@ -102,8 +107,30 @@ public class OodleServiceJvmTest {
         return Objects.requireNonNull(c.starts.poll(2, TimeUnit.SECONDS));
     }
     public static void main(String[] args) throws Exception {
+        refusedStart();
         lifecycle(true);
         lifecycle(false);
+    }
+    /** Android refuses the process twice after it killed the last one; the same request then goes through */
+    static void refusedStart() throws Exception {
+        OodleService.owner = null;
+        Context pack = new Context();
+        pack.refusals = 2;
+        OodleService.Session s = session(pack);
+        OodleService helper = new OodleService();
+        helper.onStartCommand(start(pack, s), 0, 1);
+        drain();
+        check(helper.started && s.failure == null && pack.refusals < 0);
+        helper.endpoint.getBinder().die();
+        check(s.finish() && pack.stops == 1);
+        pack.refusals = Integer.MAX_VALUE;   // refused for good, and the player pauses
+        OodleService.Session stopped = session(pack);
+        Thread open = new Thread(() -> stopped.open("main", "", 1));
+        open.start();
+        while (stopped.refused() == null) Thread.sleep(1);
+        stopped.stop("pause");
+        open.join(2000);
+        check(!open.isAlive() && stopped.finish());
     }
     static void lifecycle(boolean retryFirst) throws Exception {
         OodleService.owner = null;

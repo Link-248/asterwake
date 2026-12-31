@@ -1706,6 +1706,12 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Cause:** `:oodle` was only a started service. Android stops counting one 30 minutes after its last start (`MAX_SERVICE_INACTIVITY` in `OomAdjuster`), even while it works. Its process then counts as cached, and Android may freeze or kill it. A frozen process cannot run its own `onDestroy`, so the next decoder never started.
 - **Fix:** general (`OodleService.Session`). `:pack` binds to the running decoder, without the flag that would start it or keep it alive. A decoder that does not end within 10 seconds is killed. One that is still there after the last reply was checked no longer fails the split.
 
+### A decoder that Android ends, or a game without one
+
+- **Symptom:** the split ends with `Unable to launch app … process is bad`; or every compressed file ends with `main has no "OodleLZ_Decompress" name and no streaming decoder to find`.
+- **Cause:** Android had killed the decoder's process (no `CRASH` or `FATAL` line from the host) and refused the next start for a while, which ended the split. The second message is from a game whose program names no decoder: the host has nothing to call and stops on purpose, at every stream.
+- **Fix:** general. A refused start is repeated for up to three minutes (`OodleService.Session.start`). A stream whose decoder ended without a word of its own is asked once more in a new one, within the limit of three (`split_decoder.oodle_answer`), so its file is not left out. The step's log gets Android's reason (`archive decoder ended: reason=…`). A program without a decoder's name goes to `libunoodle.so` (`choose_decoder`); a stream it refuses is logged with its first eight bytes, which tell the compression.
+
 ### Leviathan backward matches on arm64
 
 - **Symptom:** after a native Leviathan decode, `shader 0 is neither an LSLG record nor an NVN2 one`; the decoded bytes have the right length but their control bytes repeat every eight bytes.
