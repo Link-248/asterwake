@@ -11,6 +11,96 @@ VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 
 class CompletionOrder(unittest.TestCase):
+    def test_hang_report_identifies_the_pending_work(self):
+        code = r"""
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <vulkan/vulkan_core.h>
+#include "vulkan/vka_hangparts.h"
+static struct { unsigned barriers; } vk;
+#define vkCmdPipelineBarrier(...) barriers++
+#define vka_hung() 0
+#define vka_crumbs_level() 2
+#define watch_copy(...) ((void)0)
+#define fill_range(...) ((void)0)
+#define VKA_ENV(k, d) (d)
+#define VLOG(...) ((void)0)
+#define vka_rp_zstats(...) ((void)0)
+#define vka_gbar_settle(cb) ((void)0)
+#define part_moves_take() 0
+#define gate_take() 0
+#define now_ns() 1
+static struct { int n; } *g_drops;
+static struct { uint64_t serial; } S;
+static unsigned g_slot_i = 1, g_slot_parts[] = {1}, g_part_draws[1][2];
+static uint64_t g_frame, g_stat_draws, g_chunk_d0;
+static VkCommandBuffer g_cb = (VkCommandBuffer)1, next = (VkCommandBuffer)2;
+enum { QPS = 4, NCHUNK = 1 };
+"""
+        code += take(VK / 'vka.h', 'VKA_NSLOT CR_PART_BEGIN')
+        code += take(VK / 'vka_exec_parts.h', 'NSLOT NHREC hrec_state')
+        code += take(VK / 'vka_gputime.c', 'g_hrec g_visibility g_last_visibility record_visibility')
+        replay = VK / 'vka_exec.c'
+        code += take(replay, 'part_arg g_cur_fence g_next_fence vka_rp_prep_fence g_job_frame g_job_frame_set vka_rp_frame')
+        code += take(VK / 'vka_crumbs.c', 'CRUMB_N crumb_t g_crumb g_crumb_id g_crumb_fence g_crumb_lv vka_crumb')
+        chunk = take(replay, 'chunk')
+        commit = take(replay, 'sub_commit')
+        report = take(VK / 'vka_gputime.c', 'vka_exec_hang_report')
+        code += r"""
+static char line[192];
+static uint64_t g_slot_frame[] = {19}, g_slot_started[1];
+static uint64_t g_cal_prev[1][4] = {{50, 60}};
+static unsigned g_part_seen, g_slot_ts[NSLOT] = {1};
+static struct { uint64_t fence; } g_slot[1];
+#define VRED(...) snprintf(line, sizeof line, __VA_ARGS__)
+#define g_ts_ok 1
+#define vka_is_lost() 0
+#define vka_device_lost(...) assert(0)
+static VkResult get(VkDevice d, VkQueryPool p, unsigned i, unsigned n, size_t s, void *out, VkDeviceSize z, VkQueryResultFlags f) {
+    uint64_t *r = out; r[0] = 50 + 10 * i; r[1] = 1; return VK_SUCCESS;
+}
+static struct { PFN_vkGetQueryPoolResults get; } qf = {get};
+static VkQueryPool g_qp;
+static struct { VkDevice dev; } V;
+""" + take(VK / 'vka_gputime.c', 'vka_exec_hang_parts') + r"""
+static void show_splits(void) {
+""" + report[report.index('unsigned k ='):report.index('vka_qtrace_dump()')] + r"""
+}
+int main(void) {
+    g_frame = 20; g_job_frame_set = 1; g_job_frame = 19;
+    g_crumb_fence = 11;   // The last commit was on a different queue.
+    g_prep_fence = 12; S.serial = 2;
+    vka_crumb(g_cb, CR_PART_BEGIN, 0);
+    assert(g_crumb[1].fence == 12 && g_crumb[1].part == 1);
+    g_cur_fence = 12;
+    unsigned k = 0;
+""" + chunk[chunk.index('uint32_t part ='):chunk.index('vka_up_flush()')] + r"""
+    vka_crumb(next, CR_PART_BEGIN, 0);
+    assert(g_crumb[2].kind == CR_PART_END && g_crumb[2].part == 1 && g_crumb[3].part == 2);
+    assert(vk.barriers == 6);
+    uint64_t g_sub_draws0 = 0, g_stat_ops = 0, g_sub_ops0 = 0, g_stat_skipped = 0, g_sub_skip0 = 0, g_sub_t0 = 0;
+    unsigned g_oq_head = 1, g_sub_queries0 = 0, g_rc_paths = 1;
+    for (unsigned fence = 12; fence < 12 + NSLOT; ++fence) {
+""" + commit[commit.index('g_hrec[fence %'):commit.index('if (g_rc_paths &')] + r"""
+    }
+    assert(g_hrec[12 % NHREC].fence == 12 && g_hrec[12 % NHREC].frame == g_crumb[1].frame);
+    assert(g_visibility[12 % NHREC] >> 19 == 12);
+    g_slot_started[0] = 1;  // Waiting to reuse the oldest slot. Its timestamps are still live.
+    show_splits(); assert(!*line);
+    g_slot_parts[0] = 1;
+    vka_exec_hang_parts(); assert(strstr(line, "previous use"));
+    g_cal_prev[0][0] = g_cal_prev[0][1] = 0;
+    vka_exec_hang_parts(); assert(strstr(line, "1 of 1"));
+    g_slot_parts[0] = 2;
+    g_slot_started[0] = 0;  // The encoder need not have submitted the part yet.
+    show_splits(); assert(strstr(line, "splits recorded 1") && !strstr(line, "handed"));
+}
+"""
+        self.run_fixture(code)
+
     def test_lost_device_exit_request(self):
         code = r"""
 #include <assert.h>
@@ -486,7 +576,7 @@ static part_arg split_part(void) {
     unsigned k = 0, part = 1, ts = 0, next = 2;
     enum { QPS = 8 };
     g_cb = 1; g_gate_next = 9;
-""" + part("    part_arg pe =", "    if (ts) { g_part_draws") + r"""
+""" + part("    part_arg pe =", "\n") + r"""
     assert(!pb.moves && !g_part_moves);
     return pe;
 }

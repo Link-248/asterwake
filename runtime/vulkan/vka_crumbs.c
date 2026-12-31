@@ -7,7 +7,7 @@
 // before every dispatch and after every render pass (2), the GPU writes the next number into a host-visible ring (a full barrier before the fill: everything recorded
 // before it has finished when it lands; a barrier to the host after it); the CPU keeps what each number stands for (the submission, its queue, the part, the dispatch's
 // shader key, the pass's size). When a GPU hang is declared the ring is read straight from memory (no driver call: the device is lost) and the last number the GPU wrote
-// and the ones recorded after it are printed (vka_exec_hang_report): the fault lies in what was recorded between the last one written and the next. Level 2 costs two
+// and the ones recorded after it are printed (vka_exec_hang_report). A missing write can also be a command buffer still on the host. Level 2 costs two
 // barriers a dispatch and a pass (timing changes; the barriers order nothing the game needs)
 enum { CRUMB_N = 4096 };
 // Level 3 only. The recorder owns both rings, paired by the pre-dispatch marker.
@@ -17,9 +17,9 @@ static crumb_source g_dispatch_sources[CRUMB_N];
 typedef struct { uint64_t fence, q, key, frame; uint32_t kind, part; } crumb_t;
 static crumb_t g_crumb[CRUMB_N];
 static uint32_t g_crumb_id;
-uint64_t g_crumb_fence;
+uint64_t g_crumb_fence;   // Reserved at begin by the worker. Inline replay knows it only at commit.
 vka_span g_crumb_buf;
-int g_crumb_lv = -1;   // g_crumb_fence: the fence of the submission being committed (sub_commit clears g_cur_fence first)
+int g_crumb_lv = -1;
 static dispatch_watch *g_watch;
 const uint8_t *g_watch_next;
 uint64_t vka_mem_gen(void);
@@ -480,7 +480,8 @@ void vka_crumb(VkCommandBuffer cb, int kind, uint64_t key) {   // outside a rend
         id = ++g_crumb_id;
     }
     unsigned k = (g_slot_i - 1) % NSLOT;
-    g_crumb[id % CRUMB_N] = (crumb_t){g_cur_fence ? g_cur_fence : g_crumb_fence, S.serial, key, g_job_frame_set ? g_job_frame : g_frame, (uint32_t)kind, g_slot_parts[k]};
+    if (kind == CR_PART_BEGIN) g_crumb_fence = vka_rp_prep_fence();
+    g_crumb[id % CRUMB_N] = (crumb_t){g_crumb_fence, S.serial, key, g_job_frame_set ? g_job_frame : g_frame, (uint32_t)kind, g_slot_parts[k]};
     VkMemoryBarrier b0 = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b0, 0, NULL, 0, NULL);
     fill_range(cb, g_crumb_buf.buf, g_crumb_buf.off + (VkDeviceSize)(id % CRUMB_N) * 4, 4, id);
@@ -660,7 +661,7 @@ void vka_crumbs_dump(void) {
     // A fault can interrupt the next marker between staging its metadata and publishing its ID.
     if (g_crumb_id == UINT32_MAX) lo++;
     for (uint32_t i = 0; i < CRUMB_N; i++) { uint32_t v = m[i]; if (v >= lo && v <= g_crumb_id && v > last) last = v; }
-    VRED("GPU hang: breadcrumbs (DM_VK_CRUMBS=%d): the GPU wrote up to %u of %u recorded; the fault lies after the last one written", g_crumb_lv, last, g_crumb_id);
+    VRED("GPU hang: breadcrumbs (DM_VK_CRUMBS=%d): the GPU wrote up to %u of %u recorded. Later markers may still be on the host.", g_crumb_lv, last, g_crumb_id);
     for (uint32_t i = last > 4 ? last - 4 : 1; i && i <= last && last; i++) if (i >= lo) crumb_line(i == last ? "the last written" : "written", i);
     for (uint32_t i = last + 1, n = 0; i && i <= g_crumb_id && n < 24; i++, n++) crumb_line(m[i % CRUMB_N] == i ? "written out of order" : "not reached", i);
 }

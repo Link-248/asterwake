@@ -1430,6 +1430,14 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Open:** the driver-side mechanism, and a reduced case for Mesa (two depth-only passes over different D16 targets in one command buffer, the second's image cleared with `vkCmdClearDepthStencilImage` in an earlier submission and begun with loadOp CLEAR).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md) on the Honor PNM-N49 (Adreno 840, Mainline Turnip v32), every cold run at frames 1,884-1,932 (libraries v-c3a177c4698f and v-72c5210a46e5: 6 of 6 and 9 of 9 cold runs with LRZ on, the clear through the upload batch and no wait for idle between the passes). With the fix, 2 of 2 cold runs on v-72c5210a46e5 with LRZ on finished the frame (every part read) and went on to frames 1,996-2,023 at 110 s; `DM_VK_DS_FIRST_HERE=0` lost the device again (1 of 1); a warm Turnip run reached frame 2,827 and the system driver 4,832, no loss.
 
+### A GPU hang report names the wrong submission or misses the oldest one
+
+- **Symptom:** the first marker of a part has the preceding queue's fence, a part ends with the next part's number, or the hang report lacks even the oldest submission when all replay slots are busy.
+- **Cause:** the first marker ran before the first command supplied the current fence. It used the last commit. A split advanced the part count before recording its end. The summary used the host's later frame and kept only half as many records as replay slots.
+- **Fix:** `vka_crumbs.c` takes the worker's reserved fence at part start. Inline recording leaves it unknown until commit. `vka_exec.c` advances the part after its marker, records the job's frame and keeps one history entry per slot for consecutive fences. `vka_gputime.c` excludes a submitted slot waiting for reuse from the recording line. It and the queue trace report splits because the encoder may still have the work when the device is lost.
+- **Check:** `test_vka_completion` changes queues, splits a submission and fills every slot. The markers and the oldest summary must agree. Until the GPU runs a slot's query reset the previous timestamps can still be available. If the values match, the hang report marks progress uncertain.
+- **Open:** a marker the host recorded might never have reached the queue. A marker alone cannot identify the command that lost the device.
+
 ### A protected save is cut short on device loss
 
 - **Symptom:** (Android) after a lost device the host logs a graceful exit, but a game in an exit request section never gets its chance to finish a save.

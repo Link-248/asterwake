@@ -314,7 +314,7 @@ void vka_qtrace_dump(void) {
         case QT_FORCE: VLOG("qtrace -%.2f ms: every park released with its waits passed (%s)", ms, e->a < QS_NWHY ? qs_why_name[e->a] : "?"); break;
         case QT_SIGNAL: VLOG("qtrace -%.2f ms: queue %llu submission %llu replays a signal of event %p (%s %u): the replay sees %u", ms, q, f, (const void *)e->w, e->a ? "ADD" : "WRITE", e->b, e->c); break;
         case QT_COMMIT: VLOG("qtrace -%.2f ms: queue %llu submission %llu %s: tick %llu; GPU done to tick %u, %u handed to the queue", ms, q, f, e->a ? "committed whole" : "cut: its part so far committed", x, e->b, e->c); break;
-        case QT_PART: VLOG("qtrace -%.2f ms: submission %llu: part %u handed to the queue (a part split)", ms, f, e->a); break;
+        case QT_PART: VLOG("qtrace -%.2f ms: submission %llu: part %u split for submission", ms, f, e->a); break;
         case QT_LAND: VLOG("qtrace -%.2f ms: completion: event %p %s %u written, now %u (GPU done past %llu)", ms, (const void *)e->w, e->a ? "ADD" : "WRITE", e->b, e->c, f); break;
         case QT_PRESENT: VLOG("qtrace -%.2f ms: present %llu", ms, x); break;
         case QT_CPU_WAIT: if (e->a) VLOG("qtrace -%.2f ms: a CPU thread blocks on fence %llu", ms, f); else VLOG("qtrace -%.2f ms: a CPU thread's fence wait ended", ms); break;
