@@ -37,6 +37,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Keep the usual readers and explicit tables first. For an otherwise unclaimed layout, accept an unversioned control only with an exact, unique neighbour whose header, constants and stage agree. Leave arrays without an index unpaired.
 - **Check:** `test_split_legacy.py` checks both orders, damaged headers, collisions and the priority of existing readers.
 
+### NNDX graphics stages fail the program header check
+
+- **Symptom:** An NVN2 vertex or fragment program is rejected even though its slot and header agree.
+- **Cause:** The stage check looked for the first generation's graphics header after the initial padding.
+- **Fix:** Select the header location from the control generation and check the NVN2 type, version, slot and declared length.
+- **Check:** `test_split_nndx_stages` checks both generations, misplaced headers, mismatched slots and compute programs.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
