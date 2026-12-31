@@ -42,6 +42,8 @@ static fmt_ent fmt_ent_of(int f) {
     case 0x49: return C(BC4_UNORM_BLOCK); case 0x4A: return C(BC4_SNORM_BLOCK); case 0x4B: return C(BC5_UNORM_BLOCK); case 0x4C: return C(BC5_SNORM_BLOCK);
     case 0x4D: return C(BC7_UNORM_BLOCK); case 0x4E: return SRGB(BC7_UNORM_BLOCK); case 0x4F: return C(BC6H_SFLOAT_BLOCK); case 0x50: return C(BC6H_UFLOAT_BLOCK);
     case 0x99: case 0x9A: return C(B8G8R8A8_UNORM); case 0x9B: case 0x9C: return SRGB(B8G8R8A8_UNORM);
+    case 0x9D: return C(BC1_RGB_UNORM_BLOCK); case 0x9E: return C(BC2_UNORM_BLOCK); case 0x9F: return SRGB(BC1_RGB_UNORM_BLOCK); case 0xA0: return SRGB(BC2_UNORM_BLOCK);
+    case 0xA1: return S(R32G32_SINT); case 0xA2: return U(R32G32_UINT);   // R64I, R64UI: the console's texture unit reads them as two 32-bit words too; an atomic view is R64_UINT (id_view_ex)
     }
 #undef C
 #undef U
