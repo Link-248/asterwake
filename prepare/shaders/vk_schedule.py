@@ -83,7 +83,9 @@ def translate_keys(ks, count=True):
         pool = pool_for(len(batches))
         if pool: pool.run(batches, count); continue
         with cf.ThreadPoolExecutor(NJ) as ex:
-            for _ in ex.map(lambda b: run_batch(b, count), batches): pass
+            # A smaller batch on the phone must not queue more futures for the same library.
+            queue = dict(buffersize=32 * NJ) if BATCH < 64 and sys.version_info >= (3, 14) else {}
+            for _ in ex.map(lambda b: run_batch(b, count), batches, **queue): pass
 
 
 def read_results(ks, in_memory=False):

@@ -1,5 +1,5 @@
-"""Fixed-width IoStore tables. A shader search can have every container open at once."""
-import struct
+"""IoStore tables and block selection. A shader search can have every container open at once."""
+import itertools, struct
 
 
 class ChunkIds:
@@ -46,3 +46,12 @@ class Blocks:
             if last >> 24: continue
             at = (first & 0xffffffffff) - start
             if 0 <= at < size: yield at, first >> 40
+
+    def partitions(self, indices, size):
+        """Read-ahead in file order. A block can belong to several adjacent chunks."""
+        order = sorted(set(indices), key=lambda k: self[k][0])
+        return itertools.groupby(order, key=lambda k: self[k][0] // size)
+
+    def extent(self, k, encrypted):
+        at, size, _, _ = self[k]
+        return at, (size + 15) & ~15 if encrypted else size

@@ -728,7 +728,12 @@ public final class PackService extends Service {
                 + ", last seen with " + (exit.getRss() >> 10) + " MiB resident, " + (exit.getPss() >> 10) + " MiB its own share)";
         stepLog(j, ended);
         boolean own = exit.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE || exit.getReason() == ApplicationExitInfo.REASON_CRASH;
-        if (j.next() >= 0) j.crash(Job.STEPS[j.next()], own ? ended : "");
+        if (j.next() >= 0) {
+            String s = Job.STEPS[j.next()];
+            j.crash(s, own ? ended : "");
+            if (exit.getReason() == ApplicationExitInfo.REASON_LOW_MEMORY || exit.getReason() == ApplicationExitInfo.REASON_SIGNALED
+                    && exit.getStatus() == 9 && description != null && description.toLowerCase(Locale.ROOT).contains("lowmem")) j.lowMemory(s);
+        }
         return PackPolicy.exitCounts(exit.getReason());
     }
 
@@ -1548,10 +1553,12 @@ public final class PackService extends Service {
         File logs = new File(od, "logs");
         logs.mkdirs();
         File log = new File(logs, s + ".log");
+        int cores = Runtime.getRuntime().availableProcessors(), workers = Math.max(1, cores - 2);
+        PackPolicy.Budget budget = PackEngine.budget(this, cores, s.equals("shaders") ? Setting.SHADER_WORKERS.get(this) : 0, j.memoryLimited(s));
         String head = "\n== " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + " " + Prefs.buildTag(this) + ", engine " + BuildConfig.NX_PACK_ENGINE + ": "
                 + tool + " " + (selected == null ? String.join(" ", argv)
                         : String.join(" ", java.util.Arrays.copyOf(argv, argv.length - selected.size())) + " <" + selected.size() + " keys of " + keysFrom + ">") + "\n";
-        Files.write(log.toPath(), head.getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        Files.write(log.toPath(), (head + budget.reading(s)).getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
         if (otherVersionsNote != null) Files.write(log.toPath(), ("shaders: " + otherVersionsNote + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         if (s.equals("shaders")) {   // a failed shader's kept result would fail every Retry the same way: those shaders are translated again (ShaderResults)
             List<ShaderResults.Failed> again = ShaderResults.dropFailed(xlate);
@@ -1559,11 +1566,9 @@ public final class PackService extends Service {
             for (ShaderResults.Failed f : again) b.append("[retry] translating again, it failed before: ").append(f).append('\n');
             if (b.length() > 0) Files.write(log.toPath(), b.toString().getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
         }
-        int cores = Runtime.getRuntime().availableProcessors();
-        int workers = Math.max(1, cores - 2);
         PackEngine.setenv("DM_GAME", j.titleId());
         PackEngine.setenv("NX_GAME_RECORD", ExitWatch.record(this).getPath());   // the rewrite puts its new code in when no game runs (pack_android.py swap_in)
-        PackEngine.setenv("DM_REWRITE_J", String.valueOf(Math.min(4, cores)));   // native scan threads
+        PackEngine.setenv("DM_REWRITE_J", String.valueOf(budget.rewrite));
         PackEngine.setenv("NX_PACK_JOBS", String.valueOf(workers));
         PackEngine.setenv("J", s.equals("split") ? "1" : String.valueOf(workers));   // the split's J is its process pool: 1 = in this process
         File lists = Pack.libraryOf(pack);   // (a list of shader pairs by an older rule needs every file read again)
@@ -1611,20 +1616,17 @@ public final class PackService extends Service {
         PackEngine.setenv("DMSH_VK_DELTA_FROM", new File(pack, "shaders").getPath() + File.pathSeparator + new File(pack, "shaders/layer/lib").getPath());
         PackEngine.setenv("XLATE", "libdmsh_xlate.so");
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
-        // Re-evaluate at each shader step, including Resume. Limit the thread pool too:
-        // one interpreter can otherwise fan out to all the threads in J.
         if (s.equals("shaders")) {
-            int shaderWorkers = PackService.shaderWorkerLimit(this, Setting.SHADER_WORKERS.get(this));
-            PackEngine.setenv("J", String.valueOf(shaderWorkers));
-            PackEngine.setenv("DMSH_VK_PROCS", String.valueOf(shaderWorkers));
-            PackEngine.setenv("DMSH_VK_XLATE_J", String.valueOf((shaderWorkers + 1) / 2));
+            PackEngine.setenv("J", String.valueOf(budget.shaders));
+            PackEngine.setenv("DMSH_VK_PROCS", String.valueOf(budget.shaders));
+            PackEngine.setenv("DMSH_VK_XLATE_J", String.valueOf((budget.shaders + 1) / 2));
             PackEngine.setenv("DMSH_VK_ROWS", "0");   // compute modules only DM_VK_SHUFFLE_LDS=2 would take (without them it takes the usual ones): up to a quarter of a library
             PackEngine.setenv("DMSH_VK_ZSTD", "3");   // as in play. Resume keeps results made at earlier levels.
         }
         // Tests: ondevice/env.txt, KEY=VALUE lines, overrides any of the above for the tools (e.g. DMSH_VK_XLATE_J=6 to compare the translator's threads)
         File envFile = new File(od, "env.txt");
         int requestedSplitWorkers = 4;   // env.txt DM_SPLIT_WORKERS=1..4 caps the split's workers; DM_PREPARE_REUSE=0 builds without the Prepare cache (test comparisons)
-        String prepareReuse = "1";
+        String prepareReuse = "1", shaderBatch = String.valueOf(budget.batch);
         String capturePath = null;
         if (envFile.isFile()) for (String l : Files.readAllLines(envFile.toPath(), StandardCharsets.UTF_8)) {
             int eq = l.indexOf('=');
@@ -1633,6 +1635,7 @@ public final class PackService extends Service {
                 if (key.equals("DM_GLSLC_CAPTURE")) capturePath = value;
                 else if (key.equals("DM_SPLIT_WORKERS")) requestedSplitWorkers = Integer.parseInt(value);
                 else if (key.equals("DM_PREPARE_REUSE")) prepareReuse = value;
+                else if (key.equals("DMSH_VK_BATCH") && s.equals("shaders")) shaderBatch = value;
                 else PackEngine.setenv(key, value);
                 Files.write(log.toPath(), ("[env.txt] " + l.trim() + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
             }
@@ -1687,15 +1690,7 @@ public final class PackService extends Service {
                 }
             }
             if (s.equals("split")) {
-                int count = 1;
-                if (requestedSplitWorkers > 1) {
-                    ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
-                    getSystemService(ActivityManager.class).getMemoryInfo(memory);
-                    // Leave room for the serial archive reader and Android's low-memory reserve.
-                    long headroom = memory.availMem - memory.threshold - (2L << 30);
-                    if (!memory.lowMemory && headroom > 0)
-                        count = Math.min(Math.min(workers, Math.min(4, requestedSplitWorkers)), 1 + (int) (headroom / (512L << 20)));
-                }
+                int count = Math.max(1, Math.min(budget.split, requestedSplitWorkers));
                 if (pair != null || count > 1 || prepareReuse.equals("1")) {
                     argv = prepend(argv, String.valueOf(count), prepareReuse.equals("1") ? new File(cache, "split").getPath() : "", new File(tool).getName());
                     tool = "prepare/shaders/prepare_split.py";
@@ -1725,6 +1720,8 @@ public final class PackService extends Service {
             }
             if (autoReason != null || stopReason != null) return "interrupted";
             if (s.equals("split")) PackEngine.setenv("DM_GLSLC_CAPTURE", capturePath == null ? "" : capturePath);
+            if (s.equals("shaders")) PackEngine.setenv("DMSH_VK_BATCH", shaderBatch);
+            PackEngine.setenv("DM_PREPARE_WINDOW_MIB", String.valueOf(budget.windowMiB));
             code = engine.run(tool, argv, log.getPath());
         } finally {
             OodleService.Session session = decoder;
@@ -1732,6 +1729,8 @@ public final class PackService extends Service {
             decoder = null;
             inTool = false;
             try {
+                PackEngine.setenv("DM_PREPARE_WINDOW_MIB", "");
+                if (s.equals("shaders")) PackEngine.setenv("DMSH_VK_BATCH", "64");
                 if (s.equals("split")) {
                     PackEngine.setenv("DM_GLSLC_CAPTURE", "");
                     PackEngine.setenv("DM_OODLE_SOCKET", "");
@@ -1751,6 +1750,7 @@ public final class PackService extends Service {
         }
         if (code != 0) {
             String why = tail.reason();   // the last [RED] line, or a traceback's last line after it (PrepareText.StopReason)
+            if (why != null && why.matches("(?:\\[RED\\] )?MemoryError(?:[: ].*)?")) j.lowMemory(s);
             if (code == PackEngine.NO_SPACE || PrepareText.storageFull(why)) {
                 stopReason = "storage";   // keep the step pending and the rest of the queue waiting for Resume
                 return "interrupted";

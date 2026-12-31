@@ -16,6 +16,7 @@ truncated file raises Error (a ValueError):
 bss is only a size: the image never includes it (patch_nso.py lays it out; this script's output file gets it as a sparse tail).
 Usage on its own: nso.py <module> <out.bin> (the whole memory image, bss included, for nso_fnmap.py and analysis)"""
 import hashlib, struct, sys
+from archive_fields import read_window
 from typing import NamedTuple
 
 PAGE = 0x1000
@@ -106,9 +107,9 @@ def _read_segment(src, offset, size, target, what):
     """A package reader may need a temporary buffer as large as each positioned read."""
     src.seek(offset)
     if target is None: target = memoryview(bytearray(size))
-    at = 0
+    at, chunk = 0, min(4 << 20, read_window() // 4)
     while at < size:
-        got = src.readinto(target[at:at + (4 << 20)])
+        got = src.readinto(target[at:at + chunk])
         if not got: raise Error(f'{what}: short read')
         at += got
     return target

@@ -127,6 +127,33 @@ public final class PackPolicy {
         return requested <= 0 ? limit : Math.min(requested, limit);
     }
 
+    /** One reading per step. Keep the serial search's 2 GiB and allow 512 MiB per extra
+     * interpreter. Four windows of archive read-ahead get at most an eighth of the room
+     * above Android's reserve. Neither this nor the translator batch limits a single file. */
+    public static final class Budget {
+        public final int windowMiB, shaders, batch, split, rewrite;
+        public final long roomMiB;
+        public final boolean reduced;
+
+        public Budget(int cores, int requested, long available, long threshold, boolean low, boolean reduced) {
+            this.reduced = reduced;
+            roomMiB = Math.max(0, (available - threshold) >> 20);
+            windowMiB = reduced ? 4 : low ? 8 : (int) Math.max(8, Math.min(64, roomMiB / 32));
+            shaders = reduced ? 1 : shaderWorkers(requested, cores, available, threshold, low);
+            // A full batch of 64 belongs to a worker with its whole 512 MiB share.
+            batch = reduced ? 4 : low ? 8 : (int) Math.max(8, Math.min(64, (roomMiB - 1024) / shaders / 8));
+            split = reduced || low ? 1 : (int) Math.max(1, Math.min(Math.min(4, cores - 2), 1 + (roomMiB - 2048) / 512));
+            rewrite = reduced || low ? 1 : (int) Math.max(1, Math.min(Math.min(4, cores), roomMiB / 512));
+        }
+
+        public String reading(String step) {
+            return "memory: " + roomMiB + " MiB above Android reserve, " + windowMiB + " MiB window"
+                    + (step.equals("shaders") ? ", " + shaders + " workers, " + batch + " per batch"
+                    : step.equals("split") ? ", at most " + split + " workers" : step.equals("rewrite") ? ", " + rewrite + " scan threads" : "")
+                    + (reduced ? ", reduced after low memory" : "") + "\n";
+        }
+    }
+
     static String thermalName(int s) {
         switch (s) {
             case NONE: return "none";

@@ -44,6 +44,7 @@
 import bisect, collections, ctypes, errno, functools, hashlib, json, os, posixpath, re, struct, sys, time   # noqa: F401   (unused import in packed tool)
 import shutil, tempfile
 from contextlib import ExitStack
+from archive_fields import read_window
 from iostore import Blocks as _IoBlocks, ChunkIds, ChunkRanges
 from romfs import mapped_bytes, os, open
 
@@ -446,7 +447,7 @@ def directory_count(reader):
     return count
 
 
-HOLD = 256 << 20   # decoded bytes of the chunks whose blocks Toc.ahead holds at once
+HOLD = 4 * read_window()   # bytes of read-ahead for a streamed container
 
 class Pak:
     def __init__(self, path, key=None):
@@ -744,18 +745,18 @@ class Toc:
         if part not in self.files: self.files[part] = open(self.path[:-5] + ('.ucas' if not part else f'_s{part}.ucas'), 'rb')
         return self.files[part]
     def expect(self, chunks):
-        """Called before these chunks are read. A container lists its chunks by hash, not in the order they lie in, and a .nup can hold the .ucas as one zstd stream, which
-        starts over at each step back. Such a file is unpacked once (nup._Zstd.stage). In a pool's worker, or without the room, the chunks' blocks are read here in the
-        order they lie in, in one pass, and held until the next call"""
+        """For a .ucas in a single zstd frame, stage once or hold its blocks in physical order within the read-ahead budget."""
         self.held = {}
-        parts = collections.defaultdict(list)
-        known = {k for i in chunks for k in self.chunk_blocks(i) if k < len(self.blocks)}
-        for k in sorted(known, key=lambda k: self.blocks[k][0]): parts[self.blocks[k][0] // self.part_size].append(k)
-        for part, blocks in parts.items():
+        known = (k for i in chunks for k in self.chunk_blocks(i) if k < len(self.blocks))
+        room = HOLD
+        for part, blocks in self.blocks.partitions(known, self.part_size):
             try:
                 raw = getattr(self.ucas(part), 'raw', None)
                 if not getattr(raw, 'streamed', bool)() or raw.stage(): continue
-                for k in blocks: self.held[k] = self.stored_block(k)
+                for k in blocks:
+                    room -= self.blocks.extent(k, self.encrypted)[1]
+                    if room < 0: return   # remaining blocks are read on demand
+                    self.held[k] = self.stored_block(k)
             except (OSError, ValueError): continue   # the chunk's own read says so, and it costs that chunk only
 
     def ahead(self, chunks):
@@ -771,10 +772,9 @@ class Toc:
 
     def stored_block(self, k):
         if k in self.held: return self.held[k]
-        at, size, _, _ = self.blocks[k]
+        at, physical = self.blocks.extent(k, self.encrypted)
         f = self.ucas(at // self.part_size)
         f.seek(at % self.part_size)
-        physical = (size + 15) & ~15 if self.encrypted else size
         data = f.read(physical)
         if len(data) != physical: raise ValueError(f'{self.path}: short stored block {k} ({len(data)} of {physical} bytes)')
         return data

@@ -21,7 +21,7 @@ picked with the system file picker, which the app may not open by any path; the 
 
 Usage: nup.py <file>.nup [packages | ls [<name>] | cat <name> | verify [<name>]]   (exit 1 on a bad file; <name> is a selector with a path)
 """
-import contextlib, errno, functools, hashlib, io, os, re, shutil, stat as _stat, struct, sys, tempfile, threading, time
+import archive_fields, contextlib, errno, functools, hashlib, io, os, re, shutil, stat as _stat, struct, sys, tempfile, threading, time
 
 MAGIC, TOC_MAGIC = b'NUP\x01', b'TOC\x01'
 SB = struct.Struct('<4sHHQQ32sQQII16s32s')     # superblock, 0x80 bytes (SPEC §2)
@@ -35,7 +35,7 @@ PROGRAM = 5   # another program of the application (a base on disk, _classify_ba
 KINDS = {BASE: 'base', UPDATE: 'update', ADDON: 'addon', 3: 'addon_update', 4: 'system', PROGRAM: 'program'}   # 3 and 4 are reserved: accepted in a file, never selected
 RAW, ZSTD, LZ4B = 0, 1, 2
 ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'   # a zstd frame's first four bytes (RFC 8878 §3.1.1)
-SMALL = 64 << 20   # a zstd file up to this size is decompressed into memory at its first read; a larger one is streamed
+SMALL = archive_fields.read_window()   # a zstd file up to this size is decompressed into memory at its first read; a larger one is streamed
 REPLAY = 64 << 20   # a larger file decoded this many bytes beyond its size, over all its opens, is unpacked once for all of them
 STAGE_SPARE = 2 << 30   # what that leaves free: the room the app asks for before it prepares (DumpCheck.NEED_BYTES)
 PEEK = 1 << 20     # a read that ends within this many bytes of a file's start, and before its end, decompresses only up to the read's end (_Zstd._prefix)

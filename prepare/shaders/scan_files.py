@@ -281,7 +281,7 @@ def scan_whole(path, rel, head, found, trees, stream):   # scan_file_in for a fi
 def scan_partition(path, rel, head, found, trees):
     """An IoStore partition, which may start with a block from any member. Only the blocks its container index calls stored can show a shader: the compressed ones, nearly all of
     a file of 20 GB and more, went through every search, and the file cache they filled had Android end the preparation (reports of FINAL FANTASY VII REBIRTH and Stellar Blade)"""
-    d = map_file(path, split_limit=split_config.WORKER_FILE)
+    d = map_file(path, split_limit=split_config.SPLIT_STAGE)
     ranges = uepak.stored_ranges(path)
     if ranges is None: return scan_buffer(d, path, rel, head, found, trees)
     for a, b in ranges:

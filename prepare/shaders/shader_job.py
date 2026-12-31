@@ -2,6 +2,7 @@
 the names the translator gives textures and samplers. vk_android_build.py builds the library with it."""
 import collections, mmap, os, re, struct, sys
 import dmsh_abi as abi, dmsh_ampere
+from archive_fields import read_window
 
 
 RECORD_LIMIT = 16 << 20   # largest record eligible for a reuse proof
@@ -13,7 +14,7 @@ def record_windows(fd, size):
     Look seven bytes ahead for split markers. Map back to the last marker too if
     that record can still qualify for a proof. For larger records its local offset
     can be negative. The absolute offsets still count them in the package index."""
-    window = int(os.environ.get('DM_PREPARE_WINDOW_MIB') or 64) << 20
+    window = read_window()
     last = None
     for start in range(0, size, window):
         end = min(size, start + window)

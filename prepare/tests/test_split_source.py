@@ -440,6 +440,8 @@ class Source(unittest.TestCase):
             return readinto(reader, dest)
         for generic in (False, True):
             with self.subTest(generic=generic), mock.patch.object(split_config, 'GENERIC', generic), \
+                    mock.patch.object(split_config, 'WORKER_FILE', 4096), \
+                    mock.patch.object(scan_files.uepak, 'stored_ranges', return_value=[(0, len(data))]), \
                     mock.patch.object(split_romfs.Reader, 'readinto', bounded), \
                     mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
                 expected = scan_files.scan_file((str(loose), name))
