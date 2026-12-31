@@ -1694,7 +1694,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 if (operation.StorageKind == StorageKind.SharedMemory)
                 {
                     type = LsMemoryType.Shared;
-                    return TryGetSharedMemoryOffsets(operation, out baseOffset, out constOffset);
+                    return TryGetByteOffset(operation, out baseOffset, out constOffset);
                 }
                 else if (operation.StorageKind == StorageKind.LocalMemory)
                 {
@@ -1708,7 +1708,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             return false;
         }
 
-        private static bool TryGetSharedMemoryOffsets(Operation operation, out Operand baseOffset, out int constOffset)
+        internal static bool TryGetByteOffset(Operation operation, out Operand baseOffset, out int constOffset)
         {
             baseOffset = null;
             constOffset = 0;

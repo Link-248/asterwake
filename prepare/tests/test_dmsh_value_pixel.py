@@ -164,8 +164,9 @@ def masked(mask, values):
 
 def queries():
     for sm86 in (False, True):
-        for kind, masks in [('2d', (1, 2, 8, 9, 11)), ('2darray', (4, 5, 10, 15)), ('3d', (4, 5, 10, 15)),
-                            ('1d', (9,)), ('1darray', (9,)), ('cube', (11,)), ('cubearray', (11,)), ('buffer', (1,))]:
+        for kind, masks in [('2d', (1, 2, 7, 8, 9, 11)), ('2darray', (4, 5, 10, 15)), ('3d', (4, 5, 10, 15)),
+                            ('1d', (9,)), ('1darray', (9,)), ('cube', (11, 15)), ('cubearray', (11,)),
+                            ('buffer', (1, 6, 15))]:
             cases = [(m, 'bound') for m in masks]
             if kind == '2d':
                 cases.append((11, 'reg'))
@@ -174,6 +175,23 @@ def queries():
             for mask, handle in cases:
                 yield Program(sm86, query(sm86, mask, handle), kind, mask, handle,
                               stage='ps', tex={'0': kind}, fout={'0': 'uint'})
+
+
+def uniform_sizes():
+    # TXQ uses the texture word alone. TEX combines it with a separate sampler.
+    def read(dest, bank, offset):
+        return amp.inst(0xa02, dest, 0, [*amp.cbuf(offset, bank), (72, 4, 15)])
+
+    for dim, extent in ((2, (64, 32, 16)), (5, (64, 32, 11)), (3, (64, 64, 1))):
+        for bank, offset in ((4, 2), (3, 2), (4, 3)):
+            query = amp.inst(0xb6f, 0, 255, [(40, 14, offset), (54, 5, bank), (64, 8, 2), (72, 4, 7), NO_FAULT])
+            code = [query, read(12, 4, 2), read(13, 2, 0x568 // 4),
+                    amp.alu(0x12, 12, 12, 13, 255, (72, 8, 0xfc), NO_FAULT, (87, 3, 7), (90, 1, 1))]
+            code += [mov32(i, bits(0.5)) for i in range(4, 7)]
+            code += [amp.inst(0x361, 3, 4, [(32, 8, 12), (59, 1, 1), (64, 8, 255), NO_FAULT,
+                                           (61, 3, dim), (72, 4, 1), (87, 3, 1)])]
+            want = extent if (bank, offset) == (4, 2) else (64, 32, 1)
+            yield Program(True, pixel(True, code), dim, bank, offset, want, stage='ps', fout={'0': 'uint'})
 
 
 def multisample():
@@ -202,13 +220,26 @@ class Pixel(Translated):
 
     @shader(queries)
     def test_sizes(self, mod, sm86, kind, mask, handle):
-        inputs = [(0, 257, 0, 0)] if kind == 'buffer' else [(0, 64, 32, 16), (2, 16, 8, 4), (6, 1, 1, 1)]
+        inputs = [(0, 257, 1, 1)] if kind == 'buffer' else [(0, 64, 32, 16), (2, 16, 8, 4), (6, 1, 1, 1)]
         for level, w, h, depth in inputs:
             with self.subTest(sm86=sm86, kind=kind, mask=mask, handle=handle, level=level):
                 invocation = Image(mod, {}, run.c3([level]))
                 invocation.kind = kind.replace('1d', '2d')   # a 1D texture is bound as a 2D one of height 1
-                dims = (w, w if kind.startswith('cube') else h, 11 if kind == '2darray' else depth, 7)
+                z = 11 if kind.endswith('array') else depth if kind == '3d' else 1
+                levels = 1 if kind == 'buffer' else 7
+                dims = (w, w if kind.startswith('cube') else h, z, levels)
                 self.assertEqual(invocation.result(), masked(mask, dims))
+
+    @shader(uniform_sizes)
+    def test_uniform_sizes(self, mod, sm86, dim, bank, offset, want):
+        class Sample(Image):
+            def exec(self, op, a):
+                if op == 'OpImageSampleExplicitLod':
+                    return run.TEXEL
+                return super().exec(op, a)
+
+        with self.subTest(dim=dim, bank=bank, offset=offset):
+            self.assertEqual(Sample(mod, {}).result(), (*want, run.TEXEL[0]))
 
     @shader(multisample)
     def test_samples(self, mod, sm86, kind):

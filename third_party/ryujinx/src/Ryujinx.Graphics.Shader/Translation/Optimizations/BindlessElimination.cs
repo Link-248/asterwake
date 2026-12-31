@@ -656,31 +656,35 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
                 if (src0.Type == OperandType.ConstantBuffer)
                 {
-                    int cbufOffset = src0.GetCbufOffset();
-                    int cbufSlot = src0.GetCbufSlot();
-
-                    if (texOp.Format == TextureFormat.Unknown)
-                    {
-                        if (texOp.Inst == Instruction.ImageAtomic)
-                        {
-                            texOp.Format = ShaderProperties.GetTextureFormatAtomic(gpuAccessor, cbufOffset, cbufSlot,
-                                strict: texOp.Flags.HasFlag(TextureFlags.AtomicMetal));
-                        }
-                        else
-                        {
-                            texOp.Format = ShaderProperties.GetTextureFormat(gpuAccessor, cbufOffset, cbufSlot);
-                        }
-                    }
-
-                    bool rewriteSamplerType = texOp.Type == SamplerType.TextureBuffer;
-
-                    SetHandle(resourceManager, gpuAccessor, texOp, cbufOffset, cbufSlot, rewriteSamplerType, isImage: true);
-
+                    BindImage(resourceManager, gpuAccessor, texOp, src0);
                     return true;
                 }
             }
 
             return false;
+        }
+
+        internal static void BindImage(ResourceManager resourceManager, IGpuAccessor gpuAccessor, TextureOperation texOp, Operand word)
+        {
+            int cbufOffset = word.GetCbufOffset();
+            int cbufSlot = word.GetCbufSlot();
+
+            if (texOp.Format == TextureFormat.Unknown)
+            {
+                if (texOp.Inst == Instruction.ImageAtomic)
+                {
+                    texOp.Format = ShaderProperties.GetTextureFormatAtomic(gpuAccessor, cbufOffset, cbufSlot,
+                        strict: texOp.Flags.HasFlag(TextureFlags.AtomicMetal));
+                }
+                else
+                {
+                    texOp.Format = ShaderProperties.GetTextureFormat(gpuAccessor, cbufOffset, cbufSlot);
+                }
+            }
+
+            bool rewriteSamplerType = texOp.Type == SamplerType.TextureBuffer;
+
+            SetHandle(resourceManager, gpuAccessor, texOp, cbufOffset, cbufSlot, rewriteSamplerType, isImage: true);
         }
 
         private static bool TryGetOperation(INode asgOp, out Operation outOperation)

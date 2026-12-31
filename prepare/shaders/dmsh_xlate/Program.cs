@@ -45,7 +45,7 @@ static class SwshXlate
     {
         readonly byte[] _code; readonly JsonObject _job; int _binding = 1; public readonly List<string> Notes = new();
         readonly byte[] _c1;
-        public Accessor(byte[] code, JsonObject job, Dictionary<(int, int), SamplerType> imageTypes = null, Dictionary<int, SamplerType> textureTypes = null) { if (job["geometry_topology"] != null) _binding = 40; _code = code; _job = job; _c1 = job["c1"] is JsonNode h ? Convert.FromHexString((string)h) : Array.Empty<byte>(); _imageTypes = imageTypes; _textureTypes = textureTypes; }
+        public Accessor(byte[] code, JsonObject job, Dictionary<(int, int), SamplerType> imageTypes = null, Dictionary<(int, int), SamplerType> textureTypes = null) { if (job["geometry_topology"] != null) _binding = 40; _code = code; _job = job; _c1 = job["c1"] is JsonNode h ? Convert.FromHexString((string)h) : Array.Empty<byte>(); _imageTypes = imageTypes; _textureTypes = textureTypes; }
         // A texture query on an image handle (TXQ on c2 0x120 + 8 r: Unreal's GetDimensions on the RWTexture3D a compute shader writes) asks the type of that handle, which a table built
         // without the game's PC shaders does not answer, and the 2D default took a 3D image's depth from its width. The shader's own surface instructions give the image's type: the
         // first translation records that a query went unanswered (ImageQueryGuessed), and Main translates again with the types of the images it found, by constant buffer and handle
@@ -62,20 +62,41 @@ static class SwshXlate
         // another sampler word than the sample's, so Ryujinx's merge by handle (MergeTextureMeta) keeps them apart and the query gets its own binding, typed 2D, of a 3D texture: a binding Metal
         // does not define. So the types go by texture slot, as the answer table does (Slot). A binding whose handle a query guessed counts only when it is not the guess: then an instruction typed
         // it, through that merge. A slot two instructions give different types is left out. Only a slot a query guessed and another instruction types otherwise is returned, as nothing else would change
-        readonly Dictionary<int, SamplerType> _textureTypes; readonly HashSet<int> _guessedHandles = new();
-        public Dictionary<int, SamplerType> TextureTypesOf(ShaderProgram p)
+        readonly Dictionary<(int, int), SamplerType> _textureTypes;
+        readonly HashSet<(int Handle, int Slots)> _guessedHandles = new();
+
+        // The texture word identifies the view, independently of the sampler. For a pair
+        // of arbitrary game words either can be the sampler. Only use the pair when the
+        // second word is in the separate sampler table or its role follows from the packing.
+        static (int Bank, int Index) TextureKey(int handle, int slots)
         {
-            var types = new Dictionary<int, SamplerType>(); var mixed = new HashSet<int>();
+            (int bank, int samplerBank) = TextureHandle.UnpackSlots(slots, 2);
+            if (bank == 2) return (bank, Slot(handle, slots, false));
+
+            (int word, int sampler, TextureHandleType type) = TextureHandle.UnpackOffsets(handle);
+            if (bank < 3 || type == TextureHandleType.Direct) return (bank, -1);
+            if (type == TextureHandleType.SeparateSamplerHandle &&
+                (samplerBank != 2 || sampler * 4 < SampBase || sampler * 4 >= SampBase + 128 * 8 || (sampler & 1) != 0))
+                return (bank, -1);
+            return (bank, word);
+        }
+
+        public Dictionary<(int, int), SamplerType> TextureTypesOf(ShaderProgram p)
+        {
+            var types = new Dictionary<(int, int), SamplerType>();
+            var mixed = new HashSet<(int, int)>();
+            if (_guessedHandles.Count == 0) return types;
+            var guessed = _guessedHandles.Select(h => TextureKey(h.Handle, h.Slots)).ToHashSet();
             foreach (var t in p.Info.Textures)
             {
                 if (t.ArrayLength != 1) continue;
+                var key = TextureKey(t.HandleIndex, t.CbufSlot);
+                if (key.Index < 0 || !guessed.Contains(key)) continue;
                 SamplerType ty = t.Type & (SamplerType.Mask | SamplerType.Array | SamplerType.Multisample);
-                int slot = Slot(t.HandleIndex, t.CbufSlot, false);
-                if (slot < 0 || (ty == SamplerType.Texture2D && _guessedHandles.Contains(t.HandleIndex))) continue;
-                if (types.TryGetValue(slot, out SamplerType seen) && seen != ty) mixed.Add(slot); else types[slot] = ty;
+                if (ty == SamplerType.Texture2D && _guessedHandles.Contains((t.HandleIndex, t.CbufSlot))) continue;
+                if (types.TryGetValue(key, out SamplerType seen) && seen != ty) mixed.Add(key); else types[key] = ty;
             }
-            var guessed = new HashSet<int>(_guessedHandles.Select(h => Slot(h, -1, false)));
-            return types.Where(kv => !mixed.Contains(kv.Key) && guessed.Contains(kv.Key) && kv.Value != SamplerType.Texture2D).ToDictionary(kv => kv.Key, kv => kv.Value);
+            return types.Where(kv => !mixed.Contains(kv.Key) && kv.Value != SamplerType.Texture2D).ToDictionary(kv => kv.Key, kv => kv.Value);
         }
         // c1 constant segment (the 0x100 bytes before the control segment in the shader package): the jump table of indirect jump BRX lives here (LDC c[1]); without it the translator cannot resolve jump targets and control flow goes wrong (particle shaders loop forever)
         public int QueryConstantBuffer1Size() => _c1.Length;
@@ -134,10 +155,15 @@ static class SwshXlate
                 if (_imageTypes != null && _imageTypes.TryGetValue((ownBuffer ? cbufSlot : 2, handle), out SamplerType it)) { Notes.Add($"texture handle {handle:X} is {(ownBuffer ? $"an image in constant buffer {cbufSlot}" : $"image slot {islot}")}: type {it} from the shader's image instructions"); return it; }
                 ImageQueryGuessed = true;
             }
-            if (t == null && slot >= 0 && islot < 0)
+            if (t == null && islot < 0 && TextureKey(handle, cbufSlot) is { Index: >= 0 } key)
             {
-                if (_textureTypes != null && _textureTypes.TryGetValue(slot, out SamplerType tt)) { Notes.Add($"texture handle {handle:X} is texture slot {slot}: type {tt} from the shader's other instructions"); return tt; }
-                _guessedHandles.Add(handle);
+                if (_textureTypes != null && _textureTypes.TryGetValue(key, out SamplerType tt))
+                {
+                    string source = key.Bank == 2 ? $"texture slot {slot}" : $"texture in constant buffer {key.Bank} word {key.Index}";
+                    Notes.Add($"texture handle {handle:X} is {source}: type {tt} from the shader's other instructions");
+                    return tt;
+                }
+                _guessedHandles.Add((handle, cbufSlot));
             }
             if (t == null) { Notes.Add($"texture handle {handle:X} (constant buffer {cbufSlot}, slot {slot}) has no type in the answer table, using 2D"); return SamplerType.Texture2D; }
             return t switch
@@ -260,7 +286,7 @@ static class SwshXlate
                 var ctx = Translator.CreateContext(0, acc, new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
                 bool geometry = job["geometry_topology"] != null;
                 ShaderProgram p = ctx.Translate(geometry);
-                Dictionary<(int, int), SamplerType> imageTypes = null; Dictionary<int, SamplerType> textureTypes = null;
+                Dictionary<(int, int), SamplerType> imageTypes = null; Dictionary<(int, int), SamplerType> textureTypes = null;
                 if (acc.ImageQueryGuessed && (imageTypes = Accessor.ImageTypesOf(p)).Count == 0) imageTypes = null;   // a query on an image handle went unanswered: again with the images' types (see Accessor)
                 if ((textureTypes = acc.TextureTypesOf(p)).Count == 0) textureTypes = null;   // and on a texture word: again with the types its other instructions gave it
                 if (imageTypes != null || textureTypes != null)

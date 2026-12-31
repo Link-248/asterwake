@@ -441,11 +441,39 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** three parts. The translator passes the bank on for SUATOM and SURED as for SULD and SUST (`InstEmitAmpereMem.cs` `ASuatom` / `ASured`, `InstEmitSurface.cs` `EmitSuatom` / `EmitSured`; upstream nxnative does the same). The library build files `<stage>_i<type>_cb<3..16>_<handle>` as `IMG_UBO` (`vk_layout.py` `ubo_img`: uniform slot bank − 3, byte offset the handle's word × 4; flags `ATOMIC` and `RW` as `IMG`'s). The replay reads the handle at bind time and binds the storage image of its texture ID with the pool base, as `TEX_UBO` does (`vka_bind.c`).
 - **Found on:** [Orbitals](../../titles/040032B023CA4000/README.md): 1,034 compute shaders refused (1,006 SUATOM, 28 SURED), 2,871 bindings with no slot in 2,820 compute, 50 pixel and 1 vertex shader (handles at `c[3]` words 0 to 0xE). With the fix, 7,044 `img_ubo` bindings and no binding without a slot.
 
+### A store through an image descriptor array marked read-only
+
+- **Symptom:** a later user of an image can see stale data after a shader writes an element of an image descriptor array.
+- **Cause:** `vk_layout.py` looked for an image loaded straight from the descriptor variable. An array first uses an access chain to point at an element, so `OpImageWrite` lost its connection to the binding. The host treated it as [a read-only view](rendering.md#a-shader-image-the-shader-only-reads-marked-gpu-written-android).
+- **Fix:** `m_writes` follows access chains, copies and loads from each image variable in one pass. An image write marks the binding writable. A texel pointer also marks it atomic.
+- **Check:** `test_vk_image_ops.py` uses separate arrays for reads, writes and atomics and checks the three access flags after placing the bindings.
+
+### A shader chooses between storage images
+
+- **Symptom:** a shader that chooses one image to update at run time can read zero, lose its store or fail translation on an image atomic.
+- **Cause:** a select lost its handle in bindless elimination. A merge of two loads could instead produce a 32-element image array without a slot. Issuing one operation for each candidate would write to every image.
+- **Fix:** when all paths lead to a finite set of known handle words, `UniformSlotImages.cs` binds those images. `ImageChoice.cs` compares the original handle with the candidates in the shader and branches to exactly one ordinary image operation. All result components, including the old value of an atomic, return to the caller. This needs no descriptor indexing feature. It leaves open handles from arbitrary memory without a known set of bindings.
+- **Check:** `test_vk_slot_images.py` executes both choices after a select, a branch or a spill and checks the selected descriptor, the return value and both images.
+
+### A storage image handle saved in local or shared memory
+
+- **Symptom:** a surface store disappears or an image atomic fails translation after the compiler saves and reloads the image handle. A conditional choice between two loads of the same handle can do this too.
+- **Cause:** the spill walk stopped at a direct constant buffer word or a select. Only a compute global load through a uniform slot address could identify the image. The later binding pass no longer saw the original word.
+- **Fix:** `UniformSlotImages.cs` and `SpilledValues.cs` follow the stored word, both values of a select and incoming control flow on both instruction sets. A driver image slot, game uniform or push word can name the image. Only Switch 2 compute uses the uniform address table to identify the same word through a global load. A single binding requires agreement on both the bank and the word.
+- **Check:** `test_vk_slot_images.py` checks the bindings, mixes direct and indirect loads and runs a Maxwell atomic through both kinds of spill.
+
+### A spill overwritten through a different address
+
+- **Symptom:** a dispatch writes the wrong image when another local or shared memory store can overwrite the uniform address it saved.
+- **Cause:** `SpilledValues.cs` walked past every write whose address expression differed from the load's. A computed index can hit the very same word. Shared byte and half-word stores have a separate storage kind and still use byte offsets when this pass runs.
+- **Fix:** follow both possible whole-word values until a definite overwrite. An overlapping partial write or atomic invalidates the proof. Constant offsets and word-aligned differences from the same base still prove that spills are separate. A handle without a unique source still needs a binding the host can resolve.
+- **Check:** `test_vk_slot_images.py` covers indexed overwrites, bytes and half-words and disjoint words at a computed address.
+
 ### Images whose handle is loaded through a uniform slot's address
 
 - **Symptom:** a Switch 2 game's 3D scene stays black or dark behind a correct 2D interface, at full speed. The build fails compute shaders with `NotSupportedException: Metal image atomics require a statically resolved image handle.` (on Vulkan too: the message is older than the Android build), and its summary counts nearly all other compute shaders under `shaders with a binding whose slot was not decoded`, as `IMG cp_i2d_cb0_40000000_`, `cp_i3d_cb0_40000000_`, `cp_ib_cb0_40000000_`. Some have `Failed to find handle source for bindless access of type "image3D"`.
 - **Cause:** the compute shaders read their uniform buffer with global loads (LDG) through the address `c[0]` holds for each uniform slot, the images' handles too. The storage pass turned such a load into a storage buffer read. Bindless elimination then made an array of 32 images of it, which the host has nothing to bind to, refused an atomic, and dropped the access when the load was under a guard. So the shaders ran, but what they wrote was lost.
-- **Fix:** general. `UniformSlotImages.cs` runs before the storage pass: a handle loaded from slot r's address plus a constant, in the instruction or in the shader's own constants (`c[1]`), is the word `c[3 + r][offset]`, bound as [images whose handle is in the game's uniform buffer](#images-whose-handle-is-in-the-games-uniform-buffer). The address is followed through registers the compiler parked in local or shared memory (`SpilledValues.cs`): the last store to the same place on every way to the load counts. A store through one of two handles, chosen as the shader runs, still names neither.
+- **Fix:** general. `UniformSlotImages.cs` runs before the storage pass: a handle loaded from slot r's address plus a constant, in the instruction or in the shader's own constants (`c[1]`), is the word `c[3 + r][offset]`, bound as [images whose handle is in the game's uniform buffer](#images-whose-handle-is-in-the-games-uniform-buffer). The address is followed through registers the compiler parked in local or shared memory (`SpilledValues.cs`): the last store to the same place on every way to the load counts. For a choice between known handles, see [a shader chooses between storage images](#a-shader-chooses-between-storage-images).
 - **Also:** SULD.P and SUST.P with the handle in a uniform register were taken for 2D images only. Every dimension is now (31 shaders stored to a 1D buffer).
 - **Players' games:** no game prepares again. Shaders that failed are tried again after an app update. Those that ran without their images are in the prepared library, so the host takes the library to lack a compute shader with an unplaced image (`vka_shlib_unplaced_image`), and the run-time layer translates it once more. The launcher keeps such a request at a game's start (`LayerGuard.dropCovered`), and a new app version drops those the layer itself built that way (`LayerPending.retryFailures`).
 - **Check:** `test_vk_slot_images.py`, `t_android_shlib` ("translated again"). 2,861 captured compute shaders of Ocarina of Time and Kirby Air Riders come out byte for byte as before.
@@ -958,13 +986,20 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Check:** `runtime/tests/t_android_spvpatch.c` (a pointer lowered and valid, a 64-bit addition refused, a module without `Int64` untouched). On the Thor with the System driver (2026-12-07), each module alone in a small Vulkan program: Ocarina's 16 compute modules that the driver refused unpatched (-13 in 0.01 s) all compile lowered (0.4-7.8 s).
 - **Open:** Ocarina's agl upscaler compute `48d00da84b3484df` declares no `Int64` and is still refused (-13 after 5 s, logcat `Failed to link shaders`): its 186 calls of `dmsh_hmma16816_f16` are left in the library and the driver inlines them all (with the helper stubbed it compiles in 0.2 s; `DontInline` changes nothing). `hmma_lds` ([above](#ampere-hmma-and-warp-shuffles-of-agls-upscaler-on-adreno)) lowers only the helper with 11 parameters; the translator's helper in the current libraries has 18 (17 read-only, 7 of them unused), so `hmma_helper` passes it over and the module keeps the translator's body on every driver.
 
+### A texture size query and a sample use different samplers
+
+- **Symptom:** a texture query reads a volume depth or array length of one, or gets a cube's height wrong. An effect may process a single slice.
+- **Cause:** TXQ does not encode the view dimension. A sample of the same uniform word with a separate sampler has its own binding. The translator could infer the type across sampler bindings only for the driver texture table, so the query kept a 2D view.
+- **Fix:** `dmsh_xlate/Program.cs` matches a game uniform by bank and word when the texture part of the handle is known. The second translation uses the other instructions' view type if they agree. A pair of arbitrary uniform words can have either order.
+- **Check:** `test_dmsh_value_pixel.py` reads the size of a volume, array and cube with a separate sampler. A neighbouring word and the same word in another bank keep their own types.
+
 ### A texture size query's component past the image's dimensions in the Vulkan library
 
-- **Symptom:** (Vulkan library build) `spirv-val failed`: `Vector access is out of bounds, vector size is 2, but access index is 2` on an `OpCompositeExtract` of an `OpImageQuerySizeLod` result; the shader is not in the library and its draws are skipped.
-- **Cause:** the translator's `GenerateTextureQuerySize` (`CodeGen/Spirv/Instructions.cs`) makes a vector of the image's dimensions (2 for 2D) and extracts the component TXQ asks for, `texOp.Index`, even when it is past them: TXQ with mask 0x7 on a 2D texture asks for its depth too.
-- **Fix (in the Vulkan build, the translator's fix open):** `txq_extra_components` (`spv_images.py`, called in `vk_finish.py` `finish`) replaces such a component with the constant 1, the depth the hardware reports for an image without depth or layers (NVN's texture header has depth - 1 = 0 for 2D). The translator itself should return 1 there; that is a `DMSH_CHAIN` change (both libraries, the phone's translator), left for the next translator rebuild.
+- **Symptom:** a shader reads a buffer texture's width as its height or depth, or fails validation on a size query with an out-of-bounds vector index or an `OpImageQueryLevels` on a buffer. Its draw or dispatch can be missing.
+- **Cause:** TXQ's component mask can request more axes than the view has. A 2D size has no third vector component. A buffer has only a scalar width, so the translator reused that width for every axis. SPIR-V also forbids asking a buffer for its mip count.
+- **Fix:** `GenerateTextureQuerySize` in `CodeGen/Spirv/Instructions.cs` returns one for absent axes and for a buffer's level count. An array's layer count remains part of its size. The Vulkan build's existing `txq_extra_components` can repair a vector extract but cannot tell which axis a scalar query meant.
 - **Found on:** [Splatoon Raiders](../../titles/0400380020056000/README.md#found-on-this-game): 175 effect vertex shaders (`/Effect/*.esetb`).
-- **Check:** `prepare/tests/test_vk_image_ops.py` `TxqComponents`; the 178 shaders that failed in `v-39c415842121` all build.
+- **Check:** `test_dmsh_value_pixel.py` checks both instruction sets with a 257-element buffer, a cube, volumes and arrays. `test_vk_image_ops.py` covers the Vulkan build pass.
 
 ### Non-constant texel offsets on samples in the Vulkan library
 
