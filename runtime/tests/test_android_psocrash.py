@@ -18,6 +18,7 @@ static int g_sv_up;
 static vka_save_queue g_save_queue = VKA_SAVE_QUEUE_INIT;
 static uint64_t now_ns(void) { return 20000000000ull; }
 #define gettid() 42
+#define plat_maps_count test_maps_count
 '''
 WORKER = r'''
 static int maps, reuse;

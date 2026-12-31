@@ -172,8 +172,7 @@ static void pc_open_once(void) {
     }
     unf_load();
     pw_load();
-    pthread_t th;
-    if (!pthread_create(&th, NULL, saver_main, NULL)) { pthread_detach(th); g_sv_up = 1; }
+    g_sv_up = vka_save_start(&g_save_queue, saver_main);
     pw_start(VKA_ENV("DM_VK_PREWARM", V.qcom_old ? 0 : 4), VKA_ENV("DM_VK_PREPARE", 1) ? VKA_ENV("DM_VK_PREPARE_SLOTS", VKPG_CAP_MAX) : 0);
 }
 void pc_open(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, pc_open_once); }   // (the prewarm threads it starts call it too: they wait for it)

@@ -4,7 +4,7 @@
 void crash_set_wait_dump(void (*fn)(void));
 void crash_set_note(void (*fn)(void));
 int plat_maps_count(int *max);
-// The driver crashed while it compiled (vka_pwbusy.h vkpc_*): the compile the crash speaks against (vkpc_blame), one line more in <cache file>.crashed. In a signal handler: no libc state, and no lock but the save queue's, which a thread inside the driver does not hold
+// The driver crashed while it compiled (vka_pwbusy.h vkpc_*): the compile the crash speaks against (vkpc_blame), one line more in <cache file>.crashed. The signal handler can interrupt a queue operation, so it must take no locks
 static char g_crash_path[1100];
 static vkpc_log g_crashed;
 static uint64_t g_crash_driver;   // set once (crash_load), before the first compile

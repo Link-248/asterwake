@@ -982,6 +982,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** `vka_psocrash.c` takes the IDs and busy key together. It checks the slot's owner and start time before using the copy for both files.
 - **Check:** `test_android_psocrash.py` reuses the slot during the map count twice and checks which pipeline the next start leaves out.
 
+### A crash during a pipeline cache request hangs the process (Android)
+
+- **Symptom:** near the memory map limit, a crash leaves a shader record on disk but the process hangs before it can finish reporting the fault.
+- **Cause:** a long compile can exhaust the maps on behalf of a different thread. If a signal interrupted that thread with the cache queue locked, the handler tried to take the same mutex before its bounded wait even began.
+- **Fix:** `vka_pso_saver.h` publishes the crash request with an atomic flag and wakes the saver with `sem_post` on Android. Only ordinary requests and the worker use the mutex. The worker can still be unable to save if the interrupted thread holds a lock it needs.
+- **Check:** `t_android_cachefile` holds the queue mutex across the crash request and checks that the request survives the timeout and supersedes a pending save.
+
 ### A compile that ended the process is tried again at every start (Android)
 
 - **Symptom:** (Android) the game aborts at the same moment of every start, during the prewarm of earlier runs' pipelines, before it needs them: Pokopia on System Driver v800.72 (Odin 3) at about 100 s on its first-boot language screen, `Scudo ERROR: internal map failure`, `std::bad_alloc`, at `memory maps: 66083 of 65530`, with `being made now: compute pipeline by thread … 'vk-prewarm' for 60.0 s (shaders af8f64d9f5542ef2 …)` (4 of 4 starts). With `DM_VK_PREWARM=0` the same screen runs 120 s at 5,725 maps.

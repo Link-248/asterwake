@@ -44,18 +44,30 @@ static void *save_after_crash(void *queue) {
 
 static void test_crash_save(void) {
     vka_save_queue queue = VKA_SAVE_QUEUE_INIT, stuck = VKA_SAVE_QUEUE_INIT;
+    queue.changed = plat_sem_create(0);
+    stuck.changed = plat_sem_create(0);
+    assert(queue.changed && stuck.changed);
     pthread_t saver;
     assert(!pthread_create(&saver, NULL, save_after_crash, &queue));
     assert(vka_save_crash(&queue, 5000));   // returns once the worker has saved
     pthread_join(saver, NULL);
     vka_save_request(&stuck, VKA_SAVE_ALL);
+    // A signal can interrupt the thread that owns the queue while a different worker compiles.
+    pthread_mutex_lock(&stuck.mutex);
+    alarm(2);
     assert(!vka_save_crash(&stuck, 60));   // no worker answers: the crash goes on to its report
+    alarm(0);
+    pthread_mutex_unlock(&stuck.mutex);
     vka_save_request(&stuck, VKA_SAVE_ALL);
     assert(vka_save_next(&stuck) == VKA_SAVE_CRASH && !stuck.pending);   // it takes the place of a save that was due
+    plat_sem_destroy(stuck.changed);
+    plat_sem_destroy(queue.changed);
 }
 
 static void test_recipe_saves(void) {
     vka_save_queue queue = VKA_SAVE_QUEUE_INIT;
+    queue.changed = plat_sem_create(0);
+    assert(queue.changed);
     vka_save_request(&queue, VKA_SAVE_RECIPES);
     struct timespec first = queue.due;
     vka_save_request(&queue, VKA_SAVE_RECIPES);
@@ -73,7 +85,7 @@ static void test_recipe_saves(void) {
     vka_save_request(&queue, VKA_SAVE_ALL);
     vka_save_request(&queue, VKA_SAVE_RECIPES);
     assert(vka_save_next(&queue) == VKA_SAVE_ALL && !queue.pending);
-    pthread_cond_destroy(&queue.changed);
+    plat_sem_destroy(queue.changed);
     pthread_mutex_destroy(&queue.mutex);
 }
 
