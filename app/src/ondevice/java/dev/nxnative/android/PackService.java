@@ -153,7 +153,7 @@ public final class PackService extends Service {
         OodleService.Session previous = service.decoder;
         if (previous != null) {
             // A rejected native split starts the game decoder in a fresh process on the same socket.
-            try { previous.finish(); } catch (IOException e) { return e.getMessage(); }
+            try { if (!previous.finish()) return "archive decoder process did not exit"; } catch (IOException e) { return e.getMessage(); }
         }
         OodleService.Session session = service.decoderSession.get();
         service.decoder = session;
@@ -1736,7 +1736,7 @@ public final class PackService extends Service {
                     PackEngine.setenv("DM_OODLE_SOCKET", "");
                 }
             } finally {
-                try { if (session != null) session.finish(); }
+                try { if (session != null && !session.finish()) Log.w(TAG, s + ": the archive decoder is still running"); }
                 finally { tail.finish(); }
             }
         }
