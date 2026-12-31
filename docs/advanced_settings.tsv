@@ -284,6 +284,7 @@ DM_POSE_SET	developer	Diagnostics			text			both
 DM_PREEMPT	developer	Game			text			both							
 DM_PRELOAD	internal	Diagnostics			text			both						Mac or iOS only	
 DM_PREPARE_HEADS	developer	Diagnostics			text			both							
+DM_PREPARE_WINDOW_MIB	developer	Packing			text			both							
 DM_PRESENT_HZ	developer	Performance			text			both							
 DM_PRESENT_INTERVAL	developer	Performance			text			both							
 DM_PRESENT_LINK	developer	Performance			text			both							
