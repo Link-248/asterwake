@@ -21,7 +21,7 @@ import java.util.zip.ZipInputStream;
  * <ul>
  * <li>A data zip is laid out as the game's RomFS. The zip's own name or a version such as 2.0.1 can wrap it.
  *     A romfs folder on its own or beside a readme marks the root. Keep every path inside it.</li>
- * <li>Entries are written only inside the mod's folder (a path with "..", an absolute path or a drive is refused), at most {@link #MAX_FILES} files and {@link #MAX_BYTES} bytes.</li>
+ * <li>Entries are written only inside the mod's folder (a path with "..", an absolute path or a drive is refused), at most {@link #MAX_FILES} files, for as long as {@link #KEEP_FREE} bytes stay free.</li>
  * <li>A mod the player turned off stays on disk and out of the overlay; the order is by name.</li>
  * </ul>
  */
@@ -29,7 +29,9 @@ public final class Mods {
     private Mods() {}
 
     static final int MAX_FILES = 200_000;
-    static final long MAX_BYTES = 6L << 30;
+    /** Left for the saves and the system. A mod can be as large as the storage takes: the host reads its files where they are */
+    static final long KEEP_FREE = 512L << 20;
+    private static final long SPACE_STEP = 16L << 20;   // the free space is asked again after so many bytes
 
     /** The game's mods folder in the app's own storage */
     public static File root(File filesDir, String titleId) { return new File(new File(filesDir, "mods"), titleId); }
@@ -180,7 +182,7 @@ public final class Mods {
         File tmp = new File(root, ".import-" + System.nanoTime());
         if (!tmp.mkdir()) throw new IOException("the mods folder cannot be written");
         try {
-            int files = extract(in, tmp, unpacked);
+            int files = extract(in, tmp, root, unpacked);
             File top = importRoot(tmp, root.getName());
             if (top != null && codeMod(top)) {
                 Files.write(new File(top, ".installation").toPath(), java.util.UUID.randomUUID().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
@@ -200,9 +202,9 @@ public final class Mods {
         }
     }
 
-    private static int extract(InputStream in, File dir, java.util.function.LongConsumer unpacked) throws IOException {
+    private static int extract(InputStream in, File dir, File storage, java.util.function.LongConsumer unpacked) throws IOException {
         int files = 0;
-        long bytes = 0;
+        long bytes = 0, checked = -SPACE_STEP;
         byte[] buf = new byte[1 << 16];
         String canon = dir.getCanonicalPath() + File.separator;
         try (ZipInputStream z = new ZipInputStream(in)) {
@@ -218,8 +220,11 @@ public final class Mods {
                 if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("a folder cannot be made");
                 try (OutputStream o = Files.newOutputStream(out.toPath())) {
                     for (int k; (k = z.read(buf)) > 0; ) {
+                        if (bytes - checked >= SPACE_STEP) {
+                            if (storage.getUsableSpace() < KEEP_FREE + SPACE_STEP) throw new IOException("not enough free storage");
+                            checked = bytes;
+                        }
                         bytes += k;
-                        if (bytes > MAX_BYTES) throw new IOException("more than " + (MAX_BYTES >> 30) + " GB");
                         o.write(buf, 0, k);
                         unpacked.accept(bytes);
                     }
