@@ -35,6 +35,7 @@ from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_sh
                               kt_file, linkdata_shaders, nlg_shaders, pdat_shaders, snowdrop_file, vbf_shaders, vfs3_shaders)
 from shader_retro import retro_file
 from shader_rpkg import rpkg
+from shader_sharc import sharc
 from shader_tgp import tgp
 from shader_unity import unity_shaders
 from shader_unreal import UE_IO, UE_LEGACY, _PAKS, close_paks, ue3_file, ue_io_shaders, ue_legacy_shaders
@@ -50,6 +51,7 @@ INDEXED_STREAMS = {
     b'FPUV': apf,
     b'b000': lnk,
     b'2KPR': rpkg,
+    b'RAHS': sharc,
 }
 
 INDEXED_SUFFIXES = {

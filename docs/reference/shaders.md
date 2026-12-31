@@ -100,6 +100,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Check the directory and the length of every piece, using a fresh unfinished-program buffer for each member.
 - **Check:** `test_split_lnk` checks mixed stored and compressed pieces, padding, malformed entries and the next intact member.
 
+### A SHARC member ends without an LZMA marker
+
+- **Symptom:** The search misses compiler outputs in version 11 archives.
+- **Cause:** The directory separates compressed programs with variable property, side and name records. A compressed stream can omit its end marker.
+- **Fix:** Walk the checked tables and expand one bounded member at a time. Require the complete compiler output length, including when the end marker is absent.
+- **Check:** `test_split_sharc` checks marker variants, truncated names, damaged members and exact program pairs.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
