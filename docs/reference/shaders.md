@@ -205,6 +205,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Resolve the listed siblings within the scan. Feed one bounded stream to the cluster reader and verify the last block before keeping the stages.
 - **Check:** `test_split_mt` cuts headers and payloads, changes the file order and checks targets, missing parts, limits and truncated or trailing data.
 
+### Unversioned graphics in a SHADERS library
+
+- **Symptom:** Older graphics records are absent or a scan reports a control section without code.
+- **Cause:** The code precedes its control and the uniform count moves the start of the code. The directory also declares the stage.
+- **Fix:** Check both uniform tables, ranges and counts in physical order. Require the declared stage and lengths to agree with the record.
+- **Check:** `test_split_dbx` reverses the directory, mixes versions and breaks references, ranges and stage tags.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

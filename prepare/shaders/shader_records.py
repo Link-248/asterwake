@@ -2,12 +2,23 @@
 import re
 
 from scan_errors import Lost
-from shader_generic import GenState, Held, gen_add, gen_results, gen_stage
+from shader_generic import GenState, Held, gen_add, gen_results, gen_stage, gen_why
 from shader_key import CTL_MAGIC
 from shader_program import CS_MAGIC, GFX_MAGIC
 from shader_sections import gen_ctl, gen_header
 
 CODE = re.compile(b'|'.join(map(re.escape, (GFX_MAGIC, CS_MAGIC))))
+
+
+def declared_stage(ctl, code, expected):
+    """An independent stage field and two exact extents identify an NVN record even without a version."""
+    if (ctl[:4] != CTL_MAGIC or ctl[4:8] not in (bytes(4), b'\1\0\0\0')
+            or gen_ctl(ctl, 0, legacy=True) != (len(ctl), len(code))):
+        raise ValueError('control and record lengths disagree')
+    stage = gen_stage(ctl, code, False)
+    if not stage or stage != expected or gen_why(stage, ctl, code, probe=True):
+        raise ValueError('stage and record disagree')
+    return stage, bytes(ctl), bytes(code)
 
 
 def stage_at(record, header, own, n):

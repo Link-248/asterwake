@@ -22,6 +22,7 @@ from shader_cache_blocks import cache_blocks
 from shader_capcom import kpka_shaders, mtarc_file
 from shader_containers import chunked, read_container
 from shader_cpck import cpck
+from shader_dbx import dbx
 from shader_generic import GEN_STREAMS, gen_add, gen_more, generic_file
 from shader_glslc import glslc_shaders
 from shader_godot import godot
@@ -329,6 +330,7 @@ def scan_partition(path, rel, head, found, trees):
 
 INDEXED = {
     b'GDPC': godot,
+    b'SHAD': dbx,
     b'NXSD': nxsd,
 }
 
