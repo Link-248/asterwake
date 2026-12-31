@@ -254,7 +254,7 @@ int cs_cached(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t sm
     *made = 1; return 1;
 }
 // A new compute entry g (busy) made and published. async: a frame-path miss made on an asynchronous thread (cs_queue), its time not the frame's
-void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int prewarm, int async) {
+VkResult cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int prewarm, int async) {
     if (async) __atomic_store_n(&g->tid, gettid(), __ATOMIC_RELAXED);   // queued work has an owner only from here
     pc_open();
     uint64_t t0 = now_ns();
@@ -288,6 +288,7 @@ void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, ui
       // (noted before the save, so the save that follows a long one has its key: until 2026-11-15 the save came first and the key waited for the next one)
       if (!prewarm && !r) pw_note_cs(cs, umask, smask, now_ns() - t0);   // (one not made stays out of the prewarm list)
       if (!prewarm && !r && ms_ > 1000) vka_pso_save(2); }
+    return r;
 }
 VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay) { int made; return cs_obtain(cs, lay, 0, &made, 0, 0, 0); }
 VkPipeline vka_cs_pipeline_spare(vka_shader *cs, const vka_layout *lay) {
@@ -314,7 +315,9 @@ int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay, uint64_t
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(cs->key)) return 0;
     if (umask && !vka_shader_img_ok(cs, umask, 0)) return 0;   // (cannot be retyped: play takes the program as it is)
     gval temporary = {0};
-    cs_build(&temporary, cs, lay, umask, 0, 1, 0);
+    VkResult r = cs_build(&temporary, cs, lay, umask, 0, 1, 0);
+    // A device limit or a compiler refusal after both modes belongs to this item. Keep the other pipelines' checkpoint.
+    if (vka_importing && (r == VK_ERROR_FEATURE_NOT_PRESENT || r == VK_ERROR_UNKNOWN)) return 0;
     if (!temporary.p) return umask ? 0 : -1;
     vk.vkDestroyPipeline(V.dev, temporary.p, NULL);
     return 1;

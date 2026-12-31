@@ -261,6 +261,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Distinguish the absence of a module and diagnostic from a failed result. Keep the integer pass's own diagnostic for the normal failure report and Retry, including when the first pass succeeded.
 - **Check:** `test_vk_android_results.Results.test_integer_vertex_pass_keeps_its_own_failure` exercises both calls and reads back the failed result. The full-storage test covers a call without a diagnostic.
 
+### A refused compute pipeline stops the offline pass
+
+- **Symptom:** GPU preparation reports a device limit or a compiler refusal. It finishes compiling the other pipelines but stops with status -2. The next pass repeats them.
+- **Cause:** `cs_build` lost the Vulkan result at its return. The importer treated a program above the shared memory limit and a compiler refusal like a failed allocation. After a failure it withheld every later checkpoint.
+- **Fix:** Return the result to `vka_prepare_compute_pipeline`. During import, count a feature the device lacks and `VK_ERROR_UNKNOWN` after the compiler's existing second attempt among the skipped items. Both still have their diagnostics. The game still requests its own pipelines. Device loss, allocation errors and a failed save still stop the pass.
+- **Check:** `test_vk_compute_layout.py` exercises both refusals before a checkpoint, reopens the completed record, and checks device loss, allocation failure and failed saves.
+
 ### GPU preparation finishes and then starts again with the same driver
 
 - **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.

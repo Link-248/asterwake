@@ -1976,7 +1976,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
     int saved = !made || vka_pso_checkpoint();
     if (progress && saved && !vka_cache_full && !failed)
         saved = compute_cursor_save(progress, identity, made + skipped, total, skipped, old);
-    VLOG("import GPU preparation: %u/%u compute pipelines made (%u of them for mesh and task shaders or tried again for whole-number textures), %u failed, %u unused by this renderer, resource limit %d, cache saved %d; graphics pipelines need recorded draw state",
+    VLOG("import GPU preparation: %u/%u compute pipelines made (%u of them for mesh and task shaders or tried again for whole-number textures), %u failed, %u unused or refused, resource limit %d, cache saved %d; graphics pipelines need recorded draw state",
          made, total, total - compute, failed, skipped, partial, saved);
     vka_compute_report_log();
     return vka_cache_result(failed ? -2 : !saved ? -3 : partial ? 1 : 0);
