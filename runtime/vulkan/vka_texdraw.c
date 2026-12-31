@@ -17,6 +17,18 @@ static int dim_view_type(uint8_t dim) {
     default: return -1;
     }
 }
+// The present reads a screen image without the lock for a frame or two (vka_img.holds), and an image is not remade then (img_remake). A shader that writes the screen itself
+// waits for it here, as it would otherwise write nowhere: 100 ms at most, and no more after four waits in vain. own: the caller's holds. g_tmu is let go of meanwhile
+static int storage_wait_locked(vka_img *im, int own) {
+    enum { WAIT_MS = 100, IN_VAIN = 4 };
+    static int late;
+    for (int ms = 0; im->holds > own; ms++) {
+        if (late == IN_VAIN) return 0;
+        if (ms == WAIT_MS) { late++; return 0; }
+        pthread_mutex_unlock(&g_tmu); usleep(1000); pthread_mutex_lock(&g_tmu);
+    }
+    return 1;
+}
 static VkImageView id_view_ex(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, vksm_stamp *stamp, VkExtent2D *rect);
 static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, vksm_stamp *stamp) {
     return id_view_ex(id, cb, dim, storage, imo, force, actual, stamp, NULL);
@@ -372,7 +384,7 @@ static VkImageView id_view_ex(int id, VkCommandBuffer cb, uint8_t dim, int stora
         pthread_mutex_unlock(&g_tmu);
         if (n <= 16 || !(n % 256)) VRED("texture serial %llu %ux%u layers %u format %#x: its image went as overwritten (DM_VK_IMG_SUPERSEDE) and the game samples it without drawing it again: empty; its kind is kept from now on (%d so far)",
                                         (unsigned long long)im->serial, im->w, im->h, im->layers, im->d.format, n); }
-    if (storage && (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) || need)) { pthread_mutex_lock(&g_tmu); int ok = img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); if (!ok && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; } }
+    if (storage && (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) || need)) { pthread_mutex_lock(&g_tmu); if (storage_able(im, need)) storage_wait_locked(im, 1); int ok = img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); if (!ok && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; } }
     // Bound as a shader image the shader writes (the binding's DMSH_VK_BF_RW, or a host pass's output): the GPU writes it (ShaderWrite usage), so
     // its storage is no longer its content. Without this a CPU write near a tracked image's pages re-uploaded stale storage over what a compute pass wrote (DKB's 1x1 R16F
     // texture, re-uploaded in the level). A shader image only read is not a write (vka_wbfollow.h wbf_view_writes: Mario Tennis Fever's glyph cache)
@@ -554,7 +566,11 @@ int vka_tex_id_storage_pending(int id) {
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = direct_texture(id);
     smap_ent *e = id > 0 && te && te->t.serial ? map_get(te->t.serial) : NULL;
-    int r = e && e->im && ((!(e->im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(e->im, VK_FORMAT_UNDEFINED) && !e->im->holds) || e->im->m.z);   // (a zero-shared image gets memory of its own: outside the pass too)
+    vka_img *im = e ? e->im : NULL;
+    int r = im && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(im, VK_FORMAT_UNDEFINED);
+    int z = im && im->m.z;   // (a zero-shared image gets memory of its own: outside the pass too)
+    if (r && im->holds) { im->holds++; r = storage_wait_locked(im, 1); im_unhold_locked(im); }
+    r = r || z;
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
