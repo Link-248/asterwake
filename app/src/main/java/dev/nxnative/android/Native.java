@@ -34,8 +34,11 @@ public final class Native {
     /** The game's settings (game.tsv rows: runtime/base/generic_profile.c), checked against the pack's title, modules and build. null, or why the host can't take them */
     public static native String configure(String profile, String titleId, String modules, String build);
 
-    /** Starts nxhost_main(args) on a thread with an 8 MB stack after setting env (KEY=VALUE) and sending stdout / stderr to logPath. 0 = started. */
-    public static native int start(String[] args, String[] env, String logPath, String cwd);
+    /** File worker. Open the log, apply the environment and bind the host callbacks once. */
+    public static native int prepareStart(String[] args, String[] env, String logPath, String cwd);
+
+    /** Resumed screen. Start the prepared host thread once. 0 = started. */
+    public static native int start();
 
     /** The tool service has already connected fds 0/1 and set the host environment. */
     static native int startDecoder(String[] args);

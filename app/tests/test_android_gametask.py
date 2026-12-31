@@ -25,7 +25,7 @@ class Wiring(unittest.TestCase):
         program = (SRC / 'ProgramLaunch.java').read_text()
         self.assertIn('static final String RETURN_TO_FRONTEND = "return_to_frontend";', program)
         game = (SRC / 'GameActivity.java').read_text()
-        attach = game[game.index('if (hostRunning) {'):game.index('hud.progress(id);')]
+        attach = game[game.index('if (hostRunning) {', game.index('void showGame(')):game.index('hud.progress(id);')]
         src = """
 import java.util.HashMap;
 class Screen {
@@ -132,7 +132,7 @@ class ResumedBeforeStart(unittest.TestCase):
         setup = (SRC / 'GpuSetup.java').read_text()
         callback = setup[setup.index('layerReady = true;'):setup.index('});', setup.index('layerReady = true;'))]
         start = g[g.index('void start() {'):g.index('String id = getIntent()', g.index('void start() {'))]
-        launched = g[g.index('\n', g.index('if (r != 0) throw', g.index('int r = Native.start('))):g.index('devices.startRumble(id);')]
+        launched = g[g.index('if (stopped) pauseAfterReturn();', g.index('int r = Native.start(')):g.index('devices.startRumble(id);')]
         ready = g[g.index('started = true;', g.index('int r = Native.start(')):g.index('hostSetup();', g.index('int r = Native.start('))]
         audio = (SRC / 'GameAudio.java').read_text()
         focus = audio[audio.index('    void resumeFocus()'):audio.index('    void release()')]
@@ -142,7 +142,7 @@ class Activity {
     protected void onStart() {} protected void onStop() {} protected void onPause() {} protected void onResume() {}
 }
 class Screen extends Activity {
-    boolean started, stopped, paused, hostInBackground, layerReady, startPending, awaitingHelper, destroyed, changing, finishing, noPause;
+    boolean started, stopped, paused, hostInBackground, loadingFiles, layerReady, startPending, awaitingHelper, destroyed, changing, finishing, noPause;
     Screen act = this, gpu = this;
     boolean layerReady() { return layerReady; }
     boolean awaitingHelper() { return awaitingHelper; }

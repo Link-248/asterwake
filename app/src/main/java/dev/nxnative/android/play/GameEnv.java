@@ -465,7 +465,7 @@ public final class GameEnv {
                     + ": window " + Prefs.startWindow(act, id) + ", scene " + (sceneName.isEmpty() ? "the game's own palette" : sceneName);
         }
 
-        public void applyOverrides(TouchControls controls) {
+        public void applyOverrides() {
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
             if (!App.testApp() && user.removeIf(kv -> kv.startsWith("DM_TEST_CRASH="))) unknownNotes.add("[nxlaunch] DM_TEST_CRASH not taken: the test app only");
             if (Prefs.takeGpuLost(act, id)) env.add("DM_VK_CRUMBS=2");   // the graphics chip stopped in the last run. Below, the same for good: Debug logs and the player's own lines win
@@ -485,14 +485,15 @@ public final class GameEnv {
             env.add("NX_STEADY_DIR=" + act.getNoBackupFilesDir().getAbsolutePath());
             env.add("NX_BOOT_ID=" + steadyBootId());
             for (String k : Readiness.unknownSwitches(user, KNOWN_SWITCHES)) unknownNotes.add(Readiness.unknownLine(k, switchFrom(k, files, id), KNOWN_SWITCHES));
-            readBack(controls);
+            readBack();
         }
 
-        private void readBack(TouchControls controls) {
+        private float picAspect = 16f / 9f;
+
+        private void readBack() {
             boolean stretch = false;
             testCrash = null;
             int picSize = PictureFit.SIZE_MAX;
-            float picAspect = 16f / 9f;
             String ctl = null;
             runSaver = 0;
             runSoft = null;
@@ -517,8 +518,13 @@ public final class GameEnv {
             runDetail = Prefs.texDetail(id, runSaver, runSoft, runLevels);
             if (runDetail > 0) ExitWatch.softTextures();
             runCtl = ctl == null || ctl.isEmpty() ? null : ctl;
+            runStretch = stretch;
+            runPictureSize = picSize;
+        }
+
+        public void showPicture(TouchControls controls) {
             controls.setAspect(picAspect);
-            controls.setPicture(runStretch = stretch, runPictureSize = picSize);
+            controls.setPicture(runStretch, runPictureSize);
         }
 
         public void tagRun() {
@@ -550,7 +556,7 @@ public final class GameEnv {
                 String msg = "not taken: " + String.join(", ", refused) + ": the launcher sets the game's paths (DM_SAVE, DM_ROMFS, DM_TEMP, DM_ROOT, DM_AOC_DIR, DM_VK_LAYER_DIR, HOME)"
                         + (App.testApp() ? "; DM_SAVE is taken from env-<title ID>.txt only" : "");
                 Native.note("[RED] env: " + msg);
-                android.widget.Toast.makeText(act, Tx.s(R.string.game_environment_lines, msg), android.widget.Toast.LENGTH_LONG).show();
+                act.showStartupWarning(Tx.s(R.string.game_environment_lines, msg));
             }
             if (testSave != null) Native.note("[nxlaunch] test app: DM_SAVE from env-" + id + ".txt: " + testSave);
             gpu.note();

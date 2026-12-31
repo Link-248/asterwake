@@ -631,7 +631,7 @@ public final class NxPlayback {
         }
     }
 
-    static Selection selection(Context c, String title, File game, Pack pack) throws IOException {
+    public static Selection selection(Context c, String title, File game, Pack pack) throws IOException {
         JSONObject data = read(c, title, game);
         if (data == null || !data.optBoolean("enabled")) return null;
         String identity = data.optString("identity");
@@ -655,7 +655,7 @@ public final class NxPlayback {
         return fd;
     }
 
-    static final class Selection implements AutoCloseable {
+    public static final class Selection implements AutoCloseable {
         private final ParcelFileDescriptor fd;
         private final String identity;
 
@@ -664,7 +664,7 @@ public final class NxPlayback {
             this.identity = identity;
         }
 
-        String spec() {
+        public String spec() {
             return "fd:" + fd.getFd() + "/game.nx:" + identity;
         }
 

@@ -57,7 +57,20 @@ public final class GpuSetup {
     }
 
     public boolean awaitingHelper() { return awaitingHelper; }
-    public void restoreHelper() { awaitingHelper = true; }
+
+    // Android can deliver a restored helper result while this screen is still loading the host.
+    private boolean hostLoaded;
+
+    public void loading(boolean helper, boolean returned) {
+        awaitingHelper = helper;
+        npuReturned = returned;
+        preparingNpu = true;
+    }
+
+    public void loaded() {
+        hostLoaded = true;
+        if (!awaitingHelper) prepareAccelerator(!npuReturned);
+    }
 
     public void save(Bundle out) {
         out.putBoolean("npuHelper", awaitingHelper);
@@ -68,13 +81,14 @@ public final class GpuSetup {
     public void result(int request) {
         if ((request == HELPER_REQUEST || request == NpuSetup.REQUEST) && awaitingHelper) {
             awaitingHelper = false;
-            prepareAccelerator(false);
+            npuReturned = true;
+            if (hostLoaded) prepareAccelerator(false);
         }
     }
 
-    public void prepareAccelerator(boolean allowHelper) {
+    private void prepareAccelerator(boolean allowHelper) {
         npu = NpuSettings.workloads(act, act.titleId());
-        if (!npu.upscale && !npu.motion && !npu.mlfg) { act.start(); return; }
+        if (!npu.upscale && !npu.motion && !npu.mlfg) { preparingNpu = false; act.start(); return; }
         preparingNpu = true;
         npuReturned = !allowHelper;
         boolean missing = NpuSetup.missing(act, npu);
@@ -209,28 +223,27 @@ public final class GpuSetup {
 
     private static GpuCacheLease gpuCacheLease;
     private static boolean nativeStartAttempted;
-    private boolean waitingForGpu;
 
     public void releaseUnstartedGpu() {
-        if (!nativeStartAttempted && gpuCacheLease != null) {
-            gpuCacheLease.close();
+        if (!nativeStartAttempted) GameWork.execute(() -> {
+            if (gpuCacheLease != null) gpuCacheLease.close();
             gpuCacheLease = null;
-            waitingForGpu = false;
-            ui.removeCallbacks(gpuRetry);
-        }
+        });
     }
 
-    private final Runnable gpuRetry = this::resumeWhenGpuFree;
-
-    public boolean takeGpuCache(File scope) throws IOException {
+    /** The file worker owns the reservation through the handoff. Neither the filesystem nor
+     * the process list query should hold up input on the game screen. */
+    boolean takeGpuCache(File scope) throws IOException {
         if (gpuCacheLease == null) gpuCacheLease = new GpuCacheLease(scope);
-        if (gpuCacheLease.tryPlay() && jobsGaveWay()) return true;
-        if (!waitingForGpu) {
-            waitingForGpu = true;
-            hud.message(Tx.s(R.string.prepare_gpu_handoff));
-            ui.postDelayed(gpuRetry, 80);
-        }
-        return false;
+        return gpuCacheLease.tryPlay() && jobsGaveWay();
+    }
+
+    private boolean waitingForGpu;
+
+    public void waitForCache() {
+        if (!waitingForGpu) hud.message(Tx.s(R.string.prepare_gpu_handoff));
+        waitingForGpu = true;
+        ui.postDelayed(act::start, 80);
     }
 
     private static final long JOBS_MS = 8_000;
@@ -252,15 +265,6 @@ public final class GpuSetup {
             android.os.Process.killProcess(p.pid);
         }
         return true;
-    }
-
-    private void resumeWhenGpuFree() {
-        if (act.isFinishing() || act.isDestroyed()) return;
-        try {
-            if (!gpuCacheLease.tryPlay() || !jobsGaveWay()) { ui.postDelayed(gpuRetry, 80); return; }
-            waitingForGpu = false;
-            act.start();
-        } catch (IOException e) { act.fail(e.getMessage()); }
     }
 
     void note() {

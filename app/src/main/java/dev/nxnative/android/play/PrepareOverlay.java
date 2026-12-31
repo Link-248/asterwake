@@ -421,7 +421,10 @@ public final class PrepareOverlay {
     }
 
     public void progress(String id) {
-            stats.offline = ComputeProgress.forBuild(act, id, GameEnv.runProfileKey);
+        GameWork.execute(() -> {
+            ComputeProgress current = ComputeProgress.forBuild(act, id, GameEnv.runProfileKey);
+            ui.post(() -> { if (!act.isDestroyed()) stats.offline = current; });
+        });
     }
 
     public File openLog(String id) {

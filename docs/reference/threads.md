@@ -4,6 +4,20 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 ## Android callbacks
 
+### Starting a game waits for a provider or an old save
+
+- **Symptom:** The screen stops responding at Play, including on a start after a previous save or a game opened from a document picker.
+- **Cause:** The main thread opened the pack, checked the compiler lease, opened a provider descriptor, recovered the save and could copy and verify every file of an older save. The same call opened the log and installed the native environment. Even the nonblocking lease attempt had to visit storage and query other processes.
+- **Fix:** `GameStart` keeps the checked pack across driver and shader checks. The file worker acquires the cache, then opens the selected image and save only after those checks. It prepares the environment and log. The resumed screen alone calls `Native.start` to hand over the current window and launch the host thread. If the screen went away, cleanup on the same worker releases the unused descriptors. The periodic CPU placement scan also runs there.
+- **Check:** `test_android_startwork` holds the document provider across Home, a destroyed screen and a save-lock error. Only the resumed activity starts the game. `test_android_gametask` also checks returning before the shader check finishes.
+
+### Back or a helper result during game library loading
+
+- **Symptom:** A game or the graphics test can stop answering while its first screen opens. Returning to a stopped game can also stall the screen.
+- **Cause:** Activity creation wrote the exit record, read the game profile and loaded two shared libraries on the main thread. Restoring a stopped game read its previous log and asked Android for the exit history there too. None has a deadline.
+- **Fix:** `GameWork` serializes these operations. Only a live screen registers a surface after the host loads. A running host attaches immediately. A helper result that arrives first is saved and consumed once. The worker writing a deliberate stop orders the write after any run record already in progress.
+- **Check:** `test_android_startwork` holds up the worker while the screen closes, checks an error return and delivers a helper result before and after loading.
+
 ### Pause waits for phone or controller sensors to disconnect
 
 - **Symptom:** the game screen stalls when a controller leaves, the display goes dark or a game quickly pauses and resumes.

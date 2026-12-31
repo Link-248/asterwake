@@ -89,6 +89,7 @@ public final class ExitWatch {
     }
 
     private static synchronized void begin() {
+        if (stopping.get()) return;   // Back before the file worker opened the record
         String pid = Integer.toString(android.os.Process.myPid()), start = Long.toString(System.currentTimeMillis());
         runKey = ExitNotice.runKey(pid, start);
         owned = true;
@@ -116,11 +117,15 @@ public final class ExitWatch {
     private static final AtomicBoolean stopping = new AtomicBoolean();
     private static final CompletableFuture<Void> recorded = new CompletableFuture<>();
 
+    private static synchronized void recordStop() {
+        if (owned && recordFile != null) append(recordFile, "state=stopped\n");
+    }
+
     public static CompletableFuture<Void> stopped() {
         if (stopping.compareAndSet(false, true)) {
             new Thread(() -> {
                 try {
-                    if (owned && recordFile != null) append(recordFile, "state=stopped\n");
+                    recordStop();
                     Native.stopping();   // may wait for a compiler writing the unfinished-shader record
                 } finally { recorded.complete(null); }
             }, "end-record").start();

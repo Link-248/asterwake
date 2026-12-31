@@ -280,6 +280,8 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Threads
 
+- The screen stops responding at Play, including on a start after a previous save or a game opened from a document picker. → [Starting a game waits for a provider or an old save](../reference/threads.md#starting-a-game-waits-for-a-provider-or-an-old-save)
+- A game or the graphics test can stop answering while its first screen opens. Returning to a stopped game can also stall the screen. → [Back or a helper result during game library loading](../reference/threads.md#back-or-a-helper-result-during-game-library-loading)
 - the game screen stalls when a controller leaves, the display goes dark or a game quickly pauses and resumes. → [Pause waits for phone or controller sensors to disconnect](../reference/threads.md#pause-waits-for-phone-or-controller-sensors-to-disconnect)
 - the game screen stops answering during a call, a headset change, Home or a quick return. → [Home, Pause or an audio change waits for the game or driver](../reference/threads.md#home-pause-or-an-audio-change-waits-for-the-game-or-driver)
 - leaving a game keeps the last window unresponsive, especially with a large cache. → [Stop holds the game window open during a pipeline cache save](../reference/threads.md#stop-holds-the-game-window-open-during-a-pipeline-cache-save)

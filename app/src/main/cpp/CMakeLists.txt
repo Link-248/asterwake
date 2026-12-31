@@ -7,7 +7,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../platform/android/host $
 # Source paths in nxlaunch (__FILE__, debug info) relative to the repository, not the build machine's folders; platform/android/host sets the same for the hosts
 get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../.. ABSOLUTE)
 add_compile_options(-ffile-prefix-map=${NX_REPO_ROOT}/=)
-add_library(nxlaunch SHARED nxlaunch.c companion_jni.c)
+add_library(nxlaunch SHARED nxlaunch.c nxlog.c companion_jni.c)
 target_include_directories(nxlaunch PRIVATE ${NX_REPO_ROOT}/runtime)   # the host's launcher interface
 target_compile_options(nxlaunch PRIVATE -O2 -g -Wall -Wextra -Wno-unused-parameter)
 target_link_options(nxlaunch PRIVATE -Wl,--no-undefined)
