@@ -255,6 +255,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Read ordered batches with a bounded number in flight. Return just the key and hash from a check, and release the mapping even when a check fails.
 - **Check:** `test_prepare_split_space.LibraryCheck` checks peak allocation in both passes, hash order and cleanup on a damaged entry.
 
+### A vertex shader has no result even though its second translation gave a reason
+
+- **Symptom:** Translation reaches its last count and a vertex shader is missing when the builder reads the results.
+- **Cause:** When vertex inputs are used only as integer bits, the translator must match their format class. The batch kept errors from the first call only. It discarded a failure of the second call as if neither call had answered.
+- **Fix:** Distinguish the absence of a module and diagnostic from a failed result. Keep the integer pass's own diagnostic for the normal failure report and Retry, including when the first pass succeeded.
+- **Check:** `test_vk_android_results.Results.test_integer_vertex_pass_keeps_its_own_failure` exercises both calls and reads back the failed result. The full-storage test covers a call without a diagnostic.
+
 ### An interrupted copy loses its place when the source is offline
 
 - **Symptom:** After an interruption, opening Home without the original file or folder available makes Copy into the app start over on the next pick. The partial copy still takes space.
