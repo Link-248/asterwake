@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import launcher_src
 from tools.parts import take, whole
-INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
+INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')] + ['-include', 'base/cond_wait.h']   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 REPO = Path(__file__).resolve().parents[2]
