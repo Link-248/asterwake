@@ -41,13 +41,14 @@
 // An entry lives as long as that handle: CloseHandle on it removes the entry (se_unbind), so a SystemEvent destroyed and created again at the same address gets a new kernel event.
 // Entries used to stay forever: the second bind returned early, the new event was never created and signals went to the closed handle (or to whatever event reused its number).
 // Lock order: G, then g_se_lock (nothing takes G while holding g_se_lock)
-static struct { void *ev; uint32_t wh; uint64_t id; } g_se[512];
+typedef struct { void *ev; uint32_t wh; int waiting; uint64_t id; } se_t;
+static se_t g_se[512];
 static int g_nse;
 static uint64_t g_next_se_id = 1;   // g_se_lock: binding identity survives neither address nor handle reuse
 static pthread_mutex_t g_se_lock = PTHREAD_MUTEX_INITIALIZER;
-static uint32_t se_find(void *ev) {   // caller holds g_se_lock
-    for (int i = 0; i < g_nse; i++) if (g_se[i].ev == ev) return g_se[i].wh;
-    return 0;
+static se_t *se_find(void *ev) {   // caller holds g_se_lock
+    for (int i = 0; i < g_nse; i++) if (g_se[i].ev == ev) return &g_se[i];
+    return NULL;
 }
 static void se_unbind(uint32_t wh) {   // caller holds G
     pthread_mutex_lock(&g_se_lock);
@@ -1864,20 +1865,36 @@ static int svc_thread_impl(int num, uint64_t *regs) {
 
 // ---------- SystemEvent of the service layer ----------
 // The guest SDK creates the kernel event through SVC 0x45. The host keeps its write handle until CloseHandle.
-void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on a guest thread (it has to execute SDK code)
-    pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
-    if (wh) return;
-    if (!pthread_getspecific(g_keythr)) die("hle_bind_system_event must be called on a guest thread");
-    static void *create, *getw;
-    if (g_is_arm32) arm32_mirror(ev, 0x40);   // an event in the host's memory: the game gets one of its own in its place
-    if (!create) { create = guest_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
-                   getw = guest_sym("_ZN2nn2os30GetWritableHandleOfSystemEventEPKNS0_15SystemEventTypeE"); }
-    uint32_t r = (uint32_t)guest_call(create, GUEST_P(ev), autoclear, 1, 0);
-    if (r) die("CreateSystemEvent failed %#x", r);
-    wh = (uint32_t)guest_call(getw, GUEST_P(ev), 0, 0, 0);
+static void *se_create, *se_writable;
+static void se_symbols(void) {
+    se_create = guest_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
+    se_writable = guest_sym("_ZN2nn2os30GetWritableHandleOfSystemEventEPKNS0_15SystemEventTypeE");
+}
+void hle_bind_system_event(void *ev, int autoclear) {
+    static pthread_cond_t ready = PTHREAD_COND_INITIALIZER;
     pthread_mutex_lock(&g_se_lock);
+    se_t *e;
+    while ((e = se_find(ev))) {
+        if (e->wh) { pthread_mutex_unlock(&g_se_lock); return; }
+        e->waiting = 1;
+        dm_host_work++; pthread_cond_wait(&ready, &g_se_lock); dm_host_work--;
+    }
+    // Reserve only this address. The SDK takes G while creating the event.
     if (g_nse >= (int)(sizeof g_se / sizeof g_se[0])) die("SystemEvent binding table full");
-    g_se[g_nse].ev = ev; g_se[g_nse].wh = wh; g_se[g_nse++].id = g_next_se_id++;
+    int at = g_nse++;
+    g_se[at] = (se_t){.ev = ev};
+    pthread_mutex_unlock(&g_se_lock);
+    if (!pthread_getspecific(g_keythr)) die("hle_bind_system_event must be called on a guest thread");
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, se_symbols);
+    if (g_is_arm32) arm32_mirror(ev, 0x40);
+    uint32_t r = (uint32_t)guest_call(se_create, GUEST_P(ev), autoclear, 1, 0);
+    if (r) die("CreateSystemEvent failed %#x", r);
+    uint32_t wh = (uint32_t)guest_call(se_writable, GUEST_P(ev), 0, 0, 0);
+    pthread_mutex_lock(&g_se_lock);
+    e = at < g_nse && g_se[at].ev == ev ? &g_se[at] : se_find(ev);   // se_unbind can move the entry
+    e->wh = wh; e->id = g_next_se_id++;
+    if (e->waiting) pthread_cond_broadcast(&ready);
     pthread_mutex_unlock(&g_se_lock);
 }
 static uint32_t dup_readable_handle(uint32_t h, int required) {
@@ -1903,62 +1920,36 @@ uint32_t hle_try_new_event(uint32_t *write_end) {
     uint32_t read_end; event_handles(O_EVENT_R, &read_end, write_end); return read_end;
 }
 uint64_t hle_system_event_binding(void *ev) {
-    uint64_t id = 0;
     pthread_mutex_lock(&g_se_lock);
-    for (int i = 0; i < g_nse; i++) if (g_se[i].ev == ev) { id = g_se[i].id; break; }
+    se_t *e = se_find(ev); uint64_t id = e ? e->id : 0;
     pthread_mutex_unlock(&g_se_lock);
     return id;
 }
-int hle_signal_system_event_binding(uint64_t binding) {
-    // Match the lifetime and signal under G, just as CloseHandle removes it under
-    // G: a stale producer cannot signal a new event that reuses either number.
+// Match the binding and change the event under G so CloseHandle cannot recycle its handle in between.
+static int se_set(void *ev, uint64_t binding, int signal) {
     pthread_mutex_lock(&G);
-    uint32_t wh = 0;
     pthread_mutex_lock(&g_se_lock);
-    for (int i = 0; i < g_nse; i++) if (g_se[i].id == binding) { wh = g_se[i].wh; break; }
+    se_t *s = ev ? se_find(ev) : NULL;
+    if (binding) for (int i = 0; i < g_nse; i++) if (g_se[i].id == binding) { s = &g_se[i]; break; }
+    uint32_t wh = s ? s->wh : 0;
     pthread_mutex_unlock(&g_se_lock);
     event_t *e = wh ? h_get(wh, O_EVENT_W) : NULL;
-    if (e) { e->signaled = 1; wake_sync_waiters(e); }
+    if (wh && !e) die("SystemEvent write-end handle invalid %#x", wh);
+    if (e) { e->signaled = signal; if (signal) wake_sync_waiters(e); }
     pthread_mutex_unlock(&G);
     return e != NULL;
 }
-void hle_signal_system_event(void *ev) {   // An unbound one is bound on the spot as manual-clear (only on a guest thread: off one it is skipped)
-    // Lookup and signal under one hold of G: CloseHandle (which unbinds) also runs under G, so the handle cannot be closed and its number reused in between
-    for (int bound = 0; ; bound = 1) {
-        pthread_mutex_lock(&G);
-        pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
-        if (wh) {
-            event_t *e = h_get(wh, O_EVENT_W);
-            if (!e) die("SystemEvent write-end handle invalid %#x", wh);
-            e->signaled = 1; wake_sync_waiters(e);
-            pthread_mutex_unlock(&G);
-            return;
-        }
-        pthread_mutex_unlock(&G);
-        if (bound) die("SystemEvent %p still not found after binding", ev);
-        // A host thread (audio, vsync) signalling an event the game has destroyed: binding needs SDK code, which only a guest thread can run, and the event is gone anyway
-        // (MacNativeGames dab728a: skipped, not fatal)
-        if (!pthread_getspecific(g_keythr)) { static _Atomic int once; if (!atomic_exchange(&once, 1)) LOG("[RED] SystemEvent %p signalled off a guest thread after the game destroyed it: skipped", ev); return; }
-        hle_bind_system_event(ev, 0);   // guest code (SVCs take G): outside the lock
+int hle_signal_system_event_binding(uint64_t binding) { return se_set(NULL, binding, 1); }
+int hle_signal_bound_system_event(void *ev) { return se_set(ev, 0, 1); }
+void hle_clear_system_event(void *ev) { se_set(ev, 0, 0); }
+void hle_signal_system_event(void *ev) {
+    if (hle_signal_bound_system_event(ev)) return;
+    // Only a guest can ask the SDK to create a manual-clear event on demand.
+    if (!pthread_getspecific(g_keythr)) {
+        static _Atomic int once;
+        if (!atomic_exchange(&once, 1)) LOG("[RED] SystemEvent %p signalled off a guest thread after the game destroyed it: skipped", ev);
+        return;
     }
-}
-// Signal only a bound one, from any thread; 0 when it is not bound (never bound, or the game destroyed it). For state changes the front end reports (hle_hid.c: a controller
-// connected or removed), where binding on the spot is impossible off a guest thread and a destroyed event must not be bound again
-int hle_signal_bound_system_event(void *ev) {
-    pthread_mutex_lock(&G);
-    pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
-    event_t *e = wh ? h_get(wh, O_EVENT_W) : NULL;
-    if (e) { e->signaled = 1; wake_sync_waiters(e); }
-    pthread_mutex_unlock(&G);
-    return e != NULL;
-}
-void hle_clear_system_event(void *ev) {   // Clear a bound service-layer SystemEvent (any thread), as the service does when its condition ends; an unbound one has nothing to clear
-    pthread_mutex_lock(&G);
-    pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
-    if (wh) {
-        event_t *e = h_get(wh, O_EVENT_W);
-        if (!e) die("SystemEvent write-end handle invalid %#x", wh);
-        e->signaled = 0;
-    }
-    pthread_mutex_unlock(&G);
+    hle_bind_system_event(ev, 0);
+    if (!hle_signal_bound_system_event(ev)) die("SystemEvent %p still not found after binding", ev);
 }

@@ -345,6 +345,19 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 - **Cause:** a kernel event needs two handles. SVC 0x45 assumed the event allocation succeeded and used a fatal allocation for each handle, even when only one slot remained.
 - **Fix:** `event_handles` in `hle_thread.c` gives the game both ends together. It releases a lone slot before unlocking and returns `OutOfHandles` (0xd201) or `OutOfResource` (0xce01) if the event itself could not be allocated.
 - **Check:** `t_thread_close` leaves one free slot, then none, fails the allocation separately and checks that the next event can still be signalled, reset and closed.
+### Two first requests for a service event lose its signal
+
+- **Symptom:** two threads ask for the same notification event at startup. A later notification arrives but a wait on the returned event never finishes.
+- **Cause:** both callers saw an empty slot before calling the SDK. Each created a kernel event. The second creation overwrote the guest's handles while the service signalled the first binding.
+- **Fix:** `hle_bind_system_event` reserves the address under the binding lock and releases the lock for the SDK call. Other callers for that address wait for publication. Unrelated creation and close can still proceed.
+- **Check:** `t_system_event` overlaps the first two requests, closes an earlier event and binds another. One signal must satisfy a zero-timeout wait on the guest's actual read handle. Closing it must leave no extra binding.
+
+### A delayed service notification wakes a different waiter
+
+- **Symptom:** a controller or sound device change, network request, audio buffer release or Opus completion wakes an unrelated service after the game reuses event storage.
+- **Cause:** the producer saved the address and looked for a live event there when it had work to report. Destruction closes the original handle. A later event at that address has a different lifetime even if its handle number also matches.
+- **Fix:** `hle_hid.c`, `hle_audren.c`, `hle_nifm.c`, `hle_audio.c` and `hle_codec.c` keep the binding ID from registration. The kernel checks that ID at signal time. A completed buffer or packet remains available to its owner.
+- **Check:** `t_hid`, `t_audren_service`, `t_nifm`, `t_audio_spsc` and `t_opus_hw` replace the event before delivery. `t_system_event` covers handle reuse through the kernel.
 
 ### Service-event producers follow the binding lifetime
 
