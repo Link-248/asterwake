@@ -2123,6 +2123,9 @@ int main(void) {
     def test_texel_buffer_without_image_support(self):
         run_replay("texel", sources=(DM / 'runtime/gpu/nvn_tex.c',))
 
+    def test_virtual_buffer_image_sees_a_write_to_its_physical_page(self):
+        run_replay("tbuf", "virtual_copy")
+
     def test_buffer_images_drop_move_and_limits(self):
         run_replay("tbuf", "limits")
 

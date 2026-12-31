@@ -136,6 +136,13 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 - **Fix:** `vka_texel_format` keeps the raw colour format and buffer features per NVN format. A buffer-only format needs both texel usages of the placed segment. The copied 1D and 2D images still need image support.
 - **Check:** `prepare/tests/vka_replay/texel.c` binds a 12-byte RGB32F texel for reading and writing, checks the written range and rejects the same format for an image.
 
+### Buffer texture in a virtual pool misses a GPU write (Android)
+
+- **Symptom:** a sampled buffer texture still reads an earlier list length in the same submission after a store, fill or copy to its backing page.
+- **Cause:** the [virtual pool](nvn-objects.md#sparse-virtual-pools-built-from-separate-physical-pools) gives the texture an address of its own. `vka_buffer_run` resolved it for the copy into the image, but the image tracked writes at the original address. Buffer commands and storage bindings report writes to the physical range.
+- **Fix:** `vka_tbuf_refresh` records the backing range returned by that same lookup. Each view keeps its registered address for lookup and its physical range for overlapping writes, even when another image leaves the cache.
+- **Check:** `test_vka_texture_replay.py` writes one word, moves the image in the cache, remaps the texture and checks two views of the new page.
+
 ### More buffer textures read as images in a frame than the list kept (Android)
 
 - **Symptom:** (Android) a scene falls to 1 to 3 fps while the GPU is not the limit: the `vk-replay` thread is busy, and `logs perf on` shows `images+pass+key` at over 100 us a draw in the `pace cost` lines, with several thousand copies and passes a frame (Orbitals' first area: 1.4 us a draw before it, 138 us in it; copies 334 to 6,905 and passes 797 to 6,688 a frame).
