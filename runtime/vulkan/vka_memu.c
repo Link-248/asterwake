@@ -317,13 +317,20 @@ static void hint_load(void) {
     fclose(f);
     VLOGQ(draw, "mesh draws through compute: arena sizes of earlier runs from %s (at most %.1f MiB asked), used for the first %d frames", g_hint_path, mb, HINT_FRAMES);
 }
+// Counts that cannot be a game's (memu_common.glsl wild), taken as 0 so that the submission's other draws keep their room: named, as the driver or a shader before them is at fault
+static void wild_note(const arena *a) {
+    static uint64_t subs; uint32_t n = a->cp[VKA_MEMU_CTL_WILD]; if (!n) return;
+    subs++; if (subs > 4 && (subs & (subs - 1))) return;
+    VRED("mesh draws through compute: frame %llu had %u workgroup counts no game asks for (shader ........%08x: %u), taken as 0: their meshes are left out; submissions with such counts: %llu",
+         (unsigned long long)a->frame, n, a->cp[VKA_MEMU_CTL_WILD_KEY], a->cp[VKA_MEMU_CTL_WILD_COUNT], (unsigned long long)subs);
+}
 // The finished submissions' arenas: what each asked for, once
 static void harvest(uint64_t done, uint32_t start, uint32_t maxw, int predict, const char *lim) {   // lim: what set maxw (the log)
     int keep = 0;
     for (int i = 0; i < NARENA; i++) {
         arena *a = &g_ar[i];
         if (!a->cp || a->used || a->seen || a->fence > done) continue;
-        a->seen = 1;
+        a->seen = 1; wild_note(a);
         uint32_t batch = a->cp[VKA_MEMU_CTL_ASKED]; int s = a->slot;
         uint64_t asked = vka_memu_size_request(batch, a->cp[VKA_MEMU_CTL_SINGLE], maxw);
         g_wg_mesh += a->cp[VKA_MEMU_CTL_MESH_WG]; g_wg_task += a->cp[VKA_MEMU_CTL_TASK_WG]; g_words += batch;   // (every word handed out is written: whole vertex slots, every index)

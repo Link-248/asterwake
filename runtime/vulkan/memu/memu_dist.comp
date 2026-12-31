@@ -14,6 +14,7 @@ void main() {
     uint nt = r[R + VKA_MEMU_R_NTASK], cb = r[R + VKA_MEMU_R_COUNTS], run = 0u;
     for (uint b = 0u; b < nt; b += 64u) {
         uint i = b + l, c = i < nt ? a[cb + i] : 0u;
+        if (c > VKA_MEMU_MESH_MOST) { wild(R, c); c = 0u; }
         s[l] = c; barrier();
         for (uint o = 1u; o < 64u; o <<= 1) { uint v = l >= o ? s[l - o] : 0u; barrier(); s[l] += v; barrier(); }
         if (i < nt) a[cb + i] = run + s[l] - c;

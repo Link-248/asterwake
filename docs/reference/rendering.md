@@ -738,11 +738,14 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 
 ### Mesh draws through compute lose geometry on an Adreno 850
 
-- **Symptom:** (Android, Adreno 850, Qualcomm's driver) cliffs, ground and walls flicker or are missing, the sky shows through, indoors and outdoors, and the log has a line in many frames like `mesh draws through compute: submission <n> of frame <f> asked for 1792.0 MiB of arena, it had 256.0: mesh geometry was lost in it`.
-- **Cause:** not proven: no such phone here. The amounts are mostly whole multiples of the arena, so single draws ask for more than it holds: their mesh workgroup counts are wrong, and they push the right draws out. It was seen on Adreno 850 phones with Qualcomm's driver, not in every place, and practically never on older chips. 1.3.4 is said to be free of it. New since then around those counts: two workgroups in one, the early stop, and several draws in one dispatch.
-- **Fix:** general, by chip (`vka_auto.h` `vka_auto_mesh_forms`): `DM_VK_MEMU_PAIR`, `DM_VK_EARLY_OUT` and `DM_VK_MEMU_MANY` are off by themselves on an Adreno 845 or later (the 845 is the 850's sibling, without a report of its own). A set switch stays as it is.
-- **Cost:** mesh draws take more GPU time there, as in 1.3.4. Not measured.
-- **Open:** Ocarina of Time on an Adreno 850 with the three at 0, then each at 1 alone, which says which form it is.
+- **Symptom:** (Android, Adreno 850, Qualcomm's driver) cliffs, ground and walls flicker or are missing, the sky shows through, indoors and outdoors, and the log has a line in many frames like `mesh draws through compute: submission <n> of frame <f> asked for 1792.0 MiB of arena, it had 256.0: mesh geometry was lost in it`, with sizes near multiples of 256 MiB or at 16384 MiB.
+- **Cause:** the sizes are draws cut to the whole arena: a few draws a submission have mesh workgroup counts that are none, each took all the room there was, and the good draws after them got none. A task's count that is none is cut to 65,535 by the library's task modules. Why this driver gives such counts is not proven: no such phone is here. It was seen on Adreno 850 phones, not in every place; an Adreno 830 lost geometry in one frame, probably from something else. 1.3.4 is said to be free of it. New since then around those counts: two workgroups in one, the early stop, and several draws in one dispatch.
+- **Fix:** general, in two parts.
+  - For every GPU (`memu_common.glsl` `wild`): a task that asks for 65,535 mesh workgroups, or a draw whose tasks or output the largest arena cannot hold, is taken as asking for none. It takes no room and does not count in the arena's sizing, and the other draws are drawn whole. The log names one of them: `had <n> workgroup counts no game asks for (shader ........<low half of its key>: <count>)`. The meshes with the bad count are still missing.
+  - By chip (`vka_auto.h` `vka_auto_mesh_forms`): `DM_VK_MEMU_PAIR`, `DM_VK_EARLY_OUT` and `DM_VK_MEMU_MANY` are off by themselves on an Adreno 845 or later (the 845 is the 850's sibling, without a report of its own). A set switch stays as it is.
+- **Cost:** the chip's part makes mesh draws take more GPU time there, as in 1.3.4. Not measured.
+- **Open:** Ocarina of Time on an Adreno 850 with the three at 0, then each at 1 alone, which says which form it is; the others can then be on again.
+- **Check:** `test_vka_memu` (good draws around bad counts keep their room), `t_android_auto`. Not run on such a phone.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game).
 
 ### Mesh draws through compute matched to the wrong meeting of a record

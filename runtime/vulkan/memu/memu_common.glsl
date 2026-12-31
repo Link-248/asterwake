@@ -6,7 +6,7 @@
 layout(std430, binding = 0) buffer Rec { uint r[]; };
 layout(std430, binding = 1) buffer Ctl { uint ctl[]; };
 layout(std430, binding = 2) buffer Arena { uint a[]; };
-layout(push_constant) uniform P { uint first, n, cap, pad; } pc;   // the batch's first record, its records, the arena's words
+layout(push_constant) uniform P { uint first, n, cap, most; } pc;   // the batch's first record, its records, the arena's words, the words of the largest arena there can be
 
 // words arena words aligned to align, or ~0 when the arena has no room (the counter keeps growing past it: the host reads how much the submission wanted)
 uint alloc(uint words, uint align) {
@@ -15,6 +15,11 @@ uint alloc(uint words, uint align) {
     atomicMax(ctl[VKA_MEMU_CTL_ASKED], b + want);
     uint o = (b + align - 1u) / align * align;
     return b <= pc.cap && want <= pc.cap - b ? o : 0xffffffffu;
+}
+// A count that is not one: taken as 0, and named in the log
+void wild(uint R, uint count) {
+    atomicAdd(ctl[VKA_MEMU_CTL_WILD], 1u);
+    ctl[VKA_MEMU_CTL_WILD_KEY] = r[R + VKA_MEMU_R_SHADER]; ctl[VKA_MEMU_CTL_WILD_COUNT] = count;
 }
 // The dispatch a draw shares with others (DM_VK_MEMU_MANY; group: 0 none) covers its x and y
 void many(uint group, uint x, uint y) {
@@ -30,12 +35,14 @@ void place(uint R, uint want) {
     // Only divide when the draw is too big. Keep its full size for the next submission.
     uint total = want, vb = 0u, pb = 0u, hi, lo;
     umulExtended(want, max(per, 1u), hi, lo);
-    if (hi != 0u || lo > pc.cap) {
+    if (hi != 0u || lo > pc.most) {   // (no arena ever holds it: cut to this one it would leave the batch's other draws no room)
+        wild(R, want);
+        total = 0u;
+    } else if (lo > pc.cap) {
         total = pc.cap / max(per, 1u);
         bool ids = (flags & VKA_MEMU_F_IDS) != 0u;
         uint extra = ids ? vs + dv - 2u : ((flags & VKA_MEMU_F_INTERLEAVED) != 0u ? vs : vw) - 1u;
-        uint words = hi != 0u || lo > 0xffffffffu - extra ? 0xffffffffu : lo + extra;
-        atomicMax(ctl[VKA_MEMU_CTL_SINGLE], words);
+        atomicMax(ctl[VKA_MEMU_CTL_SINGLE], lo + extra);
     }
     if ((flags & VKA_MEMU_F_INTERLEAVED) != 0u) {
         vb = total != 0u ? alloc(total * vs, vs) : 0u;
