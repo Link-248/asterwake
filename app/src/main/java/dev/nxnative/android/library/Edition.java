@@ -4,6 +4,7 @@ import dev.nxnative.android.formats.Npdm;
 import dev.nxnative.android.settings.Profile;
 import dev.nxnative.android.formats.Nup;
 import dev.nxnative.android.settings.Prefs;
+import dev.nxnative.android.settings.Setting;
 
 import android.content.Context;
 
@@ -72,8 +73,9 @@ public final class Edition {
     /** The switch's state for an application: true = program 1 */
     public static boolean on(Context c, String appId) { return Prefs.of(c).getBoolean(Prefs.gameKey("edition_program1", appId), false); }
 
-    /** A choice of the switch (the first Play's question, the game page's switch): it is then the player's, and Play no longer asks (chosen) */
-    public static void set(Context c, String appId, boolean program1) { Prefs.of(c).edit().putBoolean(Prefs.gameKey("edition_program1", appId), program1).apply(); }
+    /** A choice of the switch (the first Play's question, the game page's switch): it is then the player's, and Play no longer asks (chosen). From here on the page has the
+     *  settings of the version it starts (settings), so what the Switch game has is its own */
+    public static void set(Context c, String appId, boolean program1) { Setting.carried(c, appId); Prefs.of(c).edit().putBoolean(Prefs.gameKey("edition_program1", appId), program1).apply(); }
 
     /**
      * Whether the player chose the switch's state for an application: set wrote it (the first Play's question, or the game page's switch, also before Play asked),
@@ -90,9 +92,18 @@ public final class Edition {
     public static Game forPlay(Context c, Game g) {
         if (!on(c, g.titleId) || !offered(g)) return g;
         String p1 = program1(new File(g.gameDir));
+        Setting.carry(c, g.titleId, p1);
         File game = new File(g.gameDir).getAbsoluteFile();
         File pack = AppStorage.programPack(c, game, p1);
         return pack == null ? null : new Game(p1, name(g), g.gameDir, pack.getPath());
+    }
+
+    /** The game whose settings a card's page shows and changes: what Play starts, also before the Edition has a pack, so the page and the in-game panel have the same ones */
+    public static Game settings(Context c, Game card) {
+        Game g = forPlay(c, card);
+        if (g != null) return g;
+        String p1 = program1(new File(card.gameDir));
+        return new Game(p1, name(card), card.gameDir, AppStorage.pack(c, new File(card.gameDir).getAbsoluteFile(), p1).getPath());
     }
 
     /**

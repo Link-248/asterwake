@@ -7,7 +7,6 @@ import dev.nxnative.android.controllers.PadKeys;
 import dev.nxnative.android.devices.DriverUi;
 import dev.nxnative.android.devices.GpuGl;
 import dev.nxnative.android.devices.NpuDevice;
-import dev.nxnative.android.devices.NpuSettings;
 import dev.nxnative.android.devices.NpuSetup;
 import dev.nxnative.android.devices.ReadinessActivity;
 import dev.nxnative.android.formats.PathUtil;
@@ -471,7 +470,7 @@ public final class MainActivity extends HomeScreen {
         else if (settingsGame != null) {
             clearHome();
             settings.hide();
-            settingsPlayedMs = Prefs.playedMs(this, settingsGame.titleId);
+            settingsPlayedMs = GameSettings.playedMs(this, settingsGame);
             GameSettings.build(this, content, settingsGame, this::gameSettingsAgain, () -> page(false));
         }
         else if (usersPage) { clearHome(); settings.hide(); UsersUi.build(this, content, usersEdit); }
@@ -631,7 +630,7 @@ public final class MainActivity extends HomeScreen {
         // A game may have requested new shaders even when its tile was fully checked before Play.
         if (grid.showing() && (returningFromPlay || !Game.sameList(Game.load(this), grid.games) || NetIcons.due())) refresh();   // due: a missing picture is looked for again
         returningFromPlay = false;
-        if (settingsGame != null && !advancedOpen && settingsPlayedMs != Prefs.playedMs(this, settingsGame.titleId)) gameSettingsAgain();
+        if (settingsGame != null && !advancedOpen && settingsPlayedMs != GameSettings.playedMs(this, settingsGame)) gameSettingsAgain();
         onResumeViews();
         Ondevice.resume(this);
         Updater.resume(this);   // back from "Install unknown apps" with an update download waiting
@@ -728,7 +727,7 @@ public final class MainActivity extends HomeScreen {
         }
         if (request == NpuSetup.ENABLE) {
             if (settingsGame == null) return;
-            if (result == RESULT_OK) NpuSettings.turnOn(this, settingsGame.titleId, this::gameSettingsAgain);
+            if (result == RESULT_OK) GameSettings.npuOn(this, settingsGame);
             else gameSettingsAgain();   // cancelled: the switch goes back to off
             return;
         }

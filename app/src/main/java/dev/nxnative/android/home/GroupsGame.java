@@ -79,11 +79,12 @@ final class GroupsGame {
     /**
      * Mods and cheats, for every game: replacement files over the RomFS, code mods (exefs/, exefs_patches/) built with Build with mods, and the cheats switch (off by default)
      * with its files; a profile's own file (game.tsv cheats) is listed with them. Then the game's picture and, in Groups, its name: the other looks have that in Home's menu.
+     * Mods and cheats are those of the version Play starts (played: Edition.settings).
      */
-    static void looks(MainActivity a, LinearLayout pane, Game g, Runnable again) {
+    static void looks(MainActivity a, LinearLayout pane, Game g, Game played, Runnable again) {
         LinearLayout card = Ui.add(pane, Ui.listCard(a), Ui.groups() && pane.getChildCount() > 0 ? 2 : 0);
-        ModsUi.row(a, g, s -> card.addView(s.view), again);
-        CheatsUi.rows(a, g, s -> card.addView(s.view), again);
+        ModsUi.row(a, played, s -> card.addView(s.view), again);
+        CheatsUi.rows(a, played, s -> card.addView(s.view), again);
         card.addView(CoverUi.row(a, g, again).view);
         if (!Ui.groups()) return;
         card.addView(new Ui.Setting(a, "✏️", Tx.s(R.string.game_name_row), R.string.help_name, v -> a.grid.renameGame(g, again)).value(g.name).chevron(a).view);

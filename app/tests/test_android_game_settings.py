@@ -203,6 +203,55 @@ class GameSettingsPage(unittest.TestCase):
             Path(d, 'Prefs.java').write_text(code)
             subprocess.run(['java', 'Prefs.java'], cwd=d, check=True)
 
+    @unittest.skipUnless(shutil.which('java'), 'no JDK')
+    def test_edition_takes_over_the_page_s_choices_once(self):
+        """Setting.carry as it is: what the page kept under the Switch game's ID goes to its Switch 2 Edition, the Edition's own choices win, and it happens once"""
+        s = (SRC / 'Setting.java').read_text(encoding='utf-8')
+        body = s[s.index('static synchronized void carry('):s.index('    /** Takes a game\'s own values away')]
+        code = '''import java.util.*;
+class Carry {
+    static class Context {}
+    static class Prefs {
+        static Map<String, Object> disk = new HashMap<>();
+        static Prefs of(Context c) { return new Prefs(); }
+        static String gameKey(String k, String id) { return k + "@" + id; }
+        boolean getBoolean(String k, boolean d) { return (boolean) disk.getOrDefault(k, d); }
+        Prefs edit() { return this; } Prefs putBoolean(String k, boolean v) { disk.put(k, v); return this; } void commit() {}
+    }
+    static class AdvancedSettings { static void copy(Context c, String from, String to) {} }
+    static class Profile { static boolean hand; static Object of(String id) { return id; } static boolean autoMode(Object p) { return !hand; } }
+    static class Setting<T> {
+        static final List<Setting<?>> GAME_OWN = new ArrayList<>();
+        static final Setting<Integer> WINDOW = new Setting<>("window"), RES_PRESET = new Setting<>("res_preset"), SCENE_RES = new Setting<>("scene_res"),
+                RENDER_PCT = new Setting<>("render_pct"), GFX_QUALITY = new Setting<>("gfx_quality"), CONSOLE_MODE = new Setting<>("op_mode"), VOLUME = new Setting<>("volume");
+        final String key;
+        Setting(String key) { this.key = key; GAME_OWN.add(this); }
+        @SuppressWarnings("unchecked") T chosen(Context c, String id) { return (T) Prefs.disk.get(Prefs.gameKey(key, id)); }
+        boolean own(Context c, String id) { return chosen(c, id) != null; }
+        void set(Context c, String id, T v) { Prefs.disk.put(Prefs.gameKey(key, id), v); }
+''' + body + '''
+    }
+    static void is(Object want, Object got) { if (!Objects.equals(want, got)) throw new AssertionError(want + " / " + got); }
+    public static void main(String[] x) {
+        Setting.CONSOLE_MODE.set(null, "a", 1); Setting.VOLUME.set(null, "a", 40); Setting.VOLUME.set(null, "e", 70);
+        Setting.carry(null, "a", "e");
+        is(1, Setting.CONSOLE_MODE.chosen(null, "e")); is(70, Setting.VOLUME.chosen(null, "e")); is(40, Setting.VOLUME.chosen(null, "a"));
+        Prefs.disk.remove("op_mode@e");   // back to the default on the page
+        Setting.carry(null, "a", "e");
+        is(null, Setting.CONSOLE_MODE.chosen(null, "e"));
+        Prefs.disk.clear(); Profile.hand = true;
+        Setting.CONSOLE_MODE.set(null, "a", 1); Setting.VOLUME.set(null, "a", 40);
+        Setting.carry(null, "a", "e");
+        is(null, Setting.CONSOLE_MODE.chosen(null, "e")); is(40, Setting.VOLUME.chosen(null, "e"));
+        Setting.carried(null, "b"); Setting.VOLUME.set(null, "b", 10);
+        Setting.carry(null, "b", "f");
+        is(null, Setting.VOLUME.chosen(null, "f"));
+    }
+}'''
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'Carry.java').write_text(code)
+            subprocess.run(['java', 'Carry.java'], cwd=d, check=True)
+
     def test_reset_clears_every_choice(self):   # the settings of a game reset themselves (Setting.reset); a key beside the list is in RESET_TOO, or here because it is no choice in the game's settings
         prefs, setting = (SRC / 'Prefs.java').read_text(encoding='utf-8'), (SRC / 'Setting.java').read_text(encoding='utf-8')
         cleared = set(re.findall(r'"(\w+)"', prefs.split('RESET_TOO = {')[1].split('};')[0]))

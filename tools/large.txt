@@ -2,7 +2,7 @@ app/src/main/cpp/nxlaunch.c 914
 app/src/main/java/dev/nxnative/android/GameActivity.java 966  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/GameActivity.java onCreate 120
 app/src/main/java/dev/nxnative/android/GameActivity.java start 72
-app/src/main/java/dev/nxnative/android/MainActivity.java 834
+app/src/main/java/dev/nxnative/android/MainActivity.java 833
 app/src/main/java/dev/nxnative/android/MainActivity.java manage 88
 app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 64
 app/src/main/java/dev/nxnative/android/NxPlayback.java publish 71
@@ -22,8 +22,8 @@ app/src/main/java/dev/nxnative/android/home/AddGames.java added 82
 app/src/main/java/dev/nxnative/android/home/GameChecks.java check 143
 app/src/main/java/dev/nxnative/android/home/GameChecks.java problem 75
 app/src/main/java/dev/nxnative/android/home/GameFilesPage.java gameTab 75
-app/src/main/java/dev/nxnative/android/home/GameSettings.java 1498  # its size on 2026-12-30, when the limits became exact
-app/src/main/java/dev/nxnative/android/home/GameSettings.java build 328
+app/src/main/java/dev/nxnative/android/home/GameSettings.java 1496  # its size on 2026-12-30, when the limits became exact
+app/src/main/java/dev/nxnative/android/home/GameSettings.java build 321
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1060
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java buildInfo 63
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java sorted 63
