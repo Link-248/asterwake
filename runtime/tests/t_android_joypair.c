@@ -10,6 +10,7 @@ static int checks, fails;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, msg); } } while (0)
 
 static uint64_t pad_b[DM_PLAYERS]; static uint32_t players, pairs; static int left_n[DM_PLAYERS], right_n[DM_PLAYERS], cleared[DM_PLAYERS]; static uint64_t t_now = 1000000000ull;
+static float left_rate[DM_PLAYERS], right_rate[DM_PLAYERS];
 uint64_t now_ns(void) { return t_now += 5000000; }
 void dm_pad_set_player(int p, uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { (void)lx; (void)ly; (void)rx; (void)ry; pad_b[p] = b; }
 void dm_pad_players(uint32_t m) { players = m; }
@@ -18,8 +19,15 @@ uint32_t dm_pad_usable(void) { return 0xff; }
 void dm_pad_usable_callback(void (*f)(void)) { (void)f; }
 void dm_pad_assign_callback(void (*f)(int, int, int)) { (void)f; }
 void dm_motion_clear(int p) { cleared[p]++; }
-void dm_motion_set(int p, const float a[3], const float w[3]) { (void)a; (void)w; left_n[p]++; }
-void dm_motion_set_right(int p, const float a[3], const float w[3]) { (void)a; (void)w; right_n[p]++; }
+void dm_motion_set(int p, const float a[3], const float w[3]) { (void)a; left_rate[p] = w[0]; left_n[p]++; }
+void dm_motion_set_right(int p, const float a[3], const float w[3]) { (void)a; right_rate[p] = w[0]; right_n[p]++; }
+
+static void resting_pads(int pair, int pad) {
+    const float flat[] = {0, 0, 9.80665f};
+    nxhost_input_motion_side(pair, 0, flat, (float[]){0.04f, 0, 0});
+    nxhost_input_motion_side(pair, 1, flat, (float[]){0.02f, 0, 0});
+    nxhost_input_motion(pad, flat, (float[]){-0.03f, 0, 0});
+}
 
 static _Atomic float shown[2 * DM_PLAYERS];
 static void vibrate(void *ctx, int player, float intensity, float sharpness) { (void)ctx; (void)sharpness; atomic_store(&shown[player], intensity); }
@@ -60,8 +68,19 @@ int main(void) {
     nxhost_input_motion_side(LEAD, 0, acc, gyro); CHECK(left_n[0] == 1 && right_n[0] == 0, "left half's motion");
     nxhost_input_motion_side(LEAD, 1, acc, gyro); CHECK(left_n[0] == 1 && right_n[0] == 1, "right half's motion");
     nxhost_input_motion(OTHER, acc, gyro); CHECK(left_n[1] == 1 && right_n[1] == 0, "another controller's motion is unchanged");
-    // The pair follows its player number
+    // Each gyro has a different bias. Swapping players must not turn a stationary controller into a moving one.
+    for (int i = 0; i < 50; i++) resting_pads(LEAD, OTHER);
+    CHECK(left_rate[0] == 0 && right_rate[0] == 0 && left_rate[1] == 0, "all three gyros calibrated at rest");
+    int c0 = cleared[0], c1 = cleared[1];
+    nxhost_input_key(OTHER, AK_BUTTON_L1, true);
+    CHECK(nxhost_input_device_first(LEAD, "Joy-Con (L/R)") == 0 && cleared[0] == c0 && pad_b[0] && pad_b[1], "selecting the current player changes nothing");
     CHECK(nxhost_input_device_first(OTHER, "Pad") == 0 && pairs == 2, "the pair moves to player 2 with its device");
+    CHECK(!pad_b[0] && !pad_b[1], "the launcher's player change releases held buttons");
+    CHECK(cleared[0] > c0 && cleared[1] > c1, "both players discard the previous device's motion");
+    resting_pads(LEAD, OTHER);
+    CHECK(left_rate[0] == 0 && left_rate[1] == 0 && right_n[1] == 1 && right_rate[1] == 0, "calibration follows both devices immediately");
+    for (int i = 0; i < 50; i++) resting_pads(LEAD, OTHER);
+    CHECK(left_rate[0] == 0 && left_rate[1] == 0, "no persistent drift between opposite rest offsets");
     CHECK(nxhost_input_device_first(LEAD, "Joy-Con (L/R)") == 0 && pairs == 1, "and back");
     // Rumble: one vibrator plays both motors, two play one each
     nxhost_rumble_callback(vibrate, NULL);
@@ -74,6 +93,12 @@ int main(void) {
     int before = cleared[0];
     nxhost_input_device_pair(LEAD, false); CHECK(players == 3 && pairs == 0 && pad_b[0] == 0 && cleared[0] > before, "one half left: still player 1, nothing held, motion starts again");
     nxhost_input_device_removed(LEAD); CHECK(players == 2 && pairs == 0, "the last half left");
+    // Android lists the same controller again before the old id disappears. The player choice moves the fresh id to player 2.
+    t_now += 4000000000ull;
+    CHECK(nxhost_input_device_added(10, "Pad", 0) == 0, "new id on the vacant first player");
+    CHECK(nxhost_input_device_first(OTHER, "Pad") == 0 && nxhost_input_device_player(10) == 1, "old id selected first");
+    nxhost_input_device_removed(OTHER);
+    CHECK(nxhost_input_device_player(10) == 0, "recent reconnect takes its player back after a swap");
     // Swiped out of Recents: a game in an exit request section runs until it has finished, without sound, and is then suspended again; any other stays suspended
     nxhost_lifecycle(1); CHECK(guest_susp && audio_susp, "in the background");
     exit_asked = 0; exit_section = 0; nxhost_lifecycle(7); CHECK(!exit_asked && guest_susp, "outside a section: not run again");

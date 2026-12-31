@@ -112,6 +112,15 @@ static void fill(const void *only) {   // under g_mu
     }
 }
 static void on_usable(void) { pthread_mutex_lock(&g_mu); fill(NULL); pthread_mutex_unlock(&g_mu); }
+// Under g_mu: the device keeps its labels, gyro calibration and connection time. Each player starts a fresh motion history.
+// The game swaps held controls too, while the launcher's Player 1 choice releases them.
+static void swap_device_state(int a, int b) {
+    int tl = g_labelled[a]; g_labelled[a] = g_labelled[b]; g_labelled[b] = tl;
+    pad_cal tc = g_pm_cal[a]; g_pm_cal[a] = g_pm_cal[b]; g_pm_cal[b] = tc;
+    int tg = g_pm_log[a]; g_pm_log[a] = g_pm_log[b]; g_pm_log[b] = tg;
+    uint64_t ts = g_since[a]; g_since[a] = g_since[b]; g_since[b] = ts;
+    dm_motion_clear(a); dm_motion_clear(b);
+}
 // The game's own assignments (hle_hid.c): SwapNpadAssignment trades two players' controllers with their state (a game that makes the controller pressing at its title player 1
 // swaps it there); DisconnectNpad lets a player's controller go: it has no player until its next press, which connects it again (take, pad_slot_take: its kept player first)
 static void on_assign(int op, int a, int b) {
@@ -119,11 +128,7 @@ static void on_assign(int op, int a, int b) {
     if (op == DM_PAD_SWAP && a >= 0 && b >= 0 && a < DM_PLAYERS && b < DM_PLAYERS && a != b) {
         pad_slot_swap(&g_slots, a, b);
         nxin_pad tp = g_pad[a]; g_pad[a] = g_pad[b]; g_pad[b] = tp;
-        int tl = g_labelled[a]; g_labelled[a] = g_labelled[b]; g_labelled[b] = tl;
-        pad_cal tc = g_pm_cal[a]; g_pm_cal[a] = g_pm_cal[b]; g_pm_cal[b] = tc;
-        int tg = g_pm_log[a]; g_pm_log[a] = g_pm_log[b]; g_pm_log[b] = tg;
-        uint64_t ts = g_since[a]; g_since[a] = g_since[b]; g_since[b] = ts;
-        dm_motion_clear(a); dm_motion_clear(b);
+        swap_device_state(a, b);
         publish_players();
         if (g_slots.owner[a]) publish_pad(a); else dm_pad_set_player(a, 0, 0, 0, 0, 0);
         if (g_slots.owner[b]) publish_pad(b); else dm_pad_set_player(b, 0, 0, 0, 0, 0);
@@ -181,8 +186,8 @@ int nxhost_input_device_first(int device, const char *name) {
     pthread_mutex_lock(&g_mu);
     int p = take(device, name, 0), from = p, moved = -1;   // take: connected (labels as its added call gave them, or none)
     if (p > 0) {
-        int lab = g_labelled[0]; g_labelled[0] = g_labelled[p]; g_labelled[p] = lab;
         p = pad_slot_first(&g_slots, owner(device), name, &moved);
+        swap_device_state(0, from);
         for (int q = 0; q < DM_PLAYERS; q++) if (q == 0 || q == from) { memset(&g_pad[q], 0, sizeof g_pad[q]); g_pad[q].map = pad_map(); publish_pad(q); }
         publish_players();
         if (moved > 0) LOGQ(input, "input: device %d (%s) is player 1; player 1's device moves to player %d", device, name && *name ? name : "unnamed", moved + 1);
