@@ -1,4 +1,4 @@
-// What the parts of the texture layer share: vka_tex.c (images and which texture has which), vka_texfmt.c, vka_texgw.c, vka_texup.c, vka_texsparse.c, vka_texmem.c, vka_texpool.c, vka_texdraw.c, vka_texread.c, vka_texgrid.c. Only these include it
+// What the parts of the texture layer share: vka_tex.c (images and which texture has which), vka_texfmt.c, vka_texgw.c, vka_texup.c, vka_texsparse.c, vka_texmem.c, vka_texover.c, vka_texpool.c, vka_texdraw.c, vka_texread.c, vka_texgrid.c. Only these include it
 #pragma once
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -132,6 +132,7 @@ void vka_sup_report(void);
 void sup_note(const vka_img *im, vka_img *const *w, int nw, int hit, int one2d, uint64_t cur);
 void sup_log_again(const vka_img *im);
 int supersede_frames(void);
+void img_overwritten_out(uint64_t cur);   // vka_texover.c
 int park_frames(void);
 enum { EDGE_PARTIAL = 1, EDGE_WHOLE };
 int mip_cpu_clean(vka_img *im);

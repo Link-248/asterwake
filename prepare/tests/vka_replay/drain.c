@@ -12,6 +12,7 @@
 #include "vulkan/vka_texup.c"
 #include "vulkan/vka_texsparse.c"
 #include "vulkan/vka_texmem.c"
+#include "vulkan/vka_texover.c"
 #include "vulkan/vka_texpool.c"
 #include "vulkan/vka_texdraw.c"
 #include "vulkan/vka_texread.c"

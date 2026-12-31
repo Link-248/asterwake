@@ -467,6 +467,9 @@ static inline int vktl_supersede_frames(int sw, int saver, uint64_t total, uint6
     if (sw >= 0 ? sw > 0 : saver > 0) return 10;
     return sw < 0 && vktl_age_auto(total, avail) ? 1800 : 0;
 }
+// What the small images the GPU drew over since (vka_texover.c) may hold together, the latest used kept: a 128th of RAM, 64 MiB while RAM is not read yet.
+// Without a bound Ocarina of Time's left targets grew to 475 MiB on 8 GB, and Android closed the game after 9 minutes (2026-12-31)
+static inline uint64_t vktl_small_keep_max(uint64_t total) { return total ? total / 128 : 64 * VKTL_MIB; }
 // What the parked images kept for their content (vktl_park_keep) may hold together: a 64th of RAM, 256 MiB while RAM is not read yet
 static inline uint64_t vktl_park_keep_max(uint64_t total) { return total ? total / 64 : 256 * VKTL_MIB; }
 // Baked-lighting and other data atlases (DM_VK_ATLAS_PREFETCH): shaders read them only through the texture pool, so no draw names them before the first read, and that read

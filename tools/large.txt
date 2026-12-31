@@ -306,7 +306,7 @@ runtime/vulkan/vka_tex.c vka_tex_get 160
 runtime/vulkan/vka_texdraw.c id_view_ex 89
 runtime/vulkan/vka_texgw.c 817
 runtime/vulkan/vka_texgw.c mip_store 102
-runtime/vulkan/vka_texmem.c 1309
+runtime/vulkan/vka_texmem.c 1254
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
