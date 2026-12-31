@@ -197,12 +197,16 @@ def scan_open(args, ext, stream):
 
 
 def scan_independent(stream, path, rel, head, found, trees, ext):
-    indexed = None
+    indexed = lost = None
     if split_config.GENERIC:
         indexed = INDEXED_STREAMS.get(head[:4]) or INDEXED_SUFFIXES.get(ext.lower())
     if indexed:
+        before = len(found)
         extra = indexed(stream, os.path.getsize(path), '/' + rel, found)
-        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
+        if extra is not NotImplemented:
+            if not extra or len(found) > before: return rel, uniq_keys(found), var_pairs(found), extra or trees
+            lost = extra   # refused before adding a stage: the readers below still search the file
+            stream.seek(16)
     for magic, reader in ARCHIVES.items():
         if head.startswith(magic): break
     else:
@@ -211,12 +215,14 @@ def scan_independent(stream, path, rel, head, found, trees, ext):
         elif ue3_package(head): reader = ue3_file
     if reader:
         extra = reader(path, rel, found)
-        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
+        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or lost or trees
     # a file read whole: one of LARGE_FILE bytes or more is read by one worker at a time (LARGE_LOCK). Orbitals Deluxe Edition has a 6.4 GB IoStore container and
     # 0.1 to 0.9 GB videos; with every worker holding one, its full scan ran a 32 GB PC out of memory. Their shader markers occur in them by chance, so they are read
     large = head[:4] != ZSTD_MAGIC and split_config.LARGE_LOCK is not None and os.path.getsize(path) >= split_config.LARGE_FILE
     if large: split_config.LARGE_LOCK.acquire()
-    try: return scan_whole(path, rel, head, found, trees, stream)
+    try:
+        *result, extra = scan_whole(path, rel, head, found, trees, stream)
+        return *result, lost or extra
     finally:
         if large: split_config.LARGE_LOCK.release()
 
