@@ -72,10 +72,10 @@ class Archive(unittest.TestCase):
         finally:
             tracemalloc.stop()
 
-    def refused(self, data, name='graphics.arc'):
+    def refused(self, data, name='graphics.arc', lines=1):
         found, pairs, _, log = scan(data, rel=name)
         self.assertFalse(found or pairs)
-        self.assertEqual(log.count('[RED]'), 1, log)
+        self.assertEqual(log.count('[RED]'), lines, log)
         self.assertIn(name, log)
 
     def test_reject(self):
@@ -93,7 +93,7 @@ class Archive(unittest.TestCase):
     def test_wrong_member(self):
         for bad in (member(self.a)[:-1], member(self.a) + bytes(2), b'prefix' + member(self.b)):
             self.refused(archive([(b'a.nhshd', bad)]))
-        self.refused(member(self.a)[:-1], 'a.nhshd')
+        self.refused(member(self.a)[:-1], 'a.nhshd', 2)   # the general search has its own line for the section without code
 
     def test_loose_name_does_not_claim_other_layouts(self):
         raw = member(self.a)

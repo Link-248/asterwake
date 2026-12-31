@@ -17,11 +17,12 @@ def chunked(d, label, found):
 
 
 def read_container(d, label, found, readers):
+    """→ (loss report, whether the file is done). A file its reader refuses before adding a stage still gets the general search: one odd record costs itself, not all the others."""
     for reader in readers:
-        lost = Lost()
+        lost, before = Lost(), len(found)
         with lost.part(label):
             extra = reader(d, label, found)
             if extra is NotImplemented: continue
-            return extra
-        return lost.extra()
-    return NotImplemented
+            return extra, True
+        return lost.extra(), len(found) > before
+    return None, False

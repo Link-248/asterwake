@@ -301,9 +301,10 @@ def scan_buffer(d, path, rel, head, found, trees):
         return rel, uniq_keys(found), var_pairs(found) | {(*x, 'prog') if len(x) == 2 else x for x in pairs}, trees
     elif whole_texture(d, len(d)):   # one whole texture file: 19 of Ocarina of Time's 25 GB, 70 % of the search's time
         return rel, {}, set(), {}
+    lost = None
     if split_config.GENERIC:
-        extra = read_container(d, '/' + rel, found, CONTAINERS)
-        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
+        lost, done = read_container(d, '/' + rel, found, CONTAINERS)
+        if done: return rel, uniq_keys(found), var_pairs(found), lost or trees
     if not may_hold_shaders(d):
         if not split_config.GENERIC: return rel, {}, set(), {}
         gen_more(found, d, '/' + rel)   # no marker in its bytes: its streams may hold programs
@@ -313,4 +314,4 @@ def scan_buffer(d, path, rel, head, found, trees):
         # main's 49). Metroid Dread's MSHD files hold GLSLC outputs too, which mshd_shaders already reads; no other profile's loose files hold any
         if not found and d[:4] != b'MSHD' and holds(d, b'\x91\x68\x86\x19'): found += glslc_shaders(d, '/' + rel, need=False)
         if split_config.GENERIC: gen_more(found, d, '/' + rel)   # the control sections and streams its readers left
-    return rel, uniq_keys(found), var_pairs(found), trees
+    return rel, uniq_keys(found), var_pairs(found), lost or trees
