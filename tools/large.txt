@@ -258,7 +258,7 @@ runtime/vulkan/vka_pso.c gfx_obtain 75
 runtime/vulkan/vka_pso.c layout_make 86
 runtime/vulkan/vka_pso.c pstate_fill_parts 182
 runtime/vulkan/vka_psocache.c pc_open_once 90
-runtime/vulkan/vka_psocache.c save_now 77
+runtime/vulkan/vka_psocache.c save_now 76
 runtime/vulkan/vka_psohold.c pw_main 159
 runtime/vulkan/vka_psolib.c 991
 runtime/vulkan/vka_psolib.c lib_make 69

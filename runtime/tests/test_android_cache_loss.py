@@ -25,6 +25,7 @@ static int snapshot_sync(int fd) {
 _Atomic int vka_cache_full;
 #undef fsync
 #include <assert.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +53,16 @@ static struct { int dev; struct { uint32_t vendorID, deviceID; unsigned char pip
 static void note(const char *format, ...) { (void)format; }
 #define VLOG note
 #define VLOGQ(g, ...) note(__VA_ARGS__)
-#define VRED note
+static char error[320];
+static int errors;
+static void failed(const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    vsnprintf(error, sizeof error, format, ap);
+    va_end(ap);
+    errors++;
+}
+#define VRED failed
 static uint64_t now_ns(void) { return ++clock_ns; }
 static int vka_hung(void) { return lost; }
 static void vka_device_lost(const char *why) {
@@ -144,6 +154,15 @@ int main(int argc, char **argv) {
     if (mode == NOT_GROWN) g_pc_size = query_size();
     int success = mode == HEALTHY || mode == INCOMPLETE_ONCE || mode == SAME_BYTES || mode == STALE_STAGE || mode == NOT_GROWN, wrote = success && mode != NOT_GROWN;
     assert(save_now() == success);
+    if (mode == BUSY_STAGE || mode == RESERVE_FAIL) {
+        assert(errors == 1 && !strstr(error, "vkGetPipelineCacheData"));
+        assert(strstr(error, mode == BUSY_STAGE ? "lock" : "reserve") && strstr(error, "errno "));
+        if (mode == BUSY_STAGE) {
+            char expected[32];
+            snprintf(expected, sizeof expected, "errno %d", EWOULDBLOCK);
+            assert(strstr(error, expected));
+        }
+    }
     assert(g_pc_size == (success ? (mode == NOT_GROWN ? query_size() : sizeof good) : 0));   // the size a later save compares with
     assert(recipe_calls == 1 && vka_cache_equal("cache.keys", "CPU", 3));
     assert(vka_cache_equal("cache", wrote ? (void *)good : old, wrote ? sizeof good : old_size));

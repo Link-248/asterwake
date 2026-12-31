@@ -326,10 +326,10 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 
 ### The driver cache cannot grow past the first file-backed snapshot
 
-- **Symptom:** GPU preparation stops while reserving a cache snapshot after smaller saves worked. The volume may have enough free space for the cache.
-- **Cause:** Vulkan needs a contiguous buffer for the cache data. At 64 MiB the saver maps the staging file itself. Some writable volumes cannot lock it, reserve blocks or provide a writable shared mapping.
-- **Fix:** For those unsupported operations, map an unlinked file with space reserved in the app's private temporary directory. Publish through the existing bounded copy and atomic rename. A busy writer keeps its staging file. Full storage still stops the job. The ordinary file-backed path stays in place.
-- **Check:** `test_android_cache_snapshot` refuses the lock, reservation and mapping independently and tests a competing writer and full volumes. `test_android_cache_loss` checks the old and new cache bytes across interrupted saves.
+- **Symptom:** GPU preparation stops while reserving a cache snapshot after smaller saves worked. The saver can report a Vulkan allocation error even when the failure was on disk.
+- **Cause:** Vulkan needs a contiguous buffer for the cache data. At 64 MiB the saver maps the staging file itself. Some writable volumes cannot lock it, reserve blocks or provide a writable shared mapping. The saver used to label every staging failure as a driver error.
+- **Fix:** For those unsupported operations, map an unlinked file with space reserved in the app's private temporary directory. Publish through the existing bounded copy and atomic rename. A busy writer keeps its staging file. Full storage still stops the job. Record the failed operation and its error before cleanup so the log distinguishes storage failures from errors returned by the driver.
+- **Check:** `test_android_cache_snapshot` refuses the lock, reservation and mapping independently and tests a competing writer and full volumes. `test_android_cache_loss` checks the old and new cache bytes across interrupted saves and the error reported for a busy file or failed reservation.
 
 ### A resumed pack keeps copying a truncated shader library
 

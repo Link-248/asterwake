@@ -210,12 +210,7 @@ int save_now(void) {
             if (!q) { gr = VK_ERROR_UNKNOWN; break; }
             vka_cache_snapshot_close(&snapshot);
             size_t capacity = tr && q <= SIZE_MAX - q / 4 ? q + q / 4 : q;
-            if (!vka_cache_snapshot_open(&snapshot, g_pc_path, capacity)) {
-                static _Atomic int k;
-                if (atomic_fetch_add(&k, 1) < 4) VRED("pipeline cache: could not reserve %zu bytes for a snapshot; retaining the prior cache for retry", capacity);
-                gr = VK_ERROR_OUT_OF_HOST_MEMORY;
-                break;
-            }
+            if (!vka_cache_snapshot_open(&snapshot, g_pc_path, capacity)) break;
             if (vka_hung()) break;
             n = capacity;
             gr = vk.vkGetPipelineCacheData(V.dev, g_pc, &n, snapshot.data);
@@ -224,14 +219,18 @@ int save_now(void) {
         }
         if (gr == VK_ERROR_DEVICE_LOST) vka_device_lost("pipeline cache read");
         if (same) published = 2;   // (the file is the cache already; its stamp below is still brought up to date)
-        else if (gr == VK_SUCCESS && !vka_hung()) {
+        else if (gr == VK_SUCCESS && snapshot.data && !vka_hung()) {
             published = snapshot.fd >= 0 ? vka_cache_snapshot_publish(&snapshot, g_pc_path, n, vka_hung)
                                          : vka_cache_publish(g_pc_path, snapshot.data, n, 1, vka_hung);
         }
         vka_cache_snapshot_close(&snapshot);
         if (!same) pc_map_release();   // (the copy read the entries still in the mapped file)
         if (!published && vka_hung()) return 0;
-        if (gr != VK_SUCCESS) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("pipeline cache not saved: vkGetPipelineCacheData %d; the next save tries again", (int)gr); }
+        if (snapshot.failure) {
+            static _Atomic int k;
+            if (atomic_fetch_add(&k, 1) < 4) VRED("pipeline cache snapshot of %zu bytes failed at %s (errno %d, %s), retaining the prior cache",
+                                                   snapshot.capacity, snapshot.failure, snapshot.error, strerror(snapshot.error));
+        } else if (gr != VK_SUCCESS) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("pipeline cache not saved: vkGetPipelineCacheData %d; the next save tries again", (int)gr); }
         else {
             if (published) {
                 unchanged = published == 2;
