@@ -353,7 +353,8 @@ unsigned redirty_ids(vka_img *im);
 int sparse_refresh(vka_img *im, VkCommandBuffer cb, int changed);
 uint64_t big_min(void);
 int img_own(vka_img *im, VkCommandBuffer cb);
-uint32_t soft_levels(uint32_t levels);
+uint32_t soft_levels(const tex_t *t);
+void soft_arrays_back(VkCommandBuffer cb);
 static inline uint32_t d_levels_of(const tex_t *t) { return t->d.levels ? (uint32_t)t->d.levels : 1; }
 extern int g_soft_auto, g_soft_tight;
 vktl_cfg img_cfg(void);
@@ -408,6 +409,7 @@ void rc_made(vka_img *im, uint64_t ns);
 void rc_slots(void);
 void probe_frame(void);
 int atlas_prefetch(void);
+int atlas_tight(void);
 int light_atlas(const treg_ent *e);
 // The texture IDs of a prune's candidates, gathered in one pass over the registrations at its first eviction, instead of redirty_ids' pass per evicted image: an area
 // load in Ocarina of Time evicts hundreds of images a prune, and those passes took 0.42 s of the replay thread in 28 long frames (simpleperf, 2026-12-07). Pairs of a

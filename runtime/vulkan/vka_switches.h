@@ -502,6 +502,7 @@
     X(DM_VK_RAM_SAVER_KEEP_FRAMES, VKS_AT_USE, live, mem, "", 0, "=<frames>: the process budget protects images used within this window. Default 300, Strong 60 or 12 when low on RAM. Minimum 9.") \
     X(DM_VK_RAM_SAVER_ROOM_KEEP, 1, live, mem, "", 0, "0 disables keeping recent uploads in a working-set block when Strong makes room outside loads and pressure.") \
     X(DM_VK_PREWARM_PICK,        VKS_AT_USE, restart, pso, "", 0, "0 / 1: the prewarm pick (recipes by sessions, build time, heavy shaders); 0 prewarms every recipe. Unset: 1 with RAM saver on or 8 GB of RAM or less, else 0.") \
+    X(DM_VK_PREWARM_ROOM,        1, restart, pso, "", 0, "0: with RAM saver Strong, a start with little RAM left on a device of 8 GB or less makes every picked pipeline ahead, not only the most demanded ones.") \
     X(DM_VK_RAM_SAVER_PREWARM_MS, 50, restart, pso, "", 0, "=<ms>: the prewarm pick (DM_VK_PREWARM_PICK) takes recipes whose measured peak build time reaches this threshold.") \
     X(DM_VK_RAM_SAVER_PREWARM_PCT, 12, restart, pso, "", 0, "=<percent>: the prewarm pick (DM_VK_PREWARM_PICK) takes recipes used in at least this share of the highest session count, rounded down to a minimum of one session.") \
     X(DM_VK_RANGE_WATCH,         VKS_AT_USE, live, draw, "", 0, "=<hex addr>[+<hex bytes>]: finds who writes those guest bytes whatever the path (a storage binding, a store...") \

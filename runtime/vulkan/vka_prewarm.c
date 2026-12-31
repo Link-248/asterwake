@@ -33,6 +33,7 @@ uint32_t g_pw_load_n;   // the loaded records, read by the prewarm threads (not 
 _Atomic int g_prepare_state = -2;
 _Atomic uint32_t g_pw_checked, g_pw_failed, g_pw_left, g_pw_later;   // later: left to their first draw, which joins them from stored parts (DM_VK_PREPARE_CACHED)
 uint32_t g_pw_target;
+int g_pw_room;   // the start made fewer pipelines ahead for want of RAM (vklr_prewarm_max)
 __attribute__((visibility("default"))) int nxhost_prepare_progress(void) {
     int state = atomic_load(&g_prepare_state);
     if (state != 0) return state;
@@ -464,6 +465,7 @@ int pw_order(int saver) {
     vka_pw_pick *items = malloc((size_t)n * sizeof *items);
     g_pw_order = malloc((size_t)g_pw_target * sizeof *g_pw_order);
     if (!items || !g_pw_order) { free(items); free(g_pw_order); return 0; }
+    uint32_t fresh = 0;   // never made on this device: its first use would be a full compile
     size_t off = 0;
     for (uint32_t i = 0; i < n; i++) {
         size_t rec_off = off;
@@ -477,6 +479,7 @@ int pw_order(int saver) {
             // The import pass uses base compute pipelines.
             int required = r.kind == VKA_PW_CS || r.kind == VKA_PW_MESH;
             const pw_cost *cost = entry && entry->built ? &entry->cost : NULL;   // NULL: never made here, made ahead once
+            fresh += !cost;
             if (!vka_pw_saver_keep(saver, cost, min_sessions, min_ms, !required && pw_saver_heavy(&r), required)) continue;
         }
         uint32_t lane = r.kind == VKA_PW_MESH ? 0 : vka_pw_is_compute(r.kind) ? 1 : 2;
@@ -487,6 +490,14 @@ int pw_order(int saver) {
         eligible++;
     }
     if (g_pw_target > eligible) g_pw_target = eligible;
+    if (saver && !fresh && g_pw_target) {
+        uint64_t avail = mem_avail_mb();
+        uint32_t max = VKA_ENV("DM_VK_PREWARM_ROOM", 1) ? vklr_prewarm_max(VKA_ENV("DM_VK_RAM_SAVER", 0), vka_mem_total(), avail << 20) : UINT32_MAX;
+        if (g_pw_target > max) {
+            VLOG("prewarm: %u of %u picked keys made ahead, the most demanded first: %llu MiB available at the start (DM_VK_PREWARM_ROOM)", max, g_pw_target, (unsigned long long)avail);
+            g_pw_target = max; g_pw_room = 1;
+        }
+    }
     int ok = !g_pw_target || vka_pw_order(items, eligible, g_pw_target, g_pw_order, &g_pw_mesh);
     free(items);
     if (ok) VLOGQ(pso, "prewarm order: %u/%u recipes with measured gameplay demand, %u selected (%u native mesh)", measured, n, g_pw_target, g_pw_mesh);

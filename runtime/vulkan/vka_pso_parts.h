@@ -367,6 +367,7 @@ extern uint32_t g_pw_load_n;
 extern _Atomic int g_prepare_state;
 extern _Atomic uint32_t g_pw_checked, g_pw_failed, g_pw_left, g_pw_later;
 extern uint32_t g_pw_target;
+extern int g_pw_room;
 void pw_observe(uint64_t hash, uint64_t cost_ns, int requested);
 void pw_used(gval *g);
 // A graphics pipeline's stages as a record's five slots (vka_pwlist.h): a vertex pipeline's are its first five, a mesh pipeline's mesh, fragment and task

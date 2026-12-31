@@ -25,6 +25,15 @@ int main(void) {
     t = bc; t.linear = 1; CHECK(!vksoft_candidate(&t), "linear: not");
     t = bc; t.samples = 4; CHECK(!vksoft_candidate(&t), "multisampled: not");
 
+    // a large array of small textures: Ocarina of Time's materials, 128x128 with 396 layers and 8 levels, 26 MiB each
+    const vksoft_tex set = {128, 128, 8, 1, 4, 1, 1, 1, 0, 0};
+    CHECK(!vksoft_candidate(&set) && vksoft_array_candidate(&set, 396, 26ull << 20), "a large array of small textures is one of its own kind");
+    CHECK(!vksoft_array_candidate(&set, 15, 26ull << 20) && !vksoft_array_candidate(&set, 396, VKSOFT_ARRAY_MIN - 1), "few layers or little memory: not");
+    t = set; t.w = t.h = 64; CHECK(!vksoft_array_candidate(&t, 396, 26ull << 20), "under 128 texels: not");
+    t = set; t.levels = 3; CHECK(!vksoft_array_candidate(&t, 396, 26ull << 20), "three levels: not");
+    t = set; t.block_w = 1; CHECK(!vksoft_array_candidate(&t, 396, 26ull << 20), "uncompressed: not");
+    t = set; t.sparse_pool = 1; CHECK(!vksoft_array_candidate(&t, 396, 26ull << 20), "a sparse pool's: not");
+
     // texture levels as the image's: a soft image starts at level 1 and has levels - 1
     uint32_t lv;
     lv = 0; CHECK(!vksoft_lv(1, 11, &lv), "level 0 of a soft texture is not in its image (a copy of it is skipped)");

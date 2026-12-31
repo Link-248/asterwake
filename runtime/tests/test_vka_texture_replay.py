@@ -344,6 +344,9 @@ int main(void){
     def test_soft_cpu_copy_keeps_old_image_on_upload_failure(self):
         run_texture("soft_cpu")
 
+    def test_soft_array_comes_back_whole_when_memory_allows(self):
+        run_texture("soft_arrays")
+
     def test_region_writes_after_gpu_copy(self):
         run_texture("region_writes")
 

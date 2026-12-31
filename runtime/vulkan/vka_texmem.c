@@ -635,6 +635,7 @@ static int prune_cmp(const void *a, const void *b) { const prune_ent *x = a, *y 
 // slot reads 0 for a frame when it is read again. Off with DM_VK_EAGER_TEX=1:
 // an image only a pool slot names never moves its last_frame, so it would go and be made again at every pass (vka_tex_prune_locked's pool_keep)
 int atlas_prefetch(void) { return VKA_ENV("DM_VK_ATLAS_PREFETCH", 1); }
+int atlas_tight(void) { return g_img_tight && g_pfb_st; }   // (without pool reads nothing tells which atlas is in use: they stay)
 rd_pair *g_rdp;
 uint32_t g_nrdp, g_rdcap;
 static int rdp_cmp(const void *a, const void *b) { const rd_pair *x = a, *y = b; return x->k != y->k ? (x->k > y->k) - (x->k < y->k) : (x->id > y->id) - (x->id < y->id); }
@@ -1149,7 +1150,7 @@ void vka_tex_prune_locked(uint64_t request) {   // bytes about to be made, 0 at 
     for (int i = 0; i < g_nlive; i++) {
         vka_img *im = g_live[i];
         if (room_frames && im->m.blk && !im->m.z && vktl_keep_ws(cur_frame, im->last_frame)) hot[vklr_block_slot(im->m.blk)] = im->m.blk;
-        if (pool_keep && im->pool_frame == cur_frame) { PBLK(PB_SLOT, im); continue; }
+        if (pool_keep && im->pool_frame == cur_frame && (eager || vktl_atlas_stays(atlas_tight(), cur_frame, im->last_frame))) { PBLK(PB_SLOT, im); continue; }
         if (im->nkids) { PBLK(PB_PARENT, im); continue; }   // (a level child's parent: its children see its image)
         // Only unreferenced, parked images can use the exception. Keep the saver's age and recurrence guards and the GPU fence and grace below.
         int once = once_pf && !im->refs && im->gpu_owned && !im->holds && !im->is_video && im->last_fence <= done_fence &&
