@@ -182,8 +182,10 @@ METHOD
     static class Native {
         static int boots;
         static File capture;
-        static int start(String[] args, String[] env, String log, String cwd) throws IOException {
-            boots++;
+        static boolean prepared;
+        static int start() { if (!prepared) return -1; prepared = false; boots++; return 0; }
+        static int prepareStart(String[] args, String[] env, String log, String cwd) throws IOException {
+            prepared = true;
             assert List.of(env).contains("DM_VK_DRIVER=checked");
             assert Arrays.equals(args, new String[]{"nxhost", root.getPath()});
             assert new File(cwd).equals(new File(root, "glslc-boot"));

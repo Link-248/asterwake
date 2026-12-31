@@ -164,7 +164,8 @@ public final class GpuPrepareService extends Service {
         if (threads != null && !threads.isEmpty()) env.addAll(List.of(threads.split("\n")));
         driver(title);
         GpuDriver.applyChecked(title, env);
-        int rc = Native.start(new String[] {"nxhost", request.getString("pack")}, env.toArray(new String[0]), request.getString("log"), scratch.getPath());
+        int rc = Native.prepareStart(new String[] {"nxhost", request.getString("pack")}, env.toArray(new String[0]), request.getString("log"), scratch.getPath());
+        if (rc == 0) rc = Native.start();
         if (rc != 0) throw new IOException("the capture host did not start (" + rc + ")");
     }
 
