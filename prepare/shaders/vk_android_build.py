@@ -64,17 +64,18 @@ if WORKER: run_worker(WORKER)
 _expected = globals().get('PREPARE_HASHES') if not RAW else None
 checkpoint = globals().get('_split_library') if not (RAW or want) else None
 release = globals().get('_release_split_result')
-heads, REUSED, written, resuming = resume(_expected, checkpoint, release)
 LIVE = os.environ.get('DMSH_VK_LIVE') == '1' and os.environ.get('DMSH_VK_REQUIRE_ALL') != '1'   # a strict build may only publish after its failures are checked
+heads, REUSED, written, resuming = resume(_expected, checkpoint, release, LIVE)
 if LIVE:
     available = {}
-    for k, h in list(heads.items()):
+    for k, inputs in list(heads.items()):
         try: available[k] = read_result(k, in_memory=True)
         except ResultCut:   # cut since result_file: schedule it with its program, so a vertex still waits for all its pixels
             print(f'[RED] {result_path(k)} is cut short: translated again', flush=True)
             del heads[k]; REUSED.discard(k); continue
-        if h['ps_inputs'] is not None: PS_INPUTS[k] = set(h['ps_inputs'])
+        if inputs is not None: PS_INPUTS[k] = set(inputs)
 todo = [] if resuming else [k for k in ORDER if k not in heads]
+del heads
 TOTAL[0] = len(keys) - len(REUSED); DONE[0] = TOTAL[0] - len(todo)
 print(f'translating {len(todo)} shaders of {len(keys)} ({len(keys) - len(todo)} already in {RES}' + (f', {len(REUSED)} of them kept from an older library' if REUSED else '')
       + f'; {NJ} at a time, {BATCH} a translator call)', flush=True)
@@ -100,7 +101,6 @@ bind_publish()
 try:   # the package descriptors are closed however the translation ends (the phone runs this in a long-lived interpreter)
     found = open_packs(todo) if todo else []
     if LIVE:
-        heads.clear()   # the earlier results' reflections are now in available
         translate_live(found, available)
     else:
         if found: translate_keys(found)

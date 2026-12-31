@@ -282,6 +282,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Read the header and check all file ranges against the member length first. Read plain segments directly into their place in the image. Read a compressed segment in bounded pieces and release it before starting the next. Keep the same Horizon page, length and digest checks.
 - **Check:** `test_nso.Load.test_survey_streams_segments_into_the_image` bounds the extra memory above a plain image, compares a mixed LZ4 image and rejects a bad segment digest.
 
+### Resuming translation needs more memory with every saved shader
+
+- **Symptom:** Translation ends for lack of memory even though many results have already been saved and checked.
+- **Cause:** Resume held two copies of the same input proofs while collecting result paths. It then kept a decoded header for every complete result. Module tables, status and build fields stayed live through translation and library writing, alongside the next set of workers.
+- **Fix:** Compare the proof tables before listing files and release the duplicate on a match. Leave an identical pending receipt in place after checking each result and any inherited checksum. Still sync the directory. Keep the keys and which came from an older library. A full build reads pixel inputs for the remaining vertex shaders from the checked results as before. Only a live build keeps the input lists for immediate use. Release the index once the work list is known.
+- **Check:** `test_prepare_reuse.Prepare.test_resume_releases_duplicate_proofs_before_listing_results` checks the first peak. `test_prepare_split_space.LibraryCheck.test_resuming_keeps_keys_without_result_headers` checks the second, older library keys and live pixel inputs.
+
 ### GPU preparation finishes and then starts again with the same driver
 
 - **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.

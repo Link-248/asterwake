@@ -163,9 +163,12 @@ def retained_results(folder, proofs, pairs, inputs):
     marker = folder / 'proofs.json'
     try: old = json.loads(marker.read_bytes())
     except (FileNotFoundError, ValueError): old = {}
-    paths = {p.stem: p for p in folder.glob('*.r')}
     if not isinstance(old, dict) or not isinstance(old.get('keys'), dict): old = {}
     kept, retag = set(), old.get('inputs') != inputs
+    # Drop the duplicate proof table before collecting the saved paths on Resume.
+    same = not retag and old.get('keys') == proofs
+    if same: old['keys'] = proofs
+    paths = {p.stem: p for p in folder.glob('*.r')}
     # A completed build certifies every result. An interrupted build can also have
     # new results from the builder, but must still check all hashes it inherited.
     complete = 'results' in old
@@ -175,7 +178,7 @@ def retained_results(folder, proofs, pairs, inputs):
     # Keeping every decoded reflection until the last pixel check can take several GiB.
     for key in sorted(paths, key=pairs.__contains__) if retag and pairs else paths:
         if key not in proofs: continue
-        if old.get('keys', {}).get(key) != proofs[key]: continue
+        if not same and old.get('keys', {}).get(key) != proofs[key]: continue
         if complete and key not in checksums: continue
         path = paths[key]
         with path.open('rb') as f:
@@ -201,15 +204,16 @@ def retained_results(folder, proofs, pairs, inputs):
     kept = {k for k in kept if k not in pairs or pairs[k] <= kept}
     # If the builder stops during an unchanged warm run, its last completed checksums
     # must still protect the next retry. Nothing has changed that needs publishing.
-    if (complete and not retag and old.get('keys') == proofs
-            and len(kept) == len(paths) == len(proofs) == len(checksums)):
+    if complete and same and len(kept) == len(paths) == len(proofs) == len(checksums):
         return len(kept)
     for k in paths.keys() - kept: paths[k].unlink()
     retained = {k: checksums[k] for k in kept if k in checksums}
     # Old results are gone before the new generation can publish its first .r by rename.
     pending = {'inputs': inputs, 'keys': proofs}
     if retained: pending['retained'] = retained
-    atomic_write(marker, json.dumps(pending, separators=(',', ':')).encode())
+    if not same or old != pending:
+        del old, paths, checksums
+        atomic_write(marker, json.dumps(pending, separators=(',', ':')).encode())
     fd = os.open(folder, os.O_RDONLY)
     try: os.fsync(fd)
     finally: os.close(fd)

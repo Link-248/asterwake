@@ -251,6 +251,22 @@ class Prepare(unittest.TestCase):
         self.assertEqual(shaders.retained_results(self.root, proofs, {}, 'old'), 1)
         self.assertFalse(p.exists())
 
+    def test_resume_releases_duplicate_proofs_before_listing_results(self):
+        proofs = {f'{i:016x}': f'{i:064x}' for i in range(4096)}
+        marker = self.root / 'proofs.json'
+        pending = json.dumps(dict(inputs='old', keys=proofs))
+        marker.write_text(pending)
+        self.result(next(iter(proofs)))
+        glob = Path.glob
+        def listing(folder, pattern):
+            self.assertLess(tracemalloc.get_traced_memory()[0], 256 << 10)
+            return glob(folder, pattern)
+        with patch.object(Path, 'glob', listing):
+            tracemalloc.start()
+            try: self.assertEqual(shaders.retained_results(self.root, proofs, {}, 'old'), 1)
+            finally: tracemalloc.stop()
+        self.assertEqual(marker.read_text(), pending)
+
     def test_interrupted_update_keeps_validated_hashes_across_retag(self):
         for stamp in ('old', 'next'):
             with self.subTest(stamp=stamp):

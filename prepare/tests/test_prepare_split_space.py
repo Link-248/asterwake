@@ -71,6 +71,28 @@ class LibraryCheck(unittest.TestCase):
         self.assertEqual(list(hashes.items()), list(zip(keys, range(len(keys)))))
         self.assertLess(peak, 6 << 20)
 
+    def test_resuming_keeps_keys_without_result_headers(self):
+        import vk_resume, vk_state
+        keys = [f'{i:016x}' for i in range(4096)]
+        def result(key, scope):
+            return dict(st='ok', refl={}, modules=[[0, 1024, 256, 1]], ps_inputs=[3, 7],
+                        reused='previous' if key == keys[0] else None), False
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.multiple(vk_state, create=True, GAME=None, INPUTS='', NJ=1, PAIRS={}, RES=tmp, STAGE_OF={},
+                               VAL_ID='', VKV='', _split_scope=None, cache_root=tmp, keys=keys, out=tmp, want=set()), \
+                patch.multiple(vk_resume, result_file=result, result_path=str):
+            tracemalloc.start()
+            try:
+                heads, reused, _, _ = vk_resume.resume(None, None, None)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertEqual(list(heads), keys)
+            self.assertEqual(reused, {keys[0]})
+            self.assertLess(peak, 1 << 20)
+            live, _, _, _ = vk_resume.resume(None, None, None, live=True)
+            self.assertEqual(live[keys[-1]], [3, 7])
+
 
 class Space(unittest.TestCase):
     def setUp(self):
