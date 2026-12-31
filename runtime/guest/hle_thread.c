@@ -125,7 +125,6 @@ static int g_guest_wait_trace;  // DM_GUEST_WAIT_TRACE
 static int g_oot_short_yield;   // DM_OOT_SHORT_YIELD: 1 the named threads, 2 every thread once it waits in a yield loop
 static int g_core_preempt;   // also check already-runnable peers after every thread SVC (profile / DM_PREEMPT)
 
-static pthread_mutex_t G = PTHREAD_MUTEX_INITIALIZER;
 static pthread_key_t g_keythr;
 static uint64_t g_next_id = 0x51;
 static thr_t *g_wait;          // All waiting threads (lock / condition / address / synchronization)
@@ -1555,6 +1554,23 @@ int64_t dm_thread_ticks(uint32_t h, uint64_t core, uint32_t *res) {
     pthread_mutex_unlock(&G);
     return ticks;
 }
+static uint32_t close_handle(uint32_t h) {
+    pthread_mutex_lock(&G);
+    handle_t slot = h_take(h);
+    if (slot.type == O_THREAD) {
+        thr_t *t = slot.obj;
+        t->closed = 1;
+        if (!t->started) pthread_cond_signal(&t->cv);
+        else thr_try_free(t);
+    } else if (slot.type == O_EVENT_W || slot.type == O_EVENT_R) {
+        if (slot.type == O_EVENT_W) se_unbind(h);
+        event_t *e = slot.obj;
+        if (!--e->refs) free(e);
+    }
+    pthread_mutex_unlock(&G);
+    if (slot.type == O_OBJECT) dm_object_release(slot.obj);   // destructors may need the service or mapping lock
+    return slot.type ? 0 : R_BAD_HANDLE;
+}
 static int svc_thread_impl(int num, uint64_t *regs) {
     { thr_t *me = pthread_getspecific(g_keythr); if (me) { me->last_svc = num; me->last_lr = regs[30]; me->nsvc++; } }
     if (g_flag.thr && num != 0x0B) { thr_t *me = pthread_getspecific(g_keythr); LOG("[%#x] svc %#x x0=%#llx x1=%#llx x2=%#llx x3=%#llx", me ? me->handle : 0, num, regs[0], regs[1], regs[2], regs[3]); }
@@ -1840,23 +1856,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         pthread_mutex_unlock(&G);
         regs[0] = t ? 0 : R_BAD_HANDLE; return 1;
     }
-    case 0x16: {  // CloseHandle(w0): an event is freed only when both ends are closed; after a thread handle is closed the slot is recycled, and the object is freed once the thread has also exited
-        pthread_mutex_lock(&G);
-        unsigned i = h_slot((uint32_t)regs[0]);
-        if (g_h[i].type == O_EVENT_R || g_h[i].type == O_EVENT_W) {
-            if (g_h[i].type == O_EVENT_W) se_unbind((uint32_t)regs[0]);
-            event_t *e = g_h[i].obj; if (--e->refs == 0) free(e);
-            h_free(i);
-        } else if (g_h[i].type == O_THREAD) {
-            thr_t *t = g_h[i].obj;
-            h_free(i);
-            t->closed = 1;
-            if (!t->started) pthread_cond_signal(&t->cv);
-            else thr_try_free(t);
-        } else i = 0;
-        pthread_mutex_unlock(&G);
-        regs[0] = i ? 0 : R_BAD_HANDLE; return 1;
-    }
+    case 0x16: regs[0] = close_handle((uint32_t)regs[0]); return 1;
     }
     return 0;
 }

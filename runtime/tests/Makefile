@@ -451,7 +451,7 @@ $(B)/t_counter_gate: t_counter_gate.c ../guest/hle.c ../guest/thread.c ../guest/
 	$(CLANG) -O2 -Wall -Werror -Wno-unused-function -Wl,-dead_strip $(GINC) -o $@ t_counter_gate.c ../guest/hle.c ../guest/thread.c ../guest/entry.S
 $(B)/t_thread_regs: t_thread_regs.c ../guest/entry.S | $(B)
 	$(CLANG) -O1 -Wall -Werror -o $@ t_thread_regs.c ../guest/entry.S
-$(addprefix $(B)/,t_thread_answers t_thread_activity t_thread_close t_sync_wait t_sync_stress t_system_event t_arbitrate_lock t_condvar t_condvar_old t_preempt t_pollwait t_wake_order t_lockspin t_lead_lock t_qos_edges t_native_pause t_notify_sched): ../guest/handle_table.h
+$(addprefix $(B)/,t_thread_answers t_thread_activity t_thread_close t_sync_wait t_sync_stress t_system_event t_arbitrate_lock t_condvar t_condvar_old t_preempt t_pollwait t_wake_order t_lockspin t_lead_lock t_qos_edges t_native_pause t_notify_sched t_sf t_audren_service): ../guest/handle_table.h ../guest/handles.h
 run: $(B)/t_thread_answers
 run: $(B)/t_sync_wait $(B)/t_sync_stress $(B)/t_thread_activity
 $(B)/t_thread_activity: t_thread_activity.c t_condvar_stub.c ../guest/hle_thread.c ../base/dm.h | $(B)

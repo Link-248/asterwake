@@ -58,6 +58,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Reminder alarms:** `nn::notification`'s alarm calls (`ListAlarmSettings`, `RegisterAlarmSetting`, `UpdateAlarmSetting`, `DeleteAlarmSetting`, `LoadApplicationParameter`), which most SDKs link, connect to `notif:a` on their first call and abort on any failure: Fit Boxing 3 2.0.0 (SDK 21.4.4) lists them when its Settings open. The client sends only commands 1000 (Initialize, with the process ID), 500, 510, 520, 530 and 540 (SDK 21: `sdk+0x58ac80`..`0x58ad10` in Splatoon Raiders 1.1's `sdk`); the notification event comes from `am`, not from this service. The host schedules no alarms, so `notif:a` is served: a list is empty and leaves the caller's array as it is, a registration succeeds with ID 0 and never fires, a parameter loads 0 bytes.
 - **Found on:** [Animal Crossing: New Horizons](../../titles/01006F8002326000/README.md) (SDK 20.5.4); [Super Smash Bros. Ultimate](../../titles/01006A800016E000/README.md) (capture services); Fit Boxing 3 2.0.0 (`0100AC101BFA2000`, a provisional profile, no note: `notif:a`, PR #1974).
 
+### A stale service session reaches another service
+
+- **Symptom:** a request on a closed session succeeds, or closing it a second time breaks the next connection.
+- **Cause:** the service layer reused numbers independently of the kernel. `CloseHandle` could not release a session and the SDK's close could remove its replacement.
+- **Fix:** `hle_sf.c` gives every connection and duplicate a [kernel handle](threads.md#a-closed-handle-names-a-new-object). Both close paths remove it. A request keeps the session alive until its reply is complete. Dropping the last reference runs the service cleanup outside the kernel lock.
+- **Check:** `t_sf` closes and replaces the session during a request and checks stale calls, the ordinary empty replies and the camera. `t_audren_service` uses the same table for duplicate and domain sessions.
+
 ### Mission events through `mnpp:app`
 
 - **Symptom:** `[RED] sf: the game connects to service mnpp:app itself, which the host does not serve`, then an `nn::diag` abort with Result 0xe15 (`main+0x37080`) when a game is started.

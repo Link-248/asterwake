@@ -1,8 +1,11 @@
 // The process handle table. Private to hle_thread.c. Every operation holds G,
 // the same lock that registers a wait and removes a thread or an event.
 #pragma once
+#include "handles.h"
 
-enum { O_FREE, O_THREAD, O_EVENT_R, O_EVENT_W, O_RESERVED };
+static pthread_mutex_t G = PTHREAD_MUTEX_INITIALIZER;
+
+enum { O_FREE, O_THREAD, O_EVENT_R, O_EVENT_W, O_RESERVED, O_OBJECT };
 enum { MAX_H = 4096, H_BASE = 0x1000, H_GENERATION = 1u << 15 };
 typedef struct { int type; uint32_t number; void *obj; } handle_t;
 static handle_t g_h[MAX_H];
@@ -36,3 +39,36 @@ static void h_free(unsigned i) {
     g_h[i].type = O_FREE;
     g_h[i].obj = NULL;
 }
+
+// Remove a live handle. A private slot is invisible to CloseHandle until
+// the creating thread publishes its object.
+static handle_t h_take(uint32_t h) {
+    unsigned i = h_slot(h);
+    handle_t slot = g_h[i];
+    if (!i || slot.type == O_RESERVED) return (handle_t){0};
+    h_free(i);
+    return slot;
+}
+
+// Only the table's owner includes this implementation. Standalone tests
+// of the service transport use the same table without the thread scheduler.
+uint32_t dm_handle_publish(dm_object *o) {
+    pthread_mutex_lock(&G);
+    uint32_t h = h_try_new(O_OBJECT, o);
+    pthread_mutex_unlock(&G);
+    return h;
+}
+static dm_object *h_object(uint32_t h, dm_object_kind kind, int take) {
+    pthread_mutex_lock(&G);
+    unsigned i = h_slot(h);
+    dm_object *o = g_h[i].type == O_OBJECT ? g_h[i].obj : NULL;
+    if (o && o->kind != kind) o = NULL;
+    if (o) {
+        if (take) h_free(i);
+        else dm_object_retain(o);
+    }
+    pthread_mutex_unlock(&G);
+    return o;
+}
+void *dm_handle_get(uint32_t h, dm_object_kind kind) { return h_object(h, kind, 0); }
+void *dm_handle_take(uint32_t h, dm_object_kind kind) { return h_object(h, kind, 1); }
