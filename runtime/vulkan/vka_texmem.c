@@ -1057,10 +1057,10 @@ void vka_tex_prune_locked(uint64_t request) {   // bytes about to be made, 0 at 
     park_expire(cur_frame);
     vktl_cfg cfg = img_cfg();
     img_limit_update(cur_frame, cfg);
-    // Spares go at once under pressure, and while Strong is out of RAM: MemAvailable can be under its reserve with PSI under the pressed threshold (e8zb, 2026-12-11: 9 small
-    // spares, 87 MiB, held into the last area load, where Strong ran out of RAM at 187 MiB). Each prune frees what came back since the last, so an image evicted for a new one
-    // still hands its memory on within the frame
-    vka_imem_spare_tick(g_psi.pressed || g_img_tight);
+    // A burst can cross the low-memory mark in one frame. Gross growth can include
+    // reuse, so use it only to suggest a fresh reading after an allocation miss.
+    uint64_t room = cfg.saver > 0 && g_ram_avail ? vktl_sub(vktl_sub(g_ram_avail, g_img_made_b - g_img_saver.made), VKLR_STRONG_TIGHT_ON) : UINT64_MAX;
+    vka_imem_spare_tick(g_psi.pressed || g_img_tight, room);
     img_age_out(cur_frame);
     img_overwritten_out(cur_frame);
     int pressed = g_psi.pressed;

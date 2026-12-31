@@ -1270,7 +1270,7 @@ int main(void) {
         self.assertLess(bind.index("vka_tex_handle_words("), bind.index("stage_writes("))
 
     def test_large_image_room(self):
-        for scenario in ("", "dry", "oom", "start", "shared"):
+        for scenario in ("", "dry", "oom", "start", "shared", "off_spare", "normal_spare", "strong_spare"):
             with self.subTest(scenario=scenario):
                 run_texture("image_room", scenario)
 

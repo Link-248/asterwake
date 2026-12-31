@@ -126,14 +126,69 @@ static void shared_room(void) {
         assert(g_sd.kept == 200);   // the diagnostic stayed off
     }
 }
+static _Atomic uintptr_t spare_freed;
+static pthread_mutex_t spare_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t spare_cv = PTHREAD_COND_INITIALIZER;
+static void spare_release(VkDevice dev, VkDeviceMemory memory, const VkAllocationCallbacks *callbacks) {
+    pthread_mutex_lock(&spare_mu);
+    assert(!atomic_exchange(&spare_freed, (uintptr_t)memory));
+    pthread_cond_signal(&spare_cv);
+    pthread_mutex_unlock(&spare_mu);
+}
+static void spare_burst(void) {
+    pressed = 0;
+    vk.vkGetImageMemoryRequirements2 = shared_image;
+    vk.vkAllocateMemory = make_memory;
+    vk.vkBindImageMemory = bind_memory;
+    vk.vkFreeMemory = spare_release;
+    VkMemoryRequirements mr = {.size = 256 * MB, .alignment = 4096};
+    vka_imem old, next;
+    assert(!vka_imem_bind(VK_NULL_HANDLE, 0, &mr, &old));
+    VkDeviceMemory handle = old.dm;
+    vka_imem_free(&old);
+    assert(vka_imem_spare_bytes() == 256 * MB);
+    // The last sample was healthy. A compatible spare can go straight to the image.
+    g_ram_avail = 900 * MB;
+    room_prune(2, mr.size);
+    available_mb = 540;
+    int before = meminfo_reads;
+    assert(!vka_imem_bind(VK_NULL_HANDLE, 0, &mr, &next));
+    assert(next.dm == handle && !spare_freed && meminfo_reads == before);
+    vka_imem_free(&next);
+    mr.size = 192 * MB;   // the 256 MiB spare is too large to reuse
+    room_prune(2, mr.size);
+    assert(!vka_imem_bind(VK_NULL_HANDLE, 0, &mr, &next) && next.dm != handle);
+    assert(!spare_freed && meminfo_reads == before);   // room in the last sample
+    g_img_made_b = g_img_saver.made + 360 * MB;   // a burst within this frame
+    for (int i = 0; i < 3; i++) {
+        room_prune(2, mr.size);
+        available_mb = i == 0 ? -1 : i == 1 ? 542 : 540;
+        before = meminfo_reads;
+        assert(!vka_imem_bind(VK_NULL_HANDLE, 0, &mr, &next) && next.dm != handle);
+        assert(meminfo_reads == before + !!level);
+        if (i < 2) assert(!spare_freed && vka_imem_spare_bytes() == 256 * MB);
+    }
+    if (!level) { assert(!spare_freed && vka_imem_spare_bytes() == 256 * MB); return; }
+    // The idle allocation can go while all four new images are still live.
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end); end.tv_sec += 3;
+    pthread_mutex_lock(&spare_mu);
+    while (!spare_freed) assert(!pthread_cond_timedwait(&spare_cv, &spare_mu, &end));
+    pthread_mutex_unlock(&spare_mu);
+    assert(spare_freed == (uintptr_t)handle && !vka_imem_spare_bytes());
+    assert(vka_imem_allocations() == 4);
+}
 static void image_room(const char *scenario) {
     done = 1;
-    set_number("DM_VK_RAM_SAVER", 2);
+    if (!strcmp(scenario, "normal_spare")) level = 1;
+    if (!strcmp(scenario, "off_spare")) level = 0;
+    set_number("DM_VK_RAM_SAVER", level);
     set_number("DM_VK_IMG_AGE", 0);
     set_number("DM_VK_EAGER_TEX", 1);
     img_limit_update(1, img_cfg());
     g_ram_total = 15255 * MB;
     g_psi_shrink = g_img_tight = done_queries = 0;
+    if (strstr(scenario, "_spare")) { spare_burst(); return; }
     if (!strcmp(scenario, "shared")) { shared_room(); return; }
     if (!strcmp(scenario, "start")) {
         // A miss before the first present must not cause a room pass at the next prepare.

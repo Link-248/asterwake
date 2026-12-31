@@ -71,10 +71,21 @@ static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) 
     if (!VKA_ENV("DM_VK_IMGMEM", 1) || !vksp_block_fits(mr->size, mr->alignment, BLOCK) || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc) return 0;
     return !wants_dedicated(img);
 }
+// No spare or block could serve the request. Only the actual Vulkan allocation
+// size and a fresh reading can authorize releasing other idle allocations here.
+static _Atomic uint64_t g_sp_room = UINT64_MAX;
+static void spare_check(uint64_t size) {
+    if (size < VKLR_STRONG_ROOM_MIN || size <= atomic_load_explicit(&g_sp_room, memory_order_relaxed)) return;
+    uint64_t total, avail;
+    vka_ram_now(&total, &avail);
+    if (avail && vktl_sub(avail, size) < VKLR_STRONG_TIGHT_ON)
+        vka_imem_spare_tick(1, UINT64_MAX);
+}
 // With RAM saver on a 12 GB device, the bundled driver (platform/android/tools/thor-turnip/anon-pages.patch) makes image memory of the app's own pages: a 12 GB Snapdragon 8 Gen 2 keeps 4 GB
 // of its RAM for those, where no GPU memory goes otherwise, and a game ran out of the rest with gigabytes free (docs/reference/memory.md). Only Turnip is given the hint (one without the patch skips
 // it); the patched one sets made. The CPU never maps this memory. DM_VK_IMG_ANON (live, for new allocations): 1 on, 0 off, -1 by vklr_own_pages
 static VkResult image_allocate(VkImage dedicated, uint32_t type, VkDeviceSize size, VkDeviceMemory *out) {
+    spare_check(size);
     // The driver can fall back for an individual request. Each retry also needs a fresh result.
     int made = 0;
     vka_anon_hint hint = {VKA_ANON_HINT, NULL, &made};
@@ -184,11 +195,12 @@ static int spare_free(enum spare_action action) {
 static _Atomic int g_sp_freeing;
 static void *spare_free_main(void *drop) { spare_free(drop ? SPARE_PRESSURE : SPARE_AGE); atomic_store(&g_sp_freeing, 0); return NULL; }
 // Called at each prune. drop: the system is short of memory. Freed on a thread of its own: giving back hundreds of MiB takes tens of ms
-void vka_imem_spare_tick(int drop) {
+void vka_imem_spare_tick(int drop, uint64_t room) {
     uint64_t now = now_ns();
     pthread_mutex_lock(&g_imu);
     int due = (g_sp.n && now - g_sp.e[0].t >= spare_age(&g_sp, drop)) || (g_sps.n && now - g_sps.e[0].t >= spare_age(&g_sps, drop));
     if (drop) due |= ready_held() || g_ba.n;
+    atomic_store_explicit(&g_sp_room, !drop && (g_sp.n || g_sps.n) ? room : UINT64_MAX, memory_order_relaxed);
     pthread_mutex_unlock(&g_imu);
     pthread_t th;
     if (!due || atomic_exchange(&g_sp_freeing, 1)) return;
