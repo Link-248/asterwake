@@ -86,6 +86,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Read bounded blocks in order. Carry the unfinished record and validate its lengths, control and stage before adding it.
 - **Check:** `test_split_cache_blocks` checks both versions, cuts through every field, many blocks, unrelated files and inconsistent lengths.
 
+### BLTE blocks interrupt the code and control sections
+
+- **Symptom:** Short blocks break a SHAD stream into fragments with no visible programs.
+- **Cause:** Block kinds, checksums and compressed lengths sit outside the logical record.
+- **Fix:** Check the directory, SHAD extent and block checksums when present. Feed stored and zlib pieces to the bounded code-first record reader.
+- **Check:** `test_split_blte` checks very small blocks, an invalid table, a changed checksum and a damaged record followed by a valid stage.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

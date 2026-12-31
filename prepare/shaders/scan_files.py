@@ -16,6 +16,7 @@ from scan_windows import holds, map_file
 from shader_apf import apf
 from shader_archives import (CPK, CRA, DRP, SMASH_ARC, TTDAT, bea_shaders, cpk_shaders, cra_shaders, drp_shaders, gfpak_shaders,
                              mvgl_shaders, pkz_shaders, smash_arc_shaders, trinity_shaders, ttdat_shaders)
+from shader_blte import blte
 from shader_blob import may_hold_shaders, scan_blob
 from shader_cache_blocks import cache_blocks
 from shader_capcom import kpka_shaders, mtarc_file
@@ -44,6 +45,7 @@ from ue3 import ue3_package
 # Independent files. A reader adds stages to found and may return a loss report.
 # NotImplemented lets a tentative match (Heaps) continue as an ordinary file.
 INDEXED_STREAMS = {
+    b'BLTE': blte,
     b'FPUV': apf,
     b'2KPR': rpkg,
 }
