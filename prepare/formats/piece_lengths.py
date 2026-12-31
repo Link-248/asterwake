@@ -17,8 +17,8 @@ def native():
     if sys.byteorder != 'little': return None
     path = os.environ.get('DM_AES_LIB')
     if sys.platform == 'darwin' and not path:
-        import piece_host
-        lib = piece_host.load()
+        import reader_host
+        lib = reader_host.load('piece_lengths.c')
         if lib is None: return None
     else:
         try: lib = ctypes.CDLL(path or 'libnxaes.so')

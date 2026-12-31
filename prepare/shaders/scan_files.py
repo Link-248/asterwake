@@ -23,6 +23,7 @@ from shader_cache_blocks import cache_blocks
 from shader_capcom import kpka_shaders, mtarc_file
 from shader_containers import chunked, read_container
 from shader_cpck import cpck
+from shader_datnx import DATNX, datnx, datnx_range
 from shader_dbx import dbx
 from shader_generic import GEN_STREAMS, gen_add, gen_more, generic_file
 from shader_glslc import glslc_shaders
@@ -165,6 +166,9 @@ def scan_open(args, ext, stream):
     found = Shaders(); trees = {}
     if head and ext.lower() == '.ucas' and len(args) == 2:
         return scan_partition(path, rel, head, found, trees)
+    if len(args) == 2 and split_config.GENERIC and ext.lower() == '.datnx':
+        extra = datnx(stream, os.path.getsize(path), '/' + rel, found)
+        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
     if len(args) > 2 and args[2][0] == b'ARH':   # ARH1 and ARH2 share archive jobs
         arh_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
@@ -194,6 +198,9 @@ def scan_open(args, ext, stream):
 
 
 def scan_range(path, rel, head, job, found, trees):
+    if job[0] == DATNX:
+        extra = datnx_range(path, rel, job[1], found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
     if head[:4] == MVGL and job[0] == NARROW:
         extra = narrow(path, rel, job[1], found)
         return rel, uniq_keys(found), var_pairs(found), extra or trees

@@ -226,6 +226,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Check the table boundaries, split work by size and visit stored and Doboz members in physical order. Verify NX stage tags and ranges independently.
 - **Check:** `test_split_mvgl_legacy` mixes ordinary data, both codecs and broken entries. `test_split_mvgl_wide` covers the other two index layouts.
 
+### A DATNX archive gives only its stored programs
+
+- **Symptom:** A scan misses stages in compressed members or accepts bytes inside a damaged raw block.
+- **Cause:** The index separates stored and LZHAM members. The compression wrapper alone cannot establish either the decoded size or the end of the member.
+- **Fix:** Validate the index and disjoint ranges, then process members in physical order. Decode one checked 32 KiB dictionary stream per compressed entry and verify its exact extent, length and Adler-32. Split large archives into jobs.
+- **Check:** `test_split_datnx` covers both block types and the surrounding stored programs, empty entries, large ranges, truncation and damaged checksums. `test_split_resume` covers both search identities.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
