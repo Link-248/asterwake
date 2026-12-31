@@ -141,6 +141,11 @@ static cs_result cs_compile(VkDevice dev, PFN_vkCreateComputePipelines create, V
         if (sync) pthread_rwlock_rdlock(&g_pc_access);
         uint64_t start = now_ns();
         out.result = create(dev, cache, 1, &ci, NULL, &out.p);
+        // Qualcomm's compiler gives up on a few large programs (VK_ERROR_UNKNOWN); asked not to optimize it can take them, and a slow dispatch beats a missing one
+        if (out.result == VK_ERROR_UNKNOWN && !(ci.flags & VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT)) {
+            ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT; out.result = create(dev, cache, 1, &ci, NULL, &out.p);
+            VRED("compute pipeline %016llx: the driver could not make it (-13); without optimization: %d", (unsigned long long)cs->key, (int)out.result);
+        }
         out.driver_ns = now_ns() - start;
         if (sync) pthread_rwlock_unlock(&g_pc_access);
         build_end(bs);
