@@ -37,27 +37,14 @@ __attribute__((weak)) void dm_guest_frame_tick(void) {}
 __attribute__((weak)) void companion_frame_tick(uint64_t ticket) { (void)ticket; }   // extras/companion.c: the second screen starts with the first frame
 
 // ---------- The window ----------
-static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_pcv = PTHREAD_COND_INITIALIZER;
-static ANativeWindow *g_win_new; static uint64_t g_win_gen, g_win_ack;   // set by nxhost_set_window; the present thread takes it and acknowledges the generation
+#include "vka_present_window.h"
 static int g_thread_up;
 static void *selftest_main(void *arg);
 void nxhost_set_window(ANativeWindow *w) {
     static int first = 1;
-    if (w) ANativeWindow_acquire(w);
-    // No vka_init() here: this runs on the launcher's UI thread (Native.start, surfaceCreated), and creating the device inside the driver can take over 10 s
-    // (issue 251: Exynos Xclipse RADV, ioctl in vkCreateDevice), which Android reports as an ANR. The host thread's first Vulkan call makes the device; the present
-    // thread starts with it and takes the window from g_win_new (window_take), so a window that came first waits there.
-    pthread_mutex_lock(&g_pmu);
-    if (g_win_new) ANativeWindow_release(g_win_new);   // never taken by the present thread
-    g_win_new = w; uint64_t gen = ++g_win_gen;
-    pthread_cond_broadcast(&g_pcv);
-    if (!w && g_thread_up) {   // surfaceDestroyed: the swapchain must be gone before the launcher returns
-        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_sec += 2;
-        while (g_win_ack < gen) if (pthread_cond_timedwait(&g_pcv, &g_pmu, &dl)) { VRED("the present thread did not let the window go within 2 s"); break; }
-    }
-    pthread_mutex_unlock(&g_pmu);
-    VLOGQ(present, "window %p%s", (void *)w, w ? "" : " (none: presents are dropped)");
+    // Device creation belongs to the first Vulkan call on the host thread. A
+    // surface that arrived first stays pending until the present thread takes it.
+    window_publish(w);
     const char *e = getenv("NXHOST_VK_SELFTEST");
     if (first && w && e && atoi(e) > 0) { first = 0; pthread_t th; if (!pthread_create(&th, NULL, selftest_main, (void *)(intptr_t)atoi(e))) pthread_detach(th); }
     if (w) first = 0;
@@ -767,6 +754,7 @@ static int queue_buffer(void *window, void *buffer, int fence_fd) {
 #endif
 static void window_take(void) {   // g_pmu held
     ANativeWindow *w = g_win_new; uint64_t gen = g_win_gen; g_win_new = NULL;
+    if (w) g_win_held = 1;   // even before the thread that created us has returned
     pthread_mutex_unlock(&g_pmu);
     swap_destroy(1);
     if (g_win) ANativeWindow_release(g_win);
@@ -786,7 +774,7 @@ static void window_take(void) {   // g_pmu held
         else swap_create();
     }
     pthread_mutex_lock(&g_pmu);
-    g_win_ack = gen; pthread_cond_broadcast(&g_pcv);
+    g_win_held = w != NULL; g_win_ack = gen; pthread_cond_broadcast(&g_pcv);
 }
 
 // ---------- The present queue ----------
@@ -1278,13 +1266,15 @@ static void present_fill(uint64_t tk, vka_img *window, const tex_t *t, double pe
 #if VKA_MLFG
     vka_mlfg_present(window, t->serial, it->fence, g_filled[tk % PRING].ns);
 #endif
+    g_pq_fill = tk;
+    pthread_cond_broadcast(&g_pcv);
+    pthread_mutex_unlock(&g_pmu);
+    // Only diagnostics. Neither the completion lock nor a log write can hold
+    // up surfaceDestroyed or prevent the present thread taking this ticket.
     uint64_t res = vka_fence_last(), sent = vka_fence_queued();
     if (res > sent && !vka_worker_on()) { static _Atomic uint64_t n; uint64_t k = atomic_fetch_add(&n, 1) + 1;
         if (k <= 3 || !(k & (k - 1))) VLOG("present ticket %llu came while fence %llu was still being recorded (%llu queued): the present waits for %llu (%llu such presents)",
                                            (unsigned long long)tk, (unsigned long long)res, (unsigned long long)sent, (unsigned long long)sent, (unsigned long long)k); }
-    g_pq_fill = tk;
-    pthread_cond_broadcast(&g_pcv);
-    pthread_mutex_unlock(&g_pmu);
 }
 uint64_t vka_present_inline(const tex_t *t, double period_s, const int crop[4]) { uint64_t tk = vka_present_reserve(); vka_present_fill(tk, t, period_s, crop); return tk; }
 // The replay, before it makes a gate (vka_worker.c qs_gate_cb): every present it filled so far handed to the queue first. Present N is filled when the replay reaches it and

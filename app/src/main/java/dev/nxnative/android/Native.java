@@ -157,8 +157,8 @@ public final class Native {
     /** Whether this host has nxhost_vk_selftest. */
     public static native boolean hasSelftest();
 
-    /** nxhost_vk_selftest(window, frames): blocks for about frames / 60 s. 0 = passed, -1 = not in this host. */
-    public static native int selftest(Surface surface, int frames);
+    /** The graphics test with the current window: blocks for about frames / 60 s. 0 = passed, -1 = not in this host. */
+    public static native int selftest(int frames);
     /** The environment the selftest's Vulkan device is made under (KEY=VALUE: the picked GPU driver), set and logged before {@link #selftest} */
     public static native void selftestEnv(String[] env);
 

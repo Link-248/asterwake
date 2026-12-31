@@ -58,7 +58,12 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
             if (Native.openLog(log.getPath()) != 0) throw new java.io.IOException(Tx.s(R.string.err_cannot_start_reason, log));
             Native.note("graphics selftest: nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + ")" + BuildKind.logNote(Prefs.buildKind()) + "; device " + Build.MANUFACTURER + " " + Build.MODEL
                     + ", Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0]);
-            return Native.hasSelftest();
+            if (!Native.hasSelftest()) return false;
+            // This screen tests the selected package. Apply it before attaching any surface.
+            GpuDriver.Info drv = GpuDriver.selected(SelftestActivity.this);
+            Native.note("graphics selftest: GPU driver: " + (drv == null ? "system" : drv.label() + " (" + drv.dir + ")"));
+            Native.selftestEnv(drv == null ? new String[0] : new String[] {"DM_VK_DRIVER=" + drv.dir.getPath()});
+            return true;
         }, available -> showTest(root, available));
     }
 
@@ -72,17 +77,12 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
     }
 
     @Override public void surfaceCreated(SurfaceHolder h) {
-        if (running || !Native.hasSelftest()) { Native.setSurface(h.getSurface()); return; }
+        Native.setSurface(h.getSurface());
+        if (running || !Native.hasSelftest()) return;
         running = true;
         status.setText(Tx.s(R.string.ready_selftest_running, FRAMES, FRAMES / 60));
         Thread t = new Thread(null, () -> {
-            // The selftest runs on the GPU driver picked on the main screen, as a game does (GpuDriver.env at a game's start). This process is its own and
-            // inherits nothing from the launcher, so without this it always tested the system's driver: a phone whose own driver is Vulkan 1.1 failed here
-            // with a working custom driver picked (GitHub #15: Adreno 650 with Turnip)
-            GpuDriver.Info drv = GpuDriver.selected(SelftestActivity.this);
-            Native.note("graphics selftest: GPU driver: " + (drv == null ? "system" : drv.label() + " (" + drv.dir + ")"));
-            Native.selftestEnv(drv == null ? new String[0] : new String[] {"DM_VK_DRIVER=" + drv.dir.getPath()});
-            int rc = Native.selftest(h.getSurface(), FRAMES);
+            int rc = Native.selftest(FRAMES);
             ui.post(() -> {
                 status.setTextColor(rc == 0 ? Color.GREEN : Color.RED);
                 status.setText(Tx.s(rc == 0 ? R.string.ready_selftest_pass : R.string.ready_selftest_fail, rc));

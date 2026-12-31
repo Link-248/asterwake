@@ -4,6 +4,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 ## Android callbacks
 
+### Home waits for a window the renderer never used
+
+- **Symptom:** Leaving the game before the first picture can stall Home. Closing the graphics test can hand a destroyed surface back to the renderer.
+- **Cause:** Surface destruction waited whenever a present thread existed, even with the only window still pending. It could also miss a window taken before the thread's creator returned. A fence diagnostic held the ticket mutex, and the two-second wait started after that mutex and used wall time. The graphics test took a second copy of the surface on its worker.
+- **Fix:** The main thread alone publishes surfaces. The present thread marks a window held as soon as it takes it and acknowledges release after destroying its swapchain. Drop an untaken reference immediately. Count from callback entry against one monotonic two-second deadline for a held window. Sample fences and write diagnostics outside the ticket mutex. A driver still wedged after the deadline is an open failure.
+- **Check:** `test_android_window_wait.py` covers both sides of the handoff, elapsed lock time, extra wakes and a contended fence diagnostic. `test_android_selftest_window.py` closes the graphics test before its worker starts.
+
 ### Starting a game waits for a provider or an old save
 
 - **Symptom:** The screen stops responding at Play, including on a start after a previous save or a game opened from a document picker.

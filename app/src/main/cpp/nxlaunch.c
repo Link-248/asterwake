@@ -413,8 +413,9 @@ static void program_setup(JNIEnv *env) {
 // A surface can arrive while the readiness dialog is still up, before Native.prepareStart opens the log file and applies env.txt / env-<id>.txt (DM_VK_DRIVER, DM_VK_GPL,
 // DM_VK_MESH, DM_VK_VALIDATE, ...). Hold the window here and hand it to nxhost_set_window only once Native.prepareStart has set the environment
 static ANativeWindow *g_window;
-static pthread_mutex_t g_win_mu = PTHREAD_MUTEX_INITIALIZER;
-static int g_win_ready;
+// Both activities now publish the window only on the main thread. The graphics
+// test sets its environment on the loader thread before creating its view.
+static _Atomic int g_win_ready;
 
 static void host_args(JNIEnv *env, jobjectArray args) {
     g_run.argc = (*env)->GetArrayLength(env, args);
@@ -483,10 +484,8 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_prepareStart(JNIEnv *env
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     if (!atomic_exchange(&g_prepared, 0)) return -1;
-    pthread_mutex_lock(&g_win_mu);
     g_win_ready = 1;
     if (g_window && nxhost_set_window) nxhost_set_window(g_window);
-    pthread_mutex_unlock(&g_win_mu);
     { const char *tc = getenv("DM_TEST_CRASH"); pthread_t ct; if (tc && !strcmp(tc, "native") && !pthread_create(&ct, NULL, test_crash_thread, NULL)) pthread_detach(ct); }
     return start_host_thread();
 }
@@ -502,11 +501,9 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_dropCache(JNIEnv *env, j
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_setSurface(JNIEnv *env, jclass cls, jobject surface) {
     (void)cls;
     ANativeWindow *w = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
-    pthread_mutex_lock(&g_win_mu);
     if (g_win_ready && nxhost_set_window) nxhost_set_window(w);
     if (g_window) ANativeWindow_release(g_window);   // the host takes its own reference when it keeps the window
     g_window = w;
-    pthread_mutex_unlock(&g_win_mu);
 }
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_hasInput(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_input_key != NULL; }
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_deviceAdded(JNIEnv *env, jclass cls, jint device, jstring name, jboolean labelled) {
@@ -651,17 +648,15 @@ JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_hasSelftest(JNIEnv *
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_selftestEnv(JNIEnv *env, jclass cls, jobjectArray envs) {
     (void)cls;
     driver_environment(env, envs, 1);
+    g_win_ready = 1;
 }
-// Blocks for about frames / 60 s: call it on a thread of its own. 0 = every check passed; -1 = this host has no selftest
-JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_selftest(JNIEnv *env, jclass cls, jobject surface, jint frames) {
-    (void)cls; if (!nxhost_vk_selftest) return -1;
-    ANativeWindow *w = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
-    // The selftest never calls Native.start: let setSurface forward its resizes and the null on leaving to the host, as start does for a game
-    pthread_mutex_lock(&g_win_mu); g_win_ready = 1; pthread_mutex_unlock(&g_win_mu);
-    fprintf(stderr, "[nxlaunch] graphics selftest: nxhost_vk_selftest(%p, %d)\n", (void *)w, frames);
-    int r = nxhost_vk_selftest(w, frames);
+// The screen already supplied its latest surface, including NULL after a quick Home.
+// Never install an old reference from the worker after surfaceDestroyed returned.
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_selftest(JNIEnv *env, jclass cls, jint frames) {
+    (void)env; (void)cls; if (!nxhost_vk_selftest) return -1;
+    fprintf(stderr, "[nxlaunch] graphics selftest: nxhost_vk_selftest(%d frames)\n", frames);
+    int r = nxhost_vk_selftest(NULL, frames);
     fprintf(stderr, "[nxlaunch] graphics selftest returned %d: %s\n", r, r ? "FAIL" : "PASS");
-    if (w) ANativeWindow_release(w);   // the replay holds its own reference
     return r;
 }
 

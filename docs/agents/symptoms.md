@@ -280,6 +280,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Threads
 
+- Leaving the game before the first picture can stall Home. Closing the graphics test can hand a destroyed surface back to the renderer. → [Home waits for a window the renderer never used](../reference/threads.md#home-waits-for-a-window-the-renderer-never-used)
 - The screen stops responding at Play, including on a start after a previous save or a game opened from a document picker. → [Starting a game waits for a provider or an old save](../reference/threads.md#starting-a-game-waits-for-a-provider-or-an-old-save)
 - A game or the graphics test can stop answering while its first screen opens. Returning to a stopped game can also stall the screen. → [Back or a helper result during game library loading](../reference/threads.md#back-or-a-helper-result-during-game-library-loading)
 - the game screen stalls when a controller leaves, the display goes dark or a game quickly pauses and resumes. → [Pause waits for phone or controller sensors to disconnect](../reference/threads.md#pause-waits-for-phone-or-controller-sensors-to-disconnect)

@@ -1,4 +1,4 @@
-app/src/main/cpp/nxlaunch.c 878
+app/src/main/cpp/nxlaunch.c 873
 app/src/main/java/dev/nxnative/android/GameActivity.java 941  # one line: the run's record says that the game has no update
 app/src/main/java/dev/nxnative/android/MainActivity.java 834
 app/src/main/java/dev/nxnative/android/MainActivity.java manage 88
@@ -251,7 +251,7 @@ runtime/vulkan/vka_ndsr.c ndsr_fsr4 84
 runtime/vulkan/vka_ndsr.c vka_dlss_fsr4 63
 runtime/vulkan/vka_pass.c 858
 runtime/vulkan/vka_pass.c rp_begin 247
-runtime/vulkan/vka_present.c 1331
+runtime/vulkan/vka_present.c 1321
 runtime/vulkan/vka_present.c fsr_copy 76
 runtime/vulkan/vka_present.c ovl_draw 70
 runtime/vulkan/vka_present.c present_one 229
