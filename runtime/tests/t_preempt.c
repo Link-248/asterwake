@@ -2,7 +2,11 @@
 // to model a host dispatch delay: it is guest-runnable as soon as StartThread or
 // a signal makes it ready, even though Mach still reports it stopped. Its payload
 // must precede the lower-priority caller's return, including delays over 5 ms.
+#include <time.h>
+static int handoff_sleep(const struct timespec *, struct timespec *);
+#define nanosleep handoff_sleep
 #include "guest/hle_thread.c"
+#undef nanosleep
 #include <assert.h>
 #include <unistd.h>
 
@@ -174,6 +178,32 @@ static void scope_free(thr_t *t) {
     h_free(h_slot(t->handle));
     pthread_mutex_unlock(&G);
     pthread_cond_destroy(&t->cv); pthread_cond_destroy(&t->pcv);
+}
+// Run the new worker at the first handoff, after the starter has committed
+// to waiting. The worker needs the starter to publish its next job.
+static _Thread_local thr_t *mover;
+static int moves, new_mask;
+static int handoff_sleep(const struct timespec *ts, struct timespec *left) {
+    if (!mover) return nanosleep(ts, left);
+    if (++moves > 1) { mover->exited = 1; return 0; }   // break the old endless wait
+    thr_t *starter = cur();
+    pthread_setspecific(g_keythr, mover);
+    uint64_t r[32] = {starter->handle, new_mask == 2, new_mask};
+    assert(svc_thread(0x0F, r) && !r[0]);
+    pthread_setspecific(g_keythr, starter);
+    return 0;
+}
+static int move_starter(int mask) {
+    mover = scope_new(&scope_peer[0], 30);
+    mover->started = 0;
+    moves = 0; new_mask = mask;
+    uint64_t r[32] = {mover->handle};
+    assert(svc_thread(0x09, r) && !r[0]);
+    scope_free(mover); mover = NULL;
+    r[0] = main_handle; r[1] = 0; r[2] = 1;
+    assert(svc_thread(0x0F, r) && !r[0]);
+    printf("%s: starter mask 1 to %d during handoff, %d waits\n", moves == 1 ? "PASS" : "FAIL", mask, moves);
+    return moves == 1;
 }
 static void scope_wait(int ev) { uint32_t h = scope_ev[ev][1]; uint64_t r[32] = {0, (uint64_t)&h, 1, (uint64_t)-1}; svc_thread(0x18, r); assert(r[0] == 0); }
 static void scope_signal(int ev) { uint64_t r[32] = {scope_ev[ev][0]}; svc_thread(0x11, r); assert(r[0] == 0); }
@@ -350,6 +380,8 @@ int main(int argc, char **argv) {
     main_handle = svc_thread_main_init();
     condition_order();
     int ok = 1;
+    ok &= move_starter(2);
+    ok &= move_starter(3);
     ok &= native_wait_handoff();
     ok &= native_join_handoff();
     ok &= service_request_start(0);

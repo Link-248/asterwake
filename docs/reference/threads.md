@@ -151,6 +151,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Fix:** `dm_yield_to_core_peers` returns at once for a caller whose mask allows another core, and such a waker is not marked for the handoff (`note_runnable`, `hle_thread.c`); the main thread's mask is 1 (core 0). A pinned waker keeps the handoff as before. `make -C runtime/tests GAME=<id> preempt` has the case (exclusion 7: the signaller's mask is 0x5, and it returns before the woken worker's payload).
 - **Found on:** [Batman: Arkham Knight](../../titles/0100ACD0163D0000/README.md): every route run froze at New Story (frame 7,800 in one, 11,700 in another); with the fix the opening cutscene plays.
 
+### Changing the waker's core during a handoff
+
+- **Symptom:** a worker moves its starter to a free core and waits for work, but the starter never returns from `StartThread`.
+- **Cause:** `dm_yield_to_core_peers` checked the starter's core and affinity only on entry. Even after `SetThreadCoreMask` moved the starter, the worker on the old core still held it. Horizon can schedule both threads once they have separate cores.
+- **Fix:** read the current affinity on each pass. A single bit identifies the only core that can hold the caller. A mask with several bits releases it as in the [ordinary handoff](#a-same-core-handoff-holds-only-a-waker-pinned-to-that-core).
+- **Check:** `t_preempt` changes mask 1 to 2 and to 3 inside the handoff. The starter must return with the higher-priority worker still runnable. The pinned cases still require the worker to finish or block first.
+
 ### Lock-free queues published without barriers
 
 - **Symptom:** the picture stops and stays (sound goes on) at random places, about one run in two: every task worker waits on its own event, and the task a waiter waits for counts a subtask that is marked queued but is in no queue (the ring's head equals its tail).

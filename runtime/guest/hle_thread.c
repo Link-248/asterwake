@@ -255,9 +255,9 @@ void dm_thread_native_wait(int entering) {
 // left both workers in this loop for good, and the game stopped presenting as New Story loaded
 int dm_yield_to_core_peers(int all) {
     thr_t *self = pthread_getspecific(g_keythr); if (!self) return 0;
-    uint64_t bit = 1ull << (__atomic_load_n(&self->core, __ATOMIC_RELAXED) & 63); int waited = 0;   // read without G, as GetCurrentProcessorNumber does
-    if (__atomic_load_n(&self->mask, __ATOMIC_RELAXED) & ~bit) return 0;
-    for (;;) {
+    for (int waited = 0; ; ) {
+        uint64_t bit = __atomic_load_n(&self->mask, __ATOMIC_RELAXED);   // SetThreadCoreMask can move the waker during the handoff
+        if (bit & (bit - 1)) return waited;
         int busy = 0;
         pthread_mutex_lock(&G);
         for (thr_t *t = g_all; t && !busy; t = t->all)
