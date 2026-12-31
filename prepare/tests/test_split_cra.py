@@ -5,7 +5,7 @@ import atexit, io, lz4.block, os, shutil, struct, subprocess, sys, tempfile, uni
 from unittest import mock
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
-import cra
+import cra, scan_jobs
 
 
 def adrp_add(at, reg, target):
@@ -66,6 +66,37 @@ class Table(unittest.TestCase):
         d = bytearray(0x2000); d[0x10:0x14] = b'NRO0'; struct.pack_into('<I', d, 0x24, 0x1000)
         with self.assertRaises(cra.Error): cra.Index(bytes(d))
         with self.assertRaises(cra.Error): cra.Index(bytes(0x100))
+
+
+class Layout2021(unittest.TestCase):
+    """Mario Golf: Super Rush's older layout, through the split's own jobs: the search knew only the newer one and stopped at the archive"""
+    def test_the_split_finds_and_reads_its_files(self):
+        path, plain, table = 'shader/font.bin', bytes(range(40)), 0x4000
+        raw = cra.plain_2021(path, plain.translate(cra.REV8)).translate(cra.REV8)   # (its own inverse, but for the order of the bits and the keys)
+        d = bytearray(0x5000); d[0x10:0x14] = b'NRO0'; struct.pack_into('<I', d, 0x24, 0x1000)
+        words = adrp_add(0x100, 10, table) + [0xb8a07800 | 10 << 5, mov_w(9, 0x2eca), 0x72a00000 | 0xce46 << 5 | 9]
+        struct.pack_into(f'<{len(words)}I', d, 0x100, *words)
+        struct.pack_into('<2i', d, table, -8, -40)   # two records right after the table: the empty first one and the file
+        rec = table + 40
+        struct.pack_into('<II', d, rec + 4, len(raw) ^ cra.SIZE_2021, zlib.crc32(plain) ^ cra.SUM_2021)
+        d[rec + 0xc:rec + 0x11] = (16 ^ cra.OFF_2021).to_bytes(5, 'little')
+        d[rec + 0x11:rec + 0x12 + len(path)] = bytes(cra.REV8[c ^ 2] for c in path.encode()) + b'\0'
+        with tempfile.TemporaryDirectory() as t:
+            archive = Path(t) / '42'; archive.write_bytes(b'CRA.' + bytes(12) + raw)
+            big, rest = scan_jobs.scan_jobs([(str(archive), '42')], nros=[('nro0.nro', bytes(d))])
+            self.assertEqual(rest, [])
+            (_, _, (entry,)), = big
+            self.assertEqual(entry[1], path)
+            with open(archive, 'rb') as f: self.assertEqual(cra.read(f, entry), plain)
+
+    def test_an_archive_without_its_table_costs_only_itself(self):
+        with tempfile.TemporaryDirectory() as t:
+            archive, other = Path(t) / '42', Path(t) / 'other.bin'; archive.write_bytes(b'CRA.' + bytes(60)); other.write_bytes(bytes(64))
+            files = [(str(archive), '42'), (str(other), 'other.bin')]
+            big, rest = scan_jobs.scan_jobs(files)
+        self.assertEqual(rest, files)
+        (_, rel, (kind, why)), = big
+        self.assertEqual((rel, kind), ('42', 'unreadable')); self.assertIn('holds its file table', why)
 
 
 class Scramble(unittest.TestCase):

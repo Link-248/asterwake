@@ -20,7 +20,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '010012101468C000'   # shader_split loads a profile at import; other tests expect no default game
-import decomp, game_archives, scan_cache, scan_files, scan_jobs, shader_blob, shader_generic, shader_glslc, shader_key, shader_program, shader_retro, shader_split, shader_zip, split_config
+import decomp, game_archives, scan_cache, scan_errors, scan_files, scan_jobs, shader_blob, shader_generic, shader_glslc, shader_key, shader_program, shader_retro, shader_split, shader_zip, split_config
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 zstd = decomp.zstd_mod()
@@ -572,7 +572,7 @@ class ZipRecords(unittest.TestCase):
         with contextlib.closing(jobs):
             (path, rel, (_, names)), = next(jobs)
             out = []
-            shader_zip.zip_shaders(path, rel, names, out)
+            shader_zip.zip_shaders(path, rel, names, out, scan_errors.Lost())
             self.assertEqual([v[2] for v in out], [ctl, other])
             self.assertIs(out[0][3], out[1][3])
 

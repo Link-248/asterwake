@@ -189,12 +189,12 @@ def main():
             if nro_size(head) == sz:
                 body = open(p, 'rb').read(); h = hashlib.sha256(body).digest()
                 if h in want: found[h] = (os.path.relpath(p, romfs), 'loose', body)
-            elif head[:8] == smash_arc.MAGIC:
+            elif head[:8] == smash_arc.MAGIC and (entries := smash_arc.files(p)) is not None:
                 # an archive with an index (Super Smash Bros. Ultimate's data.arc): the .nro files among its current files. Its superseded copies, which every older release's NRR still
                 # registers (764 hashes in 14 NRRs, 98 current), are never loaded and are left out
                 indexed += 1; nro = smash_arc.hash40('nro')
                 with open(p, 'rb') as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as m:
-                    for e in smash_arc.files(p):
+                    for e in entries:
                         if e[4] != nro: continue
                         body = smash_arc.read(m, e); h = hashlib.sha256(body).digest()
                         if h in want: found[h] = (f'{os.path.relpath(p, romfs)}#{e[0]:010x}', 'index', body)

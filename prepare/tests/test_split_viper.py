@@ -82,9 +82,17 @@ class ViperZip(unittest.TestCase):
 
     def test_a_damaged_chunk_is_a_red_line_not_an_exception(self):
         disk = bytearray(chained(viper(*nvn2_stage(0x0461)))); disk[8] ^= 0xff
-        data = vzip([('8a2c93ccb633872a', bytes(disk), len(viper(*nvn2_stage(0x0461))), 0, 0)])
-        (rel, keys, pairs, extra), log = self.scan(data, ['8a2c93ccb633872a'])
-        self.assertEqual(keys, {}); self.assertEqual(extra[0], 'unreadable'); self.assertIn('8a2c93ccb633872a', log); self.assertIn('[RED]', log)
+        data = vzip([('8a2c93ccb633872a', bytes(disk), len(viper(*nvn2_stage(0x0461))), 0, 0), member('aa31b510cc6cebaa', viper(*nvn2_stage(0x1462)))])
+        (rel, keys, pairs, extra), log = self.scan(data, ['8a2c93ccb633872a', 'aa31b510cc6cebaa'])
+        self.assertEqual([v[1] for v in keys.values()], ['ps'])   # the damaged member costs itself, not the others of its range
+        self.assertEqual(extra[0], 'unreadable'); self.assertIn('8a2c93ccb633872a', log); self.assertIn('[RED]', log)
+
+    def test_a_newer_zip_version_is_no_stop(self):
+        data = vzip([member('a', b'text')]).replace(struct.pack('<4sHH', b'PK\x01\x02', 45, 45), struct.pack('<4sHH', b'PK\x01\x02', 64, 64))
+        with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as log:
+            path = Path(t) / 'a.pak'; path.write_bytes(data)
+            self.assertEqual(shader_zip.zip_jobs([(str(path), 'a.pak')]), ([], set()))
+        self.assertIn('zip file version 6.4', log.getvalue())
 
     def test_a_shader_binary_that_does_not_add_up_is_not_one(self):
         ctl, code = nvn2_stage(0x1462)

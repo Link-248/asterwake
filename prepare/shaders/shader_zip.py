@@ -18,7 +18,7 @@ def zip_jobs(candidates, parts=64):
     for p, r in candidates:
         try:
             with open(p, 'rb') as source, zipfile.ZipFile(source) as z: zs.append((p, r, [(i.filename, i.file_size) for i in z.infolist() if not i.is_dir()]))
-        except (zipfile.BadZipFile, OSError, ValueError) as e: print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
+        except (zipfile.BadZipFile, NotImplementedError, OSError, ValueError) as e: print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
     jobs, step = [], sum(n for _, _, es in zs for _, n in es) / parts
     for p, r, es in zs:
         cur, size = [], 0
@@ -39,7 +39,7 @@ def zip_stage_ok(st, ctl, code):
     if code[:4] != CS_MAGIC: return len(code) >= 16
     return len(code) >= 0x110 and not any(code[0x30:0x100])
 
-def zip_shaders(path, rel, names, out):
+def zip_shaders(path, rel, names, out, lost):
     """A range of zip members (zip_jobs), each inflated and scanned like a loose file: scan_blob, then whole GLSLC outputs (Portal's .nvsb files: a 0x60-byte 'NVSB' header, then one
     GLSLC output of a vertex and a pixel shader). On a generic split, also take complete raw program records from otherwise unclaimed members"""
     import zipfile
@@ -48,8 +48,8 @@ def zip_shaders(path, rel, names, out):
     magic = CTL_MAGIC if split_config.GENERIC else VIPER_GLSLC
     with open(path, 'rb') as source, zipfile.ZipFile(source) as z:
         for nm in names:
-            d = zip_member(z, nm); n = len(out)
-            label = f'/{rel}/{nm}'
+            label, d, n = f'/{rel}/{nm}', b'', len(out)
+            with lost.part(label): d = zip_member(z, nm)
             scan_blob(d, label, out)
             if len(out) != n or magic not in d: continue
             if d[:4] != b'MSHD': out += glslc_shaders(d, label, need=False)

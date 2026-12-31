@@ -30,13 +30,15 @@ def files(path, regions=False):
     The update rewrote the archive in place and kept the superseded copies, which the file infos still reach (764 NROs for 98 paths); following each path to its file info gives the
     current file only. A regional file (file info flag 0x8000) has one info-to-data entry per region from its index on (the header's region count, 14): regions=True gives every
     region's data (the shader split: 128 of 13.0.5's effect shaders exist only in other regions' files), else the first.
-    → [(path Hash40, absolute offset, stored size, size, extension Hash40)] in offset order, one per data, or None for another file"""
+    → [(path Hash40, absolute offset, stored size, size, extension Hash40)] in offset order, one per data, or None for another file or the first release's older layout"""
     with open(path, 'rb') as f:
         h = f.read(0x38)
         if h[:8] != MAGIC: return None
         file_off, fs_off = struct.unpack_from('<Q', h, 0x10)[0], struct.unpack_from('<Q', h, 0x20)[0]
         f.seek(fs_off); _, size, stored, _ = struct.unpack('<4I', f.read(16))
-        fs = zstd_mod().decompress(f.read(stored))
+        table = f.read(stored)
+        if table[:4] != b'\x28\xb5\x2f\xfd': return None   # 1.0.0 keeps its table in an older layout, not as one zstd frame
+        fs = zstd_mod().decompress(table)
     if len(fs) != size: sys.exit(f'[RED] {path}: file system table inflates to {len(fs):#x} bytes, its header says {size:#x}')
     (tsize, n_paths, n_idx, n_dirs, n_off1, n_hfold, n_info, n_sub, n_data, n_off2, n_data2, _) = struct.unpack_from('<12I', fs, 0)
     version, extra_dirs, extra_files, _, _, extra_f2d, _ = struct.unpack_from('<7I', fs, 0x3c)

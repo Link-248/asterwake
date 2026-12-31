@@ -11,6 +11,7 @@ from mvgl import MVGL
 from nlg import NLG_DICT
 from retro_pak import RFRM
 from romfs import mapped_part, open, os
+from scan_errors import Lost
 from scan_windows import holds, map_file
 from shader_archives import (CPK, CRA, DRP, SMASH_ARC, TTDAT, bea_shaders, cpk_shaders, cra_shaders, drp_shaders, gfpak_shaders,
                              mvgl_shaders, pkz_shaders, smash_arc_shaders, trinity_shaders, ttdat_shaders)
@@ -144,8 +145,8 @@ def scan_open(args, ext, stream):
         pdat_shaders(path, rel, args[2][1], args[2][2], found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if len(args) > 2 and head[:4] in (ZIP, VZIP) and args[2][0] == ZIP:   # members of a zip archive (zip_jobs)
-        disputed = zip_shaders(path, rel, args[2][1], found)
-        return rel, uniq_keys(found), var_pairs(found), ('zip_pairs', disputed) if disputed else trees
+        lost = Lost(); disputed = zip_shaders(path, rel, args[2][1], found, lost)
+        return rel, uniq_keys(found), var_pairs(found), lost.extra() or (('zip_pairs', disputed) if disputed else trees)
     if len(args) > 2 and args[2][0] == UE_LEGACY:   # files of a legacy Unreal pak (ue_legacy_jobs)
         lost = ue_legacy_shaders(path, rel, args[2][1], found, *args[2][2:])
         return rel, uniq_keys(found), var_pairs(found), lost or trees

@@ -1,13 +1,16 @@
 """Archive discovery, job order and targeted profile selection."""
 import collections, contextlib, re, split_config, time
+from archive_fields import unreadable_why
 from game_archives import VZIP, ZIP
 from romfs import open, os, saved_heads
+from scan_errors import no_format
 from shader_archives import CRA, cpk_jobs, cra_jobs, mvgl_jobs, pkz_jobs, smash_arc_jobs, trpfs_jobs, ttdat_jobs
 from shader_capcom import kpka_jobs
 from shader_monolith import arh_jobs
 from shader_resources import PDAT, bdt_jobs, frostbite_jobs, linkdata_jobs, pdat_jobs
 from shader_unreal import ue_legacy_jobs
 from shader_zip import zip_jobs
+from split_decoder import DecoderServiceError
 
 
 def posix_rel(path, root):   # a file's path in the RomFS, with '/' on every system (Windows' relpath gives '\\'): the readers match these, and the map's source column records them
@@ -161,37 +164,47 @@ def archive_candidates(files):
                 dat.add(p)
     return cra, zips, pdat, dat
 
+def indexed(reader, files, bad, **options):
+    """An archive kind's (jobs, paths taken). A failed index costs only its reader: its files go to the ordinary scan, and bad gets a job that names the reason, so the split
+    counts as incomplete and the app goes on without the part (shaders made during play cover it)"""
+    try: return reader(files, **options)
+    except (Exception, SystemExit) as e:
+        if no_format(e) or isinstance(e, DecoderServiceError): raise
+        path, rel = files[0]
+        bad.append((path, rel, ('unreadable', unreadable_why(e, reader.__name__))))
+        return [], set()
+
 def scan_jobs(files, want=None, mains=(), nros=(), archive_sizes=None):
     """The scan's jobs: (archive ranges, the other files). Each archive kind's index sees every file (a PAK's newest copy of a path, an index beside its data); with
     want, only the jobs of those files are kept, in the full scan's order. nros: the game's runtime NROs (runtime_nros), where Camelot's archive keeps its file table"""
     big = [j for p, r in files for j in (linkdata_jobs(p, r) or [])]   # Three Houses' 6.9 GB DATA1.bin: one job per range of entries, not one read of the whole file
-    linkdata = {j[0] for j in big}
-    pak_jobs, paks = kpka_jobs(files)   # Monster Hunter Rise's PAKs: the newest copy of each path, in ranges of entries
-    tr_jobs, trp = trpfs_jobs(files)   # Pokémon Legends: Z-A's Trinity packs (data.trpfs and its index data.trpfd), decoded by the game's own Oodle in the host
-    ue_jobs, uep = ue_legacy_jobs(files, mains=mains, sizes=archive_sizes,
-                                 names=ue_map_entries(files) if want is not None else None)
-    bd_jobs, bdts = bdt_jobs(files)   # Dark Souls Remastered's dvdbnd archives: the entries of each .bdt by its .bhd5 index, in ranges
-    arc_jobs, arcs = smash_arc_jobs(files)   # Super Smash Bros. Ultimate's data.arc: its current files, in ranges
-    pz_jobs, pkzs = pkz_jobs(files)   # Bayonetta 3's PKZ archives, Oodle Kraken decoded by the game's own decoder in the host
-    ck_jobs, cpks = cpk_jobs(files, names=cpk_map_entries(files) if want is not None else None)   # Bayonetta 2's CRI CPK archives (CRILAYLA entries); targeted, the map's entries only
+    linkdata, bad = {j[0] for j in big}, []
+    pak_jobs, paks = indexed(kpka_jobs, files, bad)   # Monster Hunter Rise's PAKs: the newest copy of each path, in ranges of entries
+    tr_jobs, trp = indexed(trpfs_jobs, files, bad)   # Pokémon Legends: Z-A's Trinity packs (data.trpfs and its index data.trpfd), decoded by the game's own Oodle in the host
+    ue_jobs, uep = indexed(ue_legacy_jobs, files, bad, mains=mains, sizes=archive_sizes,
+                          names=ue_map_entries(files) if want is not None else None)
+    bd_jobs, bdts = indexed(bdt_jobs, files, bad)   # Dark Souls Remastered's dvdbnd archives: the entries of each .bdt by its .bhd5 index, in ranges
+    arc_jobs, arcs = indexed(smash_arc_jobs, files, bad)   # Super Smash Bros. Ultimate's data.arc: its current files, in ranges
+    pz_jobs, pkzs = indexed(pkz_jobs, files, bad)   # Bayonetta 3's PKZ archives, Oodle Kraken decoded by the game's own decoder in the host
+    ck_jobs, cpks = indexed(cpk_jobs, files, bad, names=cpk_map_entries(files) if want is not None else None)   # Bayonetta 2's CRI CPK archives (CRILAYLA entries); targeted, the map's entries only
     # Portal's game.zip (Deflate members), Mario Tennis Fever's CRA archive, and Kirby Air Riders' PDAT archives. Each is found by its first bytes, so this opens each
     # file it is given: only the wanted ones, since none of them needs another file (Mario Kart World's 206,326 RomFS files took 29 s here on a Mac and minutes on a
     # Windows PC before the targeted scan had printed anything)
     by_head = files if want is None else [f for f in files if f[1] in want]
     cra_files, zip_files, pdat_files, dat_paths = archive_candidates(by_head)
-    cr_jobs, cras = cra_jobs(cra_files, nros=nros)
-    zp_jobs, zips = zip_jobs(zip_files)
-    ah_jobs, arhs = arh_jobs(files)   # Monolith's ARH1/ARD archives and embedded XBC1/HCPS programs
-    fb_jobs, fbs = frostbite_jobs(files)   # EA SPORTS FC 27's Frostbite bundles, Oodle Leviathan decoded by the game's own decoder in the host
-    pd_jobs, pdats = pdat_jobs(pdat_files)
+    cr_jobs, cras = indexed(cra_jobs, cra_files, bad, nros=nros)
+    zp_jobs, zips = indexed(zip_jobs, zip_files, bad)
+    ah_jobs, arhs = indexed(arh_jobs, files, bad)   # Monolith's ARH1/ARD archives and embedded XBC1/HCPS programs
+    fb_jobs, fbs = indexed(frostbite_jobs, files, bad)   # EA SPORTS FC 27's Frostbite bundles, Oodle Leviathan decoded by the game's own decoder in the host
+    pd_jobs, pdats = indexed(pdat_jobs, pdat_files, bad)
     big += pak_jobs + tr_jobs + ue_jobs + bd_jobs + arc_jobs + pz_jobs + ck_jobs + cr_jobs + zp_jobs + ah_jobs + fb_jobs + pd_jobs
     files = [(p, r) for p, r in files if p not in linkdata and p not in paks and p not in trp and p not in uep and p not in bdts and p not in arcs and p not in pkzs and p not in cpks and p not in cras and p not in zips and p not in arhs and p not in fbs and p not in pdats]
     # Digimon Story Time Stranger's 64-bit MVGL archives and LEGO CITY UNDERCOVER's TT Games DAT archives, among the files no reader above took (so none of theirs changes hands), and
     # only the wanted ones, as by_head. Only seek to a possible DAT signature here, after earlier readers have taken their files. Their jobs come after the others', which keep their places
     rest = files if want is None else [f for f in files if f[1] in want]
-    mv_jobs, mvgls = mvgl_jobs(rest)
-    tt_jobs, tts = ttdat_jobs([(p, r) for p, r in rest if p in dat_paths])
-    big += mv_jobs + tt_jobs
+    mv_jobs, mvgls = indexed(mvgl_jobs, rest, bad)
+    tt_jobs, tts = indexed(ttdat_jobs, [(p, r) for p, r in rest if p in dat_paths], bad)
+    big += mv_jobs + tt_jobs + bad
     files = [(p, r) for p, r in files if p not in mvgls and p not in tts]
     if want is not None: big, files = [j for j in big if j[1] in want], [f for f in files if f[1] in want]
     return big, files

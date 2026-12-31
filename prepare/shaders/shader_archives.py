@@ -237,7 +237,7 @@ def cra_jobs(candidates, parts=64, nros=()):
         import cra
         idx = None
         for _, body in nros:
-            try: idx = cra.Index(body); break
+            try: idx = cra.index(body); break
             except cra.Error: continue
         if idx is None: red(f'/{r}: a CRA archive, and none of the game\'s {len(nros)} NROs (DM_NRO_DIR {os.environ.get("DM_NRO_DIR")}, else those a boot stub packs into main) holds its file table')
         es = idx.files()
@@ -288,7 +288,9 @@ def smash_arc_jobs(files, parts=128):
         if not p.endswith('.arc'): continue   # only .arc files are opened (MT Framework's ARC archives share the extension, not the magic)
         with open(p, 'rb') as f:
             if f.read(8) != smash_arc.MAGIC: continue
-        ents = smash_arc.files(p, regions=True); taken.add(p)   # every region's files: some effects exist only in other regions'
+        ents = smash_arc.files(p, regions=True)   # every region's files: some effects exist only in other regions'
+        if ents is None: continue
+        taken.add(p)
         cur, size, step = [], 0, sum(e[2] for e in ents) / parts
         for e in ents:
             cur.append(e); size += e[2]

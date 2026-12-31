@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import profile_guess as pg
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import game_archives, scan_jobs, shader_zip
+import game_archives, scan_errors, scan_jobs, shader_zip
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -58,7 +58,7 @@ class ZipMembers(unittest.TestCase):
         self.assertEqual(sorted(names), sorted(f'nxcontent/nvsb/{i}.nvsb' for i in range(10)))   # the directory entry is left out
         self.assertGreater(len(jobs), 1)
         out = []
-        for p, r, (_, ns) in jobs: shader_zip.zip_shaders(p, r, ns, out)
+        for p, r, (_, ns) in jobs: shader_zip.zip_shaders(p, r, ns, out, scan_errors.Lost())
         self.assertEqual(out, [])   # zero-filled members hold no shader
 
 

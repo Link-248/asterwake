@@ -152,6 +152,11 @@ class Collect(unittest.TestCase):
         self.assertEqual(data[0x10:0x14], b'NRO0')
         self.assertIn('lz4 b.bin', self.packed('b.bin', data))
 
+    def test_an_archive_with_the_first_releases_table(self):   # Super Smash Bros. Ultimate 1.0.0: its table is no zstd frame, so the archive is searched like any other file
+        import nro_collect, smash_arc, struct
+        head = smash_arc.MAGIC + struct.pack('<4Q', 0x38, 0x38, 0x38, 0x38) + bytes(16) + struct.pack('<4I', 0x40, 0x40, 0x40, 0x40) + bytes(0x40)
+        self.packed('data.arc', head + nro_collect.zstd_mod().compress(nro()))
+
     def test_zstd_with_the_games_dictionary(self):   # Tears of the Kingdom, Switch 2 edition
         import nro_collect
         zstd = nro_collect.zstd_mod()
