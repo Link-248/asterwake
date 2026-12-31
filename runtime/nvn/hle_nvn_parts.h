@@ -1,4 +1,4 @@
-// Shared declarations for the implementations of the console's NVN graphics API.
+// What the parts of NVN, the console's graphics API, share: hle_nvn.c (device, programs, events, queue), hle_nvnpool.c, hle_nvntex.c, hle_nvncmd.c, hle_nvnwindow.c, hle_nvnstate.c, hle_nvndlss.c, hle_nvntiles.c. Only these include it
 #pragma once
 #include "guest/hle.h"
 #include "gpu/nvn_protos.h"
