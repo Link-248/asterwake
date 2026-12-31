@@ -652,7 +652,7 @@ public final class GameListJvmTest {
         write(stamp, "game\t" + tid + "\ninputs\t123456abcdef\ncount\t3\nunreadable\t2\nreader\tc0ffee\n");
         check(Pack.profileFor(pack.dir, tid).reader.equals("c0ffee"), "which app version left them out");
         write(stamp, "game\t" + tid + "\ninputs\t123456abcdef\ncount\t4\n");
-        check(Pack.playableLibrary(pack.dir, tid) == null, "a library that lacks shaders of its own scan does not play");
+        check(Pack.libraryProblem(pack.dir, tid) != null && lib.equals(Pack.playableLibrary(pack.dir, tid)), "the game plays on while the shaders a later search found are made");
         Files.delete(stamp.toPath());
         check(Pack.libraryProblem(pack.dir, tid) != null && lib.equals(Pack.playableLibrary(pack.dir, tid)), "the game plays on while its scan is made again, and when that failed");
         write(stamp, "game\t" + tid + "\ninputs\tfedcba654321\ncount\t4\n");
