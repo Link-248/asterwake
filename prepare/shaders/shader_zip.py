@@ -9,6 +9,7 @@ from shader_glslc import glslc_shaders
 from shader_key import CTL_MAGIC, nvn2_ctl
 from shader_objects import VIPER_GLSLC
 from shader_program import CS_MAGIC, shader_sig, skey, stage_pairs
+from shader_sdc import padded, sdc
 
 
 def zip_jobs(candidates, parts=64):
@@ -42,6 +43,9 @@ def zip_stage_ok(st, ctl, code):
 def read_member(z, name):
     """Some directories use forward slashes and the matching local header uses backslashes.
     Accept only that spelling. Keep the normal ZIP size, overlap and CRC checks."""
+    if split_config.GENERIC and name.lower().endswith('.sdc'):
+        data = padded(z, z.getinfo(name))
+        if data is not None: return data
     try: return zip_member(z, name)
     except zipfile.BadZipFile:
         if not split_config.GENERIC or '/' not in name: raise
@@ -67,6 +71,8 @@ def zip_shaders(path, rel, names, out, lost):
         for nm in names:
             label, d, n = f'/{rel}/{nm}', b'', len(out)
             with lost.part(label): d = read_member(z, nm)
+            if split_config.GENERIC and d and nm.lower().endswith('.sdc'):
+                if sdc(d, label, out, lost) is not NotImplemented: continue
             if split_config.GENERIC and d[:4] == b'CPCK':
                 if cpck(io.BytesIO(d), len(d), label, out, lost=lost) is not NotImplemented: continue
             scan_blob(d, label, out)

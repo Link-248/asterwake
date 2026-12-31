@@ -135,6 +135,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Validate every extent first and reset the bounded history for each entry. Keep readable neighbours if one entry is damaged.
 - **Check:** `test_split_cpck` checks both paths, an overlapping copy and the initial history bytes.
 
+### Shader caches in padded ZIP entries are rejected
+
+- **Symptom:** The ZIP reader interprets zero padding after a stored SDC member as a compressed block.
+- **Cause:** The stored length counts padding, while the checksum and logical length cover just the cache.
+- **Fix:** Check the local header, padding and checksum. Read one indexed or dated zlib stream at a time and verify each stage descriptor. Accept the alternate NVN2 fragment ordinal only here.
+- **Check:** `test_split_sdc` checks both headers, both generations, control tails, checksums, malformed indexes and unrelated members.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

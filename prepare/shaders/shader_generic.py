@@ -55,12 +55,12 @@ class GenState:
         if self.lost: self.short.append(f'{label}: {self.lost} control section(s) with no code area the layout gives')
         return '; '.join(self.short[:3]) + (f' (and {len(self.short) - 3} more)' if len(self.short) > 3 else '') or None
 
-def gen_sph(ctl, code, st):
+def gen_sph(ctl, code, st, pixel_tags=(1,)):
     """An NVN2 graphics header with the type, version and stage named by the control."""
     w = struct.unpack_from('<I', code)[0] if len(code) >= 0x80 else 0
-    return w & 31 == 1 + (st == 'ps') and w >> 5 & 31 in (3, 4) and ctl[0x56] == (st == 'ps')
+    return w & 31 == 1 + (st == 'ps') and w >> 5 & 31 in (3, 4) and ctl[0x56] in (pixel_tags if st == 'ps' else (0,))
 
-def gen_stage(ctl, code, exact):
+def gen_stage(ctl, code, exact, *, pixel_tags=(1,)):
     """The stage of a control section and the code area the generic finder pairs with it, or None when the code area is not its: check()'s test, no control magic in the code
     area (record_problem), a compute shader's thread group filled (split_tables stops the split on a 0), and an NVN2 vertex or pixel code area (no code header) that starts
     with an SPH of that stage's type (1 vertex, 2 pixel) and version (3, 4), as the control section's stage byte says (+0x56: 0 vertex, 1 pixel). Where the layout does not
@@ -68,7 +68,7 @@ def gen_stage(ctl, code, exact):
     compute, task and mesh code has no SPH that names its stage, so it is taken only where the layout is exact"""
     st = glslc_stage(ctl, code) if not re.search(CTL_MAGIC, code) else None   # "in" on a memoryview tests single bytes
     if not st or nvn2_ray(ctl) or check(None, st, ctl, code) or st == 'cs' and not all(compute_facts(ctl)['local']): return None
-    if nvn2_ctl(ctl) and st in ('vs', 'ps') and not gen_sph(ctl, code, st): return None
+    if nvn2_ctl(ctl) and st in ('vs', 'ps') and not gen_sph(ctl, code, st, pixel_tags): return None
     if exact: return st
     if not nvn2_ctl(ctl): return st if code[:4] in (GFX_MAGIC, CS_MAGIC) else None
     return st if st in ('vs', 'ps') else None
