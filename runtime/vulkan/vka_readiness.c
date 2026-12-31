@@ -47,7 +47,7 @@ static const struct { const char *name; VkFormat f; } k_sparse_fmt[] = {
 };
 
 // Guest memory through exported memory or Android's shared buffers (vka_fd_alias.h, vka_ahb_alias.c), as the replay tries it
-static int alias_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, VkDevice dev, PFN_vkGetDeviceProcAddr load, const VkPhysicalDeviceMemoryProperties *mp,
+static int alias_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, VkDevice dev, uint32_t qf, PFN_vkGetDeviceProcAddr load, const VkPhysicalDeviceMemoryProperties *mp,
                        int bda, int fd_ext, int ahb_ext, outbuf *o) {
     vka_fns f = {.vkGetPhysicalDeviceExternalBufferProperties = (PFN_vkGetPhysicalDeviceExternalBufferProperties)gipa(inst, "vkGetPhysicalDeviceExternalBufferProperties"), .vkGetDeviceProcAddr = load};
 #define L(fn) f.fn = (PFN_##fn)load(dev, #fn);
@@ -55,22 +55,23 @@ static int alias_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysic
     L(vkGetDeviceQueue) L(vkCreateCommandPool) L(vkDestroyCommandPool) L(vkAllocateCommandBuffers) L(vkResetCommandBuffer) L(vkBeginCommandBuffer) L(vkEndCommandBuffer)
     L(vkCmdFillBuffer) L(vkCmdCopyBuffer) L(vkCmdPipelineBarrier) L(vkQueueSubmit) L(vkQueueWaitIdle)
 #undef L
-    char why[512]; int ok = vka_alias_probe(&f, pd, dev, 0, mp, bda, fd_ext, ahb_ext, why, sizeof why);
+    char why[512]; int ok = vka_alias_probe(&f, pd, dev, qf, mp, bda, fd_ext, ahb_ext, why, sizeof why);
     vka_ahb_off();   // the replay's own device probes again
     put(o, "memory.fdAlias=%d\nmemory.fdAliasProbe=%s\n", ok, why);
     return ok;
 }
-// A device of its own on queue family 0 tries the guest buffers' placed remap (vka_remap_probe.h), for a driver that advertises placed maps (which can still refuse
+// A device of its own on the replay queue family tries the guest buffers' placed remap (vka_remap_probe.h), for a driver that advertises placed maps (which can still refuse
 // them: PanVK) and for one that has them without advertising them (vka_dev.c vka_placed_probe: Qualcomm 512.863 on the Adreno 740), then the exported-alias fallback.
 // memory.placedUsable / memory.placedProbe say what it found
-static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, int map2_ext, int fd_ext, int ahb_ext, int advertised, outbuf *o, int *fd_alias) {
+static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, uint32_t qf, int map2_ext, int fd_ext, int ahb_ext, int advertised, outbuf *o, int *fd_alias) {
     const char *e = getenv("DM_VK_PLACED_PROBE"); int try_placed = !e || strcmp(e, "0");
 #define I(f) PFN_##f f = (PFN_##f)gipa(inst, #f);
     I(vkCreateDevice) I(vkGetDeviceProcAddr) I(vkGetPhysicalDeviceMemoryProperties)
     I(vkGetPhysicalDeviceFeatures2)
 #undef I
     if (!vkCreateDevice || !vkGetDeviceProcAddr || !vkGetPhysicalDeviceMemoryProperties) { put(o, "memory.placedUsable=0\nmemory.placedProbe=missing device entry points\n"); return 0; }
-    float prio = 1; VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = 0, .queueCount = 1, .pQueuePriorities = &prio};
+    if (qf == UINT32_MAX) { put(o, "memory.placedUsable=0\nmemory.placedProbe=no graphics and compute queue\n"); return 0; }
+    float prio = 1; VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = qf, .queueCount = 1, .pQueuePriorities = &prio};
     const char *exts[5]; uint32_t next = 0;   // placed maps enabled when advertised
     if (map2_ext) exts[next++] = VK_KHR_MAP_MEMORY_2_EXTENSION_NAME;
     if (fd_ext) exts[next++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
@@ -114,7 +115,7 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
     if ((advertised || try_placed) && (!advertised || placed.memoryMapPlaced))
         ok = vka_guest_remap_probe(&probe, dev, type, bda.bufferDeviceAddress, pp.minPlacedMemoryMapAlignment, why, sizeof why);
     put(o, "memory.placedUsable=%d\nmemory.placedProbe=%s\n", ok, why);
-    if (!ok && vka_fd_enabled()) *fd_alias = alias_probe(gipa, inst, pd, dev, vkGetDeviceProcAddr, &mp, bda.bufferDeviceAddress, fd_ext, ahb_ext, o);
+    if (!ok && vka_fd_enabled()) *fd_alias = alias_probe(gipa, inst, pd, dev, qf, vkGetDeviceProcAddr, &mp, bda.bufferDeviceAddress, fd_ext, ahb_ext, o);
     if (vkDestroyDevice) vkDestroyDevice(dev, NULL);
     return ok;
 }
@@ -171,8 +172,15 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
         }
     put(&o, "ext.count=%u\n", nde);
     free(de);
+    // Queues: the replay's one queue is the first family with graphics and compute (vka_dev.c); sparse binds go to the same queue
+    uint32_t nq = 0; vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, NULL);
+    VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp); vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
+    uint32_t qf = vka_graphics_queue(qp, nq);
+    int qsparse = qf < nq && (qp[qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT);
+    put(&o, "queue.graphicsCompute=%d\nqueue.sparseBinding=%d\n", qf != UINT32_MAX, qsparse);
+    free(qp);
     // Placed maps the driver has but does not advertise count as present (the replay uses them the same way: vka_dev.c)
-    int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, map2_ext, fd_ext, ahb_ext == 2, placed, &o, &fd_alias);   // advertised drivers too
+    int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, qf, map2_ext, fd_ext, ahb_ext == 2, placed, &o, &fd_alias);   // advertised drivers too
     int placed_hidden = !placed && placed_ok;
     if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
 
@@ -242,13 +250,6 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     if (mesh) { B("meshShader", fms.meshShader) B("taskShader", fms.taskShader) }
 #undef B
 
-    // Queues: the replay's one queue is the first family with graphics and compute (vka_dev.c); sparse binds go to the same queue
-    uint32_t nq = 0; vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, NULL);
-    VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp); vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
-    uint32_t qf = UINT32_MAX; for (uint32_t i = 0; i < nq && qf == UINT32_MAX; i++) if ((qp[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) qf = i;
-    int qsparse = qf < nq && (qp[qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT);
-    put(&o, "queue.graphicsCompute=%d\nqueue.sparseBinding=%d\n", qf != UINT32_MAX, qsparse);
-    free(qp);
     // Sparse residency images as the replay takes them (vka_dev.c V.sparse_res): binding, 2D residency, the standard block shape, strict non-resident reads, on the queue
     const VkPhysicalDeviceSparseProperties *sp = &p.sparseProperties;
     put(&o, "sparse.standard2DBlockShape=%d\nsparse.nonResidentStrict=%d\n", sp->residencyStandard2DBlockShape ? 1 : 0, sp->residencyNonResidentStrict ? 1 : 0);

@@ -45,6 +45,8 @@ t_dirty_slots: t_dirty_slots.c ../../gpu/nvn_dirty.c ../../guest/crash.c ../../g
 	$(CLANG) $(CFLAGS) -o $@ t_dirty_slots.c ../../guest/crash.c ../../gpu/nvn_dirty.c
 t_dirty_race: t_dirty_race.c ../../gpu/nvn_dirty.c ../../guest/crash.c ../../gpu/nvn_dirty.h $(GAME_H)
 	$(CLANG) $(CFLAGS) -o $@ t_dirty_race.c ../../guest/crash.c
+t_alias: t_alias.c ../vka_fd_alias.h
+	$(CLANG) $(CFLAGS) -I../../../third_party/vulkan-headers/include -o $@ t_alias.c
 t_remap_probe: t_remap_probe.c ../vka_remap_probe.h
 	$(CLANG) $(CFLAGS) -I../../../third_party/vulkan-headers/include -o $@ t_remap_probe.c
 t_dirty_maps: t_dirty_maps.c ../../gpu/nvn_dirty.c ../../guest/crash.c ../../gpu/nvn_dirty.h ../vka_mapbudget.h $(GAME_H)

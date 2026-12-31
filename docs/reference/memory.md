@@ -541,6 +541,22 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** reads of uncached memory cost the CPU time: copying textures out of it and games that read their pools are slower than with a driver that has placed maps. Which kind MediaTek's chips get is not known.
 - **Found on:** nine player reports, all of them MediaTek phones and tablets on the system's driver.
 
+### A shared buffer works at Play and fails the same check at Prepare (Android)
+
+- **Symptom:** the GPU can use shared Android buffers in a game, but the shader capture or GPU preparation process reports zero words received from the GPU. On a device whose first queue family only binds sparse memory, even Readiness can reject a working buffer.
+- **Cause:** capture and preparation remove the command buffers from game submissions. That removed the probe's fill and copy too. Readiness also made its temporary device on queue family zero, which need not accept transfers.
+- **Fix:** the probe submits its own transfers directly on the same graphics and compute family the replay selects. Game submissions during shader work remain empty.
+- **Check:** `runtime/vulkan/tests/t_alias.c` gives the probe an empty submission wrapper and a working device queue in the third family. It also checks that a device losing the writes still fails.
+
+### A GPU without BC textures: most textures empty (Android)
+
+- **Symptom:** (Android, Mali and PowerVR GPUs on the system's driver) shapes are drawn without their textures, black or in one color. The log has `NVN format … has no Vulkan format on this device (VkFormat 131 to 146)`; the readiness file says `feature.textureCompressionBC=0`.
+- **Cause:** most Switch textures are block-compressed (BC1 to BC7), and those GPUs only have ASTC and ETC2.
+- **Fix:** general: `runtime/vulkan/vka_bcsoft.c` makes such an image in a plain format and decodes what is copied into it on the GPU (`vka_bc_decode.comp`, one invocation a block). It sits under the renderer, so uploads, views and copies stay as they are. Installed only where the GPU lacks the formats; `DM_VK_BC_DECODE=1` uses it anywhere, to test it.
+- **Check:** `runtime/tests/test_vka_bc.py` compares the shader's own source with `third_party/bc_decoder`. The log says `BC textures are decoded into plain ones when they are loaded`.
+- **Open:** textures take two to eight times the memory. Blocks cannot be copied out of such an image again (said once in the log).
+- **Found on:** the Pixel 9 Pro's own driver, beside the reports of the entry above.
+
 ### A log line inside a placed-memory swap stops every thread (Android)
 
 - **Symptom:** on the phone a game stops for good, not crashed: no more frames, and the log stops in the middle of the frame statistics (no audio lines, no control lines, no watchdog line either).

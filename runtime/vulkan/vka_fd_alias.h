@@ -22,6 +22,42 @@ void vka_ahb_off(void);
 VkResult vka_ahb_create(vka_fns *f, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, VkDeviceSize n, int bda, vka_fd_memory *out);
 int vka_ahb_probe(vka_fns *f, VkDevice dev, uint32_t qf, const VkPhysicalDeviceMemoryProperties *mp, int bda, char *why, size_t whyn);
 
+// Both the temporary device and replay need a family that can run the probe's transfers and the game's graphics and compute.
+static uint32_t vka_graphics_queue(const VkQueueFamilyProperties *families, uint32_t count) {
+    const VkQueueFlags both = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+    for (uint32_t i = 0; i < count; i++) if ((families[i].queueFlags & both) == both) return i;
+    return UINT32_MAX;
+}
+
+// The words of n bytes that arrive when the GPU fills the buffer and the CPU reads it through the alias, and the other way round (copied back within the buffer by the GPU,
+// so that nothing but this memory is needed): 0..n/8 each. Two rounds: what the cache still holds of the first is what the second would read wrongly
+static VkResult vka_alias_exchange(vka_fns *f, VkDevice dev, uint32_t qf, const vka_fd_memory *m, volatile uint32_t *p, size_t n, size_t *gpu, size_t *cpu) {
+    size_t half = n / 2, words = half / 4; *gpu = *cpu = words;
+    // Prepare empties guest submissions. This transfer belongs to the probe and must reach the device.
+    PFN_vkQueueSubmit submit = (PFN_vkQueueSubmit)f->vkGetDeviceProcAddr(dev, "vkQueueSubmit");
+    if (!submit) return VK_ERROR_INITIALIZATION_FAILED;
+    VkQueue q; f->vkGetDeviceQueue(dev, qf, 0, &q);
+    VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = qf}; VkCommandPool pool;
+    VkResult r = f->vkCreateCommandPool(dev, &pi, NULL, &pool); if (r) return r;
+    VkCommandBufferAllocateInfo ca = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1}; VkCommandBuffer cb;
+    r = f->vkAllocateCommandBuffers(dev, &ca, &cb);
+    for (uint32_t round = 0; round < 4 && !r; round++) {
+        uint32_t v = 0x5a5a0000u + round; int fill = !(round & 1); size_t seen = 0;
+        for (size_t i = 0; i < words; i++) { p[i] = fill ? 0 : v ^ (uint32_t)i; p[words + i] = 0; }
+        VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+        if ((r = f->vkResetCommandBuffer(cb, 0)) || (r = f->vkBeginCommandBuffer(cb, &cbi))) break;
+        if (fill) f->vkCmdFillBuffer(cb, m->buf, 0, half, v); else { VkBufferCopy c = {0, half, half}; f->vkCmdCopyBuffer(cb, m->buf, m->buf, 1, &c); }
+        VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+        f->vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+        if ((r = f->vkEndCommandBuffer(cb))) break;
+        VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+        if ((r = submit(q, 1, &si, VK_NULL_HANDLE)) || (r = f->vkQueueWaitIdle(q))) break;
+        for (size_t i = 0; i < words; i++) seen += fill ? p[i] == v : p[words + i] == (v ^ (uint32_t)i);
+        size_t *least = fill ? gpu : cpu; if (seen < *least) *least = seen;
+    }
+    f->vkDestroyCommandPool(dev, pool, NULL); return r;
+}
+
 static void vka_fd_destroy(vka_fns *f, VkDevice dev, vka_fd_memory *m) {
     if (m->fd >= 0) close(m->fd);
     if (m->mapped) f->vkUnmapMemory(dev, m->mem);
