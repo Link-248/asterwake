@@ -1932,6 +1932,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Check (2026-11-11, Odin 2 Portal, Adreno 740, Turnip Mesa 26.0.0, Ocarina of Time in Kokiri Forest, two 3-minute runs each):** with `DM_VK_PRESENT_GATE_WAIT=0`, 540-599 of every 600 frames went to the queue with a gate pending. With the default, 0 did (2 in the first 600 of one run); 546-600 of 600 waited, 1.4-2.0 ms on average, 4-35 ms at most. The frame rate was the same (8-30 fps in that spot either way). Whether the tearing is gone to the eye: not yet confirmed on the device.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game) on Turnip (tearing and rubber-banding at any resolution; upstream issues #128 and #129 describe black lines on Turnip that a screenshot does not show).
 
+### Black picture with every draw missing its vertex shader
+
+- **Symptom:** presentation and sound continue. The unbound draw count rises while the graphics pipeline count stays at zero.
+- **Cause:** the replay reached a vertex draw without a vertex module. This can happen with an empty vertex binding or with a bound program that supplied no vertex stage. A known key absent from the shader library takes a separate path.
+- **Check:** the first four warnings give the vertex and fragment program serials. Zero means an empty binding. The keys mask has one bit per input to `ProgramSetShaders`, in input order. A clear bit means the recorded program lacks that saved key. With every bit set, check which stages the program supplied and which ones the command bound.
+- **Open:** the warning cannot establish whether a missing binding was never set or was cleared. Replay cannot safely choose another program.
+
 ### Skipped work warning
 
 - **Symptom:** (Android) part of a game's picture is missing or the game is wrong in places, with `[RED] vk:` lines in the log about pipelines, shaders or mesh draws that were refused or skipped; a player has no way to tell that another GPU driver (a Turnip build against the system's, or the reverse) may draw it.

@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.parts import whole
+from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -12,6 +12,35 @@ VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 @unittest.skipUnless(shutil.which("cc"), "C compiler required")
 class LayerBind(unittest.TestCase):
+    def test_missing_vertex_program(self):
+        parts = VK / "vka_draw_parts.h"
+        code = r"""
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+typedef struct { unsigned serial, nstage, ready; } prog_t;
+static int reads;
+static int nvn_prog_key_ready(const prog_t *p, unsigned i, uint8_t *key) { reads++; return p->ready >> i & 1; }
+#define COUNT_SKIP_AS(why, c) ((void)0)
+#define VRED(...) printf(__VA_ARGS__), puts("")
+""" + take(parts, "SKIP_AS SKIP_WHY vertex_key_mask SKIP_VERTEX") + r"""
+static void draw(prog_t *v, prog_t *f) { SKIP_VERTEX(v, f); }
+int main(void) {
+    prog_t v = {22, 2, 1}, f = {33, 1, 1};
+    draw(NULL, &f); draw(&v, &f); v.ready = 3; draw(&v, &v);
+    draw(NULL, NULL); draw(&v, &f);
+    return reads != 4;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'vertex'
+            subprocess.run(['cc', '-std=gnu11', '-x', 'c', '-', '-o', exe], input=code, text=True, check=True)
+            lines = subprocess.check_output([exe], text=True).splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertIn('vertex program 0', lines[0])
+        self.assertIn('vertex program 22, 2 slots, keys 0x1, fragment program 33', lines[1])
+        self.assertIn('keys 0x3, fragment program 22', lines[2])
+
     def test_invalid_stage_is_not_a_short_bind(self):
         nvn = Path(__file__).resolve().parents[2] / 'runtime/nvn'
         source = whole(nvn / "hle_nvn.c")

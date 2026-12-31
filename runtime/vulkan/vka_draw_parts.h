@@ -60,6 +60,18 @@ extern uint32_t g_claim_words;
 #define SKIP(...) SKIP_WHY(VKS_OTHER, __VA_ARGS__)
 #define SKIP_WHY(why, ...) SKIP_AS(why, VKS_N, __VA_ARGS__)
 #define SKIP_AS(why, c, ...) do { COUNT_SKIP_AS(why, c); static _Atomic int n_; if (atomic_fetch_add(&n_, 1) < 4) VRED(__VA_ARGS__); return; } while (0)
+// Only in the bounded warning. Read saved keys without asking for a new
+// one from a program whose code the game may already have released.
+static inline unsigned vertex_key_mask(const prog_t *p) {
+    uint8_t key[8]; unsigned mask = 0;
+    if (p) for (unsigned i = 0; i < p->nstage && i < 6; i++)
+        if (nvn_prog_key_ready(p, i, key)) mask |= 1u << i;
+    return mask;
+}
+#define SKIP_VERTEX(v, f) SKIP_WHY(VKS_UNBOUND, \
+    "draw with no vertex shader bound: skipped (vertex program %llu, %u slots, keys %#x, fragment program %llu)", \
+    (unsigned long long)((v) ? (v)->serial : 0), (v) ? (v)->nstage : 0u, vertex_key_mask(v), \
+    (unsigned long long)((f) ? (f)->serial : 0))
 int draws_on(void);
 void vka_dstate_reset(vka_dstate *d);
 enum { LH_GATHER, LH_INLINE, LH_ALIGN, LH_INDEX, LH_COUNT, LH_BIND, LH_TEX };
