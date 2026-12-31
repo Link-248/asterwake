@@ -21,7 +21,8 @@ XLATE = os.environ.get('DMSH_TEST_XLATE')
 EXIT = inst(0x94d, fields=((87, 3, 7),))
 SLOT = 1
 ENTRY = inst(0xab9, 4, fields=((38, 16, 0x10 + 0x10 * SLOT), (73, 3, 5)))   # ULDC.64 UR4, c[0][the slot's entry]
-TEST = inst(0x919, 20, fields=((72, 8, 0x21),)) + inst(0x80c, 0, 20, ((32, 32, 5), (68, 3, 7), (76, 3, 1), (84, 3, 7), (87, 3, 7)))   # P0 = a comparison with the group's number
+COMPARE = inst(0x80c, 0, 20, ((32, 32, 5), (68, 3, 7), (76, 3, 1), (84, 3, 7), (87, 3, 7)))
+TEST = inst(0x919, 20, fields=((72, 8, 0x21),)) + COMPARE   # P0 = a comparison with the group's number
 
 
 def load(offset, size=4, always=7, rd=12): return inst(0x981, rd, fields=((32, 6, 4), (40, 24, offset), (64, 3, 7 - always), (72, 1, 1), (73, 3, size), (91, 1, 1)))   # LDG R12, [UR4 + offset]
@@ -88,6 +89,7 @@ class SlotImages(unittest.TestCase):
             with self.subTest(size=len(choice)):
                 self.assertEqual(self.images(TEST + choice + atomic(3)), [(abi.KIND_IMG_UBO, SLOT, 0x20)])
 
+    @unittest.skipUnless(run.fixture.VAL and run.fixture.DIS, 'needs SPIR-V Tools')
     def test_maxwell_spilled_image_atomic(self):
         surface = run.Surfaces()
         programs = []
@@ -102,14 +104,17 @@ class SlotImages(unittest.TestCase):
             self.assertEqual(env.texels, {(11, 12): [10]})
             self.assertEqual({path[0]: v for (_, path), v in env.shared.items()}[run.SINK], 3)
 
-    def test_two_handles_are_not_guessed(self):
-        """A store through one of two handles, chosen as the shader runs, names neither"""
+    def test_both_images_get_bindings(self):
         choice = TEST + direct(6) + direct(8, 0x28) + select(6, 8)
-        self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(choice + store(3))])
-        zero = TEST + direct(6) + select(6, 255)
-        self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(zero + store(3))])
-        other = under_guard(load(0x28))
-        self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(TEST + load(0x20) + other + store(3))])
+        branch = TEST + load(0x20) + under_guard(load(0x28))
+        for setup in (choice, branch):
+            with self.subTest(size=len(setup)):
+                self.assertCountEqual(self.images(setup + store(3)), [(abi.KIND_IMG_UBO, SLOT, off) for off in (0x20, 0x28)])
+
+    def test_unknown_alternatives_are_not_folded(self):
+        for other in (255, 20):
+            choice = TEST + direct(6) + select(6, other)
+            self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(choice + store(3))])
 
     def test_a_parked_address_that_may_be_overwritten_is_not_guessed(self):
         overwrite = TEST + under_guard(spill(0x387, 20, 0))
@@ -132,6 +137,51 @@ class SlotImages(unittest.TestCase):
             pair = index + entry(6, 0) + entry(7, 1) + spill(put, 6, 0, 21) + spill(put, 7, 4, 21)
             pair += reload(get, 6, 0, 21) + reload(get, 7, 4, 21) + inst(0x381, 12, 6, ((40, 24, 0x20), (72, 1, 1), (73, 3, 4)))
             self.assertEqual(self.images(pair + atomic(3)), [(abi.KIND_IMG_UBO, SLOT, 0x20)])
+
+
+class ChoiceLane(run.ImageLane):
+    """Each descriptor has distinct storage. Record even a read of the wrong image."""
+    def exec(self, op, a):
+        if op in ('OpImageWrite', 'OpImageRead', 'OpImageTexelPointer'):
+            if op == 'OpImageTexelPointer':
+                vid = self.v(a[1]).key
+            else:
+                vid = self.v(a[0] if op == 'OpImageWrite' else a[1])[1]
+            slot = int(self.mod.names[vid].split('_cb')[1].split('_')[0])
+            self.env.accesses.append(slot)
+            self.env.texels = self.env.images[slot]
+        return super().exec(op, a)
+
+
+@unittest.skipUnless(XLATE and run.fixture.VAL and run.fixture.DIS, 'needs the translator and SPIR-V Tools')
+class Choices(unittest.TestCase):
+    def test_exactly_one_image(self):
+        # P0 depends on c3[0]. The alternatives are distinct handles at c4[0x20] and c5[0x28].
+        setup = b''.join(direct(i + 2, 4 * (i + 1), 3) for i in range(6)) + direct(20, 0, 3) + COMPARE
+        pick = direct(10) + direct(11, 0x28, 5) + select(10, 11)
+        branch = direct(12, 0x28, 5) + under_guard(direct(12))
+        read = inst(0x998, 8, 2, ((64, 8, 12), (61, 3, 3), (72, 4, 15), (81, 3, 7)))
+        cases = [('store', pick + store(3), 0), ('load', branch + read, 4), ('atomic', pick + atomic(3), 1),
+                 ('reduce', branch + atomic(3, 255), 0)]
+        for put, get in ((0x387, 0x983), (0x388, 0x984)):
+            cases.append(('atomic', pick + spill(put, 12, 16) + reload(get, 12, 16) + atomic(3), 1))
+        programs = [setup + code + b''.join(spill(0x388, 8 + i, 4 * (run.SINK + i)) for i in range(n)) + EXIT for _, code, n in cases]
+        modules, _ = run.translate(programs, arch='sm86')
+        for (op, code, n), (mod, _) in zip(cases, modules):
+            for test, chosen in ((1, 4), (8, 5)):
+                with self.subTest(op=op, chosen=chosen, size=len(code)):
+                    data = [7, 9, 10, 11]
+                    env = run.Env(mod, run.c3([test, 11, 12, *data]) | {('c4', 8): 31, ('c5', 10): 92})
+                    before = {4: [3, 4, 5, 6], 5: [70, 71, 72, 73]}
+                    env.images = {k: {(11, 12): list(v)} for k, v in before.items()}
+                    env.texels, env.accesses = {}, []
+                    for _ in ChoiceLane(env, 0).run(): pass
+                    self.assertEqual(env.accesses, [chosen])
+                    shared = {path[0]: v for (_, path), v in env.shared.items()}
+                    self.assertEqual([shared[run.SINK + i] for i in range(n)], before[chosen][:n])
+                    if op != 'load':
+                        before[chosen] = data if op == 'store' else [before[chosen][0] + data[0]]
+                    self.assertEqual(env.images, {k: {(11, 12): v} for k, v in before.items()})
 
 
 if __name__ == '__main__': unittest.main()

@@ -30,18 +30,29 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             _slotAddresses = context.Ampere && context.Stage == ShaderStage.Compute;
         }
 
-        public static void RunPass(TransformContext context) => new UniformSlotImages(context).Run();
+        public static void RunPass(TransformContext context) => new UniformSlotImages(context).Run(context);
 
-        private void Run()
+        private void Run(TransformContext context)
         {
             foreach (BasicBlock block in _blocks)
             {
-                foreach (INode node in block.Operations)
+                LinkedListNode<INode> next;
+                for (LinkedListNode<INode> node = block.Operations.First; node != null; node = next)
                 {
-                    if (node is TextureOperation texOp && texOp.Inst.IsImage() && texOp.Flags.HasFlag(TextureFlags.Bindless) &&
-                        texOp.GetSource(0).Type != OperandType.ConstantBuffer && TryFindWord(texOp.GetSource(0), block, out Operand word))
+                    next = node.Next;
+                    if (node.Value is not TextureOperation image || !image.Inst.IsImage() || !image.Flags.HasFlag(TextureFlags.Bindless) ||
+                        image.GetSource(0).Type == OperandType.ConstantBuffer || !TryFindWords(image.GetSource(0), block, out List<Operand> words))
                     {
-                        texOp.SetSource(0, word);
+                        continue;
+                    }
+
+                    if (words.Count == 1)
+                    {
+                        image.SetSource(0, words[0]);
+                    }
+                    else
+                    {
+                        ImageChoice.Replace(context, node, image, words);
                     }
                 }
             }
@@ -49,9 +60,9 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
         // A slot load and a direct read of c[3 + slot] can name the very same word. Only fold a
         // choice when every path agrees. Keep LDG.P's absent path separate from an explicit zero handle.
-        private bool TryFindWord(Operand handle, BasicBlock block, out Operand word)
+        private bool TryFindWords(Operand handle, BasicBlock block, out List<Operand> words)
         {
-            word = null;
+            words = new();
             HashSet<Operand> visited = new();
             Stack<Operand> pending = new();
             List<Operand> sources = new();
@@ -92,15 +103,23 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     return false;
                 }
 
-                if (word != null && word.Value != value.Value)
-                {
-                    return false;
-                }
-
-                word = value;
+                AddWord(words, value);
             }
 
-            return word != null && (!sawZero || guardedLoad);
+            return words.Count != 0 && (!sawZero || (guardedLoad && words.Count == 1));
+        }
+
+        private static void AddWord(List<Operand> words, Operand value)
+        {
+            foreach (Operand word in words)
+            {
+                if (word.Value == value.Value)
+                {
+                    return;
+                }
+            }
+
+            words.Add(value);
         }
 
         // Only words the host can bind as a storage image (vk_layout.py ubo_img and shader_job.py decode_tex).
