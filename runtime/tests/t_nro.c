@@ -16,10 +16,11 @@ int hle_implements(const char *name) { return !strcmp(name, "vkGetInstanceProcAd
 int svc_nro_deactivate(module_t *m) { m->loaded = 0; return 1; }   // no memory mappings in this fixture
 
 typedef struct {
+    uint64_t header;
     Elf64_Sym sym[4];
     char names[32];
     Elf64_Dyn dyn[3];
-    Elf64_Rela rel[3];
+    Elf64_Rela rel[5];
     uint64_t slots[3], value, bss;
 } image;
 static image images[3];
@@ -40,7 +41,10 @@ static void fixture(int i) {
     im->sym[3] = (Elf64_Sym){.st_name = 13, .st_info = STB_WEAK << 4};
     im->dyn[0] = (Elf64_Dyn){.d_tag = DT_RELA, .d_un.d_ptr = offsetof(image, rel)};
     im->dyn[1] = (Elf64_Dyn){.d_tag = DT_RELASZ, .d_un.d_val = sizeof im->rel};
-    for (int k = 0; k < 3; k++) im->rel[k] = (Elf64_Rela){.r_offset = offsetof(image, slots) + 8 * k, .r_info = (uint64_t)(k + 1) << 32 | R_AARCH64_ABS64, .r_addend = k == 0 ? 8 : 0};
+    // NONE has no slot, both as an all-zero entry and when it names a symbol that will bind later.
+    im->header = 42;
+    im->rel[1] = (Elf64_Rela){.r_offset = offsetof(image, value), .r_info = (uint64_t)1 << 32};
+    for (int k = 0; k < 3; k++) im->rel[k + 2] = (Elf64_Rela){.r_offset = offsetof(image, slots) + 8 * k, .r_info = (uint64_t)(k + 1) << 32 | R_AARCH64_ABS64, .r_addend = k == 0 ? 8 : 0};
     build_symhash(m);
     if (!i) { m->loaded = 1; g_loaded[g_nloaded++] = m; return; }
     m->nro = 1; m->data_off = offsetof(image, slots); m->pristine_len = offsetof(image, bss) - m->data_off; m->key_page_off = sizeof *im;
@@ -74,6 +78,7 @@ int main(void) {
     // An NRO's imports count, loaded or not (Mario Tennis Fever: main is a boot stub, and the game's code is one NRO): test2 imports "late", no module is named main
     assert(dm_game_imports("lat") && !dm_game_imports("nothing"));
     relocate(&g_mod[0]);
+    assert(images[0].header == 42 && images[0].value == 0);
     assert(images[0].slots[0] == (uint64_t)&missing + 8);
     assert(images[0].slots[1] == 0 && images[0].slots[2] == 0);
     assert(!guest_sym("shared"));
@@ -81,6 +86,7 @@ int main(void) {
 
     assert(!g_mod[1].pristine && !g_mod[2].pristine);
     load(2); load(1);   // deliberately opposite to manifest/hash order
+    assert(images[0].value == 0 && images[1].value == 123 && images[2].value == 123);
     assert(g_mod[1].pristine && g_mod[2].pristine);
     uint64_t second = (uint64_t)&images[2].value, first = (uint64_t)&images[1].value;
     assert((uint64_t)guest_sym("shared") == second);

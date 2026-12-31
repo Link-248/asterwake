@@ -170,7 +170,7 @@ runtime/guest/hle_svc.c svc_dispatch 383  # its size on 2026-12-30, when the lim
 runtime/guest/hle_thread.c 1980
 runtime/guest/hle_thread.c svc_thread_dump 91
 runtime/guest/hle_thread.c svc_thread_impl 305
-runtime/guest/loader.c 1112  # its size on 2026-12-30, when the limits became exact
+runtime/guest/loader.c 1109  # its size on 2026-12-30, when the limits became exact
 runtime/guest/loader.c read_layout 73
 runtime/input/hle_hid.c 1653
 runtime/media/hle_audio.c 980

@@ -535,6 +535,13 @@ Where no padding lies within reach of both ends, `reach_via` takes two hops (202
 
 ## Relocations and module layout
 
+### Empty entries in an AArch64 relocation table
+
+- **Symptom:** the loader faults in `relocate` at startup trying to write the first word of an executable module.
+- **Cause:** an all-zero RELA entry has type `R_AARCH64_NONE`. It describes no change to the image. Treating it as a symbol relocation bound symbol zero and used the offset zero as a destination in the already sealed text.
+- **Fix:** `runtime/guest/loader.c` checks the relocation type before using the symbol or the slot, including when rebinding imports on an NRO load or unload and when computing `DM_LOADHASH`.
+- **Check:** `runtime/tests/t_nro.c` mixes empty entries and a named `NONE` with live imports. The header and data stay intact while the imports bind and rebind.
+
 ### Packed relative relocations (DT_RELR)
 
 - **Symptom:** every pointer in `.data` / the GOT is a module offset, crashes everywhere.
