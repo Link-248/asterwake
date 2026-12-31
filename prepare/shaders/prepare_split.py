@@ -15,7 +15,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
-import archive_fields, decomp, romfs, scan_cache, scan_files, scan_pool, shader_archives, shader_split, split_config, split_decoder, unmarked
+import archive_fields, decomp, romfs, scan_cache, scan_files, scan_pool, scan_watch, shader_archives, shader_split, split_config, split_decoder, unmarked
 import nup
 
 INPUT_LIMIT = 8 << 20
@@ -141,6 +141,7 @@ class FileWorkers:
     def spread(self, todo, progress, more):
         """Results from the workers as they finish; what they leave goes to self.here. more(running) → whether another batch may start beside those"""
         futures, todo, pending = {}, collections.deque(todo), set()
+        self.scan_here.batches = futures
         while todo or pending:
             while todo and (not pending or more(len(pending))):
                 first, jobs = todo.popleft()
@@ -225,6 +226,7 @@ class PrepareScan:
         self.cache = cache
         self.sources = sources
         self.hits = self.decoded = 0
+        self.reading, self.batches = None, {}   # for scan_watch: [the job in hand here], the workers' futures → (index, jobs)
         self.known, self.empty = {}, set()
         if cache:
             cache.mkdir(parents=True, exist_ok=True)
@@ -236,6 +238,10 @@ class PrepareScan:
             if self.sources is None: self.sources = search_tools()
             h.update(self.sources)
             self.tools = h.digest()
+
+    def in_hand(self):
+        here = self.reading
+        return ([here] if here else []) + [jobs for f, (_, jobs) in list(self.batches.items()) if f.running()]
 
     def decode(self, data, dictionary):
         zstd = decomp.zstd_mod()
@@ -369,12 +375,14 @@ class PrepareScan:
             group = jobs[i:i + self.width]
             pending = collections.deque(self.submit(j) for j in group)
             for job in group:
+                self.reading = [job]
                 item = pending.popleft()
                 raw = item.result() if item else None
                 if raw is not None: self.decoded += 1
                 results.append(scan_files.scan_file(job, raw))
                 del item, raw
                 if completed: completed(len(results), results[-1])
+        self.reading = None
         return results
 
 
@@ -395,12 +403,13 @@ def main():
                 import split_romfs
                 image = split_romfs.load(root.parent)
                 source = split_romfs.shader_source(image, main.parent)
-            if tool == 'shader_split.py':
-                import nso
-                try: shader_split.main()
-                except nso.Error as e: archive_fields.red(str(e))
-            else:
-                runpy.run_path(str(HERE.parent / 'pack/split_android.py'), run_name='__main__')
+            with scan_watch.watching(scan.in_hand):
+                if tool == 'shader_split.py':
+                    import nso
+                    try: shader_split.main()
+                    except nso.Error as e: archive_fields.red(str(e))
+                else:
+                    runpy.run_path(str(HERE.parent / 'pack/split_android.py'), run_name='__main__')
             if source:
                 if source != split_romfs.shader_source(image, main.parent):
                     archive_fields.red('staged modules changed during shader split')
