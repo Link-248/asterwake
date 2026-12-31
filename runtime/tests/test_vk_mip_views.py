@@ -93,9 +93,13 @@ static void dirty(int **ids, int *n, int *cap, uint8_t **flag, int max, int id) 
 static int vka_fmt_of(int f, vka_fmt *out) { return 0; }
 static uint32_t view_start, view_count, view_layer, view_layers;
 static VkImageViewType view_kind;
+static VkImageUsageFlags view_need;
+static VkComponentMapping components;
 static VkImageView image_view(vka_img *i, VkFormat f, VkImageViewType type, VkImageAspectFlags asp,
                               uint32_t lv, uint32_t nl, uint32_t a, uint32_t na, const VkComponentMapping *m,
                               VkFormat *actual, VkImageUsageFlags need) {
+    view_need = need;
+    components = m ? *m : (VkComponentMapping){0};
     view_start=lv; view_count=nl; view_kind=type; view_layer=a; view_layers=na;
     return (VkImageView)(uintptr_t)1;
 }
@@ -227,7 +231,18 @@ static void sparse_views(void) {
     e.v.set_layers=1; e.v.min_layer=1; e.v.nlayers=1;
     LEVELS(array,0,1,2);
     LEVELS(flat,1,0,1); // storage keeps its requested level
-    e.img=1; LEVELS(flat,0,2,1); e.img=0; // RegisterImage through the pool
+    e.img=1; LEVELS(flat,0,2,1); // explicit sampled binding of that registration
+    e.v.set_swizzle=1;
+    e.v.swz[0] = NVN_TEXTURE_SWIZZLE_ONE;
+    LEVELS(-1,0,0,1);  // the actual RegisterImage slot
+    assert(view_need==VK_IMAGE_USAGE_STORAGE_BIT && components.r==VK_COMPONENT_SWIZZLE_IDENTITY);
+    im.vtrack=0;
+    LEVELS(-1,0,0,1);
+    e.img=0;
+    LEVELS(-1,0,0,3);
+    assert(view_need==VK_IMAGE_USAGE_SAMPLED_BIT && components.r==VK_COMPONENT_SWIZZLE_ONE);
+    im.vtrack=1;
+    e.v.set_swizzle=0;
     e.v.min_layer=0; e.v.nlayers=6;
     LEVELS(VK_IMAGE_VIEW_TYPE_CUBE,0,1,2);
     e.v.nlayers=12;

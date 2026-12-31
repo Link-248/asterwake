@@ -1048,6 +1048,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - long frames during play in a game that streams its areas. Ocarina of Time on the AYN Thor: frames of 100 ms with up to 550 MB of texture re-uploads and 9,000 write faults in one frame. → [Textures nothing can draw uploaded again (Android)](../reference/rendering.md#textures-nothing-can-draw-uploaded-again-android)
 - the game closes on its "Compiling pipelines" screen with gigabytes of RAM free; the allocator reports out of memory. → [Pipeline compiles run out of memory maps (Turnip)](../reference/rendering.md#pipeline-compiles-run-out-of-memory-maps-turnip)
 - compute reads an old texture ID from a uniform buffer when a GPU update or copy is still pending. → [Compute texture handles after GPU writes](../reference/rendering.md#compute-texture-handles-after-gpu-writes)
+- A compute pass updates a lower-resolution mip through the image pool or fails to write through a view with channel remapping. → [Storage slots taking the sampled texture's first complete mip](../reference/rendering.md#storage-slots-taking-the-sampled-textures-first-complete-mip)
 
 ## Shaders
 

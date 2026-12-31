@@ -450,6 +450,7 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     if (na > im->layers - a0) na = im->layers - a0;
     int tgt = v && v->set_target ? v->target : e->t.d.target;
     VkComponentMapping m = {0};
+    if (vt_want < 0 && e->img) storage = 1;   // a RegisterImage slot is a storage descriptor too
     if (storage) nl = 1;
     else if (v && v->set_swizzle) m = (VkComponentMapping){swz1(v->swz[0]), swz1(v->swz[1]), swz1(v->swz[2]), swz1(v->swz[3])};
     else if (e->t.set_swz) m = (VkComponentMapping){swz1(e->t.swz & 7), swz1(e->t.swz >> 3 & 7), swz1(e->t.swz >> 6 & 7), swz1(e->t.swz >> 9 & 7)};
@@ -466,7 +467,6 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     VkImageViewType vt = vt_want >= 0 ? (VkImageViewType)vt_want : view_type(tgt, na);
     // A sampled cube array can contain just one cube. A plain cube view may also name that
     // cube as layer 0 + 1. Only expand this unambiguous first cube.
-    // RegisterImage reaches the pool with storage=0 too. Leave its face addressing alone.
     if (V.cube_views && !storage && !e->img && (im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) {
         if (tgt == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY && vt_want < 0 && V.image_cube_array &&
             na == 6 && (!v || !v->set_layers || v->nlayers <= 6))
@@ -502,7 +502,7 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     if (vt_want >= 0 && !storage) for (int i = 0; i < g_nfb; i++) if (g_fb_im[i] == im->img && g_fb_lv[i] > l0 && g_fb_lv[i] < l0 + nl) {
         static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("a pass samples the texture it renders (serial %llu level %u) through levels %u+%u: sampled through the levels below it", (unsigned long long)im->serial, g_fb_lv[i], l0, nl);
         nl = g_fb_lv[i] - l0; }
-    VkImageUsageFlags need = storage || (vt_want < 0 && e->img) ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
+    VkImageUsageFlags need = storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
     return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, view_aspect(e, im), l0, nl, a0, na, storage ? NULL : &m, actual, need);
 }
 

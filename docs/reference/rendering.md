@@ -2024,3 +2024,10 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Cause:** the CPU view of a handle table can lag behind earlier GPU writes. Recording the dispatch's own output ranges before reading its inputs can also hide the last valid handle.
 - **Fix:** prefetch compute texture handles in command order before tracking output writes. Include pending writes to the backing memory and do not reuse the CPU value when the latest word cannot be resolved.
 - **Found on:** [Kirby Air Riders](../../titles/040077201BE50000/README.md). Replay tests cover stale handles. The visible effect on the course still needs verification.
+
+### Storage slots taking the sampled texture's first complete mip
+
+- **Symptom:** A compute pass updates a lower-resolution mip through the image pool or fails to write through a view with channel remapping.
+- **Cause:** A registered image reaches `view_of` with the registration's target and no explicit storage request. The pool chose storage usage only after selecting the sampled mip range and component mapping. Sparse sampling can advance to a coarser resident mip. A storage descriptor requires identity components and the image operation addresses the selected level.
+- **Fix:** Resolve the slot's role before choosing levels and swizzles. Keep the registered level and identity components for a storage slot. An explicit sampled view still follows the sampled range.
+- **Check:** `runtime/tests/test_vk_mip_views.py` exercises both roles on a texture with different first mapped levels and a channel set to one, then checks an ordinary full mip chain.
