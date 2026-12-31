@@ -305,6 +305,13 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 
 ## Events and notifications
 
+### Creating an event with one handle left
+
+- **Symptom:** creating an event stops the process with `FATAL handle table full` or faults in the host if allocation fails.
+- **Cause:** a kernel event needs two handles. SVC 0x45 assumed the event allocation succeeded and used a fatal allocation for each handle, even when only one slot remained.
+- **Fix:** `event_handles` in `hle_thread.c` gives the game both ends together. It releases a lone slot before unlocking and returns `OutOfHandles` (0xd201) or `OutOfResource` (0xce01) if the event itself could not be allocated.
+- **Check:** `t_thread_close` leaves one free slot, then none, fails the allocation separately and checks that the next event can still be signalled, reset and closed.
+
 ### Service-event producers follow the binding lifetime
 
 - **Symptom:** a host helper thread aborts when signalling a destroyed `SystemEvent`; repeated `vi::GetDisplayVsyncEvent` calls double the event's tick rate. Rapid replacement can abort with `too many vsync events`, or a retired vsync worker can signal another service's event at reused storage.

@@ -39,6 +39,10 @@ static void call(int num, uint32_t h) {
     uint64_t r[31] = {h};
     assert(svc_thread(num, r) && !r[0]);
 }
+static void cannot_create_event(uint32_t result) {
+    uint64_t r[31] = {0, 1, 2};
+    assert(svc_thread(0x45, r) && r[0] == result && !r[1] && !r[2]);
+}
 static void run(int early, int start) {
     parked = entered = 0;
     if (early) pthread_mutex_lock(&g_gate_lock);
@@ -74,9 +78,17 @@ int main(void) {
 
     no_thread = 1; create(R_OUT_OF_RES); no_thread = 0;
     no_memory = 1; create(R_OUT_OF_RES); no_memory = 0;
-    for (int i = 2; i < MAX_H; i++) assert(hle_try_new_event(NULL) == 0x1000 + i);
+    for (int i = 2; i < MAX_H - 1; i++) assert(hle_try_new_event(NULL) == 0x1000 + i);
+    cannot_create_event(0xD201);   // one free slot cannot hold both ends
+    assert(hle_try_new_event(NULL) == 0x1000 + MAX_H - 1);
+    cannot_create_event(0xD201);
     create(R_OUT_OF_HANDLES);
     for (int i = 2; i < MAX_H; i++) call(0x16, 0x1000 + i);
+    no_memory = 1; cannot_create_event(0xCE01); no_memory = 0;
+    uint64_t event[31] = {0};
+    assert(svc_thread(0x45, event) && !event[0] && event[1] == 0x1002 && event[2] == 0x1003);
+    call(0x11, event[1]); call(0x17, event[2]);
+    call(0x16, event[1]); call(0x16, event[2]);
     run(0, 1);   // creation works again, no handles or workers left behind
     puts("thread close and creation failures passed");
 }

@@ -137,6 +137,22 @@ static uint32_t h_try_new(int type, void *obj) {     // Caller holds G
     for (int i = 1; i < MAX_H; i++) if (!g_h[i].type) { g_h[i].type = type; g_h[i].obj = obj; return 0x1000 + i; }
     return 0;
 }
+// Allocate both ends or neither. The guest gets the write handle first, a host service the read handle first or alone.
+static uint32_t event_handles(int first_kind, uint32_t *first, uint32_t *second) {
+    if (second) *second = 0;
+    event_t *e = calloc(1, sizeof *e);
+    if (!e) { *first = 0; return R_OUT_OF_RES; }
+    e->refs = second ? 2 : 1;
+    pthread_mutex_lock(&G);
+    *first = h_try_new(first_kind, e);
+    if (*first && second) {
+        *second = h_try_new(first_kind == O_EVENT_R ? O_EVENT_W : O_EVENT_R, e);
+        if (!*second) { g_h[*first - 0x1000] = (handle_t){0}; *first = 0; }
+    }
+    pthread_mutex_unlock(&G);
+    if (!*first) free(e);
+    return *first ? 0 : R_OUT_OF_HANDLES;
+}
 static uint32_t h_new(int type, void *obj) {
     uint32_t h = h_try_new(type, obj);
     if (!h) die("handle table full");
@@ -1800,9 +1816,9 @@ static int svc_thread_impl(int num, uint64_t *regs) {
     }
 
     case 0x45: {  // CreateEvent(→w1 write end, w2 read end)
-        event_t *e = calloc(1, sizeof *e); e->refs = 2;
-        pthread_mutex_lock(&G); uint32_t hw = h_new(O_EVENT_W, e), hr = h_new(O_EVENT_R, e); pthread_mutex_unlock(&G);
-        regs[0] = 0; regs[1] = hw; regs[2] = hr; return 1;
+        uint32_t hw, hr;
+        regs[0] = event_handles(O_EVENT_W, &hw, &hr);
+        regs[1] = hw; regs[2] = hr; return 1;
     }
     case 0x11: case 0x12: case 0x17: {  // SignalEvent(write end) / ClearEvent(either end) / ResetSignal(read end, error if not signaled)
         pthread_mutex_lock(&G);
@@ -1862,9 +1878,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
 }
 
 // ---------- SystemEvent of the service layer ----------
-// Real device: the service hands the read end of a kernel event to the client, and the guest waits on it through SDK nn::os. Host: on a guest thread, call the SDK's own
-// CreateSystemEvent(inter-process=true), and the SDK creates the kernel event through SVC 0x45; the write-end handle is recorded, after which any thread (including the host audio thread) can signal it.
-// The binding table (g_se) sits with the handle table at the top: CloseHandle unbinds through it
+// The guest SDK creates the kernel event through SVC 0x45. The host keeps its write handle until CloseHandle.
 void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on a guest thread (it has to execute SDK code)
     pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
     if (wh) return;
@@ -1901,22 +1915,8 @@ uint32_t hle_new_event(uint32_t *write_end) {   // A new kernel event, as svcCre
     return h;
 }
 uint32_t hle_try_new_event(uint32_t *write_end) {
-    if (write_end) *write_end = 0;
-    event_t *e = calloc(1, sizeof *e);
-    if (!e) return 0;
-    e->refs = write_end ? 2 : 1;
-    pthread_mutex_lock(&G);
-    uint32_t r = h_try_new(O_EVENT_R, e);
-    if (r && write_end) {
-        *write_end = h_try_new(O_EVENT_W, e);
-        if (!*write_end) {
-            g_h[r - 0x1000] = (typeof(g_h[0])){0};
-            r = 0;
-        }
-    }
-    pthread_mutex_unlock(&G);
-    if (!r) free(e);
-    return r;
+    uint32_t read_end; event_handles(O_EVENT_R, &read_end, write_end);
+    return read_end;
 }
 uint64_t hle_system_event_binding(void *ev) {
     uint64_t id = 0;
