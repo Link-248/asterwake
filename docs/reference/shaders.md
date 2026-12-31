@@ -156,6 +156,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Validate the directory in its declared byte order and every block length. Feed one bounded member at a time to the existing program readers.
 - **Check:** `test_split_kpk` checks both byte orders, embedded data, repeated matches, truncated blocks, overlaps and an intact neighbour.
 
+### TAFS references a shader library in another volume
+
+- **Symptom:** The file search skips stages in a multi-volume archive.
+- **Cause:** The part number and aligned location are in a resource collection. Separate CDRM blocks contain portions of the same stage.
+- **Fix:** Use the index to schedule each unique library once. Check stored and zlib block spans, then locate code and control by their lengths at the end of each record.
+- **Check:** `test_split_tiger` checks both versions, repeated references, targeted scans, variable metadata and a damaged neighbour.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

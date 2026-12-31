@@ -9,6 +9,7 @@ from shader_capcom import kpka_jobs
 from shader_monolith import arh_jobs
 from shader_octane import OCTANE
 from shader_resources import PDAT, bdt_jobs, frostbite_jobs, linkdata_jobs, pdat_jobs
+from shader_tiger import tiger_jobs
 from shader_unreal import ue_legacy_jobs
 from shader_zip import zip_jobs
 from split_decoder import DecoderServiceError
@@ -205,7 +206,8 @@ def scan_jobs(files, want=None, mains=(), nros=(), archive_sizes=None):
     rest = files if want is None else [f for f in files if f[1] in want]
     mv_jobs, mvgls = indexed(mvgl_jobs, rest, bad)
     tt_jobs, tts = indexed(ttdat_jobs, [(p, r) for p, r in rest if p in dat_paths], bad)
-    big += mv_jobs + tt_jobs + bad
-    files = [(p, r) for p, r in files if p not in mvgls and p not in tts]
+    tg_jobs, tigers = indexed(tiger_jobs, [(p, r) for p, r in files if r.lower().endswith('.tiger')], bad) if split_config.GENERIC else ([], set())
+    big += mv_jobs + tt_jobs + tg_jobs + bad
+    files = [(p, r) for p, r in files if p not in mvgls and p not in tts and p not in tigers]
     if want is not None: big, files = [j for j in big if j[1] in want], [f for f in files if f[1] in want]
     return big, files

@@ -102,7 +102,6 @@ prepare/rewrite/rewrite_spin.py spin_region1 91
 prepare/rewrite/ue_malloc.py find 79
 prepare/rewrite/ue_malloc.py find_fixed_ptrs 72
 prepare/shaders/prepare_shaders.py retained_results 64
-prepare/shaders/scan_files.py scan_open 65
 prepare/shaders/scan_pool.py pooled 72
 prepare/shaders/shader_blob.py scan_blob 65  # its size on 2026-12-30, when the limits became exact
 prepare/shaders/shader_layer.py main 138

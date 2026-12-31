@@ -43,6 +43,7 @@ from shader_retro import retro_file
 from shader_rpkg import rpkg
 from shader_sharc import sharc
 from shader_tgp import tgp
+from shader_tiger import TAFS, tiger
 from shader_unity import unity_shaders
 from shader_unreal import UE_IO, UE_LEGACY, _PAKS, close_paks, ue3_file, ue_io_shaders, ue_legacy_shaders
 from shader_zip import zip_shaders
@@ -159,6 +160,9 @@ def scan_open(args, ext, stream):
     if len(args) > 2 and args[2][0] == b'ARH':   # ARH1 and ARH2 share archive jobs
         arh_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if len(args) > 2 and args[2][0] == TAFS:
+        extra = tiger(path, rel, args[2], found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
     if len(args) > 2 and args[2][0] == TTDAT:   # files of a TT Games DAT archive (ttdat_jobs), told by the job's tag: the archive's first bytes are its index's place, not a magic
         ttdat_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
@@ -171,46 +175,49 @@ def scan_open(args, ext, stream):
     if head[:8] in (IDRK, PDRK):
         idrk_shaders(path, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:8] == ONEPACK:   # a range of Trinity packs (trpfs_jobs)
-        lost = trinity_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), lost or trees
-    if len(args) > 2 and head[:4] == PDAT:   # a byte range of a phx archive (pdat_jobs)
-        pdat_shaders(path, rel, args[2][1], args[2][2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] in (ZIP, VZIP, OCTANE) and args[2][0] == ZIP:   # members of a zip archive (zip_jobs)
-        lost = Lost(); disputed = zip_shaders(path, rel, args[2][1], found, lost, indexed=head[:4] == OCTANE)
-        return rel, uniq_keys(found), var_pairs(found), lost.extra() or (('zip_pairs', disputed) if disputed else trees)
-    if len(args) > 2 and args[2][0] == UE_LEGACY:   # files of a legacy Unreal pak (ue_legacy_jobs)
-        lost = ue_legacy_shaders(path, rel, args[2][1], found, *args[2][2:])
-        return rel, uniq_keys(found), var_pairs(found), lost or trees
-    if len(args) > 2 and args[2][0] == UE_IO:   # export bundles of an IoStore container beside such a pak (ue_legacy_jobs)
-        lost = ue_io_shaders(path, rel, args[2][1], found, *args[2][2:])
-        return rel, uniq_keys(found), var_pairs(found), lost or trees
-    if len(args) > 2 and args[2][0] == FB_CAS:   # CompiledBytecode resources of a Frostbite cas file (frostbite_jobs)
-        frostbite_shaders(path, rel, args[2][1], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == PKZL:   # entries of a PlatinumGames PKZ (pkz_jobs)
-        pkz_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == CRA:   # files of Camelot's archive (cra_jobs)
-        cra_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == CPK:   # entries of a CRI CPK (cpk_jobs)
-        pairs, lost = cpk_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found) | {(*x, 'prog') if len(x) == 2 else x for x in pairs}, lost or trees
-    if len(args) > 2 and head[:4] == KPKA:   # entries of an RE Engine PAK (kpka_jobs)
-        lost = kpka_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), lost or trees
-    if len(args) > 2 and head[:8] == SMASH_ARC:   # files of Super Smash Bros. Ultimate's data.arc (smash_arc_jobs)
-        smash_arc_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == b'BDF3':   # entries of a FromSoftware dvdbnd archive (bdt_jobs)
-        bdt_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2:   # a range of LINKDATA entries (linkdata_jobs)
-        linkdata_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
+    if len(args) > 2: return scan_range(path, rel, head, args[2], found, trees)
     return scan_independent(stream, path, rel, head, found, trees, ext)
+
+
+def scan_range(path, rel, head, job, found, trees):
+    if head[:8] == ONEPACK:   # a range of Trinity packs (trpfs_jobs)
+        lost = trinity_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), lost or trees
+    if head[:4] == PDAT:   # a byte range of a phx archive (pdat_jobs)
+        pdat_shaders(path, rel, job[1], job[2], found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] in (ZIP, VZIP, OCTANE) and job[0] == ZIP:   # members of a zip archive (zip_jobs)
+        lost = Lost(); disputed = zip_shaders(path, rel, job[1], found, lost, indexed=head[:4] == OCTANE)
+        return rel, uniq_keys(found), var_pairs(found), lost.extra() or (('zip_pairs', disputed) if disputed else trees)
+    if job[0] == UE_LEGACY:   # files of a legacy Unreal pak (ue_legacy_jobs)
+        lost = ue_legacy_shaders(path, rel, job[1], found, *job[2:])
+        return rel, uniq_keys(found), var_pairs(found), lost or trees
+    if job[0] == UE_IO:   # export bundles of an IoStore container beside such a pak (ue_legacy_jobs)
+        lost = ue_io_shaders(path, rel, job[1], found, *job[2:])
+        return rel, uniq_keys(found), var_pairs(found), lost or trees
+    if job[0] == FB_CAS:   # CompiledBytecode resources of a Frostbite cas file (frostbite_jobs)
+        frostbite_shaders(path, rel, job[1], found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == PKZL:   # entries of a PlatinumGames PKZ (pkz_jobs)
+        pkz_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == CRA:   # files of Camelot's archive (cra_jobs)
+        cra_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == CPK:   # entries of a CRI CPK (cpk_jobs)
+        pairs, lost = cpk_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found) | {(*x, 'prog') if len(x) == 2 else x for x in pairs}, lost or trees
+    if head[:4] == KPKA:   # entries of an RE Engine PAK (kpka_jobs)
+        lost = kpka_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), lost or trees
+    if head[:8] == SMASH_ARC:   # files of Super Smash Bros. Ultimate's data.arc (smash_arc_jobs)
+        smash_arc_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == b'BDF3':   # entries of a FromSoftware dvdbnd archive (bdt_jobs)
+        bdt_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    linkdata_shaders(path, rel, job, found)  # a range of LINKDATA entries (linkdata_jobs)
+    return rel, uniq_keys(found), var_pairs(found), trees
 
 
 def scan_independent(stream, path, rel, head, found, trees, ext):
