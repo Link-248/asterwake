@@ -1792,6 +1792,21 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
         private static OperationResult GenerateTextureQuerySize(CodeGenContext context, AstOperation operation)
         {
             AstTextureOperation texOp = (AstTextureOperation)operation;
+            SamplerType type = context.SamplersTypes[texOp.GetTextureSetAndBinding()];
+            int dimensions = (type & SamplerType.Mask) == SamplerType.TextureCube ? 2 : type.Dimensions;
+
+            if (type.HasFlag(SamplerType.Array))
+            {
+                dimensions++;
+            }
+
+            // TXQ can ask for all four components regardless of the view. Missing axes have
+            // extent one. A buffer has a scalar width and one level, and SPIR-V forbids
+            // OpImageQueryLevels on Dim Buffer.
+            if (texOp.Index == 3 ? type == SamplerType.TextureBuffer : texOp.Index >= dimensions)
+            {
+                return new OperationResult(AggregateType.S32, context.Constant(context.TypeS32(), 1));
+            }
 
             int srcIndex = 0;
 
@@ -1809,15 +1824,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             }
             else
             {
-                SamplerType type = context.SamplersTypes[texOp.GetTextureSetAndBinding()];
                 bool hasLod = !type.HasFlag(SamplerType.Multisample) && type != SamplerType.TextureBuffer;
-
-                int dimensions = (type & SamplerType.Mask) == SamplerType.TextureCube ? 2 : type.Dimensions;
-
-                if (type.HasFlag(SamplerType.Array))
-                {
-                    dimensions++;
-                }
 
                 SpvInstruction resultType = dimensions == 1 ? context.TypeS32() : context.TypeVector(context.TypeS32(), dimensions);
 

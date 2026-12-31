@@ -960,11 +960,11 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 
 ### A texture size query's component past the image's dimensions in the Vulkan library
 
-- **Symptom:** (Vulkan library build) `spirv-val failed`: `Vector access is out of bounds, vector size is 2, but access index is 2` on an `OpCompositeExtract` of an `OpImageQuerySizeLod` result; the shader is not in the library and its draws are skipped.
-- **Cause:** the translator's `GenerateTextureQuerySize` (`CodeGen/Spirv/Instructions.cs`) makes a vector of the image's dimensions (2 for 2D) and extracts the component TXQ asks for, `texOp.Index`, even when it is past them: TXQ with mask 0x7 on a 2D texture asks for its depth too.
-- **Fix (in the Vulkan build, the translator's fix open):** `txq_extra_components` (`spv_images.py`, called in `vk_finish.py` `finish`) replaces such a component with the constant 1, the depth the hardware reports for an image without depth or layers (NVN's texture header has depth - 1 = 0 for 2D). The translator itself should return 1 there; that is a `DMSH_CHAIN` change (both libraries, the phone's translator), left for the next translator rebuild.
+- **Symptom:** a shader reads a buffer texture's width as its height or depth, or fails validation on a size query with an out-of-bounds vector index or an `OpImageQueryLevels` on a buffer. Its draw or dispatch can be missing.
+- **Cause:** TXQ's component mask can request more axes than the view has. A 2D size has no third vector component. A buffer has only a scalar width, so the translator reused that width for every axis. SPIR-V also forbids asking a buffer for its mip count.
+- **Fix:** `GenerateTextureQuerySize` in `CodeGen/Spirv/Instructions.cs` returns one for absent axes and for a buffer's level count. An array's layer count remains part of its size. The Vulkan build's existing `txq_extra_components` can repair a vector extract but cannot tell which axis a scalar query meant.
 - **Found on:** [Splatoon Raiders](../../titles/0400380020056000/README.md#found-on-this-game): 175 effect vertex shaders (`/Effect/*.esetb`).
-- **Check:** `prepare/tests/test_vk_image_ops.py` `TxqComponents`; the 178 shaders that failed in `v-39c415842121` all build.
+- **Check:** `test_dmsh_value_pixel.py` checks both instruction sets with a 257-element buffer, a cube, volumes and arrays. `test_vk_image_ops.py` covers the Vulkan build pass.
 
 ### Non-constant texel offsets on samples in the Vulkan library
 

@@ -164,8 +164,9 @@ def masked(mask, values):
 
 def queries():
     for sm86 in (False, True):
-        for kind, masks in [('2d', (1, 2, 8, 9, 11)), ('2darray', (4, 5, 10, 15)), ('3d', (4, 5, 10, 15)),
-                            ('1d', (9,)), ('1darray', (9,)), ('cube', (11,)), ('cubearray', (11,)), ('buffer', (1,))]:
+        for kind, masks in [('2d', (1, 2, 7, 8, 9, 11)), ('2darray', (4, 5, 10, 15)), ('3d', (4, 5, 10, 15)),
+                            ('1d', (9,)), ('1darray', (9,)), ('cube', (11, 15)), ('cubearray', (11,)),
+                            ('buffer', (1, 6, 15))]:
             cases = [(m, 'bound') for m in masks]
             if kind == '2d':
                 cases.append((11, 'reg'))
@@ -202,12 +203,14 @@ class Pixel(Translated):
 
     @shader(queries)
     def test_sizes(self, mod, sm86, kind, mask, handle):
-        inputs = [(0, 257, 0, 0)] if kind == 'buffer' else [(0, 64, 32, 16), (2, 16, 8, 4), (6, 1, 1, 1)]
+        inputs = [(0, 257, 1, 1)] if kind == 'buffer' else [(0, 64, 32, 16), (2, 16, 8, 4), (6, 1, 1, 1)]
         for level, w, h, depth in inputs:
             with self.subTest(sm86=sm86, kind=kind, mask=mask, handle=handle, level=level):
                 invocation = Image(mod, {}, run.c3([level]))
                 invocation.kind = kind.replace('1d', '2d')   # a 1D texture is bound as a 2D one of height 1
-                dims = (w, w if kind.startswith('cube') else h, 11 if kind == '2darray' else depth, 7)
+                z = 11 if kind.endswith('array') else depth if kind == '3d' else 1
+                levels = 1 if kind == 'buffer' else 7
+                dims = (w, w if kind.startswith('cube') else h, z, levels)
                 self.assertEqual(invocation.result(), masked(mask, dims))
 
     @shader(multisample)
