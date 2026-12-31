@@ -22,6 +22,50 @@ modes = header[header.index("enum { BUF_REPLAY"):header.index("uint64_t sparse_r
 
 
 class SparseBuffers(unittest.TestCase):
+    def test_first_unsized_storage_miss(self):
+        code = r"""
+#include "vulkan/vka_bind.h"
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <assert.h>
+#include <string.h>
+typedef struct { uint64_t key; dmsh_vk_entry *e; dmsh_vk_bind *b; } vka_shader;
+typedef struct { uint64_t mem, size; int lazy, part; } pool_ent;
+static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER;
+static pool_ent g_pool[] = {{0x8000, 0x2000, 1}, {0x9000, 0x1000, 1}};
+static int g_npool = 2, probes;
+static int shp_find(uint64_t a, uint64_t n, uint64_t *lo, uint64_t *hi) {
+    probes++; *lo = 0x8000; *hi = 0xa000; return 1;
+}
+static struct { int null_desc; } V = {1};
+#define VLOG(...) printf(__VA_ARGS__), puts("")
+#define VRED VLOG
+""" + take(GFX / 'vulkan/vka_mem.c', 'vka_storage_pool') + take(GFX / 'vulkan/vka_draw.c', 'ssbo_origin') + r"""
+int main(void) {
+    dmsh_vk_entry e = {.bind_count = 1};
+    dmsh_vk_bind b = {.set = DMSH_VK_SET_DRAW, .binding = 4, .desc = 7, .kind = DMSH_VK_KIND_SBUF_UBO, .reg = 2, .off = 32};
+    vka_shader s = {1, &e, &b};
+    vka_res r = {.binding = 4, .desc = 7, .addr = 0x8200, .flags = DMSH_VK_BF_RW};
+    ssbo_origin(&s, 5, &r);
+    ssbo_origin(&s, 5, &r);
+    assert(probes == 1);
+    char pool[112];
+    vka_storage_pool(0x9000, pool, sizeof pool);
+    assert(!strcmp(pool, "overlapping pools"));
+    vka_storage_pool(0xa000, pool, sizeof pool);
+    assert(!strcmp(pool, "no pool"));
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'origin'
+            subprocess.run(['cc', '-std=gnu11', *INCLUDES, '-x', 'c', '-', '-o', exe], input=code, text=True, check=True)
+            lines = subprocess.check_output([exe], text=True).splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('source sbuf_ubo reg 2 off 32 rw 1', lines[0])
+        self.assertIn('0x8200', lines[0])
+        self.assertIn('pool 0x8000+0x2000 deferred, tracked shader code', lines[0])
+
     def test_virtual_gpu_ranges(self):
         mem, draw, replay = [(GFX / f"vulkan/vka_{name}.c").read_text() for name in ("mem", "draw", "exec")]
         code = r"""

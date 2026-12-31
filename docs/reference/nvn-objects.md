@@ -137,6 +137,13 @@ A game may tell NVN objects apart by their bytes, without an NVN call. A host re
 - **Check:** `test_vka_sparse_buffers.py` covers unaligned page crossings, split copies, remapping and missing pages. It also checks placement of previously unmapped and remapped pages.
 - **Found on:** [Monster Hunter Rise](../../titles/0100B04011742000/README.md). A host fixture reproduced the buffer diagnostics. The report does not establish the mapping of those addresses or the cause of the later device loss.
 
+### A storage buffer of unknown length outside a live virtual pool
+
+- **Symptom:** a shader loses a buffer binding. Reads can return zero and stores can miss their destination.
+- **Cause:** replay found neither placed memory nor a usable sparse mapping for the address. A size of zero can mean the shader got a pointer from a uniform or push block. It can also come from a direct binding. An address can change owners between recording and replay.
+- **Check:** the first unsized miss records the binding's source, register, byte offset, write flag and fallback. Compare the current pool range and placement state with the sparse page status at that address. A deferred pool tracked as shader code can have a valid pointer into it even when no recorded command requested placement.
+- **Open:** this is a snapshot. An unowned address might have been released or might never have been a buffer address. The diagnostic reads host metadata only and does not try to place the pointer.
+
 ### A storage buffer that starts on an unmapped page
 
 - **Symptom:** A shader reads zero or loses its stores in a mapped part of a virtual buffer when the binding starts in a hole.
