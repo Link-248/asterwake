@@ -1046,6 +1046,12 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** whether a smaller texture cache (`DM_VK_IMG_LIMIT_MB`) or a smaller 3D scene (the pack's `scene_res` overlays) makes Ocarina of Time's 3D world fit in 12 GB with no swap: not tried.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md) 2.0 (v131072), a pack made by the Android app 0.3.26, aarch64 Linux build of the host on an AYN Odin 2 Pro (2026-11-16).
 
+### Buffer space for a draw waiting for its shader (Android)
+
+- **Symptom:** A draw waiting for a shader has no room for its buffers even with RAM available.
+- **Cause** `later_copy` can run out of room in its own blocks or fail to make a mapped block. The old warning came after both paths had returned the same result. The game may overwrite the original data before the draw runs.
+- **Check** Read the reason on the first warning. `no block fits` gives the aligned request after all 16 blocks of 4 MiB were tried. `could not make a mapped block` points to `vka_mem_mapped`. Only a failure logs, once. `test_later_buffer_failure` checks both paths.
+
 ### A small shader constant takes another static buffer (Android)
 
 - **Symptom:** Static Vulkan memory grows by 4 MiB for a small allocation just after a buffer that took its whole block.

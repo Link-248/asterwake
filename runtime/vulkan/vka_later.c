@@ -40,16 +40,21 @@ static later_tex *later_target(const tex_t *t) {
     return x;
 }
 void vka_buf_copy(uint64_t src, uint64_t dst, uint64_t n);
+static uint64_t later_no_room(const char *why, uint64_t bytes) {
+    VRED_ONCE("draws made up later: no room for another one's buffers (%s, %llu bytes, %d of %d blocks, %d copies)",
+              why, (unsigned long long)bytes, g_lt_nb, LATER_BLOCKS, g_lt_ncp);
+    return 0;
+}
 static uint64_t later_copy(uint64_t src, uint64_t n) {   // 0: no room; src itself: not readable, so left to the draw
     typeof(g_lt_memo[0]) *m = &g_lt_memo[(src ^ src >> 12) >> 4 & 255];
     if (m->at && m->src == src && m->n >= n && m->gen == vka_later_gen) return m->at;
-    if (g_lt_ncp == (int)(sizeof g_lt_cp / sizeof *g_lt_cp)) return 0;
+    if (g_lt_ncp == (int)(sizeof g_lt_cp / sizeof *g_lt_cp)) return later_no_room("copy list full", n);
     size_t need = (n + (src & 255) + 255) & ~(size_t)255; int b = g_lt_nb - 1;
     if (b < 0 || g_lt_b[b].used + need > LATER_BLOCK) {
         for (b = 0; b < g_lt_nb && g_lt_b[b].used + need > LATER_BLOCK; b++) ;
-        if (b == LATER_BLOCKS) return 0;
+        if (b == LATER_BLOCKS) return later_no_room("no block fits", need);
         if (b == g_lt_nb) {   // memory whose CPU address works wherever the game's do
-            void *p = vka_mem_mapped(LATER_BLOCK); if (!p) return 0;
+            void *p = vka_mem_mapped(LATER_BLOCK); if (!p) return later_no_room("could not make a mapped block", LATER_BLOCK);
             g_lt_b[g_lt_nb++] = (typeof(g_lt_b[0])){p, 0};
         }
     }
@@ -159,7 +164,7 @@ static int later_keep(const vka_dstate *d, const p_set_rt *rt, const p_scissor *
         e->d.s_ssbo[st] = vka_stamp();
     }
     e->d.s_vbuf = vka_stamp(); e->d.bind_gen++;
-    if (!ok) { free(e); memset(g_lt_memo, 0, sizeof g_lt_memo); VRED_ONCE("draws made up later: no room for another one's buffers"); return 0; }   // (copies named by the memo were not recorded)
+    if (!ok) { free(e); memset(g_lt_memo, 0, sizeof g_lt_memo); return 0; }   // (copies named by the memo were not recorded)
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0; for (int st = 0; st < 5; st++) resolve(d->bst[st], st, &sh[st], &bad);
     e->exact = !bad;
     if (e->exact) { vka_draw_words(&e->d.b, dw, di); walk_all(&e->d, sh); }

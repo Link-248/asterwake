@@ -2148,6 +2148,13 @@ int main(int argc, char **argv) {
     def test_strong_parked_map(self):
         run_texture("parked_slot")
 
+    def test_later_buffer_failure(self):
+        for full, reason in (("0", "could not make a mapped block, 4194304 bytes, 0 of 16 blocks"),
+                             ("1", "no block fits, 256 bytes, 16 of 16 blocks")):
+            log = run_texture("later_space", full, capture=True)
+            self.assertEqual(log.count("draws made up later:"), 1)
+            self.assertIn(reason, log)
+
     def test_bound_alias_does_not_overwrite_or_redraw(self):
         run_texture("bound_alias")
 
