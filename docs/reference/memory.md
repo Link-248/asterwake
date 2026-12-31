@@ -488,6 +488,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** Mario Kart World 1.8.0 on the phone (m21 → m22, `DM_VK_SPARSE_DENSE_MB=32`): placed pools 4,641 → 558 MiB, Vulkan memory 6,371 → 2,320 MiB, PSS 5.8 → 2.7 GB at the first frames; the first frame came at 14 s instead of 16 s. Open: placing a large pool takes about 0.7 ms a MiB on the thread that first asks (a 2 GiB pool 1.5 s), and the tracked textures of a pool upload again after its placement. A buffer, a linear texture or a texture address in a large pool placed all of it: resolved for pools of 1 GiB and more ([Large pools placed whole for one buffer in them](#large-pools-placed-whole-for-one-buffer-in-them-android)).
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md) 1.8.0: stopped by the run script's memory stop 2 s after its first frames.
 
+### Empty pool pages become resident on return to the guest (Android)
+
+- **Symptom:** Guest anonymous RSS rises when a mostly empty pool stops being placed. Under pressure those pages also cost swap.
+- **Cause** The synchronous path in `vka_mem.c` scanned for populated pages before freeing the GPU buffer. It left zeros untouched in staging, then copied the entire staging range into a fresh private anonymous mapping. Each zero write committed a page. This also happened on a worker that had to use the synchronous path.
+- **Fix** With either RAM saver level, `unplace_after` records the pages it stages, one bit per 4 KiB. `vkg_restore` copies their runs. Untouched bytes in the fixed mapping already read as zero. A host page stays free when all its parts were empty. Dense pools and a failed bitmap allocation still use a single final copy. The GPU wait, fixed mapping, page permissions and release order stay the same.
+- **Check** `runtime/tests/test_vka_unplace.py` compares every byte and counts destination writes across protection and bitmap boundaries. With memory logging, compare `pool give-back took` and its skipped page count with guest anonymous RSS in `[mem] rss:`.
+
 ### Pools placed beside the game (Android)
 
 - **Symptom:** a stop of 50 to 100 ms in play when a game makes new memory pools, `pool placement` in its `[longframe]` line, 0 pipelines. Sparking! Zero on Dev 828: 15 pools of 55 MiB in all, 16 to 22 ms, 14 stops in about 40 minutes of stage changes; EVERSPACE on 827: pools of 100 MiB, about 50 ms each, up to 167 ms in one frame.

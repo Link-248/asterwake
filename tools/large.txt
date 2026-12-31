@@ -233,11 +233,11 @@ runtime/vulkan/vka_fsr4_qnn.c apply_power_profile 63
 runtime/vulkan/vka_fsr4_qnn.c graph_load_locked 129
 runtime/vulkan/vka_fsr4_qnn.c rt_acquire_locked 81
 runtime/vulkan/vka_later.c vka_later_run 61
-runtime/vulkan/vka_mem.c 1511
+runtime/vulkan/vka_mem.c 1503
 runtime/vulkan/vka_mem.c join 64
 runtime/vulkan/vka_mem.c place 104
 runtime/vulkan/vka_mem.c pool_need 91
-runtime/vulkan/vka_mem.c unplace_after 126
+runtime/vulkan/vka_mem.c unplace_after 118
 runtime/vulkan/vka_mem.c vka_mem_join_due 100
 runtime/vulkan/vka_memfile.c dm_gfx_pool_fileback 80
 runtime/vulkan/vka_memgeo.c geo_create 67

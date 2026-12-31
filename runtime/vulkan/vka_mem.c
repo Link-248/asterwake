@@ -400,7 +400,7 @@ void unplace_after(const seg_t *sp, uint64_t fence, int waited, int worker) {
     }
     int exact = prot_known(pr, &npr, s.lo, s.hi);
     uint64_t local[128], *bits = NULL, start = 0;
-    if (sparse) {
+    if (sparse || VKA_ENV("DM_VK_RAM_SAVER", 0) > 0) {
         start = mono_ns();
         if (words <= 128) { bits = local; memset(bits, 0, words * sizeof *bits); }
         else bits = calloc(words, sizeof *bits);
@@ -411,7 +411,7 @@ void unplace_after(const seg_t *sp, uint64_t fence, int waited, int worker) {
     if (t != MAP_FAILED)
         for (int k = 0; k < npr; k++) {
             if (pr[k].prot < 0 || !(pr[k].prot & PROT_READ)) continue;
-            if (bits) {
+            if (sparse && bits) {
                 for (uintptr_t a = pr[k].lo; a < pr[k].hi; a += 4096) {
                     uint64_t page[512];
                     size_t len = pr[k].hi - a < sizeof page ? pr[k].hi - a : sizeof page;
@@ -431,10 +431,7 @@ void unplace_after(const seg_t *sp, uint64_t fence, int waited, int worker) {
                 memcpy(t + (pr[k].lo - s.lo), (const void *)pr[k].lo, pr[k].hi - pr[k].lo);
                 continue;
             }
-            for (uintptr_t a = pr[k].lo; a < pr[k].hi; a += 4096) {   // zero pages stay untouched (uncommitted)
-                const uint64_t *w = (const uint64_t *)a; uint64_t o = 0; for (int j = 0; j < 512 && !o; j++) o |= w[j];
-                if (o) memcpy(t + (a - s.lo), (const void *)a, 4096);
-            }
+            copied += vkg_stage(t, (const void *)s.lo, pr[k].lo - s.lo, pr[k].hi - s.lo, bits);
         }
     if (!s.fd_alias) unmap_placed(s.mem);   // the exported alias is replaced below before its independent driver map is freed
     // DM_VK_UNPLACE_REMAP=1 (experiment, off): map the memory again where the driver likes, so that the address the driver keeps is outside the guest range, then move the
@@ -459,12 +456,7 @@ void unplace_after(const seg_t *sp, uint64_t fence, int waited, int worker) {
         if (!restored) {
             VRED_ONCE("giving back pool memory %#lx+%#zx: fixed map failed (errno %d)", (unsigned long)s.lo, n, errno);
         } else if (bits && copied < pages) {
-            for (size_t w = 0; w < words; w++) {
-                for (uint64_t b = bits[w]; b; b &= b - 1) {
-                    size_t off = (64 * w + __builtin_ctzll(b)) << 12;
-                    memcpy((uint8_t *)dst + off, t + off, n - off < 4096 ? n - off : 4096);
-                }
-            }
+            if (copied) vkg_restore(dst, t, n, bits, words);
         } else {
             memcpy(dst, t, n);
         }
