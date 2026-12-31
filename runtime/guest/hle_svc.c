@@ -56,7 +56,7 @@ static int fresh_alias_enabled(size_t pg) {
 }
 extern int dm_gfx_fresh_alias(uintptr_t lo, size_t n) __attribute__((weak));
 #endif
-__attribute__((weak)) void dm_host_shutdown(const char *why) { (void)why; _exit(0); }   // for programs without hle_lifecycle.c (the memory tests)
+__attribute__((weak)) void dm_host_shutdown(const char *why, int request_exit) { (void)why; (void)request_exit; _exit(0); }   // for programs without hle_lifecycle.c
 __attribute__((weak)) int dm_gfx_guest_open(void *lo, size_t n) { return mprotect(lo, n, PROT_READ | PROT_WRITE); }
 __attribute__((weak)) int dm_gfx_guest_release(uintptr_t lo, uintptr_t hi, int (*replace)(uintptr_t, uintptr_t)) { return replace(lo, hi); }
 static void *alias_windows_thread(void *arg);
@@ -1240,7 +1240,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     }
     case 0x07:   // ExitProcess(): a success answer let the SDK's exit path run on into its abort, a crash report for a game that only quit
         dm_program_ended();   // a program that a collection's menu started gives way to that menu (hle_oe.c); it returns when nothing does
-        dm_host_shutdown("svcExitProcess");
+        dm_host_shutdown("svcExitProcess", 0);
         for (;;) pause();   // another thread is ending the host already
     case 0x26: {  // Break(reason, ptr, size): SDK fatal abort
         uint32_t res = (regs[1] && regs[2] >= 4) ? *(uint32_t *)regs[1] : 0;

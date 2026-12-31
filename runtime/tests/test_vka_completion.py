@@ -11,6 +11,71 @@ VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 
 class CompletionOrder(unittest.TestCase):
+    def test_lost_device_exit_request(self):
+        code = r"""
+#include <assert.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#define __ANDROID__ 1
+#define pthread_setname_np(...) ((void)0)
+#define LOG(...) ((void)0)
+#define now_ns() 0
+static int lost, protected, watchdog, message, running;
+// Once a hang is declared even an unsubmitted batch can report device loss.
+static _Atomic int vka_hang_declared;
+static int vka_is_lost(void) { return lost || vka_hang_declared; }
+static pthread_mutex_t g_tlsmu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_tlsfcv = PTHREAD_COND_INITIALIZER, g_tlscv = PTHREAD_COND_INITIALIZER;
+#define VKA_ENV(k, d) (d)
+#define VRED(...) ((void)0)
+#define vka_exec_hang_report(...) ((void)0)
+#define vka_gate_hang_report() ((void)0)
+#define vka_exec_hang_parts() assert(!lost)
+#define fault_report() assert(lost)
+#define pthread_create(th, attr, fn, arg) (fn(arg), 0)
+#define pthread_detach(th) ((void)0)
+static void plat_after_ns(uint64_t ns, void (*f)(void *), void *p) { watchdog = ns == 1500000000; }
+static void hlecount_flush(void) {
+    assert(watchdog && !running && message == (lost && protected ? 4 : 0));
+}
+void dm_rec_finish(void) {}
+void dm_cheats_exit(void) {}
+void dm_audio_suspend(int on) {}
+void dm_gfx_suspend(int on) { assert(!running); }
+void vka_pso_clean_exit(void) {}
+void vka_sup_report(void) {}
+void nxin_release(void) {}
+enum { MSG_EXIT = 4, LC_EXIT_BEGIN = 11, LC_EXIT_END };
+static void lifecycle_post(int ev) { running = ev == LC_EXIT_BEGIN; }
+static void mq_push(uint32_t m);
+"""
+        code += take('runtime/services/hle_oe.c', 'g_exit_section dm_exit_section dm_exit_request')
+        code += r"""
+static void mq_push(uint32_t m) {
+    assert(watchdog && running && !message);
+    message = m;
+    assert(!dm_exit_request(0));  // Stop overlaps after the game took the message.
+    g_exit_section = 0;   // The game finished its save.
+}
+"""
+        code += take('runtime/shell/launcher.c', 'nxhost_lifecycle')
+        code += take('runtime/shell/hle_lifecycle.c', 'shutdown_late dm_host_shutdown')
+        code += take(VK / 'vka_dev.c', 'hang_exit_main hang_declare')
+        code += r"""
+void vka_atlas_report(void) {}
+int main(void) {
+    for (lost = 0; lost < 2; ++lost) for (protected = 0; protected < 2; ++protected) {
+        pid_t p = fork(); assert(p >= 0);
+        if (!p) { g_exit_section = protected; hang_declare(2, 1, 0, lost ? "submit returned -4" : "no progress"); _exit(1); }
+        int s; assert(waitpid(p, &s, 0) == p && WIFEXITED(s) && WEXITSTATUS(s) == 0);
+    }
+}
+"""
+        self.run_fixture(code)
+
     def test_sparse_buffer_queue_loss(self):
         code = r"""
 #include <assert.h>
@@ -339,7 +404,6 @@ int main(void) {
 """)
 
     def test_failed_replay_stops_before_later_parts(self):
-        dev = (VK / "vka_dev.c").read_text()
         exe = whole(VK / "vka_exec.c")
         present = (VK / "vka_present.c").read_text()
 
@@ -382,7 +446,7 @@ static VkResult submit(int cb, uint64_t *tick, uint64_t gate) {
 #define vka_submit_gate submit
 #define vka_gate_unsignalled(g) 0
 """
-        code += dev[dev.index("void vka_device_lost("):dev.index("static _Atomic int g_fault_reported;")]
+        code += take(VK / 'vka_dev.c', 'vka_device_lost vka_replay_failed')
         code += take('runtime/vulkan/vka_exec.c', 'g_part_moves vka_rp_image_move part_moves_take')
         code += take('runtime/vulkan/vka_exec.c', 'part_arg g_gate_next gate_take vka_rp_gate_pending vka_rp_gate_last part_submit')
         # Stop at the first access to the swapchain.

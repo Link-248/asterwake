@@ -1430,6 +1430,14 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Open:** the driver-side mechanism, and a reduced case for Mesa (two depth-only passes over different D16 targets in one command buffer, the second's image cleared with `vkCmdClearDepthStencilImage` in an earlier submission and begun with loadOp CLEAR).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md) on the Honor PNM-N49 (Adreno 840, Mainline Turnip v32), every cold run at frames 1,884-1,932 (libraries v-c3a177c4698f and v-72c5210a46e5: 6 of 6 and 9 of 9 cold runs with LRZ on, the clear through the upload batch and no wait for idle between the passes). With the fix, 2 of 2 cold runs on v-72c5210a46e5 with LRZ on finished the frame (every part read) and went on to frames 1,996-2,023 at 110 s; `DM_VK_DS_FIRST_HERE=0` lost the device again (1 of 1); a warm Turnip run reached frame 2,827 and the system driver 4,832, no loss.
 
+### A protected save is cut short on device loss
+
+- **Symptom:** (Android) after a lost device the host logs a graceful exit, but a game in an exit request section never gets its chance to finish a save.
+- **Cause:** the GPU shutdown thread suspended graphics and ended the process without the exit request that Stop sends to a game holding the exit lock.
+- **Fix:** on confirmed device loss, `hang_exit_main` asks `dm_host_shutdown` to run the launcher's Stop request before the drain. The guest can finish its own commit and leave the section or exit. Overlapping requests share message 4. The existing 1.5 s shutdown watchdog still bounds the whole exit. A game outside a section, a stall with the device still live, SIGTERM and the game's own exit keep their previous paths.
+- **Check:** `test_vka_completion` runs the shutdown thread through the launcher and the notification service, including a Stop during the request. A submission refused after a timeout can return −4 without talking to the driver. The test checks that the exit uses the loss state from before the declaration. `t_oe` covers answers and timeouts.
+- **Open:** the game decides what to save. A game that needs GPU output to reach the exit handler may never answer. The host cannot publish unfinished work as a save.
+
 ### A crash in the driver after the device is lost on the Vulkan replay
 
 - **Symptom:** (Android, Turnip) a lost device (`[RED] vk: submission N: -4 (its effects run without the GPU)`) is followed at once by `CRASH sig=11 addr=0x8`, `x6`/`x7` holding the text of that line, instead of `GPU hang: … the host exits` and a graceful exit.

@@ -1402,22 +1402,22 @@ void vka_replay_failed(const char *what, VkResult r) {
     char w[96]; snprintf(w, sizeof w, "%s returned %d", what, r);
     uint64_t d = vka_done(); hang_declare(d + 1, d, 0, w);
 }
-static _Atomic int g_fault_reported;
-static void *hang_exit_main(void *arg) { (void)arg; pthread_setname_np(pthread_self(), "vk-hang"); dm_host_shutdown("GPU hang"); return NULL; }
+static void *hang_exit_main(void *arg) { pthread_setname_np(pthread_self(), "vk-hang"); dm_host_shutdown("GPU hang", arg != NULL); return NULL; }
 void vka_exec_hang_report(uint64_t fence);   // vka_exec.c: what the stuck submission held
 void vka_exec_hang_parts(void);   // vka_exec.c: which part of each submission in flight the GPU is in (not on a lost device)
 static void hang_declare(uint64_t want, uint64_t at, double s, const char *what) {
+    int lost = vka_is_lost();   // Before publishing the hang. Rejected submissions can return -4 afterwards without calling the driver.
     if (atomic_exchange(&vka_hang_declared, 1)) return;
     pthread_mutex_lock(&g_tlsmu); pthread_cond_broadcast(&g_tlsfcv); pthread_cond_broadcast(&g_tlscv); pthread_mutex_unlock(&g_tlsmu);
     VRED("GPU hang: %s; fence %llu not reached in %.1f s (done up to %llu, %llu handed to the queue, %llu reserved): nothing more is submitted, every fence reads as done",
          what, (unsigned long long)want, s, (unsigned long long)at, (unsigned long long)vka_fence_queued(), (unsigned long long)vka_fence_last());
     vka_exec_hang_report(at + 1);
     vka_gate_hang_report();   // (the gates' state: whether one held the GPU)
-    if (!strstr(what, "-4")) vka_exec_hang_parts();   // (the device still answers: which parts the GPU started and finished)
-    if (strstr(what, "-4") && !atomic_exchange(&g_fault_reported, 1)) fault_report();   // (a lost device: the driver may know where the GPU faulted)
+    if (lost) fault_report();
+    else vka_exec_hang_parts();
     if (!VKA_ENV("DM_VK_HANG_EXIT", 1)) { VRED("GPU hang: DM_VK_HANG_EXIT=0, the game runs on without the GPU"); return; }
     VRED("GPU hang: the host exits (DM_VK_HANG_EXIT=0 runs on without the GPU)");
-    pthread_t th; if (!pthread_create(&th, NULL, hang_exit_main, NULL)) pthread_detach(th);
+    pthread_t th; if (!pthread_create(&th, NULL, hang_exit_main, (void *)(uintptr_t)lost)) pthread_detach(th);
 }
 
 // A failed recording or submit can follow parts of this submission that are on the queue already.
