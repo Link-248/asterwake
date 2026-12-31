@@ -190,7 +190,7 @@ runtime/services/hle_sf.c sf_send_locked 71
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1113  # a few lines from the joined area branches
+runtime/vulkan/vka.h 1114  # one line each: buffer textures read straight from guest memory
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -303,14 +303,14 @@ runtime/vulkan/vka_texmem.c 1254
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1307
+runtime/vulkan/vka_texpool.c 1308  # one line each: buffer textures read straight from guest memory
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74
 runtime/vulkan/vka_texsparse.c upload_sparse_parts 104
-runtime/vulkan/vka_texup.c 1020  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_texup.c 1021  # one line each: buffer textures read straight from guest memory
 runtime/vulkan/vka_texup.c upload_mt 86
-runtime/vulkan/vka_texup.c vka_tex_prepare 312  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_texup.c vka_tex_prepare 313  # one line each: buffer textures read straight from guest memory
 runtime/vulkan/vka_tf.c variant 62
 runtime/vulkan/vka_tf.c vka_tf_prepare 92
 runtime/vulkan/vka_tf_spv.c rewrite 267
