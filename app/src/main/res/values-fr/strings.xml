@@ -1254,7 +1254,6 @@
     <string name="err_unsaved_progress_lost">La progression non enregistrée est perdue ; relancez-le depuis le lanceur.</string>
     <string name="err_gpu_no_placed_maps">Le pilote propre à ce GPU n\'a pas de mappages de mémoire placée, donc rien n\'est dessiné : l\'écran reste noir pendant que le jeu tourne. Les pilotes personnalisés que l\'app peut installer sont réservés aux GPU Adreno, ce téléphone ne peut donc pas encore afficher le jeu.</string>
     <string name="err_gpu_driver_black_pick_custom">Avec ce pilote GPU (%1$s), rien n\'est dessiné : l\'écran reste noir pendant que le jeu tourne. Choisissez un pilote personnalisé avec mappages de mémoire placée dans Paramètres › Pilote GPU, ou dans les Paramètres du jeu.</string>
-    <string name="err_gpu_driver_black_pick_system">Avec ce pilote GPU (%1$s), rien n\'est dessiné : l\'écran reste noir pendant que le jeu tourne. Choisissez Système (le pilote propre du téléphone) dans Paramètres › Pilote GPU, ou dans les Paramètres du jeu.</string>
     <string name="err_may_stop_custom_driver">Le jeu peut s\'arrêter ou mal s\'afficher. Un pilote GPU personnalisé (Paramètres › Pilote GPU) peut aider.</string>
     <string name="err_may_stop">Le jeu peut s\'arrêter ou mal s\'afficher.</string>
     <string name="game_controller_press_home">Manette : appuyez sur Accueil</string>

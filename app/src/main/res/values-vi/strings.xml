@@ -1273,7 +1273,6 @@
     <string name="err_unsaved_progress_lost">Tiến trình chưa lưu đã mất. Hãy khởi động lại từ trình khởi chạy.</string>
     <string name="err_gpu_no_placed_maps">Trình điều khiển gốc của GPU này không hỗ trợ ánh xạ bộ nhớ tại địa chỉ chỉ định nên màn hình vẫn đen khi trò chơi chạy. Các trình điều khiển tùy chỉnh mà ứng dụng có thể cài chỉ dành cho GPU Adreno nên điện thoại này chưa thể hiển thị trò chơi.</string>
     <string name="err_gpu_driver_black_pick_custom">Trình điều khiển GPU này (%1$s) không vẽ được gì nên màn hình vẫn đen khi trò chơi chạy. Hãy chọn trình điều khiển tùy chỉnh hỗ trợ ánh xạ bộ nhớ tại địa chỉ chỉ định trong Cài đặt › Trình điều khiển GPU hoặc trong Cài đặt trò chơi của trò chơi này.</string>
-    <string name="err_gpu_driver_black_pick_system">Trình điều khiển GPU này (%1$s) không vẽ được gì nên màn hình vẫn đen khi trò chơi chạy. Hãy chọn Hệ thống (trình điều khiển của điện thoại) trong Cài đặt › Trình điều khiển GPU hoặc trong Cài đặt trò chơi của trò chơi này.</string>
     <string name="err_may_stop_custom_driver">Trò chơi có thể dừng hoặc hiển thị sai. Trình điều khiển GPU tùy chỉnh (Cài đặt › Trình điều khiển GPU) có thể giúp ích.</string>
     <string name="err_may_stop">Trò chơi có thể dừng hoặc hiển thị sai.</string>
     <string name="game_controller_press_home">Tay cầm: nhấn Home</string>

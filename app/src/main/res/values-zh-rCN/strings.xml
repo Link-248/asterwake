@@ -1238,7 +1238,6 @@
     <string name="err_unsaved_progress_lost">未保存的进度会丢失；请从启动器重新开始。</string>
     <string name="err_gpu_no_placed_maps">此 GPU 自带的驱动没有放置式内存映射，因此无法绘制任何内容：游戏运行时屏幕保持黑屏。应用可安装的自定义驱动仅适用于 Adreno GPU，所以这部手机目前还无法绘制此游戏。</string>
     <string name="err_gpu_driver_black_pick_custom">使用此 GPU 驱动（%1$s）时无法绘制任何内容：游戏运行时屏幕保持黑屏。请在设置 › GPU 驱动或此游戏的游戏设置中，选择带有放置式内存映射的自定义驱动。</string>
-    <string name="err_gpu_driver_black_pick_system">使用此 GPU 驱动（%1$s）时无法绘制任何内容：游戏运行时屏幕保持黑屏。请在设置 › GPU 驱动或此游戏的游戏设置中，选择“系统”（手机自带的驱动）。</string>
     <string name="err_may_stop_custom_driver">游戏可能停止或画面错误。自定义 GPU 驱动（设置 › GPU 驱动）可能有帮助。</string>
     <string name="err_may_stop">游戏可能停止或画面错误。</string>
     <string name="game_controller_press_home">手柄：按 Home 键</string>

@@ -1246,7 +1246,6 @@
     <string name="err_unsaved_progress_lost">Nicht gespeicherter Fortschritt geht verloren; starte es erneut über den Launcher.</string>
     <string name="err_gpu_no_placed_maps">Der eigene Treiber dieser GPU hat keine Placed Memory Maps, daher wird nichts gezeichnet: Der Bildschirm bleibt schwarz, solange das Spiel läuft. Die benutzerdefinierten Treiber, die die App installieren kann, sind nur für Adreno-GPUs, daher kann dieses Handy das Spiel noch nicht darstellen.</string>
     <string name="err_gpu_driver_black_pick_custom">Mit diesem GPU-Treiber (%1$s) wird nichts gezeichnet: Der Bildschirm bleibt schwarz, solange das Spiel läuft. Wähle in Einstellungen › GPU-Treiber oder in den Spieleinstellungen dieses Spiels einen benutzerdefinierten Treiber mit Placed Memory Maps.</string>
-    <string name="err_gpu_driver_black_pick_system">Mit diesem GPU-Treiber (%1$s) wird nichts gezeichnet: Der Bildschirm bleibt schwarz, solange das Spiel läuft. Wähle in Einstellungen › GPU-Treiber oder in den Spieleinstellungen dieses Spiels System (der eigene Treiber des Handys).</string>
     <string name="err_may_stop_custom_driver">Das Spiel kann stoppen oder falsch zeichnen. Ein benutzerdefinierter GPU-Treiber (Einstellungen › GPU-Treiber) kann helfen.</string>
     <string name="err_may_stop">Das Spiel kann stoppen oder falsch zeichnen.</string>
     <string name="game_controller_press_home">Controller: Home drücken</string>

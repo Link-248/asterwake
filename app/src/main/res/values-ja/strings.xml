@@ -1273,7 +1273,6 @@
     <string name="err_unsaved_progress_lost">セーブしていない進行状況は失われました。ランチャーから再起動してください。</string>
     <string name="err_gpu_no_placed_maps">このGPUの標準ドライバは指定アドレスへのメモリマッピングに対応していないため、ゲームが動いても画面は黒いままです。アプリでインストールできるカスタムドライバはAdreno GPU専用のため、この端末ではまだゲームを描画できません。</string>
     <string name="err_gpu_driver_black_pick_custom">このGPUドライバ（%1$s）では描画されず、ゲームの実行中も画面は黒いままです。「設定 › GPUドライバ」またはこのゲームのゲーム設定で、指定アドレスへのメモリマッピングに対応するカスタムドライバを選択してください。</string>
-    <string name="err_gpu_driver_black_pick_system">このGPUドライバ（%1$s）では描画されず、ゲームの実行中も画面は黒いままです。「設定 › GPUドライバ」またはこのゲームのゲーム設定で「システム」（端末標準のドライバ）を選択してください。</string>
     <string name="err_may_stop_custom_driver">ゲームが停止したり描画が乱れたりする場合があります。カスタムGPUドライバ（設定 › GPUドライバ）で改善することがあります。</string>
     <string name="err_may_stop">ゲームが停止したり描画が乱れたりする場合があります。</string>
     <string name="game_controller_press_home">コントローラ：Homeを押します</string>

@@ -1254,7 +1254,6 @@
     <string name="err_unsaved_progress_lost">I progressi non salvati vanno persi; riavvialo dal launcher.</string>
     <string name="err_gpu_no_placed_maps">Il driver proprio di questa GPU non ha placed memory map, quindi non viene disegnato nulla: lo schermo resta nero mentre il gioco è in esecuzione. I driver personalizzati che l\'app può installare sono solo per GPU Adreno, quindi questo telefono non può ancora disegnare il gioco.</string>
     <string name="err_gpu_driver_black_pick_custom">Con questo driver GPU (%1$s) non viene disegnato nulla: lo schermo resta nero mentre il gioco è in esecuzione. Scegli un driver personalizzato con placed memory map in Impostazioni › Driver GPU, o nelle Impostazioni di gioco di questo gioco.</string>
-    <string name="err_gpu_driver_black_pick_system">Con questo driver GPU (%1$s) non viene disegnato nulla: lo schermo resta nero mentre il gioco è in esecuzione. Scegli Sistema (il driver del telefono) in Impostazioni › Driver GPU, o nelle Impostazioni di gioco di questo gioco.</string>
     <string name="err_may_stop_custom_driver">Il gioco può fermarsi o disegnare in modo errato. Un driver GPU personalizzato (Impostazioni › Driver GPU) può aiutare.</string>
     <string name="err_may_stop">Il gioco può fermarsi o disegnare in modo errato.</string>
     <string name="game_controller_press_home">Controller: premi Home</string>

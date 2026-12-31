@@ -1350,7 +1350,6 @@
     <string name="err_unsaved_progress_lost">Unsaved progress is lost; start it again from the launcher.</string>
     <string name="err_gpu_no_placed_maps">This GPU\'s own driver has no placed memory maps, so nothing is drawn: the screen stays black while the game runs. The custom drivers the app can install are for Adreno GPUs only, so this phone cannot draw the game yet.</string>
     <string name="err_gpu_driver_black_pick_custom">With this graphics driver (%1$s) nothing is drawn: the screen stays black while the game runs. Pick a custom driver that has placed memory maps in Settings › Graphics driver, or in this game\'s Game settings.</string>
-    <string name="err_gpu_driver_black_pick_system">With this graphics driver (%1$s) nothing is drawn: the screen stays black while the game runs. Pick System (the phone\'s own driver) in Settings › Graphics driver, or in this game\'s Game settings.</string>
     <string name="err_may_stop_custom_driver">The game may stop or draw wrongly. A custom graphics driver (Settings › Graphics driver) may help.</string>
     <string name="err_may_stop">The game may stop or draw wrongly.</string>
     <string name="game_controller_press_home">Controller: press Home</string>

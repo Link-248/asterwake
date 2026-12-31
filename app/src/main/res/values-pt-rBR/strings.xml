@@ -1289,7 +1289,6 @@
     <string name="err_unsaved_progress_lost">O progresso não salvo foi perdido. Inicie o jogo novamente pelo iniciador.</string>
     <string name="err_gpu_no_placed_maps">O driver desta GPU não permite mapeamentos em endereços definidos, então nada é renderizado. A tela fica preta durante o jogo. Os drivers personalizados que o app pode instalar são exclusivos para GPUs Adreno, por isso este celular ainda não consegue exibir o jogo.</string>
     <string name="err_gpu_driver_black_pick_custom">Com este driver de GPU (%1$s), nada é renderizado e a tela fica preta durante o jogo. Escolha um driver personalizado que aceite mapeamentos em endereços definidos em Configurações › Driver da GPU ou nas configurações deste jogo.</string>
-    <string name="err_gpu_driver_black_pick_system">Com este driver de GPU (%1$s), nada é renderizado e a tela fica preta durante o jogo. Escolha Sistema (driver do próprio celular) em Configurações › Driver da GPU ou nas configurações deste jogo.</string>
     <string name="err_may_stop_custom_driver">O jogo pode parar ou exibir imagens incorretas. Um driver de GPU personalizado (Configurações › Driver da GPU) pode ajudar.</string>
     <string name="err_may_stop">O jogo pode parar ou exibir imagens incorretas.</string>
     <string name="game_controller_press_home">Controle: pressione Home</string>

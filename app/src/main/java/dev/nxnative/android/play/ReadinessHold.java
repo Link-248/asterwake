@@ -111,13 +111,21 @@ public final class ReadinessHold {
     }
 
     private void readinessDecide(String id, Map<String, String> f, List<Readiness.Check> l, String report, boolean blocked) {
-        readinessDone = !blocked;
+        readinessDone = true;
         List<Readiness.Check> fails = Readiness.of(l, Readiness.Status.FAIL), warns = Readiness.of(l, Readiness.Status.WARNING);
         String gpu = "GPU: " + Readiness.gpu(f) + "\nMemory: " + f.get("ram_gib") + " GiB as Android reports it.";
         // The notice is short (what is missing, by name); Details has each item's sentence, the GPU and Copy report
         List<Readiness.Check> memory = Readiness.memoryShort(l);
         if (blocked) {
-            readinessDialog(Tx.s(R.string.game_not_ready_for_this_game), Tx.s(R.string.game_driver_none), details(fails, warns, gpu), report, null, null);
+            // Every installed driver and the phone's own were tried. Without placed memory maps the GPU sees none of the game's memory: draws are off (vka_draw.c), so the result is certain
+            boolean placed = false;
+            if (!f.containsKey("error")) for (Readiness.Check c : fails)
+                placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
+            GpuDriver.Info d = GpuDriver.selected(act, id);
+            String why = !placed ? Tx.s(R.string.game_driver_none) : !Readiness.customDriversFit(f) ? Tx.s(R.string.err_gpu_no_placed_maps)   // the custom drivers are Adreno drivers
+                    : Tx.s(R.string.err_gpu_driver_black_pick_custom, d == null ? Tx.s(R.string.common_system) : d.label());
+            readinessDialog(Tx.s(R.string.game_not_ready_for_this_game), why, details(fails, warns, gpu), report,
+                    Tx.s(placed ? R.string.game_start_anyway_black_screen : R.string.prepare_try_anyway_3), null);
         } else if (!fails.isEmpty()) {
             StringBuilder m = new StringBuilder(Tx.s(R.string.game_missing));
             for (Readiness.Check c : fails) m.append(c.title).append(", ");
@@ -170,7 +178,7 @@ public final class ReadinessHold {
             sv.addView(box);
             b.setView(sv);
         }
-        if (go != null) b.setPositiveButton(go, (d, w) -> {
+        b.setPositiveButton(go, (d, w) -> {
             if (again != null && again.isChecked()) Prefs.memoryNotice(act, id, hideKey);
             triedAnyway = true;
             act.start();

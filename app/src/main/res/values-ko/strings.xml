@@ -1238,7 +1238,6 @@
     <string name="err_unsaved_progress_lost">저장하지 않은 진행 상황은 사라졌어요. 런처에서 다시 시작하세요.</string>
     <string name="err_gpu_no_placed_maps">이 GPU의 기본 드라이버에는 배치 메모리 매핑(placed memory maps)이 없어서 아무것도 그려지지 않아요. 게임이 실행되는 동안 화면이 검게 유지돼요. 앱이 설치할 수 있는 커스텀 드라이버는 Adreno GPU 전용이라, 이 휴대폰에서는 아직 게임을 그릴 수 없어요.</string>
     <string name="err_gpu_driver_black_pick_custom">이 GPU 드라이버(%1$s)로는 아무것도 그려지지 않아서, 게임이 실행되는 동안 화면이 검게 유지돼요. 설정 › GPU 드라이버 또는 이 게임의 게임 설정에서 배치 메모리 매핑을 지원하는 커스텀 드라이버를 선택하세요.</string>
-    <string name="err_gpu_driver_black_pick_system">이 GPU 드라이버(%1$s)로는 아무것도 그려지지 않아서, 게임이 실행되는 동안 화면이 검게 유지돼요. 설정 › GPU 드라이버 또는 이 게임의 게임 설정에서 시스템(휴대폰 기본 드라이버)을 선택하세요.</string>
     <string name="err_may_stop_custom_driver">게임이 멈추거나 화면이 잘못 그려질 수 있어요. 커스텀 GPU 드라이버(설정 › GPU 드라이버)가 도움이 될 수 있어요.</string>
     <string name="err_may_stop">게임이 멈추거나 화면이 잘못 그려질 수 있어요.</string>
     <string name="game_controller_press_home">컨트롤러: HOME 누르기</string>

@@ -1273,7 +1273,6 @@
     <string name="err_unsaved_progress_lost">Progres yang belum disimpan hilang. Mulai ulang game dari peluncur.</string>
     <string name="err_gpu_no_placed_maps">Driver bawaan GPU ini tidak mendukung pemetaan memori di alamat tertentu sehingga layar tetap hitam saat game berjalan. Aplikasi hanya dapat menginstal driver kustom untuk GPU Adreno, jadi ponsel ini belum bisa menampilkan game.</string>
     <string name="err_gpu_driver_black_pick_custom">Driver GPU ini (%1$s) tidak merender apa pun sehingga layar tetap hitam saat game berjalan. Pilih driver kustom yang mendukung pemetaan memori di alamat tertentu di Setelan › Driver GPU atau di Setelan game ini.</string>
-    <string name="err_gpu_driver_black_pick_system">Driver GPU ini (%1$s) tidak merender apa pun sehingga layar tetap hitam saat game berjalan. Pilih Sistem (driver bawaan ponsel) di Setelan › Driver GPU atau di Setelan game ini.</string>
     <string name="err_may_stop_custom_driver">Game mungkin berhenti atau menampilkan gambar yang salah. Driver GPU kustom (Setelan › Driver GPU) mungkin membantu.</string>
     <string name="err_may_stop">Game mungkin berhenti atau menampilkan gambar yang salah.</string>
     <string name="game_controller_press_home">Pengontrol: tekan Home</string>

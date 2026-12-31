@@ -1262,7 +1262,6 @@
     <string name="err_unsaved_progress_lost">Niezapisany postęp przepada; uruchom ją ponownie z launchera.</string>
     <string name="err_gpu_no_placed_maps">Własny sterownik tego GPU nie ma mapowań pamięci umieszczonej, więc nic się nie rysuje: ekran pozostaje czarny, gdy gra działa. Niestandardowe sterowniki, które aplikacja może zainstalować, są tylko dla GPU Adreno, więc ten telefon nie narysuje jeszcze gry.</string>
     <string name="err_gpu_driver_black_pick_custom">Z tym sterownikiem GPU (%1$s) nic się nie rysuje: ekran pozostaje czarny, gdy gra działa. Wybierz niestandardowy sterownik z mapowaniami pamięci umieszczonej w Ustawienia › Sterownik GPU lub w Ustawieniach gry tej gry.</string>
-    <string name="err_gpu_driver_black_pick_system">Z tym sterownikiem GPU (%1$s) nic się nie rysuje: ekran pozostaje czarny, gdy gra działa. Wybierz System (własny sterownik telefonu) w Ustawienia › Sterownik GPU lub w Ustawieniach gry tej gry.</string>
     <string name="err_may_stop_custom_driver">Gra może się zatrzymać lub źle rysować. Może pomóc niestandardowy sterownik GPU (Ustawienia › Sterownik GPU).</string>
     <string name="err_may_stop">Gra może się zatrzymać lub źle rysować.</string>
     <string name="game_controller_press_home">Kontroler: naciśnij Home</string>

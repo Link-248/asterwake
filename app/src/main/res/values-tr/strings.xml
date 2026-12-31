@@ -1246,7 +1246,6 @@
     <string name="err_unsaved_progress_lost">Kaydedilmemiş ilerleme kaybolur; başlatıcıdan yeniden başlatın.</string>
     <string name="err_gpu_no_placed_maps">Bu GPU\'nun kendi sürücüsünde yerleştirilmiş bellek eşlemeleri yok, bu yüzden hiçbir şey çizilmez: oyun çalışırken ekran siyah kalır. Uygulamanın kurabildiği özel sürücüler yalnızca Adreno GPU\'lar içindir, bu yüzden bu telefon oyunu henüz çizemez.</string>
     <string name="err_gpu_driver_black_pick_custom">Bu GPU sürücüsüyle (%1$s) hiçbir şey çizilmez: oyun çalışırken ekran siyah kalır. Ayarlar › GPU sürücüsü\'nde veya bu oyunun Oyun ayarları\'nda yerleştirilmiş bellek eşlemeleri olan özel bir sürücü seçin.</string>
-    <string name="err_gpu_driver_black_pick_system">Bu GPU sürücüsüyle (%1$s) hiçbir şey çizilmez: oyun çalışırken ekran siyah kalır. Ayarlar › GPU sürücüsü\'nde veya bu oyunun Oyun ayarları\'nda Sistem\'i (telefonun kendi sürücüsü) seçin.</string>
     <string name="err_may_stop_custom_driver">Oyun durabilir veya yanlış çizebilir. Özel bir GPU sürücüsü (Ayarlar › GPU sürücüsü) yardımcı olabilir.</string>
     <string name="err_may_stop">Oyun durabilir veya yanlış çizebilir.</string>
     <string name="game_controller_press_home">Kumanda: Home\'a basın</string>

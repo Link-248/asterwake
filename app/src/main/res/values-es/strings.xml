@@ -1254,7 +1254,6 @@
     <string name="err_unsaved_progress_lost">Se pierde el progreso sin guardar; vuelve a iniciarlo desde el lanzador.</string>
     <string name="err_gpu_no_placed_maps">El controlador propio de esta GPU no tiene mapas de memoria colocada, así que no se dibuja nada: la pantalla se queda en negro mientras el juego se ejecuta. Los controladores personalizados que la app puede instalar son solo para GPU Adreno, así que este móvil aún no puede dibujar el juego.</string>
     <string name="err_gpu_driver_black_pick_custom">Con este controlador de GPU (%1$s) no se dibuja nada: la pantalla se queda en negro mientras el juego se ejecuta. Elige un controlador personalizado con mapas de memoria colocada en Ajustes › Controlador de GPU, o en los Ajustes del juego.</string>
-    <string name="err_gpu_driver_black_pick_system">Con este controlador de GPU (%1$s) no se dibuja nada: la pantalla se queda en negro mientras el juego se ejecuta. Elige Sistema (el controlador propio del móvil) en Ajustes › Controlador de GPU, o en los Ajustes del juego.</string>
     <string name="err_may_stop_custom_driver">El juego puede detenerse o dibujar mal. Un controlador de GPU personalizado (Ajustes › Controlador de GPU) puede ayudar.</string>
     <string name="err_may_stop">El juego puede detenerse o dibujar mal.</string>
     <string name="game_controller_press_home">Mando: pulsa Inicio</string>
