@@ -253,6 +253,12 @@ class TransformFeedback(unittest.TestCase):
             self.assertEqual(words, [0, 1, 4])   # the gap keeps its place
             asm = rewrite(table([(12, [(0x20 + 4 * 1 + 2, 0, 1), (0xff, 0, 1), (0x20, 0, 1)])], raw=1))
             self.assertEqual([lanes(asm, i) for i in (0, 1)], [[0], [2]])
+            positioned = subprocess.check_output(['spirv-as', '--target-env', 'vulkan1.1', '-o', '-', '-'], input=VERTEX.replace('%normal Location 1', '%normal BuiltIn Position').encode())
+            # the hardware's own locations name the position by its address, 0x70: its y and w
+            asm = rewrite(table([(8, [(0x1d, 0, 1), (0x1f, 0, 1)])], raw=1), positioned)
+            place = re.search(r'OpDecorate (%\d+) BuiltIn Position\b', asm)[1]
+            loads = re.findall(rf'(%\d+) = OpLoad %\d+ {place}\b', asm)
+            self.assertEqual([int(c) for v, c in re.findall(r'OpCompositeExtract %\d+ (%\d+) (\d)', asm) if v in loads], [1, 3])
             self.assertIn('OpEmitVertex', rewrite(table([(4, [(0x20, 0, 1)])]), geometry, 'switch2-geometry'))
             for why, head in (('position', table([(16, [(0, 0, 4)])])), ('stream', table([(4, [(0x20, 0, 1)])], [1])), ('fifth component', table([(8, [(0x20, 3, 2)])])),
                               ('stride', table([(4, [(0x20, 0, 2)])])), ('no buffer', table([]))):

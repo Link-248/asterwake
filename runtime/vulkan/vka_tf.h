@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define VKA_TF_GAP 0xff
+#define VKA_TF_POSITION 32   // after the 32 generic outputs
 typedef struct {
     uint16_t stride[4];
     uint8_t count[4], location[4][128], components[4][128];   // location VKA_TF_GAP: words left as they are; components: how many, with the first one in bits 4-5

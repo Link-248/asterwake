@@ -16,7 +16,7 @@ int vka_tf_restore_layout(void *data, size_t size) {
         unsigned words = 0;
         for (unsigned i = 0; i < l->count[b]; i++) {
             unsigned n = l->components[b][i] & 7, first = l->components[b][i] >> 4;
-            if ((l->location[b][i] >= 32 && l->location[b][i] != VKA_TF_GAP) || n < 1 || first + n > 4) return 0;
+            if ((l->location[b][i] > VKA_TF_POSITION && l->location[b][i] != VKA_TF_GAP) || n < 1 || first + n > 4) return 0;
             words += n;
         }
         if (4 * words > l->stride[b] || l->stride[b] & 3) return 0;
@@ -90,8 +90,14 @@ static int program_layout(const vka_shader *s, const prog_t *p, vka_tf_layout *l
         uint8_t key[8]; uint32_t size, table_size;
         if (!prog_key(p, i, key) || vka_shlib_key(key) != s->key) continue;
         const uint8_t *ctl = nvn_prog_ctl(p, i, &size), *table = nvn_prog_tf(p, i, &table_size);
-        return vka_tf_stage_layout(key, ctl, size, table, table_size, layout);
+        int streams = vka_tf_stage_layout(key, ctl, size, table, table_size, layout);
+        if (!streams) {   // what its control says, for the report: the buffers, then the table (strides, streams, counts, locations, …)
+            int n = snprintf(tf_why, sizeof tf_why, "no stream layout in its control: %u buffers, table of %u bytes", ctl && size > 0x54 ? ctl[0x54] : 0, table_size);
+            for (unsigned k = 4; k < table_size && k < 40; k++) n += snprintf(tf_why + n, sizeof tf_why - (size_t)n, "%s%02x", k == 4 ? " " : "", table[k]);
+        }
+        return streams;
     }
+    snprintf(tf_why, sizeof tf_why, "it is not among the program's %u stages", p ? p->nstage : 0);
     return 0;
 }
 static tf_variant *variant(vka_shader *s, const prog_t *p, unsigned *over_limit) {
@@ -105,7 +111,7 @@ static tf_variant *variant(vka_shader *s, const prog_t *p, unsigned *over_limit)
     if (s->e->flags & DMSH_VK_F_SUBGROUP) TF_FAIL("the %s shader uses subgroup operations", gs ? "geometry" : "vertex");
     vka_tf_layout layout;
     int streams = program_layout(s, p, &layout);
-    if (!streams) TF_FAIL("no stream layout for it in the program's %u stages (its key not among them, or no transform feedback in its control)", p->nstage);
+    if (!streams) return NULL;   // (program_layout said why)
     // Set 1 uses update-after-bind limits. Set 2, when present, has one storage buffer visible to all stages.
     unsigned stores = 1 + (gs ? 0 : streams) + (vka_bindless_layout() && vka_pfb_layout());
     unsigned resources = stores;

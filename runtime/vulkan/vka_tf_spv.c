@@ -32,8 +32,8 @@ int vka_tf_layout_read(const uint8_t *ctl, size_t size, vka_tf_layout *l) {
 }
 
 // NVN2's table (nvn2_tf_table in nvn_program.c). A location is a generic output's number + 0x20, as in NVN's; -3 to -6 leave out 1 to 4 components, as many as the count says.
-// With control +0xa7 set the locations are the hardware's own instead, one component each: 0x20 + 4 * output + component, 0xff left out.
-// ponytail: the position and the older fixed outputs (the other values) are not captured; the draw's skip line names them if a game asks
+// With control +0xa7 set the locations are the hardware's own instead, one component each: 0x20 + 4 * output + component, 0x1c + component the position, 0xff left out.
+// ponytail: the older fixed outputs (the other values) are not captured; the draw's skip line gives the table if a game asks
 int vka_tf_layout_read2(const uint8_t *ctl, size_t size, const uint8_t *t, size_t ts, vka_tf_layout *l) {
     memset(l, 0, sizeof *l);
     if (!ctl || size < 0xd0 || !t) return 0;
@@ -50,10 +50,10 @@ int vka_tf_layout_read2(const uint8_t *ctl, size_t size, const uint8_t *t, size_
         l->count[b] = count;
         for (unsigned i = 0; i < count; i++) {
             unsigned loc = t[at + i], first = t[at + count + i], c = t[at + 2 * count + i];
-            if (raw) { c = 1; first = loc & 3; loc = loc == 0xff ? VKA_TF_GAP : loc >= 0x20 && loc < 0xa0 ? (loc - 0x20) / 4 : 32; }
-            else loc = loc >= 0xfa && loc <= 0xfd ? VKA_TF_GAP : loc >= 0x20 && loc < 0x40 ? loc - 0x20 : 32;
+            if (raw) { c = 1; first = loc & 3; loc = loc == 0xff ? VKA_TF_GAP : loc >= 0x20 && loc < 0xa0 ? (loc - 0x20) / 4 : loc >= 0x1c && loc < 0x20 ? VKA_TF_POSITION : 0xfe; }
+            else loc = loc >= 0xfa && loc <= 0xfd ? VKA_TF_GAP : loc >= 0x20 && loc < 0x40 ? loc - 0x20 : 0xfe;
             if (loc == VKA_TF_GAP) first = 0;
-            if (loc == 32 || !c || first + c > 4) return 0;
+            if (loc == 0xfe || !c || first + c > 4) return 0;
             l->location[b][i] = loc; l->components[b][i] = first << 4 | c;
             words += c;
         }
@@ -76,7 +76,7 @@ enum {
 };
 enum { Input=1, Uniform=2, Output=3, Private=6, FunctionStorage=7, StorageBuffer=12, BuiltIn=11, Stream=29, Location=30 };
 enum { Invocations=0, Xfb=11, InputPoints=19, InputLines=20, Triangles=22, OutputVertices=26, OutputPoints=27, OutputTriangleStrip=29 };
-enum { PrimitiveId=7, Layer=9, ViewportIndex=10, GeometryStreams=54 };
+enum { Position=0, PrimitiveId=7, Layer=9, ViewportIndex=10, GeometryStreams=54 };
 typedef struct { uint32_t *data; size_t n, cap; int failed; } words;
 static void append(words *v, const uint32_t *p, size_t n) {
     if (v->failed || !n) return;
@@ -135,7 +135,7 @@ static uint32_t begin_if(builder *b, uint32_t cond) {
 static void end_if(builder *b, uint32_t end) {
     EMIT(&b->code, Branch, end); EMIT(&b->code, Label, end);
 }
-typedef struct { size_t def; uint32_t location, builtin, pointer_type; int component, in_entry; } symbol;
+typedef struct { size_t def; uint32_t location, builtin, pointer_type; int component, in_entry, position; } symbol;
 typedef struct { uint32_t var, type, scalar, width; } interface;
 // The translator writes its outputs through variables and access chains. A store
 // whose pointer we cannot trace to invocation-local or output storage cannot be
@@ -203,7 +203,7 @@ static uint32_t *rewrite(const uint32_t *w, size_t nw, const vka_tf_layout *l, v
     uint32_t entry = 0, tvoid = 0, fn_void = 0, input_ptr = 0, tint = 0;
     uint32_t priv_ptr = 0;
     unsigned scope = 1;  // Device with GLSL450; QueueFamily with the Vulkan memory model
-    interface src[32] = {0}, builtin[2] = {0};
+    interface src[VKA_TF_POSITION + 1] = {0}, builtin[2] = {0};
     if (nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > (1u << 22)) FAIL("invalid SPIR-V header");
     uint32_t bound = b.next = w[3];
     if (!(sym = calloc(bound, sizeof *sym))) FAIL("out of memory");
@@ -226,7 +226,7 @@ static uint32_t *rewrite(const uint32_t *w, size_t nw, const vka_tf_layout *l, v
             }
         } else if (op == Decorate && n >= 4 && x[1] < bound) {
             if (x[2] == Location && x[3] < 32) sym[x[1]].location = 1 + x[3];
-            if (x[2] == BuiltIn) sym[x[1]].builtin = x[3];
+            if (x[2] == BuiltIn) { sym[x[1]].builtin = x[3]; sym[x[1]].position = x[3] == Position; }
             if (x[2] == 31 && x[3]) sym[x[1]].component = 1;
         } else if (op == MemberDecorate && n >= 5 && (x[3] == Location || (x[3] == BuiltIn && (x[4] == 42 || x[4] == 43)))) {
             FAIL("interface block with vertex indices or member locations");
@@ -241,7 +241,7 @@ static uint32_t *rewrite(const uint32_t *w, size_t nw, const vka_tf_layout *l, v
             if (op == TypePointer && n == 4 && x[2] == Input && x[3] == tint) input_ptr = x[1];
         } else if (op == Variable && !funcs && n >= 4 && x[1] < bound && x[2] < bound) {
             symbol *s = &sym[x[2]]; interface *v = NULL;
-            if (x[3] == Output && s->location) v = &src[s->location - 1];
+            if (x[3] == Output && (s->location || s->position)) v = &src[s->position ? VKA_TF_POSITION : s->location - 1];
             if (gs && x[3] == Input && s->builtin == PrimitiveId) v = &builtin[0];
             if (!gs && x[3] == Input && (s->builtin == 42 || s->builtin == 43)) v = &builtin[s->builtin - 42];
             if (v) {
