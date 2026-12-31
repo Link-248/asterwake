@@ -133,6 +133,11 @@ int main(void) {
       CHECK(cov == want, "placed %llu MiB, the granules touched %llu MiB", (unsigned long long)(cov / MIB), (unsigned long long)(want / MIB));
       printf("t_android_place: model: %d asks, %d across parts, all joined; %d segments, %llu MiB placed\n", nask, nstraddle, g_n, (unsigned long long)(cov / MIB)); }
 
+    // How long a run is joined: up to the limit always, a longer one only while the free RAM holds it twice and a rest more (a 1.5 GiB pool with parts of 272 and 368 MiB)
+    CHECK(vkp_join_fits(256 * MIB, 256 * MIB, 0) && !vkp_join_fits(257 * MIB, 256 * MIB, 0), "RAM not known: the limit alone");
+    CHECK(vkp_join_fits(640 * MIB, 256 * MIB, 4096 * MIB) && !vkp_join_fits(640 * MIB, 256 * MIB, 1600 * MIB) && !vkp_join_fits(640 * MIB, 256 * MIB, 900 * MIB), "a longer run by the free RAM");
+    CHECK(!vkp_join_fits(16 * MIB, 0, 8192 * MIB), "0 joins nothing");
+
     if (fails) { printf("t_android_place: %d FAILED\n", fails); return 1; }
     printf("t_android_place: ok\n");
     return 0;

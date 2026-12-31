@@ -930,7 +930,7 @@ static void parts_mark(pool_ent *p, uintptr_t lo, uintptr_t hi) {   // caller ho
 // parts bound granule by granule) needs sparseResidencyBuffer and queue binds ordered with the replay, which the drivers in use do not all have; copying the range into
 // scratch for each draw would need render passes broken for the copy and still leave storage buffers written across the parts.
 // Cost: a wait for the queue once per submission that has joins to make (they are rare: the parts are 16 MiB granules and most buffers are small), and for a moment the
-// joined bytes twice (the new allocation before the old ones are freed): at most DM_VK_PLACE_JOIN_MB (256) a join; a larger run stays in parts ([RED], as before;
+// joined bytes twice (the new allocation before the old ones are freed): DM_VK_PLACE_JOIN_MB (256) a join, more while the free RAM has room (vkp_join_fits); a larger run stays in parts ([RED];
 // 0 = no joins). Only segments the pool alone holds are joined (a segment shared with another pool keeps its own memory). Pools placed whole after parts are not
 // joined either (a whole-pool ask: every range across the parts' ends; their bytes would be the whole pool twice)
 enum { NJOIN = 32 };
@@ -1388,7 +1388,7 @@ void vka_mem_join_due(void) {
             int a, b;
             if (vkp_join(g_sg, sizeof *g_sg, g_nsg, next.a, next.e, &a, &b) > 1 && a == k1) {
                 uintptr_t lo = g_sg[k0].lo, hi = g_sg[b].hi;
-                int own = hi - lo <= join_cap() && (!V.max_alloc || hi - lo <= V.max_alloc);
+                int own = vkp_join_fits(hi - lo, join_cap(), g_ram_avail) && (!V.max_alloc || hi - lo <= V.max_alloc);
                 for (int k = k0; own && k <= b; k++)
                     own = g_sg[k].fd_alias == g_sg[k0].fd_alias && g_sg[k].refs == 1 && sl_has(&pe.segs, g_sg[k].lo);
                 if (own && (g_sg[k0].fd_alias ? join_alias(k0, b) : join(k0, b))) {
@@ -1400,7 +1400,7 @@ void vka_mem_join_due(void) {
             jlo = g_sg[k0].lo; jhi = g_sg[k1].hi;
             int nalias = 0; for (int k = k0; k <= k1; k++) { nalias += g_sg[k].fd_alias; if (g_sg[k].refs != 1 || !sl_has(&pe.segs, g_sg[k].lo)) shared = 1; }
             alias = nalias && nalias != c;   // (placed and exported-alias parts mixed: not joined)
-            int fits = jhi - jlo <= join_cap() && (!V.max_alloc || jhi - jlo <= V.max_alloc);
+            int fits = vkp_join_fits(jhi - jlo, join_cap(), g_ram_avail) && (!V.max_alloc || jhi - jlo <= V.max_alloc);
             // A part shared with another pool is joined as the contiguous joins do (every pool that references the parts takes the new segment),
             // since the range is one the GPU is given now. These were left to the contiguous joins at each submission's start, which ran whatever the memory-map count
             // and are now kept for map pressure (DM_VK_COALESCE_PCT): without this, Kirby and the Forgotten Land's textures in a shader-code pool that lie across a
@@ -1419,7 +1419,7 @@ void vka_mem_join_due(void) {
         else if (c > 1 && atomic_fetch_add(&nred, 1) < 8)
             VRED("memory pool %#lx+%#llx: %#lx+%#lx (%s) lies across %d of its parts, %#lx+%#lx, which are not joined (%s): lookups over the whole range fail (draws that need it in one piece are skipped)",
                  (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long)q.a, (unsigned long)(q.e - q.a), q.why, c, (unsigned long)jlo, (unsigned long)(jhi - jlo),
-                 alias ? "placed and exported-alias parts mixed" : jhi - jlo > join_cap() ? "more than DM_VK_PLACE_JOIN_MB" : (V.max_alloc && jhi - jlo > V.max_alloc) ? "more than one allocation can be" : "the join failed");
+                 alias ? "placed and exported-alias parts mixed" : !vkp_join_fits(jhi - jlo, join_cap(), g_ram_avail) ? "more than DM_VK_PLACE_JOIN_MB and than the free RAM allows" : (V.max_alloc && jhi - jlo > V.max_alloc) ? "more than one allocation can be" : "the join failed");
     }
     if (contiguous_segs_due()) {
         pthread_mutex_lock(&g_pl);
