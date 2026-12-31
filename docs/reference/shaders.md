@@ -107,6 +107,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Walk the checked tables and expand one bounded member at a time. Require the complete compiler output length, including when the end marker is absent.
 - **Check:** `test_split_sharc` checks marker variants, truncated names, damaged members and exact program pairs.
 
+### Executable shader records are serialized as text
+
+- **Symptom:** The executable search misses programs inside Haxe byte strings.
+- **Cause:** The encoded control and code have no binary markers.
+- **Fix:** At a matching serialized header, decode one bounded string and cross-check the embedded control and code lengths. Ignore reflection bytes after the code.
+- **Check:** `test_split_haxe` covers both executable entry points, damaged sizes and an intact neighbour.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

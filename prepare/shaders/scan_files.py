@@ -24,6 +24,7 @@ from shader_containers import chunked, read_container
 from shader_generic import GEN_STREAMS, gen_add, gen_more, generic_file
 from shader_glslc import glslc_shaders
 from shader_godot import godot
+from shader_haxe import MARK as HAXE_MARK
 from shader_lnk import lnk
 from shader_lspk import lspk
 from shader_monolith import arh_shaders
@@ -255,6 +256,7 @@ def stream_empty(stream, head, path):
     while True:
         if not texture:
             if may_hold_shaders(piece): return False
+            if split_config.GENERIC and path.endswith('/main') and HAXE_MARK in piece: return False
             if split_config.GENERIC and (GFX_MAGIC in piece or CS_MAGIC in piece or any(r.search(piece) for r in GEN_STREAMS)): return False
         chunk = stream.read(min(scan_windows.SCAN_WINDOW, 1 << 20))
         if not chunk: return n == size
