@@ -118,6 +118,12 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 - **Found on:** [Orbitals](../../titles/040032B023CA4000/README.md): the title screen's background plane (vertex shader `995c2e803134d795` reads buffer texture ID 558, 8 RGBA texels, as a 2D image).
 - **Check:** a replay of the title-screen capture (`nxreplay … DM_VK_PLACE_LAZY=0`) binds 3 buffer textures as texel buffers and 3 as row images with no `[RED]` line, and the plane draws where the live frame was black.
 
+### Logging a buffer texture in the pool
+
+- **Symptom:** with `DM_VK_ID_LOG` covering a buffer texture the replay crashes in `write_tex` when the pool gets its first filled view.
+- **Cause:** a buffer copy has its own view in `vka_tbuf.c`. The slot log read the serial and upload state through a missing `vka_img`.
+- **Fix:** identify the buffer copy by the registered texture serial. The ordinary image log still includes upload state.
+
 ### More buffer textures read as images in a frame than the list kept (Android)
 
 - **Symptom:** (Android) a scene falls to 1 to 3 fps while the GPU is not the limit: the `vk-replay` thread is busy, and `logs perf on` shows `images+pass+key` at over 100 us a draw in the `pace cost` lines, with several thousand copies and passes a frame (Orbitals' first area: 1.4 us a draw before it, 138 us in it; copies 334 to 6,905 and passes 797 to 6,688 a frame).

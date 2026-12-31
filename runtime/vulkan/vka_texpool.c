@@ -842,7 +842,7 @@ void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptor
     }
     if (idlog_id(id)) {
         const char *why = want ? "wanted by a pool read" : eager ? "eager" : "named only";
-        if (view == g_null_view) VLOG("id log: frame %llu ID %d slot write: serial %llu, %s: the null view", (unsigned long long)vka_frame(), id, (unsigned long long)e->t.serial, why);
+        if (view == g_null_view || buffer) VLOG("id log: frame %llu ID %d slot write: serial %llu, %s: %s", (unsigned long long)vka_frame(), id, (unsigned long long)e->t.serial, why, view == g_null_view ? "the null view" : "a buffer copy");
         else VLOG("id log: frame %llu ID %d slot write: serial %llu, %s: image serial %llu (first content mode %d, GPU-written %d)", (unsigned long long)vka_frame(), id,
                   (unsigned long long)e->t.serial, why, (unsigned long long)im->serial, im->mode, im->gpu_owned);
     }

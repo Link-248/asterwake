@@ -164,3 +164,16 @@ static void destroyed_slots(void) {
     assert(writes[0][1] == 1 && writes[2][2] == 1 && g_sv[0].e[1].v == old && g_sv[2].e[2].v == old);
     vkps_free(&g_sv[0]); vkps_free(&g_sv[2]);
 }
+
+// A buffer copy has a view of its own and no entry in the ordinary image map.
+static void buffer_log(void) {
+    set_number("DM_VK_ID_LOG", 5);
+    tex_t t = {.serial = 123, .d.target = NVN_TEXTURE_TARGET_BUFFER};
+    mtl_reg_tex(5, &t, NULL);
+    buffer_view = (VkImageView)(uintptr_t)99;
+    VkWriteDescriptorSet w; VkDescriptorImageInfo ii; uint64_t serial;
+    pthread_mutex_lock(&g_tmu);
+    write_tex(5, (VkCommandBuffer)(uintptr_t)1, &w, &ii, &serial);
+    pthread_mutex_unlock(&g_tmu);
+    assert(ii.imageView == buffer_view && w.dstArrayElement == 5 && !serial);
+}
