@@ -16,6 +16,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
+import code_mods      # noqa: E402
 import pack_android   # noqa: E402
 
 
@@ -313,18 +314,18 @@ class CodeMods(unittest.TestCase):
                         b'IPS32' + bytes.fromhex('ffffffff 0001 ff') + b'EEOF'):
             self.payload.write_bytes(records)
             with self.assertRaises(ValueError):
-                pack_android.mod_sources(srcs, None, [], [f'main={self.payload}'], self.root)
+                code_mods.mod_sources(srcs, None, [], [f'main={self.payload}'], self.root)
         self.payload.write_bytes(b'PATCH' + bytes.fromhex('002100 0001 ff 002100 0001 ee') + b'EOF')
-        repeated = pack_android.mod_sources(srcs, None, [], [f'main={self.payload}'], self.root)
+        repeated = code_mods.mod_sources(srcs, None, [], [f'main={self.payload}'], self.root)
         import nso
         self.assertEqual(nso.read(repeated['main']).image[0x2000], 0xee)
         with self.assertRaisesRegex(ValueError, 'previous patch changed expected bytes'):
-            pack_android.mod_sources(srcs, None, [], [f'main={self.payload}'] * 2, self.root)
+            code_mods.mod_sources(srcs, None, [], [f'main={self.payload}'] * 2, self.root)
         replacement = self.root / 'main'
         replacement.write_bytes((self.exe / 'sdk').read_bytes())
         Path(str(replacement) + '.sha256').write_text(self.digest)
         with self.assertRaisesRegex(ValueError, 'same NSO build'):
-            pack_android.mod_sources(srcs, None, [f'main={replacement}'], [], self.root)
+            code_mods.mod_sources(srcs, None, [f'main={replacement}'], [], self.root)
         self.assertEqual((self.exe / 'main').read_bytes(), self.raw)
 
 

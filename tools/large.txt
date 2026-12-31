@@ -78,7 +78,7 @@ prepare/formats/nup_pack.py main 112
 prepare/formats/uepak.py 1507  # its size on 2026-12-30, when the limits became exact
 prepare/formats/uepak.py _index 74
 prepare/pack/android_profile.py discover 99
-prepare/pack/pack_android.py 1508  # its size on 2026-12-30, when the limits became exact
+prepare/pack/pack_android.py 1397  # its size on 2026-12-30, when the limits became exact
 prepare/pack/pack_android.py main 230
 prepare/pack/pack_android.py pack_shaders 86
 prepare/pack/pack_android.py rewrite 68
