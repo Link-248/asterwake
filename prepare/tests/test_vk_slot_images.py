@@ -1,0 +1,83 @@
+"""Images whose handle a compute shader loads through the address of a uniform slot in c[0] (Unreal Engine 4.27 on the Switch 2): named by that slot's word, for every surface instruction."""
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
+import dmsh_abi as abi
+import dmsh_ampere
+import shader_job
+from spv_module import Module
+from test_dmsh_indexed_interp import ampere_inst as inst
+from vk_layout import classify
+
+XLATE = os.environ.get('DMSH_TEST_XLATE')
+EXIT = inst(0x94d, fields=((87, 3, 7),))
+SLOT = 1
+ENTRY = inst(0xab9, 4, fields=((38, 16, 0x10 + 0x10 * SLOT), (73, 3, 5)))   # ULDC.64 UR4, c[0][the slot's entry]
+TEST = inst(0x919, 20, fields=((72, 8, 0x21),)) + inst(0x80c, 0, 20, ((32, 32, 5), (68, 3, 7), (76, 3, 1), (84, 3, 7), (87, 3, 7)))   # P0 = a comparison with the group's number
+
+
+def load(offset, size=4, always=7): return inst(0x981, 12, fields=((32, 6, 4), (40, 24, offset), (64, 3, 7 - always), (72, 1, 1), (73, 3, size), (91, 1, 1)))   # LDG R12, [UR4 + offset]
+def load_past_constant(offset): return inst(0xa02, 6, 0, ((38, 16, 0), (54, 5, 1), (72, 4, 15))) + inst(0x981, 12, 6, ((32, 6, 4), (40, 24, offset), (72, 1, 1), (73, 3, 4), (91, 1, 1)))   # R6 = c[1][0]; LDG R12, [R6 + UR4 + offset]
+def entry(register, word): return inst(0xa02, register, 0, ((38, 16, 0x10 + 0x10 * SLOT + 4 * word), (72, 4, 15)))   # a register = the slot's entry in c[0]
+def spill(op, register, place): return inst(op, 255, 255, ((32, 8, register), (40, 24, place), (73, 3, 4)))   # STL / STS [place], register
+def reload(op, register, place): return inst(op, register, 255, ((40, 24, place), (73, 3, 4)))   # LDL / LDS
+def spilled_address(put, get, between=b''):
+    """R12 = the word at + 0x20 of the slot's address, which was parked in a place other values use before and after"""
+    park = entry(6, 0) + entry(7, 1) + spill(put, 2, 0) + reload(get, 8, 0) + spill(put, 6, 0) + spill(put, 7, 4) + between
+    return park + reload(get, 6, 0) + reload(get, 7, 4) + spill(put, 3, 0) + inst(0x381, 12, 6, ((40, 24, 0x20), (72, 1, 1), (73, 3, 4)))
+def under_guard(code): return (int.from_bytes(code, 'little') & ~(7 << 12)).to_bytes(16, 'little')   # @P0
+def store(dim, register=12): return inst(0x99c, 0, 2, ((32, 8, 4), (64, 8, register), (61, 3, dim), (72, 4, 15), (81, 3, 7)))
+def atomic(dim, result=8): return inst(0x394, result, 2, ((32, 8, 4), (64, 8, 12), (61, 3, dim), (81, 3, 7)))
+
+
+@unittest.skipUnless(XLATE, 'set DMSH_TEST_XLATE')
+class SlotImages(unittest.TestCase):
+    def images(self, body):
+        """(kind, uniform slot, byte offset, atomic or not) of the shader's images"""
+        code = ENTRY + body + EXIT
+        constants = struct.pack('<2I', 0x40, 0)   # c[1]
+        ctl = bytearray(0xd8)
+        struct.pack_into('<II', ctl, 0, dmsh_ampere.CTL_MAGIC, dmsh_ampere.CTL_VERSION)
+        struct.pack_into('<I', ctl, 0x38, len(code))
+        struct.pack_into('<II', ctl, 0x40, len(code), len(code) + len(constants))
+        ctl[0xb1], ctl[0xba] = 2, 0x30   # two uniform slots
+        with tempfile.TemporaryDirectory() as work:
+            job, _ = shader_job.job_for('k', 'cs', bytes(0x38) + code + constants + ctl, work, {})
+            job.update(ssbo_align=64, local=[8, 8, 1], shared=64)
+            (Path(work) / 'job.json').write_text(json.dumps([job]))
+            run = subprocess.run([XLATE, f'{work}/job.json', work], capture_output=True, text=True)
+            self.assertTrue((Path(work) / 'k.spv').is_file(), run.stdout + run.stderr)
+            m = Module((Path(work) / 'k.spv').read_bytes())
+        binds = [classify('cs', r, {'sbufs': []}, m) for r in m.resources() if '_i' in r['name'][:4]]
+        return [(e['kind'], e['reg'], e['off']) for e in binds]
+
+    def test_forms(self):
+        forms = {'store': load(0x20) + store(3), 'first word': load(0) + store(3), 'volume': load(0x20) + store(5), 'buffer': load(0x20) + store(1),
+                 'second word of a pair': load(0x20, 5) + store(3, 13), 'atomic': load(0x20) + atomic(3), 'atomic on a buffer': load(0x20) + atomic(1),
+                 'atomic without a result': load(0x20) + atomic(3, 255), 'loaded under a guard': TEST + load(0x20, always=0) + atomic(3)}
+        forms['the offset in the shader\'s own constants'] = load_past_constant(-0x20 & 0xffffff) + atomic(3)
+        forms['the address parked in local memory'] = spilled_address(0x387, 0x983) + atomic(3)
+        forms['the address parked in shared memory'] = spilled_address(0x388, 0x984) + atomic(3)
+        for name, body in forms.items():
+            with self.subTest(name):
+                offset = {'first word': 0, 'second word of a pair': 0x24}.get(name, 0x20)
+                self.assertEqual(self.images(body), [(abi.KIND_IMG_UBO, SLOT, offset)])
+
+    def test_two_handles_are_not_guessed(self):
+        """A store through one of two handles, chosen as the shader runs, names neither"""
+        other = under_guard(load(0x28))
+        self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(TEST + load(0x20) + other + store(3))])
+
+    def test_a_parked_address_that_may_be_overwritten_is_not_guessed(self):
+        overwrite = TEST + under_guard(spill(0x387, 20, 0))
+        self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(spilled_address(0x387, 0x983, overwrite) + store(3))])
+
+
+if __name__ == '__main__': unittest.main()

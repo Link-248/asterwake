@@ -11,11 +11,11 @@ int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as the CPU s
     return ok;
 }
 int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
-    (void)ctx;
-    // Only SBUF_UBO reads eight bytes. A writable buffer can cover the table
-    // without touching it. In doubt keep the old CPU read of the entire pointer.
-    if (n == 8 && VKA_ENV("DM_VK_PTR_PENDING", 1) && vka_tex_storage_pointer(addr, out)) return 1;
-    return cpu_read(addr, out, n);
+    (void)ctx;   // Only SBUF_UBO reads eight bytes. A possible shader store keeps the CPU read of the whole pointer.
+    return (n == 8 && VKA_ENV("DM_VK_PTR_PENDING", 1) && vka_tex_storage_pointer(addr, out)) || cpu_read(addr, out, n);
+}
+static int rd_compute(void *ctx, uint64_t addr, void *out, size_t n) {
+    return (n == 4 && vka_tex_compute_handle(addr, out)) || rd_cb(ctx, addr, out, n);
 }
 int vka_cpu_read(uint64_t addr, void *out, size_t n) { return cpu_read(addr, out, n); }
 // DM_VK_TEX_STATS_TABLE (vka_nanscan.c has the format): the bindless textures a draw reads through a record table of handles in a storage buffer, added to ims / bs / ts
@@ -475,9 +475,9 @@ static uint64_t ssbo_piece;   // bytes from *physical that are one physical piec
 int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi, uint64_t *physical) {
     VkBuffer b; VkDeviceSize o;
     uint64_t want = size && size < V.sb_range ? size : V.sb_range;
-    uint64_t run = vka_buffer_run(addr, want, &b, &o, physical);
-    ssbo_piece = run;
+    uint64_t run = ssbo_piece = vka_buffer_run(addr, want, &b, &o, physical);
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
+    if (!run && *physical == addr && vka_storage_after_hole(addr, want, bi, physical, &ssbo_piece)) return 1;
     if (run && *physical != addr && run < want) {
         VkBuffer vb; VkDeviceSize vo;
         uint64_t all = vka_storage_view(addr, want, &vb, &vo);
@@ -1086,11 +1086,11 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
                 if (tid && v) class_note(sh, st, &r[i], tid, storage, v);
                 if (tid) tex_peek(sh->key, st, &r[i], v, storage);
                 // A 2D texture in a 3D or cube slot: what the game leaves bound where a shader's branch does not sample (DKB's materials keep a 1x1 2D texture in their volume slot 12).
-                // It reads as unbound, zeros; noted once. Other mismatches are reported
+                // It reads as unbound, zeros; noted once. The same for a 3D texture in a 2D array slot (Ocarina of Time's menus: its fog volume, the shader's branch samples the 2D slot beside it). Other mismatches are reported
                 int dd = r[i].dim & DMSH_VK_DIM_MASK, tt = tid && !v ? vka_tex_id_target(tid) : -1;
-                if (tid && !v && (((dd == 2 || dd == 3) && (tt == NVN_TEXTURE_TARGET_2D || tt == NVN_TEXTURE_TARGET_2D_ARRAY)) || (dd == 3 && !vka_tex_id_can_cube(tid)))) {
+                if (tid && !v && (((dd == 2 || dd == 3) && (tt == NVN_TEXTURE_TARGET_2D || tt == NVN_TEXTURE_TARGET_2D_ARRAY)) || (dd == 3 && !vka_tex_id_can_cube(tid)) || (dd == 1 && tt == NVN_TEXTURE_TARGET_3D))) {
                     static _Atomic int noted; if (!atomic_exchange(&noted, 1)) { char why[320]; vka_tex_id_desc(tid, why, sizeof why);
-                        VLOGQ(draw, "%s binding fallback: shader %016llx binding %u, texture ID %d (%s): it reads as zeros (the shader may leave it unused)", dd == 2 ? "3D" : "cube", (unsigned long long)sh->key, r[i].binding, tid, why); }
+                        VLOGQ(draw, "%s binding fallback: shader %016llx binding %u, texture ID %d (%s): it reads as zeros (the shader may leave it unused)", dd == 1 ? "2D" : dd == 2 ? "3D" : "cube", (unsigned long long)sh->key, r[i].binding, tid, why); }
                 } else if (tid && !v) { static _Atomic int nm; if (atomic_fetch_add(&nm, 1) < 8) { char why[320]; vka_tex_id_desc(tid, why, sizeof why);
                     VRED("shader %016llx binding %u: texture ID %d has no view of shape %#x%s: it reads as unbound (%s)", (unsigned long long)sh->key, r[i].binding, tid, r[i].dim, storage ? " (storage)" : "", why); } }
                 if (!v && !V.null_desc) {
@@ -1164,24 +1164,24 @@ __attribute__((cold, noinline)) int cs_meta_writer(const vka_dstate *d, int st, 
 }
 __typeof__(&stage_write_plain) stage_writes = stage_write_plain;
 
-// Each stage's bindings, walked once a draw or dispatch (walk_all): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
+// Each stage's bindings, walked once a draw or dispatch (walk_bindings): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
 struct wk_state g_wk;
-int vka_walk_stage(const vka_bstate *, int, const dmsh_vk_entry *, const dmsh_vk_bind *, uint32_t, uint64_t, vka_read_fn, void *,
-                   vka_res *, int, int *, char *, size_t, uint64_t, int);
 int draw_walk(const vka_dstate *d, int st, const dmsh_vk_entry *e, const dmsh_vk_bind *b, uint32_t align, uint64_t dev_align,
                      vka_read_fn rd, void *ctx, vka_res *out, int max, int *pool, char *why, size_t whyn) {
     uint64_t stamp = d->s_tex[st];
     return vka_walk_stage(&d->b, st, e, b, align, dev_align, rd, ctx, out, max, pool, why, whyn, stamp, !(stamp & RECORDED_HANDLES));
 }
-void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
+static inline __attribute__((always_inline)) void walk_bindings(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], vka_read_fn read) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
     vka_texu_elem = VKA_ENV("DM_VK_TEXU_ELEM", 1);   // see vka_bind.h (live, A/B)
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; if (!s) continue;
-        g_wk.n[st] = draw_walk(stage_bindings(d, st), st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], 512, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
+        g_wk.n[st] = draw_walk(stage_bindings(d, st), st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, read, NULL, g_wk.r[st], 512, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
     }
     if (g_prof) g_prof_s[0] += cntvct() - t0_;
 }
+void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) { walk_bindings(d, sh, rd_cb); }
+void walk_compute(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) { walk_bindings(d, sh, rd_compute); }
 // A graphics stage's float textures and images bound to texture views of an integer format (an R16G16_UINT, R32_UINT or RGBA8_UINT view): on the Switch the shader gets the
 // integers' bits in its registers; the translator types them float (no shader facts), and a float view of the same size in their place (vka_tex.c class_twin) converts
 // them (as half floats, as normalized bytes; an R32 float view may flush denormal or NaN patterns). So the draw's pipeline takes the stage's module with those bindings
@@ -1451,10 +1451,11 @@ int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry) 
     (void)d; int any = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st]) continue;
+        if (g_wk.pool[st] && !R.on && vka_tbuf_pool_stale()) { any = 1; if (dry) return 1; vka_tbuf_pool_refresh(g_draw_cb); }
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) {
             if (!r[i].tid || (r[i].what == VKA_R_TEX && vka_slot_ready(VKA_SLOT(st, i), r[i].tid, r[i].dim))) continue;
-            if (vka_tex_id_pending_rec(r[i].tid, r[i].dim, r[i].what == VKA_R_TEX) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))) {
+            if (vka_tex_id_pending_rec(r[i].tid, r[i].dim, r[i].what == VKA_R_TEX)) {
                 any = 1; if (dry) return 1;
                 vka_tex_id_view(r[i].tid, g_draw_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);
             }

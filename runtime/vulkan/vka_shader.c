@@ -2160,15 +2160,8 @@ static int miss_note(const prog_t *p, unsigned i, uint64_t key) {   // 1 = a key
 // lib/v-<DM_SHADERS_VERSION>/dmsh_vk.lib, polled once a second (vka_layer_poll, from the present path). A new layer is a new mapping; the one it replaces is unmapped as soon as
 // no lookup holds it (g_ly, vka_layerreq.h), which frees the disk space of the file the packer replaced: a shader made from a layer keeps a copy of its entry (layer_make,
 // vka_shlib_extract) and is found again by key and entry hash, so a rebuilt layer whose entry is unchanged gives the same shader, modules and pipelines. DM_VK_LAYER=0:
-// neither requests nor layer; the draws of a missing shader stay skipped. The prepared library is never changed, and an entry it has wins over the layer's.
+// neither requests nor layer; the draws of a missing shader stay skipped. The prepared library is never changed, and an entry it has wins over the layer's (but unplaced images).
 // DM_VK_LAYER_DROP=<n> (a test): the prepared library is taken to lack the keys whose value mod 1000 is below n, so the layer's whole path runs on a game that lacks nothing
-static const dmsh_vk_entry *main_visible(uint64_t key, const dmsh_vk_entry *en) {
-    static int drop = -1; if (drop < 0) { const char *e = getenv("DM_VK_LAYER_DROP"); drop = e ? atoi(e) : 0; }
-    return en && drop > 0 && (int)(key % 1000) < drop ? NULL : en;
-}
-static const dmsh_vk_entry *main_find(uint64_t key) {
-    return main_visible(key, vka_shlib_find(&g_lib, key));
-}
 
 // A split with several structured NVN2 compute layouts for one key has no base entry.
 // Only hash on a miss or an incompatible legacy workgroup. Match shader_key.compute_key.
@@ -2220,6 +2213,13 @@ static const char *layer_root(void) {
 }
 unsigned vka_layer_gen(void) { return atomic_load(&g_layer_gen); }
 int vka_layer_on(void) { return layer_root() != NULL; }   // the run-time layer can supply missing shaders (the skipped-work notice counts them only when it cannot: vka_draw.c SKIP_COUNT)
+static const dmsh_vk_entry *main_visible(uint64_t key, const dmsh_vk_entry *en) {
+    static int drop = -1; if (drop < 0) { const char *e = getenv("DM_VK_LAYER_DROP"); drop = e ? atoi(e) : 0; }
+    return en && ((drop > 0 && (int)(key % 1000) < drop) || (vka_layer_on() && vka_shlib_unplaced_image(en, vka_shlib_binds(&g_lib, en)))) ? NULL : en;
+}
+static const dmsh_vk_entry *main_find(uint64_t key) {
+    return main_visible(key, vka_shlib_find(&g_lib, key));
+}
 // The requests (vka_layerreq.h): each key once a run (g_req) and each (vertex, pixel) pair once (g_pairs), the stages' control sections and code copied here and written
 // by the writer thread, so the program's first draw (the submit thread) does no file work. A key or pair is marked when its request is queued and unmarked when the writer
 // could not write it (req_unwritten: the disk full, the folder removed by Storage while the game runs); a request the queue refuses (full: 256 requests or 64 MB waiting)

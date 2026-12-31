@@ -44,6 +44,7 @@ void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalize
 void fb_forget(uintptr_t lo, uintptr_t hi);
 int rk_on(void);
 void rk_start(void);          // Resident keeper (below, DM_MEM_KEEP)
+extern uint64_t g_ram_avail;   // MemAvailable at the image cache's last limit update (vka_tex.c)
 static inline int64_t rk_avail_mb(void);
 typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias;
     // A tail placed straight in the pending join's buffer. Only [lo, hi) is visible, at byte offset head.
@@ -175,6 +176,7 @@ extern pthread_mutex_t g_fbmu;
 extern vkfb_tab g_fb;
 extern vkfb_tab g_fbk;
 extern int g_fb_fd, g_fb_pm, g_fb_err;
+extern uint64_t g_ram_avail;   // MemAvailable at the image cache's last limit update (vka_tex.c)
 static inline int64_t rk_avail_mb(void) { uint64_t total, avail; vka_ram_now(&total, &avail); return avail ? (int64_t)(avail >> 20) : -1; }
 #pragma GCC visibility pop
 #endif

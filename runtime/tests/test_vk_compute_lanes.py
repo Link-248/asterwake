@@ -728,6 +728,10 @@ class ComputeLanes(unittest.TestCase):
                     with self.subTest(case=case, n=n, width=width):
                         self.compare(case, n, width)
 
+    def test_a_refused_program_is_asked_for_again(self):
+        data = shader('sum', 128, 64)
+        self.assertEqual(self.plan(data, warning='without optimization: 0', REFUSE_ONCE='1'), self.plan(data))
+
     def test_exchange_values(self):
         # Compare actual results even if a rewrite left unused declarations in the module.
         for case in ('bfly', 'index', 'segment', 'constant', 'vote'):

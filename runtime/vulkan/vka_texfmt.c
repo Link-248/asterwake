@@ -42,6 +42,8 @@ static fmt_ent fmt_ent_of(int f) {
     case 0x49: return C(BC4_UNORM_BLOCK); case 0x4A: return C(BC4_SNORM_BLOCK); case 0x4B: return C(BC5_UNORM_BLOCK); case 0x4C: return C(BC5_SNORM_BLOCK);
     case 0x4D: return C(BC7_UNORM_BLOCK); case 0x4E: return SRGB(BC7_UNORM_BLOCK); case 0x4F: return C(BC6H_SFLOAT_BLOCK); case 0x50: return C(BC6H_UFLOAT_BLOCK);
     case 0x99: case 0x9A: return C(B8G8R8A8_UNORM); case 0x9B: case 0x9C: return SRGB(B8G8R8A8_UNORM);
+    case 0x9D: return C(BC1_RGB_UNORM_BLOCK); case 0x9E: return C(BC2_UNORM_BLOCK); case 0x9F: return SRGB(BC1_RGB_UNORM_BLOCK); case 0xA0: return SRGB(BC2_UNORM_BLOCK);
+    case 0xA1: return S(R32G32_SINT); case 0xA2: return U(R32G32_UINT);   // R64I, R64UI: the console's texture unit reads them as two 32-bit words too; an atomic view is R64_UINT (id_view_ex)
     }
 #undef C
 #undef U
@@ -74,6 +76,39 @@ VkFormatFeatureFlags feats(VkFormat f) {
     pthread_mutex_unlock(&mu);
     return p.optimalTilingFeatures;
 }
+// A direct buffer view needs the raw texel format and bufferFeatures.
+// Its format may have no optimal image features at all. Keep the result
+// per NVN format so repeated bindings do not query the driver.
+VkFormatFeatureFlags vka_texel_format(int nf, vka_fmt *o) {
+    typedef struct { vka_fmt fmt; VkFormatFeatureFlags features; } entry;
+    static entry memo[512];
+    static _Atomic uint8_t state[512];
+    *o = (vka_fmt){0};
+    if ((unsigned)nf >= 512) return 0;
+    if (atomic_load_explicit(&state[nf], memory_order_acquire) == 2) {
+        *o = memo[nf].fmt;
+        return memo[nf].features;
+    }
+    fmt_ent e = fmt_ent_of(nf);
+    int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
+    VkFormatProperties p = {0};
+    if (e.vk && bpb && bw == 1 && bh == 1 && e.kind < 3) {
+        *o = (vka_fmt){e.vk, e.vk, e.kind, 0, (uint8_t)bpb, 1, 1};
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, e.vk, &p);
+        // seg_buffer carries both texel usages and the view inherits them.
+        // Admit a buffer-only format only when both are advertised.
+        VkFormatFeatureFlags both = VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT | VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT;
+        if (!(p.optimalTilingFeatures & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) &&
+            (p.bufferFeatures & both) != both) p.bufferFeatures = 0;
+    }
+    uint8_t empty = 0;
+    if (atomic_compare_exchange_strong(&state[nf], &empty, 1)) {
+        memo[nf] = (entry){*o, p.bufferFeatures};
+        atomic_store_explicit(&state[nf], 2, memory_order_release);
+    }
+    return p.bufferFeatures;
+}
+
 static int fmt_of_slow(int nf, vka_fmt *o);
 // By NVN format, answered once (the draws ask for every target and texture view: ~3% of the replay thread in format lookups and the feature cache's lock)
 int vka_fmt_of(int nf, vka_fmt *o) {

@@ -39,6 +39,14 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
+        /// NVN2 compute: the bytes of push blocks 2 to 7, which lie in c[0] after block 1, each from a 16-byte boundary; null for a shader that uses none of them.
+        /// </summary>
+        int[] QueryAmpereComputePushBlocks()
+        {
+            return null;
+        }
+
+        /// <summary>
         /// nxnative: whether the host binds a storage buffer from an address it reads in a bank other than c[0]'s storage entries, decoding a bindless constant
         /// buffer handle where the shader takes the address as handle << 4 and reading the push constants (c[24]) (Metal: nvn_mtl.m NVN_RB_SBUFU / NVN_RB_SBUFQ). When it
         /// does not (Android: its storage kinds are c[0]'s slots and addresses in a game uniform buffer), such accesses go through the memory pool table instead (GlobalToStorage).

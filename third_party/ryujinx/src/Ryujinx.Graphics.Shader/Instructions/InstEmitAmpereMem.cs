@@ -923,14 +923,14 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
         // SULD Rd, [Ra] (0xb97 formatted with a channel mask at 72..76, 0xb99 binary with a size at 73..76) and SUST [Ra], Rb (0xb9b, 0xb9d): the handle as
         // a texture's (40..59), the dimension at 61..64 (1D, 1D buffer, 1D array, 2D, 2D array, 3D: Maxwell's SuDim). 0x998..0x99e: the same with the handle in Rc.
-        // 0xf97 and 0xf9b: with the handle in the uniform register at 40..46, only as The Witcher 3 has them: SULD.P.2D.IGN R4, [R2], UR4 and SUST.P.2D.IGN [R2], R4, UR4 with
-        // all four channels (after seedds' nxnative)
+        // 0xf97 and 0xf9b: with the handle in the uniform register at 40..46, only with all four channels: SULD.P.2D.IGN R4, [R2], UR4 and SUST.P.2D.IGN [R2], R4, UR4 in The
+        // Witcher 3 (after seedds' nxnative), SUST.P on a 1D buffer in Persona 3 Reload; the dimension is the field every form has
         public static void ASurface(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
             bool uniformHandle = x.Opcode is 0xf97 or 0xf9b;
 
-            if (uniformHandle && (x.Bits(46, 61) != 0 || (SuDim)x.Bits(61, 64) != SuDim._2d || x.Bits(96, 105) != 0 || (uint)x.Bits(64, 96) != (x.Opcode == 0xf97 ? 0x081e0f00u : 0x08100f00u)))
+            if (uniformHandle && (x.Bits(46, 61) != 0 || x.Bits(61, 64) > (int)SuDim._3d || x.Bits(96, 105) != 0 || (uint)x.Bits(64, 96) != (x.Opcode == 0xf97 ? 0x081e0f00u : 0x08100f00u)))
             {
                 throw AFail(context, "image access through a uniform register with other fields");
             }

@@ -59,6 +59,7 @@ int nvn_sparse_extent(uint64_t a, uint64_t *lo, uint64_t *hi);
 #endif
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
 int nvn_geometry_disjoint(uint64_t lo, uint64_t hi, uint64_t *version);
+uint64_t nvn_sparse_leading_hole(uint64_t a, uint64_t n);
 void nvn_geometry_retry(int begin);
 void geometry_publish_wait(void);
 int nvn_geometry_walk(uint64_t a, uint64_t n, uint64_t (*rows)[3], unsigned cap, uint64_t *mapped);

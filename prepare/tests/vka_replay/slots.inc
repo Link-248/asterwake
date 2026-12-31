@@ -164,3 +164,54 @@ static void destroyed_slots(void) {
     assert(writes[0][1] == 1 && writes[2][2] == 1 && g_sv[0].e[1].v == old && g_sv[2].e[2].v == old);
     vkps_free(&g_sv[0]); vkps_free(&g_sv[2]);
 }
+
+// A buffer copy has a view of its own and no entry in the ordinary image map.
+static void buffer_log(void) {
+    set_number("DM_VK_ID_LOG", 5);
+    tex_t t = {.serial = 123, .d.target = NVN_TEXTURE_TARGET_BUFFER};
+    mtl_reg_tex(5, &t, NULL);
+    buffer_view = (VkImageView)(uintptr_t)99;
+    VkWriteDescriptorSet w; VkDescriptorImageInfo ii; uint64_t serial;
+    pthread_mutex_lock(&g_tmu);
+    write_tex(5, (VkCommandBuffer)(uintptr_t)1, &w, &ii, &serial);
+    pthread_mutex_unlock(&g_tmu);
+    assert(ii.imageView == buffer_view && w.dstArrayElement == 5 && !serial);
+}
+
+// Run prepare with a filled buffer copy, then let that copy expire. The fake
+// device must receive the second write before the first view can be destroyed.
+static void buffer_expired(int replace) {
+    g_set = (VkDescriptorSet)(uintptr_t)1;
+    g_ntex_slots = g_nimg_slots = 8;
+    static uint8_t flags[8]; g_pfb_st = flags;
+    V.null_desc = replace != 3;
+    if (replace == 2) V.driver_id = VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+    vka_pool_zero[2] = (VkImageView)(uintptr_t)71;
+    vk.vkUpdateDescriptorSets = slot_update;
+    tex_t t = {.serial = 123, .d.target = NVN_TEXTURE_TARGET_BUFFER, .d.format = NVN_FORMAT_R32UI};
+    mtl_reg_tex(5, &t, NULL);
+    if (replace == 5) {   // the ID named an ordinary texture before, and the list has no filled copy yet
+        assert(slot_put_locked(0, 5, (VkImageView)(uintptr_t)55, 77, 2));
+        expected = VK_NULL_HANDLE;
+        vka_tex_prepare(vka_rp_cb());
+        assert(writes[0][5] == 1 && !g_sv[0].e[5].v && !g_sv[0].e[5].serial);
+        vkps_free(g_sv);
+        return;
+    }
+    expected = buffer_view = (VkImageView)(uintptr_t)99;
+    vka_tex_prepare(vka_rp_cb());
+    assert(writes[0][5] == 1 && g_sv[0].e[5].v == buffer_view);
+    buffer_view = VK_NULL_HANDLE;
+    expected = replace == 2 || replace == 3 ? vka_pool_zero[2] : VK_NULL_HANDLE;
+    if (replace == 4) {
+        g_nimg_slots = 2;
+        mtl_reg_image(5, &t, NULL);
+    } else if (replace == 1) {
+        t.serial++;
+        t.d.target = NVN_TEXTURE_TARGET_2D;
+        mtl_reg_tex(5, &t, NULL);
+    } else dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, 5);
+    vka_tex_prepare(vka_rp_cb());
+    assert(writes[0][5] == 2 && !g_sv[0].e[5].v);
+    vkps_free(g_sv);
+}

@@ -405,6 +405,7 @@ DM_VK_ATLAS_PREFETCH	developer	Graphics			text			both
 DM_VK_BANDS	developer	Graphics			text			both							
 DM_VK_BAR_KEEP	developer	Diagnostics			text			both							
 DM_VK_BAR_NARROW	developer	Graphics			text			both							
+DM_VK_BC_DECODE	developer	Graphics			text			both							
 DM_VK_BC_RT	developer	Graphics			text			both							
 DM_VK_BIGIMG_MB	developer	Diagnostics			text			both							
 DM_VK_BIG_AHEAD	developer	Graphics			text			both							

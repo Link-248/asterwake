@@ -655,17 +655,16 @@ static const gw_t *gw_source(int before, uint64_t *src, uint64_t *len, uint64_t 
     }
     return NULL;
 }
-// An inline update outlives the pass that deferred it. Resolve each part of
-// the pointer on its backing, following copies at their position in the log.
-int vka_tex_storage_pointer(uint64_t addr, void *out) {
-    if (addr > UINT64_MAX - 8) return 0;
-    for (unsigned i = 0; i < 8;) {
-        VkBuffer b; VkDeviceSize o; uint64_t p;
-        uint64_t run = vka_buffer_run(addr + i, 8 - i, &b, &o, &p);
-        if (!run) { p = addr + i; run = 8 - i; }   // guarded read for unplaced uniforms
-        if (run == 8 && p == addr && !gwk_over(p, 8)) return 0;   // no known bytes are pending there: the caller's CPU read gives the same
-        pthread_mutex_lock(&g_tmu);
-        uint64_t done = vka_done();
+// Resolve the handle or pointer on its backing, following copies at their position in the log.
+static inline __attribute__((always_inline)) int gw_uniform_value(uint64_t addr, unsigned n, void *out) {
+    if (addr > UINT64_MAX - n) return 0;
+    // Dispatches run outside a pass. Read a placed handle with no pending transfer in one lookup.
+    if (n == 4 && !gwk_over(addr, n) && vka_addr(addr, n, NULL, NULL, NULL)) { memcpy(out, (const void *)(uintptr_t)addr, 4); return 1; }
+    for (unsigned i = 0; i < n;) {
+        VkBuffer b; VkDeviceSize o; uint64_t p, run = vka_buffer_run(addr + i, n - i, &b, &o, &p);
+        if (!run) { p = addr + i; run = n - i; }   // guarded read for unplaced uniforms
+        if (run == n && p == addr && !gwk_over(p, n)) return 0;   // the caller's CPU read gives the same
+        pthread_mutex_lock(&g_tmu); uint64_t done = vka_done();
         if (gml_may_write(p, run, done)) goto unknown;
         while (run) {
             uint64_t src = p, len = run;
@@ -683,9 +682,10 @@ int vka_tex_storage_pointer(uint64_t addr, void *out) {
     }
     return 1;
 unknown:
-    pthread_mutex_unlock(&g_tmu);
-    return 0;
+    pthread_mutex_unlock(&g_tmu); return 0;
 }
+int vka_tex_storage_pointer(uint64_t addr, void *out) { return gw_uniform_value(addr, 8, out); }
+int vka_tex_compute_handle(uint64_t addr, void *out) { return gw_uniform_value(addr, 4, out); }
 // Overlay pending writes in GPU order (g_tmu held). Only handle prefetch
 // accepts a partial result, revisiting unknown words when their fence lands.
 static _Atomic uint64_t g_gwo_calls, g_gwo_scan;   // walks over the pending writes and the writes they looked at (the "address searches" line, vka_perf.c)

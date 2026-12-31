@@ -43,6 +43,12 @@ int vka_shlib_older_layer(const char *layers, const char *cur, const char *game,
 uint64_t vka_shlib_key(const uint8_t md[8]);   // the host's 8-byte program key (prog_key) as the library's sort key: its 16 hex digits read as one big-endian number
 const dmsh_vk_entry *vka_shlib_find(const vka_shlib *L, uint64_t key);   // NULL = not in the library
 static inline const dmsh_vk_bind *vka_shlib_binds(const vka_shlib *L, const dmsh_vk_entry *e) { return L->bind + e->bind; }
+// A compute shader with an image the translator tied to no slot: it runs, but what it writes there is lost. A library made before the translator could place it
+// (UniformSlotImages.cs) keeps such entries, so the host takes it to lack them and the run-time layer translates each once more (vka_shader.c main_visible)
+static inline int vka_shlib_unplaced_image(const dmsh_vk_entry *e, const dmsh_vk_bind *b) {
+    for (unsigned i = 0; e->stage == DMSH_VK_STAGE_CS && i < e->bind_count; i++) if (b[i].kind == DMSH_VK_KIND_IMG && (b[i].flags & DMSH_VK_BF_NOSLOT)) return 1;
+    return 0;
+}
 const dmsh_vk_module *vka_shlib_module(const vka_shlib *L, const dmsh_vk_entry *e, int variant);   // NULL = no module of that variant
 // Offsets in the blob: the low 32 bits and the high bits of their records (a blob past 4 GiB; 0 in a smaller one)
 static inline uint64_t vka_shlib_c1_off(const dmsh_vk_entry *e) { return (uint64_t)e->c1_off_hi << 32 | e->c1_off; }

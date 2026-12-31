@@ -21,7 +21,7 @@ enum { VK_SUCCESS = 0, VK_TIMEOUT = 2, VK_TRUE = 1, VK_ERROR_DEVICE_LOST = -4, N
 #define _Atomic
 #define atomic_fetch_add(p, n) ((*(p) += (n)) - (n))
 typedef int VkResult; typedef uintptr_t VkSemaphore, VkCommandBuffer, VkFence, VkSwapchainKHR, VkSurfaceKHR, VkImageView;
-typedef struct { int refs; } vka_img; typedef struct { int sType; } VkSemaphoreCreateInfo; enum { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+typedef struct { int refs, presented; } vka_img; typedef struct { int sType; } VkSemaphoreCreateInfo; enum { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
 static char g_log[64]; static void note(char c) { size_t k = strlen(g_log); if (k < 60) { g_log[k] = c; g_log[k + 1] = 0; } }
 static struct { int dev, inst; } V = {1, 1};
 static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int submitted, stale_acq; } g_fr[NFRAME];
@@ -52,12 +52,12 @@ static int submitted(unsigned k, vka_img *im, VkResult r) {   // present_one aft
 int main(void) {
     vka_img im = {9}, held = {1};
     CHECK(slot(0, &im) && !waits && g_fr[0].acq == 100);              // the first use of a slot: nothing to wait for
-    CHECK(submitted(0, &im, 0) && !g_recreate && g_fr[0].held == &im);
-    CHECK(slot(0, &im) && waits == 1);                                // on the queue: waited for
+    CHECK(submitted(0, &im, 0) && !g_recreate && g_fr[0].held == &im && im.presented == 1);
+    CHECK(slot(0, &im) && waits == 1 && !im.presented);                                // on the queue: waited for
     g_fr[0].submitted = 0; waits = 0; wait_r = VK_TIMEOUT;            // the fence reset, the next submission rejected
     CHECK(!submitted(0, &im, -1) && g_recreate && g_fr[0].stale_acq);
     g_log[0] = 0; swap_destroy(0);                                    // the next present: a new swapchain, the signalled semaphore gone after the old one
-    CHECK(!strcmp(g_log, "iwa") && !g_fr[0].acq && !g_fr[0].stale_acq && !g_swap && g_surf);
+    CHECK(!strcmp(g_log, "iwa") && !g_fr[0].acq && !g_fr[0].stale_acq && !g_swap && g_surf && im.presented == 0);
     CHECK(slot(0, &im) && !waits && g_fr[0].acq == 101);              // no wait for good, a fresh semaphore
     g_fr[1].acq = 50; g_fr[1].stale_acq = 1; idle_ok = 0; g_log[0] = 0; swap_destroy(0);
     CHECK(!strchr(g_log, 'a') && !g_fr[1].acq);                       // the queue may still use it: not destroyed, not used again
@@ -78,7 +78,7 @@ class RejectedPresent(unittest.TestCase):
             i = s.index(a)
             return s[i:s.index(b, i)]
         destroy = cut('static void swap_destroy(int surface_too) {', 'static int swap_create(void)')
-        slot = cut("    if (!g_fr[k].acq) {", '    if (vka_hung()) { VRED_ONCE("GPU hang: nothing more is presented")')
+        slot = cut("    if (!g_fr[k].acq) {", '    if (g_fsr.mid[k]')
         sent = cut('    g_fr[k].held = im; g_fr[k].submitted', '    if (!r) vka_ctl_shot_done') + cut('    if (r) { static _Atomic int n;', '    if (pr == VK_ERROR_OUT_OF_DATE_KHR)')
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / 't.c'

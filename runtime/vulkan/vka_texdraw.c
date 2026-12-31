@@ -17,6 +17,45 @@ static int dim_view_type(uint8_t dim) {
     default: return -1;
     }
 }
+// A buffer copy owns its view outside the ordinary image map. When a slot
+// loses that copy (including registration as storage), retract the actual
+// descriptor before the copy can retire. The driver may reject null views.
+VkImageView vka_pool_zero[3];
+void clear_buffer_slot_locked(int id, VkWriteDescriptorSet *pending, int *n) {
+    // An ID that is a list now gives up an ordinary texture too: its pixels, read
+    // as the number of rounds of a loop, hang the GPU.
+    int list = !g_treg[id].img && vka_tex_id_is_buffer(id);
+    if ((uint32_t)id >= g_sv[0].n || !g_sv[0].e[id].v || (g_sv[0].e[id].serial && !list)) return;
+    VkDescriptorImageInfo di = {.imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    if (!V.null_desc || V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) {
+        if (list && g_pfb_st && !buffer_class_locked(id, &g_treg[id])) return;
+        unsigned cls = g_pfb_st ? g_pfb_st[id] >> 6 : 0;
+        di.imageView = vka_pool_zero[cls];
+        if (!di.imageView) return;
+    }
+    // A re-registration while write_tex released the lock may have queued
+    // another write to this very ID. Publish those in order.
+    if (*n) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)*n, pending, 0, NULL); *n = 0; }
+    VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 0, .dstArrayElement = (uint32_t)id,
+                              .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &di};
+    vk.vkUpdateDescriptorSets(V.dev, 1, &w, 0, NULL);
+    vkps_clear(&g_sv[0], (uint32_t)id);
+}
+// Wait only for unlocked CPU readers. A previously submitted present can
+// keep its slot until after the game draws this window image again.
+static int storage_prepare_locked(vka_img *im, VkCommandBuffer cb, VkFormat need) {
+    // A reader can let go between make_images and descriptor binding. A
+    // failed prepare cannot be repeated inside the new pass.
+    if ((cb == vka_rp_cb() && vka_rp_is_open()) || !storage_able(im, need)) return 0;
+    enum { WAIT_MS = 100, IN_VAIN = 4 };
+    static int late;
+    for (int ms = 0; storage_busy(im); ms++) {
+        if (late == IN_VAIN) return 0;
+        if (ms == WAIT_MS) { late++; return 0; }
+        pthread_mutex_unlock(&g_tmu); usleep(1000); pthread_mutex_lock(&g_tmu);
+    }
+    return img_storage_upgrade(im, cb, need);
+}
 static VkImageView id_view_ex(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, vksm_stamp *stamp, VkExtent2D *rect);
 static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, vka_img **imo, VkFormat force, VkFormat *actual, vksm_stamp *stamp) {
     return id_view_ex(id, cb, dim, storage, imo, force, actual, stamp, NULL);
@@ -101,8 +140,8 @@ VkImageView vka_tex_sampled_view_rec(int id, VkCommandBuffer cb, uint8_t dim, Vk
     return v;
 }
 static int tex_id_pending(int id, uint8_t dim, int sampled);
-int vka_tex_id_pending_rec(int id, uint8_t dim, int sampled) {   // 0 at once when the memo holds the ID (its image was made)
-    if (id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_hit(vm_slot(id, dim), id, dim)) return 0;
+int vka_tex_id_pending_rec(int id, uint8_t dim, int sampled) {   // the memo holds sampled views only
+    if (sampled && id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_hit(vm_slot(id, dim), id, dim)) return 0;
     return tex_id_pending(id, dim, sampled);
 }
 VkSampler vka_samp_id_rec(int id) {
@@ -149,15 +188,16 @@ VkSampler vka_samp_view_rec(int id, const VkFormat *formats, int n) {
 }
 // The format of the same texel size and channel layout in numeric class cls (0 float / unorm, 1 uint, 2 sint) for a view that reads a texture as another class, else UNDEFINED
 static VkFormat class_twin(VkFormat v, int cls) {
-    static const struct { VkFormat f[3]; } t[] = {
-        {{VK_FORMAT_R8_UNORM, VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT}}, {{VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT}},
-        {{VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT}},
-        {{VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT}}, {{VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT}},
-        {{VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT}},
-        {{VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT}}, {{VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT}},
-        {{VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT}},
-    };
-    for (size_t i = 0; i < sizeof t / sizeof *t; i++) for (int c = 0; c < 3; c++) if (t[i].f[c] == v) return t[i].f[cls];
+    // This lookup is also used before rendering for storage bindings.
+#define TWIN(ch, base) case VK_FORMAT_##ch##_##base: case VK_FORMAT_##ch##_UINT: case VK_FORMAT_##ch##_SINT: \
+    return cls == 1 ? VK_FORMAT_##ch##_UINT : cls == 2 ? VK_FORMAT_##ch##_SINT : VK_FORMAT_##ch##_##base
+    switch (v) {
+    TWIN(R8, UNORM); TWIN(R8G8, UNORM); TWIN(R8G8B8A8, UNORM);
+    TWIN(R16, SFLOAT); TWIN(R16G16, SFLOAT); TWIN(R16G16B16A16, SFLOAT);
+    TWIN(R32, SFLOAT); TWIN(R32G32, SFLOAT); TWIN(R32G32B32A32, SFLOAT);
+    default: break;
+    }
+#undef TWIN
     if (v == VK_FORMAT_R16_UNORM || v == VK_FORMAT_R16_SNORM) return cls == 1 ? VK_FORMAT_R16_UINT : cls == 2 ? VK_FORMAT_R16_SINT : VK_FORMAT_UNDEFINED;
     if (v == VK_FORMAT_R16G16_UNORM || v == VK_FORMAT_R16G16_SNORM) return cls == 1 ? VK_FORMAT_R16G16_UINT : cls == 2 ? VK_FORMAT_R16G16_SINT : VK_FORMAT_UNDEFINED;
     return VK_FORMAT_UNDEFINED;
@@ -175,6 +215,14 @@ static VkFormat raw_words(const vka_fmt *f, int cls) {
     case 16: return i ? VK_FORMAT_R32G32B32A32_SINT : VK_FORMAT_R32G32B32A32_UINT;
     default: return VK_FORMAT_UNDEFINED;
     }
+}
+// The shader's declared image format can be a typed texture view, the
+// texel's raw words, or the floating-point twin. Decide the same way
+// before rendering starts and when writing the descriptor.
+static VkFormat storage_format(const vka_fmt *f, int want) {
+    if (f->kind > 2) return VK_FORMAT_UNDEFINED;
+    if (want == f->kind) return f->vk;
+    return want ? raw_words(f, want) : class_twin(f->vk, 0);
 }
 // Only registered low IDs have versions. A pass attachment always resolves its view again.
 typedef struct { vmemo image; int sid, filter; uint32_t sver; int cls; VkSampler sampler; VkImage handle; uint64_t frame, fence; } isamp;   // cls: vka_tex_id_class, in a slot only
@@ -295,6 +343,23 @@ VkImageView vka_tex_id_view_bits(int id, VkCommandBuffer cb, VkImageLayout *layo
     if (layout) *layout = VK_IMAGE_LAYOUT_GENERAL;
     return id_view(id, cb, 1, 1, NULL, VK_FORMAT_R32_UINT, NULL, NULL);   // (dim 1: 2D)
 }
+// A sampled or storage view of the same subresource can be cached even
+// when its format cannot inherit the attachment usage of the image.
+// Without one the image's own format is taken if it is of the same kind
+// (0 to 2, 3 = none may stand in): *fmt is then the format to declare.
+VkImageView vka_attachment_view(vka_img *im, VkFormat *fmt, int kind, uint32_t lv, uint32_t layer, uint32_t count) {
+    VkImageViewType type = count > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    VkImageUsageFlags need = im->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    t_view_strict = 1;
+    VkImageView v = image_view(im, *fmt, type, im->aspect, lv, 1, layer, count, NULL, NULL, need);
+    t_view_strict = 0;
+    if (v) return v;
+    VRED_ONCE("texture serial %llu has no attachment view in VkFormat %d", (unsigned long long)im->serial, *fmt);
+    if (kind > 2 || kind != im->f.kind || *fmt == im->f.vk) return v;
+    v = image_view(im, im->f.vk, type, im->aspect, lv, 1, layer, count, NULL, NULL, need);
+    if (v) *fmt = im->f.vk;
+    return v;
+}
 // A format fallback would mismatch the pipeline's attachment declaration.
 VkImageView vka_rect_target(vka_img *im, VkFormat fmt, uint32_t lv, uint32_t layer) {
     if (!(feats(fmt) & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) return VK_NULL_HANDLE;
@@ -360,19 +425,19 @@ static VkImageView id_view_ex(int id, VkCommandBuffer cb, uint8_t dim, int stora
         // Another class (a compute pass reading a UINT texture as float, or the reverse: Ocarina of Time's UI pass, R16G16_UINT): a view in the same-size format of the shader's
         // class when the image's format list takes it (learned on first use: vka_view, then the next images of this format and size are made with it). Not the bits' own class
         // otherwise: that reads as unbound
-        ovr = storage && want ? raw_words(&vf, want) : class_twin(vf.vk, want);
+        ovr = storage ? storage_format(&vf, want) : class_twin(vf.vk, want);
         if (!ovr || vf.kind > 2) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     }
     if (!storage && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT) { pthread_mutex_lock(&g_tmu); VkFormat x = sampled_need(ovr ? ovr : vf.view, im); if (x) img_remake(im, cb, x, 0); pthread_mutex_unlock(&g_tmu); }   // (tex_id_pending ended the pass)
     VkFormat need = storage ? img_view_learn_fmt(ovr ? ovr : vf.vk, im) : VK_FORMAT_UNDEFINED;   // (a storage view in a format the image's list lacks: learned, the image remade below)
-    if (storage && im->m.z) { pthread_mutex_lock(&g_tmu); img_own(im, cb); pthread_mutex_unlock(&g_tmu); }   // (a shader image: memory of its own before the draw writes it; vka_tex_id_storage_pending ended the pass)
+    if (storage && im->m.z) { pthread_mutex_lock(&g_tmu); img_own(im, cb); pthread_mutex_unlock(&g_tmu); }   // (a shader image: memory of its own before the draw writes it, storage_pending ended the pass)
     if (!storage && im->m.size >= big_min()) { pthread_mutex_lock(&g_tmu); im->nsamp++; pthread_mutex_unlock(&g_tmu); }   // (DM_VK_BIGIMG_MB: bound for sampling)
     if (!storage && im->sup_again) { pthread_mutex_lock(&g_tmu); im->sup_again = 0; int n = ++g_sup_regret; sup_kept(im->d.width, im->d.height, im->d.format, 1);
         if (vka_sup_diag()) sup_log_again(im);
         pthread_mutex_unlock(&g_tmu);
         if (n <= 16 || !(n % 256)) VRED("texture serial %llu %ux%u layers %u format %#x: its image went as overwritten (DM_VK_IMG_SUPERSEDE) and the game samples it without drawing it again: empty; its kind is kept from now on (%d so far)",
                                         (unsigned long long)im->serial, im->w, im->h, im->layers, im->d.format, n); }
-    if (storage && (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) || need)) { pthread_mutex_lock(&g_tmu); int ok = img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); if (!ok && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; } }
+    if (storage && (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) || need)) { pthread_mutex_lock(&g_tmu); int ok = storage_prepare_locked(im, cb, need); pthread_mutex_unlock(&g_tmu); if (!ok && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; } }
     // Bound as a shader image the shader writes (the binding's DMSH_VK_BF_RW, or a host pass's output): the GPU writes it (ShaderWrite usage), so
     // its storage is no longer its content. Without this a CPU write near a tracked image's pages re-uploaded stale storage over what a compute pass wrote (DKB's 1x1 R16F
     // texture, re-uploaded in the level). A shader image only read is not a write (vka_wbfollow.h wbf_view_writes: Mario Tennis Fever's glyph cache)
@@ -550,23 +615,27 @@ static VkFormat sampled_format(const treg_ent *e, const vka_img *im, uint8_t dim
     vka_fmt f = view_fmt(e, im); int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0, have = f.kind == 1 ? 1 : f.kind == 2 ? 2 : 0;
     return f.kind > 2 ? VK_FORMAT_UNDEFINED : want == have ? f.view : class_twin(f.vk, want);
 }
-int vka_tex_id_storage_pending(int id) {
-    pthread_mutex_lock(&g_tmu);
-    const treg_ent *te = direct_texture(id);
-    smap_ent *e = id > 0 && te && te->t.serial ? map_get(te->t.serial) : NULL;
-    int r = e && e->im && ((!(e->im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(e->im, VK_FORMAT_UNDEFINED) && !e->im->holds) || e->im->m.z);   // (a zero-shared image gets memory of its own: outside the pass too)
-    pthread_mutex_unlock(&g_tmu);
-    return r;
-}
-// A shader image of integers whose view (raw_words) the image's format list lacks: the image is remade for it, before the pass
-static int words_need(const treg_ent *e, vka_img *im, uint8_t dim) {
-    vka_fmt f = view_fmt(e, im); int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0;
-    if (!want || f.kind || im->no_view >= VIEW_TRIES || im->par || im->nkids) return 0;
-    VkFormat need = raw_words(&f, want);
-    if (!need || img_lists(im, need) || !vl_pair_ok(im->f.vk, need) || !storage_able(im, need)) return 0;
-    im->no_view++;   // (counted, as above)
+// Even an image with storage use may need a new format list. Remaking it
+// copies its contents, which must happen before the rendering instance.
+static int storage_pending(const treg_ent *e, vka_img *im, uint8_t dim) {
+    int wide = vka_r64_image(dim);
+    if (wide && (!V.image_atomic64 || im->f.bpb != 8 || compressed(&im->f))) return 0;
+    if (im->m.z) return 1;
+    // Decide where the copy belongs regardless of how long a reader keeps
+    // the image. Wait only for the actual copy, outside the render pass.
+    if (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(im, VK_FORMAT_UNDEFINED)) return 1;
+    if (im->par || im->nkids || im->no_storage || im->rs) return 0;
+    vka_fmt f = view_fmt(e, im);
+    int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0;
+    VkFormat need = wide ? VK_FORMAT_R64_UINT : storage_format(&f, want);
+    if (!need || need == im->f.vk) return 0;
+    if (img_lists(im, need)) return !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !im->fl.any && storage_able(im, need);
+    if ((!wide && im->no_view >= VIEW_TRIES) || im->f.kind > 2 || compressed(&im->f) ||
+        f.bpb != im->f.bpb || compressed(&f) || !storage_able(im, need)) return 0;
+    if (!wide) im->no_view++;
     return 1;
 }
+// sampled < 0 is just the existence check for uploads made ahead of a draw.
 static int tex_id_pending(int id, uint8_t dim, int sampled) {
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = direct_texture(id);
@@ -574,20 +643,15 @@ static int tex_id_pending(int id, uint8_t dim, int sampled) {
     if (id > 0 && te && te->t.serial && (te->t.d.target != NVN_TEXTURE_TARGET_BUFFER || !VKA_ENV("DM_VK_TBUF", 1))) {
         smap_ent *e = map_get(te->t.serial);
         r = !e;
-        // A first wide binding can remake even an existing storage image. Its copy must precede the render pass.
-        if (vka_r64_image(dim) && V.image_atomic64 && e && e->im) {
-            vka_img *im = e->im;
-            r = !img_lists(im, VK_FORMAT_R64_UINT) && im->f.bpb == 8 && !compressed(&im->f) &&
-                !im->par && !im->nkids && storage_able(im, VK_FORMAT_R64_UINT);
-        } else if (sampled && e && e->im && !e->im->holds) {
-            r = sampled_need(sampled_format(te, e->im, dim), e->im) != VK_FORMAT_UNDEFINED;   // (remade with that view format)
-            if (r) e->im->no_view++;   // (counted: a binding that never gets that far must not end a pass at every draw)
-        } else if (!sampled && e && e->im && !e->im->holds) r = words_need(te, e->im, dim);
+        if (sampled > 0 && e && e->im && !e->im->holds) {
+            r = sampled_need(sampled_format(te, e->im, dim), e->im) != VK_FORMAT_UNDEFINED;
+            if (r) e->im->no_view++;
+        } else if (!sampled && e && e->im) r = storage_pending(te, e->im, dim);
     }
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-int vka_tex_id_pending(int id) { return tex_id_pending(id, 0, 0); }
+int vka_tex_id_pending(int id) { return tex_id_pending(id, 0, -1); }
 VkSampler vka_samp_id(int id) {
     pthread_mutex_lock(&g_tmu);
     VkSampler s = VK_NULL_HANDLE;

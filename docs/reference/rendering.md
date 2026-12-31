@@ -134,10 +134,56 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 
 - **Symptom:** a 3D scene that stays black or loses whole objects on Android while its UI draws; log lines `texture buffers are not images yet`, `texel buffers are not on Vulkan yet (shader … binding …): bound as null`.
 - **Cause:** the Vulkan replay bound every buffer texture (`NVN_TEXTURE_TARGET_BUFFER`) as null: texel buffer descriptors had no view, and a buffer texture in a sampled image slot (the translator's [row wrap](#buffer-textures-read-by-1d-integer-fetches-row-wrap), a 2D read at `(x & 0x3FFF, x >> 14)`) was refused by the image code. Unreal Engine 5 keeps its per-object data in buffer textures that vertex shaders fetch, so those objects got zero transforms and collapsed.
-- **Fix:** `vka_tbuf.c`. A texel buffer descriptor gets a `VkBufferView` over the guest memory itself (the placed segment's buffer, `vka_addr_run`), so it reads and writes what the GPU holds at that point. Views are cached by buffer, offset, range and format, made again once a segment's buffer is destroyed (`vka_seg_gen`), and destroyed after the GPU is past them. A buffer texture read as a sampled image is copied on the GPU from its memory into an image of 16,384-texel rows (or a 1D image), outside the render pass and between full barriers. The copy is made at its first use in a submission (until 776 in a presented frame, so what the CPU wrote between two submissions of one frame was not seen) and again after GPU work that writes its range was recorded (`vka_tbuf_wrote`, from `gw_add` in `vka_tex.c`). `vka_tex_id_pending` no longer counts a buffer texture as an image still to make, so it does not end a render pass at every draw.
-- **Open:** a buffer texture bound as a storage image (writes through an image descriptor) is unbound (`[RED]`). A view at an offset that is not a multiple of the device's `minTexelBufferOffsetAlignment` is not bound (`[RED]`). A write that only the raw global memory log reports reaches the image copy at the next submission.
+- **Fix:** `vka_tbuf.c`. A texel buffer descriptor gets a `VkBufferView` over the guest memory itself (the placed segment's buffer, `vka_addr_run`), so it reads and writes what the GPU holds at that point. Views are cached by buffer, offset, range and format, made again once a segment's buffer is destroyed (`vka_seg_gen`), and destroyed after the GPU is past them. A buffer texture read as a sampled image is copied on the GPU from its memory into an image of 16,384-texel rows (or a 1D image), outside the render pass and between full barriers. The copy is made at its first use in a submission (until 776 in a presented frame, so what the CPU wrote between two submissions of one frame was not seen) and again after GPU work that writes its range was recorded (`vka_tbuf_wrote`, from `gw_add` in `vka_tex.c`). `vka_tex_id_pending` no longer counts a buffer texture as an image still to make, so it does not end a render pass at every draw. One read through the texture pool, by a handle the shader takes from a buffer of the game's, had no binding to copy it for: its slot held the null view and the shader read zeros. The shaders report the IDs they read, and such a buffer texture gets its image in the slot, copied again at the start of each submission while it is read (at most 256 of them and 32 MiB a submission).
+- **Through the pool, unfilled and old copies:** a slot of the texture pool takes the image only once every part recorded before the image's first copy is done, and holds the null view until then. A GPU write into the memory marks the copy, and it is made again before the next dispatch or render pass that reads the pool (`vka_tbuf_pool_refresh`). Unreal Engine 5 reads the number of rounds of a loop this way (a list's length, written by the dispatch before in memory another list held last): an unfilled or old copy gave a random number, and the GPU hung in the loop (`gpu timeout`). A zero ends such a loop at once.
+- **Open:** through the pool, a write recorded inside a render pass is seen from the next pass on. A buffer texture bound as a storage image (writes through an image descriptor) is unbound (`[RED]`). A view at an offset that is not a multiple of the device's `minTexelBufferOffsetAlignment` is not bound (`[RED]`). A write that only the raw global memory log reports reaches the image copy at the next submission.
 - **Found on:** [Orbitals](../../titles/040032B023CA4000/README.md): the title screen's background plane (vertex shader `995c2e803134d795` reads buffer texture ID 558, 8 RGBA texels, as a 2D image).
 - **Check:** a replay of the title-screen capture (`nxreplay … DM_VK_PLACE_LAZY=0`) binds 3 buffer textures as texel buffers and 3 as row images with no `[RED]` line, and the plane draws where the live frame was black.
+
+### A pool slot outlives its buffer texture copy
+
+- **Symptom:** a shader reads an old list or the device is lost when the game returns to a buffer texture it stopped reading.
+- **Cause:** a copied buffer view has no ordinary image serial. When feedback expired, the empty replacement was left out of the descriptor writes. Evicting the copy then left a destroyed view in the sampled table.
+- **Fix:** keep each published copy through the next preparation of the table. When its slot loses the view, clear the sampled descriptor before retiring the copy, including when the ID becomes a storage image. Drivers that need a real view get the zero image of the same numeric class. An ID that named an ordinary texture and is a list now is cleared the same way until the list has a filled copy.
+
+### Logging a buffer texture in the pool
+
+- **Symptom:** with `DM_VK_ID_LOG` covering a buffer texture the replay crashes in `write_tex` when the pool gets its first filled view.
+- **Cause:** a buffer copy has its own view in `vka_tbuf.c`. The slot log read the serial and upload state through a missing `vka_img`.
+- **Fix:** identify the buffer copy by the registered texture serial. The ordinary image log still includes upload state.
+### Texel buffers on a device without images of that format
+
+- **Symptom:** A shader fetches zeros from a buffer of three-component vectors even on a device with texel buffer support for the format.
+- **Cause:** `vka_tbuf_view` first checked the optimal image features. Vulkan reports texel buffer features separately. A format can support a direct `VkBufferView` and no image.
+- **Fix:** `vka_texel_format` keeps the raw colour format and buffer features per NVN format. A buffer-only format needs both texel usages of the placed segment. The copied 1D and 2D images still need image support.
+- **Check:** `prepare/tests/vka_replay/texel.c` binds a 12-byte RGB32F texel for reading and writing, checks the written range and rejects the same format for an image.
+
+### A buffer texture returns to the pool before its new copy runs (Android)
+
+- **Symptom:** on returning to a scene, a dispatch reads a list length from the previous visit even though the new copy is in the command buffer.
+- **Cause:** a buffer can leave the pool's refresh list while its image stays in the cache. The image kept the fence of its first copy. Putting its view back in the shared descriptor set let older dispatches still in flight see that old content before the next copy.
+- **Fix:** after a gap in pool prepares, `vka_tbuf_pool_view` keeps the slot empty until earlier pool readers have finished. The fence stays put while the image is refreshed on consecutive prepares. Multiple IDs over the same image share it.
+- **Check:** `test_vka_texture_replay.py` lets the slot expire, queues a new length and checks what the dispatches before and after that copy can read.
+
+### Buffer texture in a virtual pool misses a GPU write (Android)
+
+- **Symptom:** a sampled buffer texture still reads an earlier list length in the same submission after a store, fill or copy to its backing page.
+- **Cause:** the [virtual pool](nvn-objects.md#sparse-virtual-pools-built-from-separate-physical-pools) gives the texture an address of its own. `vka_buffer_run` resolved it for the copy into the image, but the image tracked writes at the original address. Buffer commands and storage bindings report writes to the physical range.
+- **Fix:** `vka_tbuf_refresh` records the backing range returned by that same lookup. Each view keeps its registered address for lookup and its physical range for overlapping writes, even when another image leaves the cache.
+- **Check:** `test_vka_texture_replay.py` writes one word, moves the image in the cache, remaps the texture and checks two views of the new page.
+
+### A buffer image keeps data from a previous mapping (Android)
+
+- **Symptom:** a buffer texture still supplies an old value after a warning that its storage is missing, too short or misaligned for a copy.
+- **Cause:** a failed refresh left `copied_sub` set. The cached image was still in its Vulkan layout, but its contents came from the earlier mapping.
+- **Fix:** `vka_tbuf_refresh` invalidates the contents on either error path. A direct binding or a pool slot needs a successful copy again. The next copy takes a new first fence and keeps the existing layout.
+- **Check:** `test_vka_texture_replay.py` removes, shortens and misaligns the backing range in turn. Each time it checks both bindings, restores the range and checks the new word.
+
+### Logging a buffer texture in a pool slot (Android)
+
+- **Symptom:** `DM_VK_ID_LOG` crashes in `write_tex` for a buffer texture, or `DM_VK_POOL_HANDLES_LOG` calls a live buffer copy a null view.
+- **Cause:** buffer copies have views but no ordinary texture image or serial. The first diagnostic tried to read the missing image's fields. The second took serial zero to mean the descriptor was empty.
+- **Fix:** `vka_texpool.c` identifies the buffer copy at the slot write and checks the cached view when describing a handle. `test_vka_texture_replay.py` checks both logs with the copy present and gone.
 
 ### More buffer textures read as images in a frame than the list kept (Android)
 
@@ -1021,6 +1067,20 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 
 ## Conditional rendering and queries
 
+### Conditions keep drawing after a measured counter completes
+
+- **Symptom:** a block guarded by the result of transform feedback or a pipeline statistic still runs when two completed counts should make it skip.
+- **Cause:** the completion callback wrote the measurement, but the render condition table classified every count other than samples passed as a constant. A constant remains unknown even when its submission completes.
+- **Fix:** `OP_REPORT_COUNTER` in `vka_exec.c` records the measured kind when feedback counting or a pipeline statistics query supplies the value. Its condition uses memory after completion. In-flight measurements and unavailable counters keep the unknown result. Only occlusion queries use the GPU predicate path.
+- **Check:** `test_completed_counter_results_control_the_next_block` compares equal and different counts before and after completion, then disables each counter.
+
+### Counter records in virtual memory pools
+
+- **Symptom:** a counter report faults on completion, or a conditional command runs even though the two counters were equal in a virtual pool.
+- **Cause:** `ReportCounter` records a 16-byte destination by guest address. Only one conditional rendering mode translated the reservation at replay. Other modes passed its inaccessible virtual address to the completion store. A comparison could look up a different address than the writer.
+- **Fix:** translate reports and condition inputs at replay regardless of the render condition policy. Keep the physical address in the pending report. An unbacked range cannot receive a store. Ordinary addresses outside the reservation bounds bypass the page table.
+- **Check:** `test_vka_sparse_events` records counters to a protected reservation, a hole and ordinary storage in all three policies.
+
 ### Conditional rendering evaluated at replay
 
 - **Symptom:** the 3D scene black (targets cleared again before they are read); `[RED] SetRenderEnableConditional: the host draws anyway`; with a game that skips clears under render conditions, scenes black behind the HUD (Mario vs. Donkey Kong's levels, 1.0.1).
@@ -1258,6 +1318,20 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Fix:** Convert plain task-body stores to that fixed word into relaxed workgroup atomic stores. Keep the wrapper initialization, both barriers and the per-lane payload stores. A fixed writer would lose the count when that invocation returns early.
 - **Found on:** [Ocarina of Time](../../titles/0400486024DEC000/README.md). The race is visible in the converted module. Its connection to a GPU hang remains unconfirmed.
 
+### A compute program Qualcomm's compiler gives up on
+
+- **Symptom:** (Android, Qualcomm's driver) `[RED] vk: compute pipeline <key>: -13; its dispatches are skipped`, and what the program computes is missing for the whole run.
+- **Cause:** the driver answers `VK_ERROR_UNKNOWN` for a few large programs. Its compiler, not the module, is at fault: the same module is valid and runs on Turnip.
+- **Fix:** the host asks once more without optimization (`cs_compile`, `vka_psocs.c`), which skips the passes these compilers fail in, and logs both results. Test: `test_vk_compute_lanes.py`. Not run on such a phone yet.
+- **Found on:** three players' logs (Adreno 830).
+
+### Sampler IDs past the pool's table
+
+- **Symptom:** `[RED] vk: sampler ID 4352 beyond the table (4096)`: a shader that picks its sampler by number reads textures with none.
+- **Cause:** the sampler table had 4,096 places for every game; four games register more. Its length is part of every pipeline layout, so a longer one for all would make every game's programs compile again.
+- **Fix:** the host keeps the length such a game needs (8,192 or 16,384) in `$DM_TEMP/vk_sampler_ids.txt` (`vka_samptable.h`) and makes the table that long from the next start on. Only that game's programs compile again, once.
+- **Found on:** seven players' logs of four games.
+
 ### Tracing mipmapped textures across storage changes
 
 - **Symptom:** A texture first sampled from storage has empty mip levels even with GPU image retention enabled.
@@ -1281,10 +1355,22 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 
 - **Symptom:** (Android) the whole picture one flat purple (lilac) colour in Donkey Kong Bananza's opening area, on the system driver and on Turnip, with frame generation on or off; `[RED] vk: shader 5e0110401b4a3d8f binding 2: texture ID 1663 has no view of shape 0x1 (storage): it reads as unbound (… format 0x3f 1536x864x1 levels 1 flags 0; … usage 0x17)`. A save past the opening (the test seed, in the first level) never shows it.
 - **Cause:** the replay gave an image storage use only when its texture had NVN's `IMAGE` flag (`img_create`, `vka_tex.c`). The game makes the 1,536×864 R11G11B10 target with flags 0, renders into it, then binds it in a compute shader's image slot; the Vulkan replay bound nothing, so the compute pass's writes went nowhere and the passes after it composed the frame from an image that never held the scene.
-- **Fix:** a storage binding (and an image registration) is image intent: an image made from then on takes storage use, and one already made without it is remade with it on the spot (`img_storage_upgrade`, `vka_tex.c`): a new image with the same shape plus storage, every level copied, swapped into the same `vka_img` so every serial and view sharing it follows, the old image destroyed once the submissions that may use it complete, the pool slots naming it rewritten. A draw ends its render pass first (`make_images` asks `vka_tex_id_storage_pending`). An image a thread outside recording holds (the present, frame generation, capture: `holds`) is not remade then; that binding stays unbound and the next one tries again. `DM_VK_IMG_UPGRADE=0` (live) brings back the old behaviour, for A/B. The log says `bound as a shader image without the image flag, remade with storage use` once per image (16 at most).
+- **Fix:** a storage binding (and an image registration) is image intent: an image made from then on takes storage use, and one already made without it is remade with it on the spot (`img_storage_upgrade`, `vka_tex.c`): a new image with the same shape plus storage, every level copied, swapped into the same `vka_img` so every serial and view sharing it follows, the old image destroyed once the submissions that may use it complete, the pool slots naming it rewritten. A draw ends its render pass first (`make_images` asks `vka_tex_id_pending_rec`). An image a thread outside recording holds (the present, frame generation, capture: `holds`) is not remade then; that binding stays unbound and the next one tries again. `DM_VK_IMG_UPGRADE=0` (live) brings back the old behaviour, for A/B. The log says `bound as a shader image without the image flag, remade with storage use` once per image (16 at most).
 - **Check:** PNM-N49, 2026-11-02, a save holding only `config.sav` (the opening), the same APK: `DM_VK_IMG_UPGRADE=0` purple with the 8 red lines; on: one remake (serial 4471, about 1,950 pool slots rewritten), no red line, the scene drawn, on the system driver with frame generation off and on, and on Turnip v32 with it on.
 - **Resolved:** the opening's picture was then smeared in blocks of about 8 pixels, and the level's 3D picture pixelated: with the remake the upscaler network's output reached its image, and the network computed wrong tiles in 64-lane subgroups ([Warp gathers of the Ampere tensor instructions in a 64-lane subgroup](shaders.md#warp-gathers-of-the-ampere-tensor-instructions-in-a-64-lane-subgroup)).
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md) on the Honor PNM-N49 (the play app on a new game).
+
+### Reusing a presented image for compute
+
+- **Symptom:** the picture stays blank or stale and the first compute writes to a window texture stall for about 100 ms.
+- **Cause:** the present keeps its reference until the next use of that frame slot, even with the fence signalled. A game cycling two images can need the first one again before the third slot is used. Waiting for all references kept the replay from reaching that next present, so it never added storage use.
+- **Fix:** once the present thread has finished reading the image and submitted its copy, only the old Vulkan image and views must stay alive. Count those slot references separately. Allow the storage copy and swap while they remain, keeping the old allocation through the present fence and the replay submission. An unlocked CPU reader still prevents the swap.
+
+### A storage image copy inside rendering
+
+- **Symptom:** missing writes or a validation error for `vkCmdCopyImage` inside a render pass when a draw first writes a texture another thread is reading.
+- **Cause:** the check before the pass waited for the reader. A timeout looked like no copy was needed. If the reader then finished before descriptor binding, the binding remade the image inside the pass. The same could happen if the copy outside the pass had to wait and failed.
+- **Fix:** decide that a pass split is needed from the image usage and required view format. Wait for readers only when preparing the actual copy. Binding inside rendering cannot initiate a new storage copy.
 
 ### Present waiting for a fence still being recorded on the Vulkan replay
 
@@ -1721,8 +1807,36 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 
 - **Symptom:** (Android, Vulkan; Qualcomm's driver) a compute pass that writes a target through an `r32ui` shader image (an R32_UINT texture view of an RGB9E5, R11G11B10 or RGBA8 target) leaves the target as it was: with `--dump-gpu` in `nxreplay`, the target is byte-identical whether the pass runs or is skipped (`DM_VK_DISPATCH_SKIP_KEY`). No `[RED]` line: the binding is bound and the dispatch runs. What reads the target next sees the bits of an earlier pass in the wrong format (false colours).
 - **Cause:** `vka_view` (`runtime/vulkan/vka_tex.c`) left the storage use out (`VkImageViewUsageCreateInfo`) of every view in another format than the image's own. That held while the only other format was an image's sRGB twin, which has no storage support. Since views in learned formats are bound as shader images (R32_UINT over RGB9E5, through `EXTENDED_USAGE`), the storage descriptor was a view without storage use, which Vulkan does not allow, and Adreno dropped the writes.
-- **Fix:** a view's usage is the image's usage, without storage only when the view's own format has no storage feature (`vkfl_view_usage` in `runtime/vulkan/vka_fmtlist.h`, unit test `runtime/tests/t_android_fmtlist.c`). An sRGB twin, or the image's own RGB9E5 format on an image that gets its storage use through a listed format, still leaves storage out. No shader change.
+- **Fix:** a view inherits storage use only when the view's own format has the storage feature (`vkfl_view_usage` in `runtime/vulkan/vka_fmtlist.h`, unit test `runtime/tests/t_android_fmtlist.c`). An sRGB twin, or the image's own RGB9E5 format on an image that gets its storage use through a listed format, still leaves storage out. No shader change.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md): agl's NDSR pre-pass `a335c1db6270c355` packs the scene into the 1366x768 RGB9E5 target (binding 3, `r32ui`) that the upscaler network samples. Before the fix the target kept the scene's R11G11B10 bits, which the network read as RGB9E5.
+
+### Image usage lost on the dense path
+
+- **Symptom:** a texture can be written as a sparse image but loses its storage or attachment binding when replay makes a dense image.
+- **Cause:** the dense format query omitted the mutable image's list of view formats. A driver can reject the wider set of uses implied by an unrestricted mutable image while supporting the specific list passed to image creation.
+- **Fix:** `image_query` in `vka_tex.c` passes the same image type and list on both paths, including the check for views of volume slices. Devices without the Vulkan 1.1 query retain the older check.
+- **Check:** `test_sparse_usage_with_view_formats` requires the list for storage and rejects an incompatible list. It checks that the dense image retains storage and that the legacy query still handles a missing entry point.
+
+### Storage through a format already used for sampling
+
+- **Symptom:** a pass that updates packed colours through integer images leaves the old colours in place, even though the integer view worked for sampling.
+- **Cause:** the image had a list that included R32_UINT, but its RGB9E5 format supported only sampling. The storage upgrade dropped the view format once it was in the list. It then checked storage support on RGB9E5 alone.
+- **Fix:** `img_view_learn_fmt` passes a listed alternate format to the storage upgrade until the image has storage use. `storage_pending` schedules the change before rendering. The new image can use `EXTENDED_USAGE` through that format when the driver supports it.
+- **Check:** `test_vka_wide_image` uses a sampled-only RGB9E5 image and a listed R32_UINT view. Only the first storage binding needs the upgrade.
+
+### A typed storage view first needed inside a draw
+
+- **Symptom:** A shader image reads old data, or validation reports an image copy inside rendering when the game binds a new format of a texture.
+- **Cause:** The check before the render pass looked for missing storage use and some raw integer views. A texture with storage use could still need an explicit typed view such as R32_UINT of RGBA8. A saved sampled view of that ID could also have a different format. Binding the storage descriptor then remade the image and copied its content after rendering had begun.
+- **Fix:** `vka_texdraw.c` checks storage use and the requested format together under the existing registry lock. Only sampled bindings take the saved sampled view. `make_images` and mesh replay can prepare the requested storage view before drawing.
+- **Check:** `prepare/tests/vka_replay/wide.inc` covers explicit integer and floating-point views, a cached sampled view of the same ID, and a repeat after the format has been added.
+
+### A shader view inherits attachment use from another format
+
+- **Symptom:** Sampling or writing through an alternate format can fail at view creation, even though the device supports the requested shader access.
+- **Cause:** A mutable image can have more uses than one view of it. The replay dropped unsupported storage use but kept sampling and colour attachment use on every view. Vulkan checks these uses against the view format.
+- **Fix:** `vkfl_view_usage` intersects those three uses with the format features at view creation. `image_view` remembers the resulting usage and checks the requested role on cache hits too. Render targets and partial clears ask for an attachment view in their declared format.
+- **Check:** `runtime/tests/t_android_fmtlist.c` and `prepare/tests/vka_replay/wide.inc` cover sampling, storage and an attachment request after a shader view is cached.
 
 ### Block-compressed textures as render targets on the Vulkan replay
 
@@ -1971,3 +2085,16 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Cause:** the CPU view of a handle table can lag behind earlier GPU writes. Recording the dispatch's own output ranges before reading its inputs can also hide the last valid handle.
 - **Fix:** prefetch compute texture handles in command order before tracking output writes. Include pending writes to the backing memory and do not reuse the CPU value when the latest word cannot be resolved.
 - **Found on:** [Kirby Air Riders](../../titles/040077201BE50000/README.md). Replay tests cover stale handles. The visible effect on the course still needs verification.
+
+### Storage slots taking the sampled texture's first complete mip
+
+- **Symptom:** A compute pass updates a lower-resolution mip through the image pool or fails to write through a view with channel remapping.
+- **Cause:** A registered image reaches `view_of` with the registration's target and no explicit storage request. The pool chose storage usage only after selecting the sampled mip range and component mapping. Sparse sampling can advance to a coarser resident mip. A storage descriptor requires identity components and the image operation addresses the selected level.
+- **Fix:** Resolve the slot's role before choosing levels and swizzles. Keep the registered level and identity components for a storage slot. An explicit sampled view still follows the sampled range.
+- **Check:** `runtime/tests/test_vk_mip_views.py` exercises both roles on a texture with different first mapped levels and a channel set to one, then checks an ordinary full mip chain.
+### A dispatch writes to the previous image after a uniform update (Android)
+
+- **Symptom:** a compute shader's stores or atomics reach the previous buffer texture after the game writes a new image handle into a uniform slot.
+- **Cause:** closing a render pass records deferred updates and empties the CPU's queue. The GPU has yet to execute those updates. The binding walk followed pending writes for eight-byte addresses only. It still read the four-byte handle from CPU memory even when the command buffer held its new value. Pool prefetch does not select a directly bound image.
+- **Fix:** `walk_compute` reads handles through `vka_tex_compute_handle` before recording the dispatch's own writes. It follows updates, fills and copies in order on the backing memory. If a shader store leaves a byte unknown, the whole word takes the previous CPU path. Draws keep their existing reader.
+- **Check:** `test_compute_image_handle_after_inline_update` in `test_vka_texture_replay.py` binds a writable image, records an update without executing it and checks the new ID. It also checks a copy before a fill, an alias of the table and an unknown byte.

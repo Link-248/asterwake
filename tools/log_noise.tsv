@@ -28,7 +28,7 @@ vk-image-cache	^\[dm\] \[vk\] (image cache pruned|finalized pool 0x)	image cache
 vk-pipeline-took	^\[dm\] \[vk\] (graphics|compute) pipeline( library)? .*took \d+ ms	a pipeline or pipeline library made
 vk-pipeline-frame	^\[dm\] \[vk\] pipeline made on the frame path	a pipeline the cache lacked, made during a frame
 vk-shader-subgroup	^\[dm\] \[vk\] shader [0-9a-f]{16}: subgroup operations rewritten	a shader's subgroup rewrite
-vk-binding-fallback	^\[dm\] \[vk\] 3D binding fallback	a 2D texture bound where a 3D one was declared
+vk-binding-fallback	^\[dm\] \[vk\] [23]D binding fallback	a 2D texture bound where a 3D one was declared, or the reverse
 vk-pass-samples	^\[dm\] \[vk\] a pass samples the texture it renders	a feedback pass
 vk-display	^\[dm\] \[vk\] (display refresh [\d.]+ Hz|window frame rate \d+ fps)	display refresh and window rate changes
 vk-framegen-idle	^\[dm\] \[vk\] frame generation: not generating	frame generation idle

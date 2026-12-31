@@ -425,7 +425,7 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
     vka_img *sh = bcrt_shadow(rt->cview[i].format, bw, bh, nl);
     if (!sh || !(sh->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) { VRED_ONCE("block-compressed render target: no shadow image of NVN format %#x: not drawn into", rt->cview[i].format); return VK_NULL_HANDLE; }
     vka_tex_own(im, g_draw_cb); vka_tex_own(sh, g_draw_cb);
-    VkImageView v = vka_view(sh, f->view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, nl, NULL);
+    VkImageView v = vka_attachment_view(sh, &(VkFormat){f->view}, 3, 0, 0, nl);
     if (!v) return VK_NULL_HANDLE;
     VkImageCopy rc = bcrt_region(im, lv, l0, nl, mw, mh, 0);   // what the texture holds, for a pass that loads it or covers only part of it
     vka_img_read(im);
@@ -580,7 +580,7 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
         if (lv >= im->levels || !nl) continue;
         if (samples && im->samples != samples) { VRED_ONCE("colour targets of different sample counts"); continue; }
         vka_tex_own(im, g_draw_cb);   // (a zero-shared image gets memory of its own before it is drawn into: no pass is open here)
-        VkImageView v = vka_view(im, f.view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, l0, nl, NULL);
+        VkImageView v = vka_attachment_view(im, &f.view, f.kind, lv, l0, nl);
         if (!v) continue;
         ca[i].imageView = v; R.cf[i] = f.view; R.ckind[i] = f.kind; samples = im->samples; fb_im[nfb] = im; fb_lv[nfb++] = lv; s_im[i] = im; s_lv[i] = lv; s_nl[i] = nl;
         R.cim[R.nci] = im; R.clv[R.nci] = lv; R.cl0[R.nci++] = l0;

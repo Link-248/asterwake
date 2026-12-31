@@ -181,7 +181,8 @@ public final class LayerGuard {
     /**
      * Removes the requests of the layer folder whose key the prepared library has (lib: the library the host plays, null: none), so the packer does not build them for
      * nothing. A request stays when one of its program's other stages is missing from the library (req/pairs.tsv): the host then takes that program's stages from the layer,
-     * its vertex shader padded for the missing pixel shader. A pixel shader limited to mesh pipelines also lacks its vertex variant.
+     * its vertex shader padded for the missing pixel shader. A pixel shader limited to mesh pipelines also lacks its vertex variant. A compute shader with an image that has no
+     * place counts as missing ({@link #unplacedImage}).
      * The control file goes first (the host skips a key whose .ctl exists; LayerPending counts .ctl files).
      * pairs.tsv is left as it is (the host appends to it; shader_layer.py reads only the pairs of requests that are there). titleId: the library must be this game's.
      * → the requests removed; 0 when the library cannot be read
@@ -200,8 +201,9 @@ public final class LayerGuard {
             for (String k : keys) {
                 long v;
                 try { v = Long.parseUnsignedLong(k, 16); } catch (NumberFormatException e) { continue; }
-                long info = stageInfo(f, t[0], t[1], v);
-                if (info < 0) continue;
+                byte[] e = entry(f, t[0], t[1], v);
+                if (e == null || unplacedImage(f, t[2], e)) continue;
+                long info = u32(e, 16);   // stage, module count, flags
                 covered.add(k);
                 if ((info & 255) == STAGE_MS) mesh.add(k);
                 if ((info & 255) == STAGE_FS && ((info >>> 16) & F_MESH_PRIM) != 0) meshOnly.add(k);
@@ -251,30 +253,40 @@ public final class LayerGuard {
         sh.entryCount = count; sh.entryOff = off; sh.bindCount = u32(h, 80); sh.bindOff = u32(h, 84); sh.modCount = u32(h, 88); sh.modOff = u32(h, 92);
         sh.blobOff = u32(h, 96) | u32(h, 100) << 32; sh.blobSize = u32(h, 104) | u32(h, 108) << 32;
         if (ShaderLibs.tableProblem(sh, f.length()) != null) return null;
-        return new long[] {count, off};
+        return new long[] {count, off, sh.bindOff};
     }
 
-    /** Whether the library's entries (sorted by key as an unsigned number, 64 bytes each, the key first, little-endian) hold key: a binary search */
+    /** Whether the library has an entry of key */
     static boolean has(RandomAccessFile f, long count, long off, long key) throws IOException {
-        return stageInfo(f, count, off, key) >= 0;
+        return entry(f, count, off, key) != null;
     }
 
-    // dmsh_abi_vk.h, dmsh_vk_entry bytes 16..19 hold stage, module count and flags. -1 means absent.
-    private static final int STAGE_FS = 4, STAGE_MS = 7, F_MESH_PRIM = 8192;
-    private static long stageInfo(RandomAccessFile f, long count, long off, long key) throws IOException {
+    // dmsh_abi_vk.h: dmsh_vk_entry holds the stage at byte 16, its flags at 18, its first binding at 24 and their count at 28; dmsh_vk_bind its kind at 0 and its flags at 5
+    private static final int STAGE_FS = 4, STAGE_CS = 5, STAGE_MS = 7, F_MESH_PRIM = 8192, ENTRY_SIZE = 64, BIND_SIZE = 24, KIND_IMG = 10, BF_NOSLOT = 8;
+
+    /** The library's entry of key, null when it has none: a binary search of the entries, sorted by key as an unsigned number, the key first, little-endian */
+    static byte[] entry(RandomAccessFile f, long count, long off, long key) throws IOException {
         long lo = 0, hi = count - 1;
-        byte[] b = new byte[20];
+        byte[] b = new byte[ENTRY_SIZE];
         while (lo <= hi) {
             long mid = (lo + hi) >>> 1;
-            f.seek(off + mid * 64);
+            f.seek(off + mid * ENTRY_SIZE);
             f.readFully(b);
-            long k = 0;
-            for (int i = 7; i >= 0; i--) k = k << 8 | (b[i] & 0xff);
-            int c = Long.compareUnsigned(k, key);
-            if (c == 0) return u32(b, 16);
+            int c = Long.compareUnsigned(u32(b, 0) | u32(b, 4) << 32, key);
+            if (c == 0) return b;
             if (c < 0) lo = mid + 1; else hi = mid - 1;
         }
-        return -1;
+        return null;
+    }
+
+    /** Whether the entry is a compute shader with an image the translator tied to no slot: the host takes the library to lack it (vka_shlib.h vka_shlib_unplaced_image) */
+    static boolean unplacedImage(RandomAccessFile f, long bindOff, byte[] entry) throws IOException {
+        if (entry[16] != STAGE_CS) return false;
+        byte[] b = new byte[(int) (u32(entry, 28) & 0xffff) * BIND_SIZE];
+        f.seek(bindOff + u32(entry, 24) * BIND_SIZE);
+        f.readFully(b);
+        for (int i = 0; i < b.length; i += BIND_SIZE) if (b[i] == KIND_IMG && (b[i + 5] & BF_NOSLOT) != 0) return true;
+        return false;
     }
 
     private static long u32(byte[] h, int o) { return (h[o] & 0xffL) | (h[o + 1] & 0xffL) << 8 | (h[o + 2] & 0xffL) << 16 | (h[o + 3] & 0xffL) << 24; }

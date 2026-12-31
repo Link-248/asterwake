@@ -137,6 +137,13 @@ A game may tell NVN objects apart by their bytes, without an NVN call. A host re
 - **Check:** `test_vka_sparse_buffers.py` covers unaligned page crossings, split copies, remapping and missing pages. It also checks placement of previously unmapped and remapped pages.
 - **Found on:** [Monster Hunter Rise](../../titles/0100B04011742000/README.md). A host fixture reproduced the buffer diagnostics. The report does not establish the mapping of those addresses or the cause of the later device loss.
 
+### A storage buffer that starts on an unmapped page
+
+- **Symptom:** A shader reads zero or loses its stores in a mapped part of a virtual buffer when the binding starts in a hole.
+- **Cause:** `ssbo_desc` asked for a sparse view only after finding a nonempty first physical run. A buffer address from a uniform can point before the first mapped page. NVN keeps the shader's byte offsets across holes.
+- **Fix:** `nvn_sparse_leading_hole` finds the first backing inside the binding and its live reservation. `vka_storage_after_hole` uses the existing storage view at the original offset on devices with strict sparse buffer residency and aliasing. Only the first backed piece counts towards image write tracking, as for split buffers. A range with no backing, an unplaced first piece or a device without those features still reports the missing binding.
+- **Check:** `runtime/tests/test_vka_sparse_buffers.py` covers explicit and unknown sizes, a changed mapping, a new recording fence and a missing view.
+
 ### Sparse virtual pools built from separate physical pools
 
 - **Symptom:** `[RED] MapVirtual: non-contiguous mapping (true sparse) not implemented`.

@@ -15,7 +15,7 @@ enum { ZOMB_FRAMES = 3, LATE_FRAMES = 4 };
 uint64_t vka_frame(void);
 
 // ---------- Descriptor tables ----------
-// One update-after-bind set: binding 0 the texture pool (sampled images, up to 2^20), 1 the sampler pool (up to 4096), 2 images (storage). A registration writes its slot at the next
+// One update-after-bind set: binding 0 the texture pool (sampled images, up to 2^20), 1 the sampler pool (vka_samptable.h), 2 images (storage). A registration writes its slot at the next
 // submission. Nothing draws yet, so no command buffer holds the set while it is written
 samp_par *g_sreg;
 int g_nsreg;
@@ -138,7 +138,7 @@ static void pfb_hit(int id, uint64_t frame, uint64_t fence, uint64_t read_frame,
     if (id <= 0 || id >= g_ntreg || (uint32_t)id >= g_ntex_slots) return;
     const treg_ent *e = &g_treg[id];
     if (!e->t.serial || e->img || (e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen)) return;   // (a storage image's ID is another table; a finalized pool's: null)
-    g_pfb_hits++;
+    g_pfb_hits++; if (vka_tex_id_is_buffer(id)) vka_tbuf_pool_read(id);
     smap_ent *se = map_get(e->t.serial); vka_img *im = se ? se->im : NULL;
     if (im && im->ahead_frame && !im->pfb_frame) g_ahead_read++;   // (tex_ahead: one that paid off)
     if (im) { if (im->last_frame < frame) im->last_frame = frame; if (im->last_fence < fence) im->last_fence = fence; if (im->pfb_frame < read_frame) im->pfb_frame = read_frame; }
@@ -167,6 +167,7 @@ static void pfb_hit(int id, uint64_t frame, uint64_t fence, uint64_t read_frame,
 // (after nx2android's Vulkan backend)
 void pfb_consume_locked(void) {
     if (atomic_load(&g_pfb) <= 0) return;
+    for (int k = 0, id; (id = vka_tbuf_pool_id(k)); k++) if (id < g_ntreg) dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);   // (copied again at each submission: write_tex)
     if (VKA_ENV("DM_VK_POOL_EAGER", 0)) {
         uint64_t oldest = UINT64_MAX;
         for (int k = 0; k < PFB_RING; k++) if (g_pfb_r[k].busy && g_pfb_r[k].fence < oldest) oldest = g_pfb_r[k].fence;
@@ -231,7 +232,7 @@ void vka_bindless_init(void) {
     enum { RESERVE = 5 * DMSH_VK_STAGE_BINDINGS };
 #define HEAD(lim) ((lim) > 2 * RESERVE ? (lim) - RESERVE : (lim) / 2)
     g_ntex_slots = MIN(1u << 20, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSampledImages, p12.maxPerStageDescriptorUpdateAfterBindSampledImages)));
-    g_nsamp_slots = MIN(4096u, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSamplers, p12.maxPerStageDescriptorUpdateAfterBindSamplers)));
+    g_nsamp_slots = MIN(vka_samp_slots(), HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSamplers, p12.maxPerStageDescriptorUpdateAfterBindSamplers)));
     g_nimg_slots = MIN(1u << 16, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindStorageImages, p12.maxPerStageDescriptorUpdateAfterBindStorageImages)));
 #undef HEAD
 #undef MIN
@@ -444,6 +445,7 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     if (na > im->layers - a0) na = im->layers - a0;
     int tgt = v && v->set_target ? v->target : e->t.d.target;
     VkComponentMapping m = {0};
+    if (vt_want < 0 && e->img) storage = 1;   // a RegisterImage slot is a storage descriptor too
     if (storage) nl = 1;
     else if (v && v->set_swizzle) m = (VkComponentMapping){swz1(v->swz[0]), swz1(v->swz[1]), swz1(v->swz[2]), swz1(v->swz[3])};
     else if (e->t.set_swz) m = (VkComponentMapping){swz1(e->t.swz & 7), swz1(e->t.swz >> 3 & 7), swz1(e->t.swz >> 6 & 7), swz1(e->t.swz >> 9 & 7)};
@@ -460,7 +462,6 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     VkImageViewType vt = vt_want >= 0 ? (VkImageViewType)vt_want : view_type(tgt, na);
     // A sampled cube array can contain just one cube. A plain cube view may also name that
     // cube as layer 0 + 1. Only expand this unambiguous first cube.
-    // RegisterImage reaches the pool with storage=0 too. Leave its face addressing alone.
     if (V.cube_views && !storage && !e->img && (im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) {
         if (tgt == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY && vt_want < 0 && V.image_cube_array &&
             na == 6 && (!v || !v->set_layers || v->nlayers <= 6))
@@ -496,8 +497,8 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     if (vt_want >= 0 && !storage) for (int i = 0; i < g_nfb; i++) if (g_fb_im[i] == im->img && g_fb_lv[i] > l0 && g_fb_lv[i] < l0 + nl) {
         static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("a pass samples the texture it renders (serial %llu level %u) through levels %u+%u: sampled through the levels below it", (unsigned long long)im->serial, g_fb_lv[i], l0, nl);
         nl = g_fb_lv[i] - l0; }
-    VkImageAspectFlags asp = view_aspect(e, im);
-    return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, asp, l0, nl, a0, na, storage ? NULL : &m, actual);
+    VkImageUsageFlags need = storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
+    return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, view_aspect(e, im), l0, nl, a0, na, storage ? NULL : &m, actual, need);
 }
 
 // DM_VK_IMG_UPGRADE=0: no image intent from a binding: made and kept without storage use, the binding reads as unbound (as before); live
@@ -519,7 +520,7 @@ int img_remake(vka_img *im, VkCommandBuffer cb, VkFormat need, int storage) {
     if ((!storage || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) && listed) return 1;
     if (!storage && (im->par || im->nkids)) return 0;
     if (im->par || im->nkids) { VRED_ONCE("texture serial %llu: a level child or its parent bound as a shader image needs remaking with storage use, which they do not take (vka_tex.c level_child): the binding reads as unbound", (unsigned long long)im->serial); return 0; }
-    if (!cb || (storage ? !storage_able(im, need) : im->no_view >= VIEW_TRIES || im->rs) || im->holds > 1) return 0;
+    if (!cb || (storage ? !storage_able(im, need) : im->no_view >= VIEW_TRIES || im->rs) || (storage ? storage_busy(im) : im->holds > 1)) return 0;
     tex_t t = {0}; t.serial = im->serial; t.mem = (uint8_t *)im->mem; t.d = im->d; if (storage || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE; t.L = im->L;
     g_imkind = im->gpu_owned || im->mode == ST_ZERO;
     vka_img *n = img_create(&t, &im->f, im->base);
@@ -570,12 +571,12 @@ void vka_img_view_format(vka_img *im, VkFormat f, VkCommandBuffer cb) {   // bef
     pthread_mutex_lock(&g_tmu); VkFormat need = sampled_need(f, im); if (need) img_remake(im, cb, need, 0); pthread_mutex_unlock(&g_tmu);
 }
 
-// A shader-image binding's view format need, when it is another uncompressed format of im's texel size that im's format list lacks: the pair is learned for every size of
-// image-intent textures (vl_formats), and need is returned for the caller to remake im with it (img_storage_upgrade). UNDEFINED: none needed, or the pair cannot be listed
+// Learn a missing storage format for every size of image-intent texture. Even a listed view can supply the only
+// storage feature for an image made for sampling. Pass it on to img_storage_upgrade until the image has storage use.
 VkFormat img_view_learn_fmt(VkFormat need, vka_img *im) {
     if (!need || need == im->f.vk || im->f.kind > 2 || compressed(&im->f)) return VK_FORMAT_UNDEFINED;
-    pthread_mutex_lock(&g_tmu); int listed = img_lists(im, need); pthread_mutex_unlock(&g_tmu);
-    if (listed) return VK_FORMAT_UNDEFINED;
+    pthread_mutex_lock(&g_tmu); int listed = img_lists(im, need), storage = (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) || im->fl.any; pthread_mutex_unlock(&g_tmu);
+    if (listed) return storage ? VK_FORMAT_UNDEFINED : need;
     pthread_mutex_lock(&g_vlmu);
     int ok = vl_pair_ok(im->f.vk, need);
     if (ok && vl_learn(im->f.vk, need, 0, 0))
@@ -773,7 +774,7 @@ void tex_ahead_begin(void) {
     for (int i = 0; i < g_nlive; i++) if (g_live[i]->ahead_frame && !g_live[i]->pfb_frame && g_live[i]->last_frame <= g_live[i]->ahead_frame) g_ahead_unread += g_live[i]->L.size;
 }
 void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptorImageInfo *ii, uint64_t *serial) {   // caller holds g_tmu; it is let go while the image is made. serial: the image's (0: the null view)
-    treg_ent ent = g_treg[id], *e = &ent;
+    treg_ent ent = g_treg[id], *e = &ent; int buffer = !e->img && vka_tex_id_is_buffer(id);   // (buffer: its view is of a copy, vka_tbuf.c "Buffer textures read through the pool")
     if (e->img && VKA_ENV("DM_VK_IMG_UPGRADE", 1)) e->t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // an image registration is image intent, with or without the texture's IMAGE flag
     // DM_VK_EAGER_TEX=1: the slot's image is made here (and uploaded) when it is not made yet. A texture a shader reads only through the pool (a bindless handle from a
     // record in a storage buffer, as agl / gsys lit materials read their lightmaps) has no other first use, and a slot written while its image is not made stays the null
@@ -782,15 +783,14 @@ void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptor
     // Ocarina of Time 6,000 images and 3.1-3.6 GiB of them in Link's house instead of 1,400 and 1.6 GiB, up to 4.5 GiB on a roam, and Android's low-memory killer closed it
     // (docs/reference/rendering.md "Textures read only through the pool were never made", issue #97). Open: make such a texture at its first read through the pool
     // A slot the GPU read through the pool while it held the null view (PFB_WANT, "Texture pool reads") is made here as a first use: the image the read asked for
-    int want = g_pfb_st && (g_pfb_st[id] & PFB_WANT), eager = want || VKA_ENV("DM_VK_EAGER_TEX", 0);
+    int want = g_pfb_st && (g_pfb_st[id] & PFB_WANT), eager = !buffer && (want || VKA_ENV("DM_VK_EAGER_TEX", 0));
     int atlas = atlas_prefetch() && light_atlas(e) && vktl_atlas_room(g_atlas_bytes, g_atlas_lim);
     if (atlas) eager = 1;
     if (want) g_pfb_st[id] &= (uint8_t)~PFB_WANT;
     // A texture object whose storage and shape a live image already holds (another texture object over the same storage drew it or uploaded it) reads that image now:
     // vka_tex_get takes the image without making one ("Texture objects over storage an image holds", docs/reference/rendering.md)
-    if (!eager && storage_has_image(e, NULL)) eager = 1;
-    int ahead = !eager && tex_ahead(id, e);
-    if (ahead) eager = 1;
+    if (!eager && !buffer && storage_has_image(e, NULL)) eager = 1;
+    int ahead = !eager && !buffer && tex_ahead(id, e); if (ahead) eager = 1;
     vka_img *im = NULL;
     if (eager) {
         pthread_mutex_unlock(&g_tmu);
@@ -816,14 +816,15 @@ void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptor
     if (im && e->img && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, VK_FORMAT_UNDEFINED); pthread_mutex_unlock(&g_tmu); }
     if (im && !e->img) { pthread_mutex_lock(&g_tmu); VkFormat need = sampled_need(view_fmt(e, im).view, im); if (need) img_remake(im, cb, need, 0); pthread_mutex_unlock(&g_tmu); }
     if (im && e->img) { VkFormat need = img_view_learn(e, im); if (need) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); } }
-    VkImageView view = (im && !treg_dead(id, e)) ? view_of(e, im, -1, 0, VK_FORMAT_UNDEFINED, NULL) : VK_NULL_HANDLE;
+    VkImageView view = buffer ? vka_tbuf_pool_view(id, cb, g_prep_n, g_pool_last_read) : (im && !treg_dead(id, e)) ? view_of(e, im, -1, 0, VK_FORMAT_UNDEFINED, NULL) : VK_NULL_HANDLE;
     if (!view) view = g_null_view;
     *serial = view != g_null_view && im ? im->serial : 0;
     pthread_mutex_lock(&g_tmu);
     if (im && view != g_null_view) { if (e->img) im->store_named = 1; else im->pool_named = 1; }
     if (g_pfb_st && !e->img) {   // (whether the slot holds the null view: a pool read of it asks for its image, pfb_hit)
+        if (buffer && view != g_null_view && !buffer_class_locked(id, e)) view = g_null_view;
         if (view == g_null_view) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
-        if (view == g_null_view && e->t.mem && !treg_dead(id, e)) {
+        if (view == g_null_view && !buffer && e->t.mem && !treg_dead(id, e)) {
             null_pend_add(id);   // (named as soon as an image of its storage and shape is made: vka_tex_null_flush)
             // DM_VK_PFB_LOG also logs these writes (a quarter of its lines): why the slot got the null view
             static int nw; if (nw < VKA_ENV("DM_VK_PFB_LOG", 0) / 4) { nw++; vka_fmt f; int same = 0, lk; smap_ent *se = map_get(e->t.serial);
@@ -836,7 +837,7 @@ void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptor
     }
     if (idlog_id(id)) {
         const char *why = want ? "wanted by a pool read" : eager ? "eager" : "named only";
-        if (view == g_null_view) VLOG("id log: frame %llu ID %d slot write: serial %llu, %s: the null view", (unsigned long long)vka_frame(), id, (unsigned long long)e->t.serial, why);
+        if (view == g_null_view || buffer) VLOG("id log: frame %llu ID %d slot write: serial %llu, %s: %s", (unsigned long long)vka_frame(), id, (unsigned long long)e->t.serial, why, view == g_null_view ? "the null view" : "a buffer copy");
         else VLOG("id log: frame %llu ID %d slot write: serial %llu, %s: image serial %llu (first content mode %d, GPU-written %d)", (unsigned long long)vka_frame(), id,
                   (unsigned long long)e->t.serial, why, (unsigned long long)im->serial, im->mode, im->gpu_owned);
     }

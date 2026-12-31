@@ -136,7 +136,7 @@ class Refused(unittest.TestCase):
         reduce = [(32, 8, 8), (40, 14, 0x20), (54, 5, 2), (61, 3, 3), (77, 3, 7), (84, 1, 1), (73, 3, 1)]
         forms = {'WARPSYNC by register': inst(0x348, 0, 0, [(32, 8, 5)]), 'F2FP.BF16 rounded down': alu(0x3e, 0, 4, 5, RZ, (76, 1, 1), (79, 2, 1)), 'SULD.B by uniform': inst(0xf99, 0, 4, LOAD), 'SUST.B by uniform': inst(0xf9d, 0, 4, STORE),
                  'SUST with two channels': inst(0xf9b, 0, 4, STORE[:1] + [(64, 32, 0x08100500)] + STORE[2:]), 'SULD into a predicate': inst(0xf97, 0, 4, LOAD[:1] + [(64, 32, 0x08120f00)] + LOAD[2:]),
-                 'SUST 1D': inst(0xf9b, 0, 4, [(61, 3, 0)] + STORE[1:]), 'SURED.S32.INC': inst(0x59f, 0, 4, [*reduce, (87, 4, 3)]), 'SURED.S32 operation 8': inst(0x59f, 0, 4, [*reduce, (87, 4, 8)]),
+                 'SUST of an unknown dimension': inst(0xf9b, 0, 4, [(61, 3, 6)] + STORE[1:]), 'SURED.S32.INC': inst(0x59f, 0, 4, [*reduce, (87, 4, 3)]), 'SURED.S32 operation 8': inst(0x59f, 0, 4, [*reduce, (87, 4, 8)]),
                  'SURED operation 8': inst(0x59f, 0, 4, [*reduce[:-1], (87, 4, 8)]), 'SURED.STRONG.SYS': struct.pack('<QQ', 0x60804a000600759f, 0x004fe20001114000), 'I2I with a stray bit': alu(0x38, 0, 0, 1, 0, (32, 1, 1), form=5),
                  'VABSDIFF with a stray bit': alu(0x14, 0, 4, 5, 6, NONE, (40, 1, 1)), 'VABSDIFF by handle': alu(0x14, 0, 4, 1, 6, NONE, (91, 1, 1), form=5)}
         for name, code in forms.items():
@@ -181,7 +181,9 @@ class Images(images.Surfaces):
         texel, where = [11, 22, 33, 44], (11, 12)
         words = [*where, 0, 0, *texel]
         self.run_all([('load', inst(0xf97, 0, 4, [(40, 6, 12), (61, 3, 3), (64, 32, 0x081e0f00)]), 'R32G32B32A32Uint', words, {where: texel}, texel, {where: texel}),
-                      ('store', inst(0xf9b, 0, 4, [(32, 8, 8), (40, 6, 12), (61, 3, 3), (64, 32, 0x08100f00)]), 'R32G32B32A32Uint', words, {}, None, {where: texel})])
+                      ('store', inst(0xf9b, 0, 4, [(32, 8, 8), (40, 6, 12), (61, 3, 3), (64, 32, 0x08100f00)]), 'R32G32B32A32Uint', words, {}, None, {where: texel}),
+                      ('store in a volume', inst(0xf9b, 0, 4, [(32, 8, 8), (40, 6, 12), (61, 3, 5), (64, 32, 0x08100f00)]), 'R32G32B32A32Uint', [11, 12, 13, 0, *texel], {}, None, {(11, 12, 13): texel}),
+                      ('store in a buffer', inst(0xf9b, 0, 4, [(32, 8, 8), (40, 6, 12), (61, 3, 1), (64, 32, 0x08100f00)]), 'R32G32B32A32Uint', [11, 0, 0, 0, *texel], {}, None, {(11,): texel})])
 
     def test_signed_reduction(self):
         a, b = 2, 0xfffffffd   # the image's number and the shader's, -3

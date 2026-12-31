@@ -15,6 +15,10 @@ uint64_t nvn_new_serial(void) { abort(); }
 VkImageView vka_tbuf_image_view(int id, uint8_t dim) { abort(); }
 VkImageView vka_tbuf_image_view_format(int id, uint8_t dim, VkFormat *fmt) { abort(); }
 VkBufferView vka_tbuf_view(int id, int storage) { abort(); }
+int vka_tbuf_pool_stale(void) { abort(); }
+void vka_tbuf_pool_refresh(VkCommandBuffer cb) { abort(); }
+int vka_tbuf_pending(int id, uint8_t dim) { abort(); }
+void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) { abort(); }
 _Atomic int vka_crash_active;
 void mtl_stats(uint64_t *passes, uint64_t *draws) {
     if (passes) *passes = vka_n_rp;

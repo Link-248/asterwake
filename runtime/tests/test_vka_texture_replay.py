@@ -636,6 +636,51 @@ int vka_counter_source(uint64_t);
     + take('runtime/vulkan/vka_exec.c', 'rc_cond')
     + take('runtime/vulkan/vka_draw.c', 'gmem_log') + main)
 
+    def test_completed_counter_results_control_the_next_block(self):
+        src = whole(DM / "runtime/vulkan/vka_exec.c")
+        at = src.index("\n", src.index("            if (q) g_slot_nq[")) + 1
+        self.run_counter_fixture(r"""
+#include "gpu/nvn.h"
+static int g_tfc_on, enable_tf, enable_stats, g_cb = 1;
+#undef vka_tf_enabled
+#define vka_tf_enabled() enable_tf
+#define ps_mark(t,ad) (enable_stats && (t) == NVN_COUNTER_TYPE_INPUT_VERTICES)
+#define ps_value(t) 0
+#define VRED(...) ((void)0)
+#define post(...) ((void)0)
+""" + take("runtime/vulkan/vka_exec.c", "tfc_type oq_seg") + r"""
+static void report(uint64_t t, uint64_t ad) {
+    int counted = t == NVN_COUNTER_TYPE_SAMPLES_PASSED;
+    oq_seg sg = {.fresh=1};
+""" + src[at:src.index("            if (atomic_load_explicit(&g_synclog,", at)] + r"""
+}
+int main(void) {
+    uint64_t pair[4] = {0};
+    p_render_cond rc = {.addr=(uintptr_t)pair, .mode=1};
+    enable_tf = enable_stats = gpu = G.buf = 1;
+    g_rc_rec = 1;
+    int types[] = {NVN_COUNTER_TYPE_INPUT_VERTICES, NVN_COUNTER_TYPE_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN,
+                   NVN_COUNTER_TYPE_PRIMITIVES_GENERATED};
+    for (int i=0; i<3; i++) {
+        unsigned sub = ++g_n_sub;
+        report(types[i], rc.addr);
+        assert(!rc_cond(&rc, NULL) && S.rc_cat == RCG_UNKNOWN);
+        g_rc_subf[sub].sub = sub; g_rc_subf[sub].fence = ++done + 1; g_n_sub++;
+        assert(!rc_cond(&rc, NULL) && S.rc_cat == RCG_UNKNOWN);
+        pair[0] = pair[2] = i + 1; done++;
+        assert(rc_cond(&rc, NULL) && S.rc_cat == RCG_CPU_SKIP);
+        pair[2]++;
+        assert(!rc_cond(&rc, NULL) && S.rc_cat == RCG_CPU_DRAW);
+        enable_tf = enable_stats = 0;
+        report(types[i], rc.addr);
+        g_n_sub++;
+        pair[0] = pair[2] = 0;
+        assert(!rc_cond(&rc, NULL) && S.rc_cat == RCG_UNKNOWN);
+        enable_tf = enable_stats = 1;
+    }
+}
+""")
+
     def test_depth_resolve_preserves_gpu_render_conditions(self):
         self.run_counter_fixture(r"""
 int main(void) {
@@ -1015,18 +1060,18 @@ int main(void) {
 """)
 
     def storage_pointer(self, main):
-        vk = DM / "runtime/vulkan"
         code = r"""
 #include <assert.h>
+#include <stdio.h>
 #include <pthread.h>
 #include <stdatomic.h>
-#include "vulkan/vka_bind.h"
+#include "vulkan/vka_bind.c"
 #include "vulkan/vka_ub_defer.h"
 typedef uint64_t VkBuffer, VkDeviceSize;
 typedef struct { VkDeviceSize srcOffset, dstOffset, size; } VkBufferCopy;
 typedef struct { VkBuffer buf; uint8_t *ptr; VkDeviceSize off; } vka_span;
 static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
-static struct { int ub_join, ub_shadows; } V;
+static struct { int ub_join, ub_shadows, sb_align; } V;
 static ub_queue UB;
 static ub_memo ub_shadows;
 static struct { int valid; uint64_t seq; } ub_shadow;
@@ -1078,9 +1123,21 @@ static int gml_may_write(uint64_t a, uint64_t n, uint64_t done) { return a <= ra
         code += take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq g_ub_write_epoch GWK_BITS gwk g_gwk gwk_note gwk_over vka_ub_write_epoch g_gw_due gw_add mip_moves vka_tex_gw_fill '
                     'vka_tex_gw_update vka_tex_gw_opaque')
         code += take('runtime/vulkan/vka_tex.c', 'gw_base')
-        code += take('runtime/vulkan/vka_tex.c', 'gw_source vka_tex_storage_pointer')
+        code += take('runtime/vulkan/vka_tex.c', 'gw_source gw_uniform_value vka_tex_storage_pointer vka_tex_compute_handle')
         code += take('runtime/vulkan/vka_draw.c', 'ub_apply ub_flush vka_rp_ub_defer')
-        code += take('runtime/vulkan/vka_draw.c', 'cpu_read rd_cb')
+        code += take('runtime/vulkan/vka_draw.c', 'cpu_read rd_cb rd_compute')
+        code += r"""
+typedef struct { vka_bstate b; uint64_t s_tex[VKA_NSTAGE]; } vka_dstate;
+typedef struct { int ssbo_align; } header;
+typedef struct { header *h; } library;
+typedef struct { dmsh_vk_entry *e; dmsh_vk_bind *b; library *lib; } vka_shader;
+static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE]; vka_res r[VKA_NSTAGE][512]; char why[VKA_NSTAGE][64]; } g_wk;
+#define RECORDED_HANDLES (1ull << 63)
+#define stage_bindings(d, st) (d)
+#define cntvct() 0
+static int g_prof, g_prof_s[1];
+"""
+        code += take('runtime/vulkan/vka_draw.c', 'draw_walk walk_bindings walk_all walk_compute')
         code += r"""
 static uint64_t resolve(int stage, uint64_t addr) {
     vka_bstate s = {0};
@@ -1099,7 +1156,49 @@ int main(void) {
     free(g_gw);
 }
 """
-        run_fixture(code, vk / "vka_bind.c")
+        run_fixture(code)
+
+    def test_compute_image_handle_after_inline_update(self):
+        self.storage_pointer(r"""
+    uint32_t row[16] = {[8] = 300}, next = 301, dst = 0;
+    physical = (uintptr_t)&row[8];
+    vka_dstate state = {0};
+    state.b.ubo[5][13] = (vka_range){(uintptr_t)row, sizeof row};
+    dmsh_vk_entry entry = {.stage = DMSH_VK_STAGE_CS, .bind_count = 1};
+    dmsh_vk_bind image = {.kind = DMSH_VK_KIND_IMG_UBO, .desc = 5, .reg = 13, .off = 32, .flags = DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC};
+    library lib = {&(header){0}};
+    vka_shader *sh[VKA_NSTAGE] = {[5] = &(vka_shader){&entry, &image, &lib}};
+    walk_compute(&state, sh);
+    assert(!runs && g_wk.n[5] == 1 && g_wk.r[5][0].tid == row[8]);
+    assert(vka_rp_ub_defer(physical, 4, &next));
+    ub_flush();   // the update is recorded and the host still sees 300
+    assert(copies == 1 && !UB.n && !memcmp(scratch, &next, 4));
+    vka_tex_gw_opaque(physical + 4, 4);   // the neighbouring word is unknown
+    walk_compute(&state, sh);
+    int tid = g_wk.r[5][0].tid;
+    if (tid != next) fprintf(stderr, "dispatch binds image %d instead of %u\n", tid, next);
+    assert(tid == next && row[8] == 300);
+    gw_add(GW_COPY, (uintptr_t)&dst, 4, physical, 0, NULL);
+    vka_tex_gw_fill(physical, 4, 302);
+    walk_compute(&state, sh);
+    assert(g_wk.r[5][0].tid == 302);
+    state.b.ubo[5][13].addr = alias - 32;
+    walk_compute(&state, sh);
+    assert(g_wk.r[5][0].tid == 302);
+    state.b.ubo[5][13].addr = (uintptr_t)&dst - 32;
+    walk_compute(&state, sh);
+    assert(g_wk.r[5][0].tid == next);
+    state.b.ubo[5][13].addr = (uintptr_t)row;
+    raw = physical + 2;    // unknown byte, fall back to the entire CPU word
+    walk_compute(&state, sh);
+    assert(g_wk.r[5][0].tid == row[8]);
+    raw = 0;
+    int before = runs;
+    sh[0] = sh[5]; sh[5] = NULL; entry.stage = DMSH_VK_STAGE_VS;
+    state.b.ubo[0][13] = state.b.ubo[5][13];
+    walk_all(&state, sh);
+    assert(g_wk.r[0][0].tid == row[8] && runs == before);
+""")
 
     def test_storage_pointer_after_inline_update(self):
         self.storage_pointer(r"""
@@ -1204,7 +1303,7 @@ static uint64_t dm_guest_read_mapped(void *dst, uintptr_t addr, size_t n) {
 """
         code += take('runtime/vulkan/vka_tex.c', 'GW_COPY gw_t g_gw g_ngw g_gwseq g_ub_write_epoch GWK_BITS gwk g_gwk gwk_note gwk_over vka_ub_write_epoch g_gw_due gw_add')
         code += take('runtime/vulkan/vka_tex.c', 'gw_base')
-        code += take('runtime/vulkan/vka_tex.c', 'gw_source vka_tex_storage_pointer g_gwo_calls vka_tex_overlay_counts gw_overlay vka_tex_gw_read vka_tex_handle_words')
+        code += take('runtime/vulkan/vka_tex.c', 'gw_source g_gwo_calls vka_tex_overlay_counts gw_overlay vka_tex_gw_read vka_tex_handle_words')
         code += r"""
 int main(void) {
     uint32_t cpu[] = {11, 12, 13, 14}, words[4], src = 51, id = 21;
@@ -2086,8 +2185,39 @@ int main(void) {
 """
         run_fixture(code, DM / "runtime/gpu/nvn_tex.c")
 
+    def test_storage_copy_outside_render_pass(self):
+        for delayed in ("1", "2"):
+            with self.subTest(delayed=delayed):
+                run_texture("screen_reuse", delayed)
+
+    def test_screen_image_reused_during_present(self):
+        run_texture("screen_reuse")
+
+    def test_buffer_pool_log(self):
+        self.assertIn("ID 5 slot write", run_texture("buffer_log", capture=True))
+
+    def test_expired_buffer_slot(self):
+        for replace in ("0", "1", "2", "3", "4", "5"):
+            with self.subTest(replace=replace):
+                run_texture("buffer_expired", replace)
+
+    def test_buffer_pool_lifetime(self):
+        run_replay("tbuf", "pool")
+
     def test_buffer_image_numeric_class(self):
         run_replay("tbuf", "numeric")
+
+    def test_texel_buffer_without_image_support(self):
+        run_replay("texel", sources=(DM / 'runtime/gpu/nvn_tex.c',))
+
+    def test_virtual_buffer_image_sees_a_write_to_its_physical_page(self):
+        run_replay("tbuf", "virtual_copy")
+
+    def test_returning_buffer_copy_is_not_published_to_earlier_dispatches(self):
+        run_replay("tbuf", "returning_copy")
+
+    def test_buffer_image_loses_its_backing(self):
+        run_replay("tbuf", "lost_backing")
 
     def test_buffer_images_drop_move_and_limits(self):
         run_replay("tbuf", "limits")

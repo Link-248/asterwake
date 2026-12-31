@@ -1,6 +1,7 @@
 // What the parts of the texture layer share: vka_tex.c (images and which texture has which), vka_texfmt.c, vka_texgw.c, vka_texup.c, vka_texsparse.c, vka_texmem.c, vka_texover.c, vka_texpool.c, vka_texdraw.c, vka_texread.c, vka_texgrid.c. Only these include it
 #pragma once
 #if defined(__ANDROID__)
+#include "vka_samptable.h"
 #include "vka.h"
 #include "vka_poolslot.h"
 #include "gpu/nvn_mtl.h"
@@ -46,7 +47,7 @@ static inline VkImageAspectFlags aspect_of(int kind) { return kind == 3 ? VK_IMA
 static inline int compressed(const vka_fmt *f) { return f->bw > 1 || f->bh > 1; }
 void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to);
 // ---------- Images by serial ----------
-typedef struct view_ent { struct view_ent *next; VkImageView v; VkFormat f; VkImageViewType t; VkImageAspectFlags asp; uint32_t l0, nl, a0, na; VkComponentMapping swz; } view_ent;
+typedef struct view_ent { struct view_ent *next; VkImageView v; VkFormat f; VkImageViewType t; VkImageAspectFlags asp; uint32_t l0, nl, a0, na; VkComponentMapping swz; VkImageUsageFlags usage; } view_ent;
 #define VKA_SMAP_IM vka_img
 #include "vka_smap.h"
 extern vksm_epochs g_map_epochs;
@@ -422,7 +423,7 @@ int prune_ids_gather(const prune_ent *c, int nc);
 // (2026-12-11). Ten frames: two targets that take turns in the same memory every frame are never unused that long. Compared by guest address, so never a sparse one; never a
 // level child or its parent (one image, several textures)
 int pfb_avail(void);
-VkResult image_create_view(const vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkImageView *out);
+VkResult image_create_view(const vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkImageView *out, VkImageUsageFlags *usage);
 typedef struct { uint32_t *links[3]; int failed; } drain_slots;
 typedef struct { int images, views; uint32_t visits, writes; int bounded; } load_budget;
 // Whether an image may be moved to other memory with its content (img_move): not held from outside recording (the present reads img unlocked), not a level child or a level
@@ -447,7 +448,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb);
 vka_img *vka_tex_acquire(uint64_t serial);
 void vka_tex_drop(vka_img *im);
 extern _Thread_local int t_view_strict;
-VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkFormat *actual);
+VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkFormat *actual, VkImageUsageFlags need);
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);
 // A linear texture whose GPU writes are copied back into its storage (vka_tex_writeback): one level-free, single-sample colour texture of plain texels
 static inline int img_wb_kind(const vka_img *im) { return (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) && im->mem && im->samples == 1 && im->f.kind < 3 && im->f.bw == 1; }
@@ -512,7 +513,17 @@ extern VkImageView g_null_view;
 // (a vertex-pipeline module also vertexPipelineStoresAndAtomics, else it reports nothing). Idea and bitmap layout after Anka Native's texture-use feedback (MIT, copyright 2026
 // seedds and 2026 EddizEge), which needs a library built with it; here no library change
 enum { PFB_BYTES = 1 << 17, PFB_RING = 8, PFB_WANT = 1, PFB_NULL = 2, PFB_MADE = 4, PFB_PENDING = 8, PFB_NEW = 16 };
-extern uint8_t *g_pfb_st;
+extern uint8_t *g_pfb_st;   // high two bits hold a buffer view's placeholder class
+// A driver which needs a real view for a clear must have that view before publication.
+static inline int buffer_class_locked(int id, const treg_ent *e) {
+    if (V.null_desc && V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY) return 1;
+    vka_fmt f;
+    int fmt = e->has_v && e->v.set_format ? e->v.format : e->t.d.format;
+    int cls = vka_fmt_of(fmt, &f) ? (f.kind == 1 ? 2 : f.kind == 2) : 0;
+    if (!vka_pool_zero[cls]) { VRED_ONCE("buffer texture ID %d: no zero image for its pool slot", id); return 0; }
+    g_pfb_st[id] = (g_pfb_st[id] & 63) | (cls << 6);
+    return 1;
+}
 extern int g_pool_refresh, g_pool_retry;
 void pfb_consume_locked(void);
 int vka_tex_id_is_buffer(int id);
@@ -530,6 +541,12 @@ static inline uint64_t fb_bit(VkImage img) {
 VkImageAspectFlags view_aspect(const treg_ent *e, const vka_img *im);
 VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, VkFormat ovr, VkFormat *actual);
 int storage_able(const vka_img *im, VkFormat need);
+// The present thread publishes a slot only after it stops reading img and
+// views. Those holds still pin zold through the fence. Any other reader
+// blocks remaking the image in place. The caller already holds it once.
+static inline int storage_busy(const vka_img *im) {
+    return im->holds > 1 && im->holds - 1 > atomic_load_explicit(&im->presented, memory_order_acquire);
+}
 static inline int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) { return img_remake(im, cb, need, 1); }
 VkFormat img_view_learn_fmt(VkFormat need, vka_img *im);
 vka_fmt view_fmt(const treg_ent *e, const vka_img *im);
@@ -542,6 +559,7 @@ enum { NP_MAX = 4096 };
 extern int g_np[NP_MAX], g_nnp;
 void null_pend_prune(void);
 void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptorImageInfo *ii, uint64_t *serial);
+void clear_buffer_slot_locked(int id, VkWriteDescriptorSet *pending, int *n);
 int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int why);
 void tex_ahead_begin(void);
 extern vkps g_sv[3];
