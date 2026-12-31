@@ -75,6 +75,7 @@
     X(DM_VK_BANDS,               1, live, tex, "", 0, "0: a tracked block-linear 2D texture whose storage the CPU wrote is re-uploaded whole instead of only the...") \
     X(DM_VK_BAR_KEEP,            1, live, sync, "", 0, "1: a game barrier inside an open draw pass is taken inside the pass when no draw of the pass wrote memory...") \
     X(DM_VK_BAR_NARROW,          1, live, sync, "", 0, "0: records every game barrier outside a draw pass as a full barrier at once, as before 2026-11-10; default 1:...") \
+    X(DM_VK_BC_DECODE,           0, restart, tex, "", 0, "1: BC textures are decoded into plain ones when they are loaded although the GPU has them (a test of what a GPU...") \
     X(DM_VK_BC_RT,               1, live, draw, "", 0, "0: a block-compressed texture drawn into through an uncompressed view of its blocks (a GPU block encoder) is...") \
     X(DM_VK_BIGIMG_MB,           64.0, live, tex, "", 0, "=<MiB>: logs a large image: line (texture serial, size, format, flags, pool) for each image whose memory is...") \
     X(DM_VK_BIND_LOG,            VKS_AT_USE, live, draw, "", 0, "=<hex key>[,…]: logs the binding records of those compute shaders' dispatches (the first 12 in all): each...") \

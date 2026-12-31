@@ -141,6 +141,8 @@ uint64_t vka_fp_host(const char *who) { return 0; }
 void nvn_dirty_protect(const void *p, size_t len) { protections++; if (protect_race) generation++; }
 uint64_t dm_guest_unmapped(uintptr_t addr, size_t len) { return unmapped; }
 static const void *published_range;
+static VkImageView buffer_view;
+VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64_t last_read) { (void)id; (void)cb; (void)prep; (void)last_read; return buffer_view; }
 int nvn_flushed(const void *p, uint64_t size) { return flushed || (published_range && p == published_range); }
 static uint64_t finalized, placed = UINT64_MAX, guest_base;
 static int pool_checks, reads;
@@ -230,6 +232,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "mip_exclusive")) mip_exclusive();
     else if (!strcmp(argv[1], "park_contents")) park_contents();
     else if (!strcmp(argv[1], "placed_update")) placed_update();
+    else if (!strcmp(argv[1], "screen_reuse")) screen_reuse(argc > 2 ? atoi(argv[2]) : 0);
+    else if (!strcmp(argv[1], "buffer_log")) buffer_log();
+    else if (!strcmp(argv[1], "buffer_expired")) buffer_expired(atoi(argv[2]));
     else if (!strcmp(argv[1], "pending_ids")) pending_ids();
     else if (!strcmp(argv[1], "replace_slot")) replace_slot(argv[2]);
     else if (!strcmp(argv[1], "destroyed_slots")) destroyed_slots();

@@ -551,6 +551,13 @@ typedef enum {
     NVN_FORMAT_BGRA8 = 0x9A,
     NVN_FORMAT_BGRX8_SRGB = 0x9B,
     NVN_FORMAT_BGRA8_SRGB = 0x9C,
+    // Newer SDKs' formats, read from a console driver's own format table: 64-bit integers of one component, and four with the texture unit's codes of BC1 and BC2
+    NVN_FORMAT_BC1_ALT = 0x9D,
+    NVN_FORMAT_BC2_ALT = 0x9E,
+    NVN_FORMAT_BC1_ALT_SRGB = 0x9F,
+    NVN_FORMAT_BC2_ALT_SRGB = 0xA0,
+    NVN_FORMAT_R64I = 0xA1,
+    NVN_FORMAT_R64UI = 0xA2,
 
     NVN_FORMAT_LARGE = 0x7FFFFFFF
 } NVNformat;

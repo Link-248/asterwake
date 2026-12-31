@@ -150,6 +150,10 @@ public final class LayerWatch {
         workThread.start();
         work = new Handler(workThread.getLooper());
         work.post(() -> { if (LayerPending.clearStale(root, System.currentTimeMillis())) Native.note("shader layer: the build marker of a stopped build is removed, builds start at once"); });
+        work.post(() -> {
+            int again = LayerPending.retryFailures(root, version, BuildConfig.VERSION_CODE, System.currentTimeMillis());
+            if (again > 0) Native.note("shader layer: " + again + " shaders an earlier app version could not convert are tried again");
+        });
         work.postDelayed(this::tick, TICK_MS);
     }
 

@@ -567,8 +567,8 @@ static void deferred_constants(void) {
     graphics(&cb, 5, 248, 8, src);
     compute(&cb, 1, 252, 4, &cs);
     graphics(&cb, 5, 252, 8, src);
-    graphics(&cb, 6, 0, 4, src);
-    compute(&cb, 2, 0, 4, &cs);
+    graphics(&cb, 8, 0, 4, src);
+    compute(&cb, 8, 0, 4, &cs);
     compute(&cb, 0, 0, 0, &cs);
     compute(&cb, 0, 0, 4, NULL);
     uint8_t *start = (uint8_t *)P(nvnCommandBufferEndRecording)(&cb);

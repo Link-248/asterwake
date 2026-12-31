@@ -54,8 +54,10 @@ static void prefix_dropped(uint64_t a, uint64_t n, const char *op, unsigned miss
 static void prefix_transfer_note(VkBuffer b, VkDeviceSize o, VkDeviceSize n, const char *op) {}
 static void prefix_update_drop(uint64_t a, uint64_t n, uint64_t issued, const char *op) {}
 // A continuous view of the whole reservation (vka_mem.c vka_storage_view), or none.
-static uint64_t view_lo, view_hi;
+static uint64_t view_lo, view_hi, fence = 1;
+static int views, capable = 1;
 static uint64_t vka_storage_view(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o) {
+    views++;
     if (a < view_lo || a >= view_hi) return 0;
     *b = 9; *o = a - view_lo;
     return n < view_hi - a ? n : view_hi - a;
@@ -189,6 +191,17 @@ static int mesh_args(uint64_t address) {
         code += take('runtime/vulkan/vka_draw.c', 'mdi_gather')
         code += take('runtime/vulkan/vka_draw.c', 'mdi_pending')
         code += take('runtime/vulkan/vka_draw.c', 'mdi_prepare')
+        code += function(sparse, "uint64_t nvn_sparse_leading_hole(")
+        code += """
+static int nvn_sparse_buffer_candidate(uint64_t a) { return a != 0; }
+static int vka_geometry_capable(void) { return capable; }
+static uint64_t vka_rp_fence(void) { return fence; }
+static uint64_t vka_rp_prep_fence(void) { return fence; }
+static uint64_t vka_done(void) { return 0; }
+static uint64_t vka_fence_last(void) { return fence; }
+static uint64_t nvn_pool_fin(void) { return 0; }
+"""
+        code += take('runtime/vulkan/vka_mem.c', 'vka_storage_after_hole')
         code += "#define DM_VK_SPARSE_GEOMETRY 1\n" + take('runtime/vulkan/vka_draw.c', 'ssbo_desc') + "#undef DM_VK_SPARSE_GEOMETRY\n"
         code += function(sparse, "int nvn_sparse_alias(")
         code += take('runtime/vulkan/vka_exec.c', 'hole_run') + "void buf_fill(uint64_t dst, uint64_t n, uint32_t value);\n"
@@ -391,6 +404,28 @@ int main(void) {
     assert(!index_pending(va, 6, 0));
     pending = 0;
     assert(!ssbo_desc(va, 64, &bi, &p));
+    // The shader's first access can be past a hole. Keep its original offsets,
+    // and mark the first backed piece at its physical address for image aliases.
+    view_lo = va; view_hi = va + 0x3000; views = 0;
+    assert(ssbo_desc(va + 0xff0, 0, &bi, &p));
+    assert(bi.buffer == 9 && bi.offset == 0xff0 && bi.range == 0x2010 && p == pa + 0x2000 && ssbo_piece == 0x1000);
+    assert(ssbo_desc(va + 0xff0, 0, &bi, &p) && views == 1);
+    assert(ssbo_desc(va + 0xff0, 48, &bi, &p) && bi.offset == 0xff0 && bi.range == 48 && ssbo_piece == 32);
+    assert(!ssbo_desc(va + 0xff0, 16, &bi, &p) && views == 2);
+    fence++;
+    assert(ssbo_desc(va + 0xff0, 48, &bi, &p) && views == 3);
+    vpt_set(&v, 0x1000, 0x1000, NULL);
+    assert(!ssbo_desc(va + 0xff0, 48, &bi, &p) && p == va + 0xff0 && views == 3);
+    assert(ssbo_desc(va, 0, &bi, &p) && p == pa && bi.offset == 0 && views == 4);
+    vpt_set(&v, 0x1000, 0x1000, phys + 0x2000);
+    capable = 0;
+    assert(!ssbo_desc(va, 0, &bi, &p) && views == 4);
+    capable = 1;
+    assert(ssbo_desc(va, 0, &bi, &p) && p == pa + 0x2000 && views == 5);
+    view_lo = view_hi = 0; seg_gen++;
+    assert(!ssbo_desc(va, 0, &bi, &p) && p == va && views == 6);
+    assert(errors == 7);
+    errors = 3;
     assert(ssbo_desc(pa, 64, &bi, &p) && bi.offset == 0);
     assert(p == pa);
     sparse_buffer_need(va + 0x3000, 64);  // recorded before mapping

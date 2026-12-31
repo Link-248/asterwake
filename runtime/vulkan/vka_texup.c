@@ -287,7 +287,7 @@ static int g_zstate;   // 0 not tried, 1 made, -1 failed
 static int zero_src(void) {
     if (g_zstate) return g_zstate > 0;
     g_zstate = -1;
-    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 2 * ZHALF, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT};
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 2 * ZHALF, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
     VkBuffer b; VkDeviceMemory m = VK_NULL_HANDLE; void *p = NULL;
     if (vk.vkCreateBuffer(V.dev, &bi, NULL, &b)) return 0;
     VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, b, &mr);
@@ -983,21 +983,21 @@ void vka_tex_prepare(VkCommandBuffer cb) {
     if (!g_set) { g_ntd = g_nsd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); if (g_sdflag) memset(g_sdflag, 0, 4096 * 4); pthread_mutex_unlock(&g_tmu); return; }
     if (g_nrel || g_rel_over) rel_rewrite_locked();
     enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;
-    tex_ahead_begin();
-    int late[64], nlate = 0; g_prep_n++;   // (slot_late_locked: at most 64 put off at a time)
+    tex_ahead_begin(); int late[64], nlate = 0; g_prep_n++;   // (slot_late_locked: at most 64 put off at a time)
     for (int k = 0; k < g_ntd; k++) {
         int id = g_tdirty[k]; g_tdflag[id] = 0;
+        if (g_treg[id].img) clear_buffer_slot_locked(id, w, &nw);
         if (id >= (int)(g_treg[id].img ? g_nimg_slots : g_ntex_slots)) { VRED_ONCE("texture ID %d beyond the table", id); continue; }
-        // This prepare's own upload can be dated one past the last reservation.
-        // Check sampled replacements even when later GPU-write refresh is off.
-        // An image already made (possibly by a parked part) keeps its estimate.
-        uint64_t old = g_treg[id].img ? 0 : vkps_serial(&g_sv[0], (uint32_t)id);
+        // This prepare's own upload can be dated one past the last reservation. Check sampled replacements
+        // even with GPU-write refresh off. An image already made (possibly by a parked part) keeps its estimate.
+        uint64_t old = g_treg[id].img ? 0 : vkps_serial(&g_sv[0], (uint32_t)id), ser = 0;
         uint64_t fresh = old && old != g_treg[id].t.serial ? g_treg[id].t.serial : 0;
         if (fresh && map_get(fresh)) fresh = 0;
-        uint64_t ser = 0; write_tex(id, cb, &w[nw], &ii[nw], &ser);
+        write_tex(id, cb, &w[nw], &ii[nw], &ser);
         if (fresh && g_tdflag[id]) fresh = 0;   // re-registered while write_tex let go of g_tmu
         if (!w[nw].dstBinding && ser) { int l = slot_late_locked(id, ser, fresh, w[nw].pImageInfo->imageView); if (l == 1) late[nlate++] = id; if (l) continue; }   // (its slot keeps the image it names until the next prepare)
-        if (w[nw].pImageInfo->imageView && slot_put_locked((int)w[nw].dstBinding, id, w[nw].pImageInfo->imageView, ser, 2)) nw++;   // (a slot that holds that view already: not written again)
+        if (!ii[nw].imageView) { clear_buffer_slot_locked(id, w, &nw); continue; }
+        if (slot_put_locked((int)w[nw].dstBinding, id, ii[nw].imageView, ser, 2)) nw++;
         if (nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
     }
     g_ntd = 0;
@@ -1005,7 +1005,7 @@ void vka_tex_prepare(VkCommandBuffer cb) {
     zomb_poll_locked();
     for (int k = 0; k < g_nsd; k++) {
         int id = g_sdirty[k]; g_sdflag[id] = 0;
-        if (id >= (int)g_nsamp_slots) { VRED_ONCE("sampler ID %d beyond the table (%u)", id, g_nsamp_slots); continue; }
+        if (id >= (int)g_nsamp_slots) { VRED_ONCE("sampler ID %d beyond the table (%u): %s", id, g_nsamp_slots, vka_samp_keep(id, g_nsamp_slots) ? "longer from the next start on" : "not drawn right"); vka_samp_keep(id, g_nsamp_slots); continue; }
         VkSampler s = sampler_of(&g_sreg[id], vka_samp_filter);
         if (!s) continue;
         ii[nw] = (VkDescriptorImageInfo){s, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};

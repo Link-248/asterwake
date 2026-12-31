@@ -1,5 +1,5 @@
-// A device that needs the full view list before accepting sparse images.
-static int legacy_calls, listed_calls, refuse_color, destroyed;
+// A device that needs the full view list before accepting mutable storage or sparse images.
+static int legacy_calls, listed_calls, dense_calls, refuse_color, destroyed;
 static const VkDeviceSize limit = UINT32_MAX;
 static uint64_t request;
 static void destroy(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { destroyed++; }
@@ -12,7 +12,8 @@ static VkResult legacy(VkPhysicalDevice pd, VkFormat fmt, VkImageType type, VkIm
 static VkResult listed(VkPhysicalDevice pd, const VkPhysicalDeviceImageFormatInfo2 *in, VkImageFormatProperties2 *out) {
     listed_calls++;
     const VkImageFormatListCreateInfo *list = in->pNext;
-    assert(in->flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT);
+    assert(in->type == VK_IMAGE_TYPE_2D);
+    if (!(in->flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT)) dense_calls++;
     if (in->format == VK_FORMAT_BC6H_UFLOAT_BLOCK) assert(!list && !(in->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT));
     else {
         assert((in->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) && list && list->viewFormatCount >= 2 && list->pViewFormats[0] == in->format);
@@ -125,7 +126,10 @@ static void sparse_usage(void) {
     assert(!try_image(gpu, 1, &why) && why == 3);
     g_nvl = 0;
     im = try_image(gpu, 0, &why);
-    assert(im && im->usage == (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | sample) && legacy_calls == 2);
+    // A dense fallback must ask about the same mutable list. The driver
+    // rejects unlisted storage but accepts the image we actually create.
+    assert(im && im->usage == (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | sample));
+    assert(listed_calls == 6 && dense_calls == 1 && !legacy_calls);
     vka_imem_free(&im->m);
     free(im);
     reserved = 0;
@@ -141,7 +145,12 @@ static void sparse_usage(void) {
     actual = limit + 1;
     assert(!try_image(half, 1, &why) && why == 1 && destroyed == 1 && reserved == 2);
     vk.vkGetPhysicalDeviceImageFormatProperties2 = NULL;
-    assert(!try_image(gpu, 1, &why) && why == 3 && legacy_calls == 3);
+    assert(!try_image(gpu, 1, &why) && why == 3 && legacy_calls == 1);
+    actual = 65536;
+    im = try_image(gpu, 0, &why);
+    assert(im && im->usage == (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | sample) && legacy_calls == 3);
+    vka_imem_free(&im->m);
+    free(im);
 }
 static void sparse_floor(void) {
     sparse_setup();

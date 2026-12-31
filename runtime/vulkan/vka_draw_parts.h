@@ -242,8 +242,11 @@ __attribute__((cold, noinline)) int cs_meta_writer(const vka_dstate *d, int st, 
 extern __typeof__(&stage_write_plain) stage_writes;
 static inline void stage_writer_init(void) { stage_writes = vka_samp_filter ? stage_write_filtered : stage_write_plain; }
 extern struct wk_state { int n[VKA_NSTAGE], pool[VKA_NSTAGE]; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][512]; } g_wk;
+int vka_walk_stage(const vka_bstate *, int, const dmsh_vk_entry *, const dmsh_vk_bind *, uint32_t, uint64_t, vka_read_fn, void *,
+                   vka_res *, int, int *, char *, size_t, uint64_t, int);
 int draw_walk(const vka_dstate *d, int st, const dmsh_vk_entry *e, const dmsh_vk_bind *b, uint32_t align, uint64_t dev_align, vka_read_fn rd, void *ctx, vka_res *out, int max, int *pool, char *why, size_t whyn);
 void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]);
+void walk_compute(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]);
 int raw_classes(int st);
 void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t ts[5]);
 extern struct pd_state { uint64_t *w; size_t n, cap; } g_pd[2];

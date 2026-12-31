@@ -624,12 +624,13 @@ uint32_t dense_floor(const nvn_texdesc *d, const nvn_texlayout *L, uint32_t b) {
     while (b + 1 < n && (double)dense_bytes(d, L, b) > cap) b++;
     return b;
 }
-// The residency query with the image's view format list (VkImageFormatListCreateInfo, none for a bare MUTABLE_FORMAT): a driver may refuse sparse residency for a
+// Query the image type and view format list used for creation (VkImageFormatListCreateInfo, none for a bare MUTABLE_FORMAT): a driver may refuse sparse residency for a
 // list it would make linear, which tile binds cannot address (Turnip before A750: a swapped view format, or R8G8 beside R16; its sparse.patch). Without the Vulkan 1.1
 // query, the one without a list
-static VkResult res_query(VkFormat fmt, VkImageUsageFlags u, VkImageCreateFlags fl, const VkImageFormatListCreateInfo *fli, VkImageFormatProperties *p) {
-    if (!vk.vkGetPhysicalDeviceImageFormatProperties2) return vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, fmt, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, u, fl, p);
-    VkPhysicalDeviceImageFormatInfo2 in = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2, .pNext = fli, .format = fmt, .type = VK_IMAGE_TYPE_2D, .tiling = VK_IMAGE_TILING_OPTIMAL,
+static VkResult image_query(VkFormat fmt, VkImageType type, VkImageUsageFlags u, VkImageCreateFlags fl, const VkImageFormatListCreateInfo *fli, VkImageFormatProperties *p) {
+    if (!vk.vkGetPhysicalDeviceImageFormatProperties2 || (!fli && !(fl & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT)))
+        return vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, fmt, type, VK_IMAGE_TILING_OPTIMAL, u, fl, p);
+    VkPhysicalDeviceImageFormatInfo2 in = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2, .pNext = fli, .format = fmt, .type = type, .tiling = VK_IMAGE_TILING_OPTIMAL,
                                            .usage = u, .flags = fl};
     VkImageFormatProperties2 out = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
     VkResult r = vk.vkGetPhysicalDeviceImageFormatProperties2(V.pd, &in, &out);
@@ -776,15 +777,16 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
         for (int k = 0; k < im->fl.nx; k++) if (feats((VkFormat)im->fl.x[k]) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) { u |= VK_IMAGE_USAGE_STORAGE_BIT; fl |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT; break; }
     if (!res && !is3d && !is1d && im->w == im->h && im->layers >= 6 && im->layers % 6 == 0 && im->samples == 1) fl |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
     uint32_t rtw = 0, rth = 0, rtd = 0; int ntl = res ? nvn_tex_sparse_tiles(d, &rtw, &rth, &rtd) : 0;
+    VkImageType it = is3d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+    VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = (uint32_t)nfl, .pViewFormats = (const VkFormat *)fls};
     VkDeviceSize res_max = 0;
     if (res) {   // the format takes sparse residency at this shape, with the usage it would have (storage use dropped: sampled sparse textures have none)
         VkImageFormatProperties sp = {0}; uint32_t nsp = 0;
         VkImageCreateFlags sfl = fl | VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT;
         int gpu = !sparse_sampled(t, f);   // (sparse_gpu: drawn into, so its attachment and storage use stay, or no residency image)
         if (!gpu) u &= ~(VkImageUsageFlags)VK_IMAGE_USAGE_STORAGE_BIT;
-        VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = (uint32_t)nfl, .pViewFormats = (const VkFormat *)fls};
-        VkResult r1 = res_query(f->vk, u, sfl, nfl ? &fli : NULL, &sp), r2 = r1;
-        if (r1 && !gpu) { u &= ~(VkImageUsageFlags)VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT; r2 = res_query(f->vk, u, sfl, nfl ? &fli : NULL, &sp); }
+        VkResult r1 = image_query(f->vk, it, u, sfl, nfl ? &fli : NULL, &sp), r2 = r1;
+        if (r1 && !gpu) { u &= ~(VkImageUsageFlags)VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT; r2 = image_query(f->vk, it, u, sfl, nfl ? &fli : NULL, &sp); }
         if (!r2 && sp.maxArrayLayers >= im->layers && sp.maxMipLevels >= im->levels)
             vk.vkGetPhysicalDeviceSparseImageFormatProperties(V.pd, f->vk, VK_IMAGE_TYPE_2D, VK_SAMPLE_COUNT_1_BIT, u, VK_IMAGE_TILING_OPTIMAL, &nsp, NULL);
         if (!nsp || ntl <= (int)base) {   // logged once per VkFormat (up to 8 formats), with what refused it
@@ -807,12 +809,10 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
                                                                     vkz_max(f->kind >= 3, V.driver_id == VK_DRIVER_ID_MESA_TURNIP, (int64_t)VKA_ENVF("DM_VK_ZSHARE_MAX_MB", -1.0)), res, im->samples, is3d, compressed(f),
                                                                     (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_DISPLAY)) != 0);
     if (zs) fl |= VK_IMAGE_CREATE_ALIAS_BIT;
-    VkImageType it = is3d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     VkImageFormatProperties ip;
-    // res_query already checked the exact sparse usage and view formats. The legacy query omits that list
-    // and can reject a valid mutable image, stripping the storage and attachment uses of a GPU-written texture.
-    if (is3d && !res && V.slice_views && !vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, f->vk, it, VK_IMAGE_TILING_OPTIMAL, u, fl | VK_IMAGE_CREATE_2D_VIEW_COMPATIBLE_BIT_EXT, &ip)) fl |= VK_IMAGE_CREATE_2D_VIEW_COMPATIBLE_BIT_EXT;   // (view_of: a slice read as a 2D texture)
-    for (int k = 0; !res && k < 3 && vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, f->vk, it, VK_IMAGE_TILING_OPTIMAL, u, fl, &ip); k++)
+    // The sparse path already checked the exact usage and view formats.
+    if (is3d && !res && V.slice_views && !image_query(f->vk, it, u, fl | VK_IMAGE_CREATE_2D_VIEW_COMPATIBLE_BIT_EXT, nfl ? &fli : NULL, &ip)) fl |= VK_IMAGE_CREATE_2D_VIEW_COMPATIBLE_BIT_EXT;   // (view_of: a slice read as a 2D texture)
+    for (int k = 0; !res && k < 3 && image_query(f->vk, it, u, fl, nfl ? &fli : NULL, &ip); k++)
         u &= k == 0 ? ~(VkImageUsageFlags)VK_IMAGE_USAGE_STORAGE_BIT : ~(VkImageUsageFlags)(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
     im->usage = u; im->cflags = fl; im->nvf = (uint32_t)nfl; memcpy(im->vf, fls, sizeof im->vf);   // (fls: 2 + VKFL_MAX entries, as vf)
     VkMemoryRequirements mr;
@@ -2009,7 +2009,7 @@ void vka_tex_drop_pool(const void *pool) {
 }
 
 _Thread_local int t_view_strict;   // set by id_view's class reinterpretation: a format outside the image's list gives NULL (after it is learned) instead of the image's own format, whose class the shader does not read
-VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkFormat *actual) {
+VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkFormat *actual, VkImageUsageFlags need) {
     VkComponentMapping id = {0}; if (!swz) swz = &id;
     pthread_mutex_lock(&g_tmu);
     int listed = img_lists(im, fmt) || fmt == raw_unorm_twin(im->f.vk);
@@ -2032,16 +2032,16 @@ VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageA
     for (view_ent **pv = &VIEWS(im), *v; (v = *pv); pv = &v->next)
         if (v->f == fmt && v->t == type && v->asp == asp && v->l0 == level && v->nl == nlevels && v->a0 == layer && v->na == nlayers && !memcmp(&v->swz, swz, sizeof *swz)) {
             if (pv != &VIEWS(im)) { *pv = v->next; v->next = VIEWS(im); VIEWS(im) = v; }
-            pthread_mutex_unlock(&g_tmu); return v->v; }
-    VkImageView view = VK_NULL_HANDLE;
-    VkResult r = image_create_view(im, fmt, type, asp, level, nlevels, layer, nlayers, swz, &view);
+            VkImageView hit = (v->usage & need) == need ? v->v : VK_NULL_HANDLE; pthread_mutex_unlock(&g_tmu); return hit; }
+    VkImageView view = VK_NULL_HANDLE; VkImageUsageFlags usage;
+    VkResult r = image_create_view(im, fmt, type, asp, level, nlevels, layer, nlayers, swz, &view, &usage);
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("image view of serial %llu format %d type %d levels %u+%u layers %u+%u: %d", (unsigned long long)im->serial, fmt, type, level, nlevels, layer, nlayers, r); }
-    else { view_ent *v = malloc(sizeof *v); *v = (view_ent){VIEWS(im), view, fmt, type, asp, level, nlevels, layer, nlayers, *swz}; VIEWS(im) = v; }
+    else { view_ent *v = malloc(sizeof *v); *v = (view_ent){VIEWS(im), view, fmt, type, asp, level, nlevels, layer, nlayers, *swz, usage}; VIEWS(im) = v; if ((usage & need) != need) view = VK_NULL_HANDLE; }
     pthread_mutex_unlock(&g_tmu);
     return view;
 }
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz) {
-    return image_view(im, fmt, type, asp, level, nlevels, layer, nlayers, swz, NULL);
+    return image_view(im, fmt, type, asp, level, nlevels, layer, nlayers, swz, NULL, 0);
 }
 
 // The object each serial was initialized in (vka_texown.h): a Finalize of a copy of a texture object whose original lives on ends nothing

@@ -407,6 +407,36 @@ int vka_geometry_view(uint64_t a, uint64_t n, unsigned width, int index, VkBuffe
     geo_notice(result > 0 ? "retry-bound" : result < 0 ? "retry-changing" : "retry-rejected", index, n, 0, 0, 0);
     return result > 0;
 }
+// A shader can index past an unmapped prefix. The view must start at the
+// original binding, but write tracking starts at its first physical piece.
+// Keep both hits and empty ranges for the recording fence and mapping.
+int vka_storage_after_hole(uint64_t a, uint64_t n, VkDescriptorBufferInfo *bi, uint64_t *physical, uint64_t *piece) {
+    if (n <= 4096 - (a & 4095) || !nvn_sparse_buffer_candidate(a) || !vka_geometry_capable()) return 0;
+    uint64_t fence = vka_rp_fence();
+    if (!fence || fence != vka_rp_prep_fence() || fence <= vka_done() || fence > vka_fence_last()) return 0;
+    typedef struct {
+        uint64_t a, n, fence, pages, segments, fin, p, run;
+        VkDescriptorBufferInfo view;
+    } binding;
+    static __thread binding cache[64];
+    binding *c = &cache[(a ^ n) * 0x9e3779b97f4a7c15ull >> 58];
+    uint64_t pages = nvn_sparse_gen(), segments = vka_mem_gen(), fin = nvn_pool_fin();
+    if (c->a != a || c->n != n || c->fence != fence || c->pages != pages || c->segments != segments || c->fin != fin) {
+        *c = (binding){a, n, fence, pages, segments, fin};
+        uint64_t skip = nvn_sparse_leading_hole(a, n);
+        if (!skip) return 0;
+        VkBuffer b; VkDeviceSize off;
+        uint64_t run = vka_buffer_run(a + skip, n - skip, &b, &off, &c->p);
+        if (!run) return 0;
+        uint64_t all = vka_storage_view(a, n, &b, &off);
+        if (all <= skip || fin != nvn_pool_fin() || pages != nvn_sparse_gen() || segments != vka_mem_gen()) return 0;
+        c->view = (VkDescriptorBufferInfo){b, off, all};
+        c->run = run < all - skip ? run : all - skip;
+    }
+    if (!c->run) return 0;
+    *bi = c->view; *physical = c->p; *piece = c->run;
+    return 1;
+}
 #endif
 // Already sampled mode 4 indirect misses with level 5 breadcrumbs only.
 // A physical run can cross several owners. Treat those as ambiguous.

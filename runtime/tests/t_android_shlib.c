@@ -235,6 +235,10 @@ static void test_mixed_bindings(void) {
     dmsh_vk_bind t[] = {{.kind = DMSH_VK_KIND_UNKNOWN, .desc = 4, .binding = 268, .flags = DMSH_VK_BF_NOSLOT, .reg = -1, .dim = 5}, {.kind = DMSH_VK_KIND_UNKNOWN, .desc = 3, .binding = 269, .reg = -1}};
     CHECK(vka_needs_names(t, 2) && vka_mixed_bindings(module, end, t, 2) == 1 && t[0].kind == DMSH_VK_KIND_TEX_UBO && t[0].reg == 4 && t[0].off == 0xa8 && !(t[0].flags & DMSH_VK_BF_NOSLOT), "a buffer texture whose handle is in c[7]");
     CHECK(vka_unplaced(t, 2) == &t[1] && !vka_unplaced(t, 1), "what stays without a place");
+    dmsh_vk_entry cs = {.stage = DMSH_VK_STAGE_CS, .bind_count = 2}, ps = {.stage = DMSH_VK_STAGE_FS, .bind_count = 2};
+    dmsh_vk_bind im[] = {{.kind = DMSH_VK_KIND_IMG_UBO, .reg = 1}, {.kind = DMSH_VK_KIND_IMG, .flags = DMSH_VK_BF_NOSLOT, .reg = -1, .count = 32}};
+    CHECK(vka_shlib_unplaced_image(&cs, im) && !vka_shlib_unplaced_image(&ps, im), "a compute shader whose image has no slot is translated again");
+    cs.bind_count = 1; CHECK(!vka_shlib_unplaced_image(&cs, im), "an image named in a uniform buffer has its place");
     CHECK(!vka_mixed_source("fp_t2d_cb7_0", &bank, &offset, &sampler), "direct UBO");
     CHECK(!vka_mixed_source("fp_t_cb196610_1056805A", &bank, &offset, &sampler), "both handles in c2");
     vka_bstate state = {0};
@@ -406,15 +410,15 @@ static void test_walk(void) {
     memcpy(&w, d + DMSH_C2_SAMP + 40, 4); CHECK(w == 11u << 20, "c2 sampler slot 5");
     s.tex[1][1] = 107 | 203u << 20;
     vka_drv_fill(&s, 1, 2, 1, d); memcpy(&w, d + DMSH_C2_TEX + 8, 4); CHECK(w == (7 | 3u << 20), "c2 of a pool reader holds the game's own IDs: %#x", w);
-    s.push.graphics[4] = 0x5a; vka_drv_fill(&s, 0, DMSH_PUSH_BANK, 0, d); CHECK(d[4] == 0x5a && vka_drv_size(0, DMSH_PUSH_BANK) == 6 * DMSH_PUSH_SIZE && !d[5 * DMSH_PUSH_SIZE], "push block");
+    s.push.graphics[4] = 0x5a; vka_drv_fill(&s, 0, DMSH_PUSH_BANK, 0, d); CHECK(d[4] == 0x5a && vka_drv_size(0, DMSH_PUSH_BANK) == 8 * DMSH_PUSH_SIZE && !d[5 * DMSH_PUSH_SIZE], "push block");
     uint32_t handle = 17;
     CHECK(nvn_push_write(&s.push, 0, 5 * DMSH_PUSH_SIZE, &handle, 4) && nvn_push_write(&s.push, 1, DMSH_PUSH_SIZE, &handle, 4), "push tables");
-    CHECK(!nvn_push_range(0, 6, 0, 4) && !nvn_push_range(1, 2, 0, 4) && !nvn_push_range(1, 1, UINT64_MAX, 4) &&
+    CHECK(nvn_push_range(0, 7, 0, 8) && nvn_push_range(1, 7, 0, 8) && !nvn_push_range(0, 8, 0, 4) && !nvn_push_range(1, 8, 0, 4) && !nvn_push_range(1, 1, UINT64_MAX, 4) &&
           !nvn_push_write(&s.push, 0, DMSH_PUSH_SIZE - 1, &handle, 4), "invalid push ranges");
     vka_drv_fill(&s, 1, DMSH_PUSH_BANK, 0, d);
-    CHECK(vka_drv_size(1, DMSH_PUSH_BANK) == 6 * DMSH_PUSH_SIZE && d[4] == 0x5a && !d[DMSH_PUSH_SIZE] && d[5 * DMSH_PUSH_SIZE] == 17, "pixel table");
+    CHECK(vka_drv_size(1, DMSH_PUSH_BANK) == 8 * DMSH_PUSH_SIZE && d[4] == 0x5a && !d[DMSH_PUSH_SIZE] && d[5 * DMSH_PUSH_SIZE] == 17, "pixel table");
     vka_drv_fill(&s, 5, DMSH_PUSH_BANK, 0, d);
-    CHECK(vka_drv_size(5, DMSH_PUSH_BANK) == 2 * DMSH_PUSH_SIZE && !d[4] && d[DMSH_PUSH_SIZE] == 17, "compute table");
+    CHECK(vka_drv_size(5, DMSH_PUSH_BANK) == 8 * DMSH_PUSH_SIZE && !d[4] && d[DMSH_PUSH_SIZE] == 17, "compute table");
     dmsh_vk_bind pushed = {.kind = DMSH_VK_KIND_IMG_UBO, .desc = 3, .count = 1, .reg = DMSH_PUSH_BANK - 3, .off = DMSH_PUSH_SIZE};
     n = vka_walk(&s, 5, &ec, &pushed, 0, 16, NULL, NULL, r, 32, NULL, why, sizeof why);
     CHECK(n == 1 && r[0].tid == 17 + s.tex_base, "compute image in second push block");

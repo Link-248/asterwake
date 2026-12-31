@@ -12,7 +12,6 @@ required	ram_gib	14	Memory: the game needs a 16 GB phone (14 GiB reported); 12 G
 # (Adreno 840, Qualcomm 718a07726a) and the game still reaches its first frames there, so the row is degraded, not required: what those dispatches do above the limit
 # (pipeline refused, dispatch skipped, or the driver takes it anyway) is not measured yet (open). Make it required once a phone shows they fail
 degraded	limit.maxComputeSharedMemorySize	49152	Compute shared memory: 168 of the game's compute shaders take 48 KiB, more than this GPU's limit, and what that leaves out is not measured yet
-required	feature.textureCompressionBC	1	BC compressed textures: the game's textures are sampled as they are, never decoded on the CPU
 required	feature.textureCompressionASTC_LDR	1	ASTC compressed textures: the game's textures are sampled as they are, never decoded on the CPU
 
 # Sparse textures (the note: the terrain's 8192x8192 arrays, of which the game maps 3-12 %): with sparse residency images they take only the tiles the game maps; a format

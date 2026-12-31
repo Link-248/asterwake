@@ -150,7 +150,7 @@ NVN_NOPROTO(nvnCommandBufferEvaluateDlss, void, NVNcommandBuffer *c, const dlss_
 
 // Record a flat c[24] offset. A partial update must stay within its selected block.
 static void push_const(NVNcommandBuffer *c, int compute, uint64_t block, uint64_t off, uint64_t n, const void *data) {
-    if (!nvn_push_range(compute, block, off, n) || !data) { static int k; if (k++ < 8) LOG("[RED] invalid push constants block %llu at %#llx + %#llx", (unsigned long long)block, (unsigned long long)off, (unsigned long long)n); return; }
+    if (!nvn_push_range(compute, block, off, n) || !data) { static int k; if (k++ < 8) LOG("[RED] invalid %s push constants block %llu at %#llx + %#llx", compute ? "compute" : "graphics", (unsigned long long)block, (unsigned long long)off, (unsigned long long)n); return; }
     if (!n) return;
     off += block * DMSH_PUSH_SIZE;
     p_push_const *r = RECN(c, OP_PUSH_CONST, p_push_const, data, n); r->compute = (uint16_t)compute; r->offset = (uint16_t)off; r->size = (uint32_t)n; memcpy(r->data, data, n);

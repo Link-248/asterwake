@@ -124,7 +124,7 @@ static uint32_t rgb9e5(const float c[4]) {   // the shared-exponent texel neares
     return w;
 }
 // A clear of part of a level: one dynamic-rendering pass over the attachment, vkCmdClearAttachments in the rectangle
-static void clear_rect(vka_img *im, VkFormat fmt, VkImageAspectFlags asp, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, const VkClearValue *val) {
+static void clear_rect(vka_img *im, VkFormat fmt, int kind, VkImageAspectFlags asp, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, const VkClearValue *val) {
     int color = asp == VK_IMAGE_ASPECT_COLOR_BIT; uint32_t lw, lh; level_size(im, lv, &lw, &lh);
     if (im->f.vk == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 && fmt == im->f.vk && !im->block_writer) {   // no attachment on any device: the texel, written as data
         int64_t x0 = rc.offset.x > 0 ? rc.offset.x : 0, y0 = rc.offset.y > 0 ? rc.offset.y : 0, x1 = (int64_t)rc.offset.x + rc.extent.width, y1 = (int64_t)rc.offset.y + rc.extent.height; vka_span b;
@@ -138,7 +138,7 @@ static void clear_rect(vka_img *im, VkFormat fmt, VkImageAspectFlags asp, uint32
     }
     if (!(im->usage & (color ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
         VRED_ONCE("partial clear of a texture that cannot be an attachment (serial %llu format %#x)", (unsigned long long)im->serial, im->d.format); return; }
-    VkImageView view = vka_view(im, fmt, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l0, nl, NULL);
+    VkImageView view = vka_attachment_view(im, &fmt, kind, lv, l0, nl);
     if (!view) return;
     uint32_t w, h; level_size(im, lv, &w, &h);
     VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
@@ -177,10 +177,10 @@ void vka_clear_outside(const vka_pclear *c) {
             VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, c->lv, 1, is3d ? 0 : c->l0, is3d ? 1 : c->nl};
             vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
             im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, c->lv, c->l0, c->nl, c->rc);
-        } else clear_rect(im, c->fmt, VK_IMAGE_ASPECT_COLOR_BIT, c->lv, c->l0, c->nl, c->rc, &val);
+        } else clear_rect(im, c->fmt, c->kind, VK_IMAGE_ASPECT_COLOR_BIT, c->lv, c->l0, c->nl, c->rc, &val);
     } else {
         if (c->whole) { VkImageSubresourceRange rg = {c->asp, c->lv, 1, c->l0, c->nl}; vk.vkCmdClearDepthStencilImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.depthStencil, 1, &rg); }
-        else clear_rect(im, im->f.vk, c->asp, c->lv, c->l0, c->nl, c->rc, &val);
+        else clear_rect(im, im->f.vk, 3, c->asp, c->lv, c->l0, c->nl, c->rc, &val);
     }
     vka_barrier(g_cb);
 }
@@ -235,8 +235,8 @@ static void color_masked(vka_img *im, VkFormat fmt, int kind, uint32_t lv, uint3
     // A later view can fail after the first layer bound a static pipeline.
     vka_dyn_invalidate();
     for (uint32_t l = l0; l < l0 + nl; l++) {   // a layer at a time: the vertex shader writes no layer
-        VkImageView view = vka_view(im, fmt, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, l, 1, NULL);
-        if (!view) return;
+        VkImageView view = vka_attachment_view(im, &fmt, kind, lv, l, 1);
+        if (!view || !(p = cmc_pipeline(fmt, im->samples, kind, mask))) return;
         VkRenderingAttachmentInfo a = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
         VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &a};
         vk.vkCmdBeginRendering(g_cb, &ri);
@@ -350,7 +350,7 @@ void clear_color(const p_clear_color *c, uint32_t op, uint32_t size) {
     VkRect2D rc; int part = scissored(im, lv, &rc);
     if (!rc.extent.width) return;
     vka_fmt fl = f; fl.srgb = 0;   // in a pass the attachment is the sRGB view: the clear colour stays linear there
-    vka_pclear pc = {c->index, im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, rc, !part};
+    vka_pclear pc = {c->index, im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, rc, !part, .kind = f.kind};
     float converted[4];
     if ((f.kind == 1 || f.kind == 2) && (op != OP_CLEAR_COLOR || size == sizeof(op_hdr) + sizeof(p_clear_color_exact))) {
         if (op == OP_CLEAR_COLOR) memcpy(&pc.out.color, ((const p_clear_color_exact *)c)->words, 16);
@@ -489,7 +489,7 @@ void clear_tex(const p_clear_tex *c) {
     if (c->r.xoffset == 0 && c->r.yoffset == 0 && (uint32_t)c->r.width >= w && (uint32_t)c->r.height >= h && f.vk == im->f.vk && (!is3d || (!l0 && nl == all))) {
         VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, is3d ? 0 : l0, is3d ? 1 : nl}; vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
         im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, l0, nl, (VkRect2D){{0, 0}, {w, h}});
-    } else clear_rect(im, f.vk, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, (VkRect2D){{c->r.xoffset, c->r.yoffset}, {(uint32_t)c->r.width, (uint32_t)c->r.height}}, &val);
+    } else clear_rect(im, f.vk, f.kind, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, (VkRect2D){{c->r.xoffset, c->r.yoffset}, {(uint32_t)c->r.width, (uint32_t)c->r.height}}, &val);
     if (g_rcl > 0 && is3d) { g_rcl--; VLOG("rc 3d cleartexture: frame %llu serial %llu %ux%ux%u fmt %#x level %u slices %u+%u of %u, rect %d,%d %dx%d, %s, value %08x %08x %08x %08x", (unsigned long long)g_frame, (unsigned long long)im->serial,
         im->w, im->h, vka_img_slices(im, 0), c->tex->d.format, lv, l0, nl, all, c->r.xoffset, c->r.yoffset, c->r.width, c->r.height, f.vk == im->f.vk ? "own format" : "view format", val.color.uint32[0], val.color.uint32[1], val.color.uint32[2], val.color.uint32[3]); }   // DM_VK_RC_LOG
     vka_img_written(im, sup_clear(im, lv, l0, nl, !c->r.xoffset && !c->r.yoffset && (uint32_t)c->r.width >= w && (uint32_t)c->r.height >= h)); g_stat_ops++;

@@ -37,7 +37,7 @@ static unsigned expected_pin, expected_variant;
 // Only the fields the replay passes to vkCreateComputePipelines. The callback stands in for that call.
 typedef unsigned VkPipeline, VkPipelineCache, VkDevice, VkShaderModule, VkPipelineCreateFlags, VkPipelineCreationFeedback;
 typedef int VkResult;
-enum { VK_SUCCESS, VK_NULL_HANDLE = 0, VK_ERROR_INITIALIZATION_FAILED = -3, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT = 16, PIPE_CODE_FLAGS = 64,
+enum { VK_SUCCESS, VK_NULL_HANDLE = 0, VK_ERROR_INITIALIZATION_FAILED = -3, VK_ERROR_UNKNOWN = -13, VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT = 1, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT = 16, PIPE_CODE_FLAGS = 64,
        VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, VK_STRUCTURE_TYPE_PIPELINE_ROBUSTNESS_CREATE_INFO_EXT,
        VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT, VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
        VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
@@ -84,7 +84,9 @@ static VkResult module(VkDevice d, const VkShaderModuleCreateInfo *ci, void *a, 
     *out = expected_variant + 1; return VK_SUCCESS;
 }
 static VkResult capture(VkDevice d, VkPipelineCache c, unsigned n, const VkComputePipelineCreateInfo *ci, void *a, VkPipeline *out) {
-    assert(d == 1 && c == 2 && n == 1 && !a && ci->layout == 3 && ci->flags == VK_PIPELINE_CREATE_DISPATCH_BASE_BIT);
+    static int calls; int refuse = getenv("REFUSE_ONCE") != NULL;   // a driver that gives up on the program is asked once more, without optimization
+    assert(d == 1 && c == 2 && n == 1 && !a && ci->layout == 3 && ci->flags == (VK_PIPELINE_CREATE_DISPATCH_BASE_BIT | (calls ? VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT : 0)));
+    if (refuse && !calls++) return VK_ERROR_UNKNOWN;
     assert(ci->type == VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO && ci->stage.type == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
     VkPipelineCreationFeedbackCreateInfo *fb = ci->pNext;
     assert(fb && fb->type == VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO && fb->pPipelineCreationFeedback && !fb->pNext);

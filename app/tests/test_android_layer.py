@@ -6,6 +6,7 @@ import struct
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 import javatext
@@ -412,6 +413,63 @@ class Details extends Panel {
         h = bytearray(128); struct.pack_into('<II', h, 0, 0x4B56534D, 1); h[40:56] = game.encode().ljust(16, b'\0'); struct.pack_into('<II', h, 72, len(ks), 128)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(bytes(h) + b''.join(struct.pack('<Q', k) + bytes(56) for k in ks))
+
+    @staticmethod
+    def without_image_slot(lib, keys):
+        """Makes the library's entries of keys compute shaders with two bindings: a storage buffer, and an image tied to no slot (dmsh_abi_vk.h)"""
+        d = bytearray(lib.read_bytes())
+        n, = struct.unpack_from('<I', d, 72)
+        struct.pack_into('<II', d, 80, 2, len(d))
+        for i in range(n):
+            if struct.unpack_from('<Q', d, 128 + 64 * i)[0] in {int(k, 16) for k in keys}: struct.pack_into('<BBHIIH', d, 128 + 64 * i + 16, 5, 1, 0, 0, 0, 2)
+        lib.write_bytes(bytes(d) + struct.pack('<BBHBB18x', 5, 7, 0, 0, 1) + struct.pack('<BBHBB18x', 10, 3, 1, 0, 8))
+
+    def test_drop_keeps_a_compute_shader_without_its_image(self):
+        # The host takes the prepared library to lack it, so its request stays; dropped, the next build would take it out of the layer again
+        with tempfile.TemporaryDirectory() as tmp:
+            layer, lib, game = Path(tmp) / 'layer', Path(tmp) / 'pack/dmsh_vk.lib', '0000000000000001'
+            (layer / 'req').mkdir(parents=True)
+            image, other = '1' * 16, 'f' * 16
+            for k in (image, other): (layer / f'req/{k}.ctl').touch()
+            self.library(lib, game, (image, other)); self.without_image_slot(lib, [image])
+            self.assertEqual(self.java('drop', layer, lib, game), '1')
+            self.assertEqual([p.stem for p in (layer / 'req').glob('*.ctl')], [image])
+
+    def test_another_app_version_builds_again_what_a_failure_shaped(self):
+        # The vertex shader drawn with a failed pixel shader was built without its inputs; a compute shader built without its image did not fail
+        with tempfile.TemporaryDirectory() as tmp:
+            root, v = Path(tmp), 'aaaaaaaaaaaa'
+            vs, ps, image, vs2, ps2 = keys = [str(i) * 16 for i in range(1, 6)]
+            lib = root / f'lib/v-{v}'
+            (lib / 'results').mkdir(parents=True); (root / 'req').mkdir()
+            for k in keys: (lib / f'results/{k}.r').touch()
+            (root / 'req/pairs.tsv').write_text(f'{vs}\t{ps}\n{vs2}\t{ps2}\n')
+            (lib / 'built.tsv').write_text(''.join(f'{k}\t{"fail" if k == ps else "ok"}\t{v}\n' for k in keys))
+            self.library(lib / 'dmsh_vk.lib', '0000000000000001', (vs, image, vs2, ps2)); self.without_image_slot(lib / 'dmsh_vk.lib', [image])
+            self.assertEqual(self.java('retry', root, v, 945, int(time.time() * 1000)), '2')
+            self.assertEqual((lib / 'built.tsv').read_text(), f'{vs2}\tok\t{v}\n{ps2}\tok\t{v}\n')
+            self.assertEqual({p.stem for p in (lib / 'results').iterdir()}, {vs2, ps2})
+
+    def test_another_app_version_tries_failures_again(self):
+        # Once per app version, never during a build; what was built, and the count of pairs read, stay
+        d = Path(tempfile.mkdtemp(prefix='layerretry_'))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        ok, bad, v = '1' * 16, '2' * 16, 'aaaaaaaaaaaa'
+        lib = d / f'lib/v-{v}'
+        (lib / 'results').mkdir(parents=True)
+        for k in (ok, bad): (lib / f'results/{k}.r').write_bytes(b'r')
+        rows = f'#pairs\t32\n{ok}\tok\t{v}\n'
+        (lib / 'built.tsv').write_text(rows + f'{bad}\tfail\t{v}\n')
+        now = int(time.time() * 1000)
+        (d / '.building').write_text('')
+        self.assertEqual(self.java('retry', d, v, 945, now), '0')
+        (d / '.building').unlink()
+        self.assertEqual(self.java('retry', d, v, 945, now), '1')
+        self.assertEqual((lib / 'built.tsv').read_text(), rows)
+        self.assertEqual([p.name for p in (lib / 'results').iterdir()], [f'{ok}.r'])
+        (lib / 'built.tsv').write_text(rows + f'{bad}\tfail\t{v}\n')   # it failed with this app too
+        self.assertEqual(self.java('retry', d, v, 945, now), '0')
+        self.assertEqual(self.java('retry', d, v, 946, now), '1')
 
     def test_mesh_only_pixel_needs_its_vertex_request(self):
         with tempfile.TemporaryDirectory() as tmp:

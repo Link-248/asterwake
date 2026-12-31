@@ -42,4 +42,10 @@ static inline int vkp_join(const void *segs, size_t stride, int n, uint64_t a, u
 #undef VKP_LO
 #undef VKP_HI
 }
+// 1 = a run of n bytes may be joined: up to cap, and a longer one while the RAM in reach (avail, 0: not known) holds it a second time (the new allocation is made before
+// the parts are freed) and VKP_JOIN_SPARE more. A pool of 1.5 GiB whose parts had grown to 272 MiB each lost every buffer and texture across two of them
+#define VKP_JOIN_SPARE (1ull << 30)
+static inline int vkp_join_fits(uint64_t n, uint64_t cap, uint64_t avail) {
+    return n <= cap || (cap && avail > VKP_JOIN_SPARE && n < avail - VKP_JOIN_SPARE);
+}
 #endif

@@ -331,7 +331,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         }
 
         // The values a phi can take, through the phis it merges (each visited once).
-        private static List<Operand> PhiLeaves(Operand operand)
+        public static List<Operand> PhiLeaves(Operand operand)
         {
             List<Operand> leaves = new();
             HashSet<PhiNode> visited = new();

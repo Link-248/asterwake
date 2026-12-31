@@ -3,9 +3,9 @@
 #include <string.h>
 #include "dmsh_abi.h"
 
-// NVN2 graphics block 0 is shared, blocks 1..5 belong to individual stages.
-// Compute has its own two blocks. The translator packs each set into c[24].
-enum { NVN_GFX_BLOCKS = 6, NVN_CS_BLOCKS = 2 };
+// NVN2 has eight blocks for graphics and eight for compute, as its driver takes them. Graphics block 0 is shared, blocks 1..5 belong to individual stages.
+// The translator packs each set into c[24].
+enum { NVN_GFX_BLOCKS = 8, NVN_CS_BLOCKS = 8 };
 typedef struct {
     uint8_t graphics[NVN_GFX_BLOCKS * DMSH_PUSH_SIZE], compute[NVN_CS_BLOCKS * DMSH_PUSH_SIZE];
 } nvn_push;

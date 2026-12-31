@@ -73,6 +73,7 @@ typedef struct {
     pthread_mutex_t mu;                          // guards the queues and slots below
     int type, fmt, mode, nout;                   // nout: output slots, MD_NOUT_VIDEO for video, MD_NOUT_AAC for AAC, MD_NOUT for Vorbis (see the constructor)
     int argb;                                    // the game asked for MD_FMT_ARGB: pictures are kept as NV12 and converted as they are handed out
+    int size_told;                               // the game asked GetOutputBufferSize for the size of a whole NV12 frame
     int out_align;                               // SDK 3's GetOutputBufferSize puts an alignment in its second output where later SDKs put the mode; 0 = the mode (h_movie_Decoder3)
     void *evc;                                   // the client's DecoderEvents: {input, output, format, error} EventType*, read at signal time as the SDK does (md_event)
     void *ev[4];                                 // the entries that were events at registration: used when the client's entry no longer is one (by Metroid Dread's second movie its struct had been overwritten and Start crashed signalling)
@@ -962,7 +963,7 @@ HLE_FORCE("_ZN5movie7Decoder19GetOutputBufferSizeEPiS1_", "movie decoder: output
         MD_TRACE(d, 11, "GetOutputBufferSize → %d (PCM)", *size); return 0;
     }
     int w, h, stride, slice; md_dims(d, &w, &h, &stride, &slice);
-    *size = d->argb ? w * h * 4 : stride * slice * 3 / 2; *mode = d->out_align ? d->out_align : d->mode;   // the SDK fills the second output with the decoder mode (SDK 3: an alignment)
+    d->size_told = !d->argb; *size = d->argb ? w * h * 4 : stride * slice * 3 / 2; *mode = d->out_align ? d->out_align : d->mode;   // the SDK fills the second output with the decoder mode (SDK 3: an alignment)
     MD_TRACE(d, 11, "GetOutputBufferSize → %d (%d×%d)", *size, w, h);
     return 0;
 }
@@ -1104,8 +1105,8 @@ HLE_FORCE("_ZN5movie7Decoder15GetOutputBufferEiPNS_6BufferE", "movie decoder: ge
         return 0;
     }
     // SDK 3's GetOutputBuffer never reads the capacity: it writes the luma rows and the chroma rows after them. GO VACATION's player allocates the whole frame by GetOutputBufferSize and gives
-    // the Buffer only width × height, so refusing it left its movies black. A capacity below the luma plane is still refused
-    if (!p || (cap < need && !(d->out_align && cap >= (size_t)stride * slice))) { LOG("[RED] movie: client output buffer is %zu bytes, a frame needs %zu", cap, need); G.set_range(buf, 0, 0); return 0x100b; }
+    // the Buffer only width × height, so refusing it left its movies black; so does a player on SDK 5.4 (exactly the luma plane, after it asked for the size). A capacity below the luma plane is still refused
+    if (!p || (cap < need && !(d->out_align ? cap >= (size_t)stride * slice : d->size_told && cap == (size_t)stride * slice))) { LOG("[RED] movie: client output buffer is %zu bytes, a frame needs %zu", cap, need); G.set_range(buf, 0, 0); return 0x100b; }
     if (d->out[i].pic && d->out[i].frm) {
         float f = md_lb_factor();
         if (f < 1) {   // NV12: the luma rows, then the interleaved chroma rows (half as many), each letterboxed (md_lb_factor)

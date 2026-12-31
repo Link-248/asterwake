@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// glslangValidator -V --target-env vulkan1.1 -Os -g0 --vn bc_decode_spv -o bc.tmp vka_bc_decode.comp
+// { echo "// Generated from vka_bc_decode.comp"; echo "#pragma once"; sed -n '/^const /,$p' bc.tmp | sed '1s/^/static /'; } > vka_bc_decode_spv.h
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Compressed blocks of a buffer to rows of texels in another (vka_bcsoft.c): one invocation a block
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 0) readonly buffer Blocks { uint src[]; };
+layout(std430, binding = 1) writeonly buffer Texels { uint dst[]; };
+layout(push_constant) uniform Params { uint kind, from, fromPitch, to, width, height, blockWords, rowWords; } p;   // offsets, pitch and sizes in words; width and height in blocks
+#include "vka_bc_block.h"
+void main() {
+    uint x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
+    if (x >= p.width || y >= p.height) return;
+    uint at = p.from + y * p.fromPitch + x * p.blockWords;
+    for (uint i = 0u; i < 4u; i++) B[i] = i < p.blockWords ? src[at + i] : 0u;
+    decode(p.kind);
+    for (uint j = 0u; j < 4u; j++) for (uint i = 0u; i < p.rowWords; i++) dst[p.to + ((y * 4u + j) * p.width + x) * p.rowWords + i] = T[j * p.rowWords + i];
+}

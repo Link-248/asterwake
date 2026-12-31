@@ -17,8 +17,7 @@ required	feature.shaderDrawParameters	1	Shader draw parameters: every vertex sha
 degraded	feature.bufferDeviceAddress	1	Buffer device addresses: two of the game's shaders read memory through them
 degraded	feature.shaderInt64	1	64-bit integers in shaders: two of the game's shaders use them
 
-# Textures are sampled in their own compressed formats, BC and ASTC 8x8 (vka_tex.c: no CPU decoding; a format the GPU lacks leaves that texture out)
-required	feature.textureCompressionBC	1	BC compressed textures: the game's textures are sampled as they are, never decoded on the CPU
+# ASTC 8x8 textures are sampled as they are (a format the GPU lacks leaves that texture out); BC textures are decoded where the GPU has none (vka_bcsoft.c)
 required	feature.textureCompressionASTC_LDR	1	ASTC compressed textures: the game's textures are sampled as they are, never decoded on the CPU
 
 # The largest compute shader's shared memory (shader_facts.tsv): 11,904 bytes, below Vulkan's minimum of 16 KiB

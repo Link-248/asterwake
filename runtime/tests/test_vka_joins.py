@@ -71,6 +71,7 @@ static int combine(int a, int b, int alias) {
 }
 #define join(a,b) combine(a,b,0)
 #define join_alias(a,b) combine(a,b,1)
+static uint64_t g_ram_avail;
 """
         code += take('runtime/vulkan/vka_mem.c', 'contig g_contig_failed contiguous_segs_due')
         code += take('runtime/vulkan/vka_mem.c', 'NJOIN g_join g_njoin g_join_n')
@@ -88,7 +89,7 @@ static void setup(uint64_t mid, uint64_t end) {
     g_sg[0] = (seg_t){0,16*M,1};
     g_sg[1] = (seg_t){16*M,mid,1};
     g_sg[2] = (seg_t){mid,end,1};
-    cap = 256*M; V.max_alloc = 0;
+    cap = 256*M; V.max_alloc = 0; g_ram_avail = 0;
     calls = errors = reject = bytes = 0;
     idle = 1;
 }
@@ -152,6 +153,8 @@ int main(void) {
     }
     setup(32*M,64*M); cap = 40*M; run();
     assert(calls == 1 && g_sg[0].hi == 32*M);
+    setup(32*M,64*M); cap = 40*M; g_ram_avail = 2048*M; run();   // past the cap, with the RAM for it
+    assert(calls == 1 && bytes == 64*M && g_nsg == 1);
     setup(32*M,64*M); V.max_alloc = 40*M; run();
     assert(calls == 1 && g_sg[0].hi == 32*M);
     setup(32*M,64*M); reject = 1; run();

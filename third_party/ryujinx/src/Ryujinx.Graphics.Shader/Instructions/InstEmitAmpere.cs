@@ -352,6 +352,22 @@ namespace Ryujinx.Graphics.Shader.Instructions
             int pushed = layout.Length > 7 ? (layout[7] + 0xf) & ~0xf : 0;
             int pb = 0x10 + push;
             int ub = pb + pushed;
+
+            // Push blocks 2 to 7 (control +0xab to +0xb0) follow block 1, each from a 16-byte boundary: block k at c[24] + k * 0x100
+            int[] blocks = context.TranslatorContext.GpuAccessor.QueryAmpereComputePushBlocks() ?? [];
+
+            for (int block = 0; block < blocks.Length; block++)
+            {
+                int end = ub + ((blocks[block] + 0xf) & ~0xf);
+
+                if (offset >= ub && offset < end)
+                {
+                    return (24, (block + 2) * 0x100 + (offset - ub));
+                }
+
+                ub = end;
+            }
+
             int sb = ub + 0x10 * ubos;
             int hb = sb + 0x10 * ssbos;
             int sepTextures = hb + 8 * textures;
@@ -376,7 +392,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             // Push block 1, mapped to c[24] + 0x100. PRAGMATA's compute shaders load and store through the buffer addresses it holds (a persistent kernel spins on a work counter
             // behind one); taken for uniform slots, which the game never bound, or read at the wrong place, the GPU never finished its first 3D frame
-            if (offset >= pb && offset < ub)
+            if (offset >= pb && offset < pb + pushed)
             {
                 return (24, 0x100 + (offset - pb));
             }
@@ -423,10 +439,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
         // each, or 8-byte handles, as compute reads its own from push block 1. PRAGMATA pushes the mesh stage's six entries into block 2 and the pixel stage's five into block 5 before
         // its visibility and material passes. The bank maps to that block of c[24] (dmsh_abi.h DMSH_PUSH_BLOCKS; an indexed read, LDC Ra / ULDC URa, is moved by the block's base
         // with it). Taken for the uniform slots the game binds, the mesh shader read three unbound slots and the material pass the wrong tables: every object drawn through the
-        // visibility buffer came out black. Another stage's bank is refused.
+        // visibility buffer came out black. Another stage's bank is refused. Blocks 6 and 7 (c[30], c[31]) belong to no stage: every one may read them.
         private static int AStageBlock(EmitterContext context, int bank)
         {
-            if (bank != context.TranslatorContext.GpuAccessor.QueryAmpereStageBank())
+            if (bank != context.TranslatorContext.GpuAccessor.QueryAmpereStageBank() && (bank < 30 || context.TranslatorContext.GpuAccessor.QueryAmpereStageBank() < 0))
             {
                 throw AFail(context, $"constant bank c[{bank}], which is not this stage's buffer bank");
             }

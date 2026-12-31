@@ -27,6 +27,7 @@ public final class LayerPendingJvmTest {
             case "pending": { java.util.Set<String> p = a.length > 2 ? LayerPending.pending(new File(a[1]), a[2]) : LayerPending.pending(new File(a[1])); System.out.println("pending " + p.size() + " " + String.join(",", p)); break; }
             case "built": System.out.println("built " + LayerPending.built(new File(a[1]), a.length > 2 ? a[2] : null)); break;
             case "settled": System.out.println("settled " + LayerPending.settled(new File(a[1]), a[2])); break;
+            case "retry": System.out.println("retry " + LayerPending.retryFailures(new File(a[1]), a[2], Integer.parseInt(a[3]), Long.parseLong(a[4]))); break;
             case "building": System.out.println("building " + LayerPending.building(new File(a[1]), Long.parseLong(a[2]))); break;
             case "timing": { String t = LayerPending.lastTiming(new File(a[1])); System.out.println("timing " + (t == null ? "-" : t)); break; }
             case "text": System.out.println("text " + LayerPending.text(Integer.parseInt(a[1]))); break;

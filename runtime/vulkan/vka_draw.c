@@ -390,10 +390,10 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_vattr_clear = VKA_ENV("DM_VK_VATTR_CLEAR", 1);
     { uint64_t p = vksh_surplus(&g_dp_free, now_ns()); if (p && vk.vkDestroyDescriptorPool) vk.vkDestroyDescriptorPool(V.dev, (VkDescriptorPool)p, NULL); }
     vka_pso_save(0);
-    static int ph; VkImageView placeholder(uint8_t dim, int storage);
+    static int ph;
     if (!ph && statics()) {   // the placeholders are made here, outside any pass (their first use records a clear): for a device without null descriptors, and for sets (set_no_nulls)
         ph = 1; static const uint8_t dims[] = {1, 2, 3, 1 | DMSH_VK_DIM_ARRAY, 3 | DMSH_VK_DIM_ARRAY};
-        for (size_t i = 0; i < sizeof dims; i++) for (int c = 0; c < 3; c++) placeholder(dims[i] | (c == 1 ? DMSH_VK_DIM_SINT : c == 2 ? DMSH_VK_DIM_UINT : 0), 0);
+        for (size_t i = 0; i < sizeof dims; i++) for (int c = 0; c < 3; c++) { VkImageView v = placeholder(dims[i] | (c == 1 ? DMSH_VK_DIM_SINT : c == 2 ? DMSH_VK_DIM_UINT : 0), 0); if (!i) vka_pool_zero[c] = v; }
     }
 }
 VkDescriptorSet vka_set_alloc(VkDescriptorSetLayout l) {

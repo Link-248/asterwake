@@ -228,6 +228,7 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Symptom:** a movie's sound plays and its picture stays black on an early Switch 1 game.
 - **Cause:** SDK 3's `GetOutputBuffer` never reads the buffer's capacity: it writes the luma rows and the chroma rows after them. A player can allocate the whole frame (`GetOutputBufferSize`) and give the buffer only width x height, which the host refused as too small.
 - **Fix:** for SDK 3's buffers `h_movie_GetOut` takes a capacity of at least the luma plane, writes the whole frame as the SDK does and keeps the reported range within the capacity. A smaller one is still refused.
+- **Later SDKs:** a player on SDK 5.4.0 does the same (its log repeats `client output buffer is 2073600 bytes, a frame needs 3110400`, films black). A buffer of exactly the luma plane is taken on every SDK once the game asked `GetOutputBufferSize` for the whole frame's size. Not run in the game yet.
 - **Found on:** no game run: from comparing the SDK's calls with the host's (2026-12-22).
 
 ## Native-texture output

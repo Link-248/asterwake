@@ -681,18 +681,18 @@ static void img_age_out(uint64_t cur_frame) {
     if (atomic_fetch_add(&n, 1) < 128) VLOG("image cache age-out: evicted %d images unused for %d+ frames (%.1f MiB freed, %d live remaining, %.1f MiB; %sDM_VK_IMG_AGE)", nc, age, freed / 1048576.0, g_nlive, after / 1048576.0, spare ? "shown for a short time only, " : self ? "RAM is short, " : "");
 }
 VkResult image_create_view(const vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels,
-                                  uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkImageView *out) {
-    // A view in a format without storage use (an sRGB twin, or the image's own format when its storage use comes through a listed format: EXTENDED_USAGE, img_create)
-    // leaves storage out; a view in another format that has it (R32_UINT over RGB9E5, R11G11B10 or RGBA8, bound as a shader image) keeps it (vka_fmtlist.h vkfl_view_usage)
-    _Static_assert(VKFL_USAGE_STORAGE == VK_IMAGE_USAGE_STORAGE_BIT && VKFL_FEAT_STORAGE_IMAGE == VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT, "vka_fmtlist.h usage bits");
+                                  uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkImageView *out, VkImageUsageFlags *usage) {
+    _Static_assert(VKFL_USAGE_STORAGE == VK_IMAGE_USAGE_STORAGE_BIT && VKFL_FEAT_STORAGE_IMAGE == VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT &&
+                   VKFL_USAGE_SAMPLED == VK_IMAGE_USAGE_SAMPLED_BIT && VKFL_FEAT_SAMPLED_IMAGE == VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT &&
+                   VKFL_USAGE_COLOR == VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT && VKFL_FEAT_COLOR == VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT, "vka_fmtlist.h usage bits");
     VkImageViewUsageCreateInfo vu = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = vkfl_view_usage(im->usage, feats(fmt))};
     if (fmt == VK_FORMAT_R64_UINT) vu.usage &= VK_IMAGE_USAGE_STORAGE_BIT;   // the atomic view needs no sampling or attachment support
     VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = vu.usage != im->usage ? &vu : NULL, .image = im->img, .viewType = type, .format = fmt, .components = *swz, .subresourceRange = {asp, level, nlevels, layer, nlayers}};
+    if (!(vu.usage & ~(VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))) return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    *usage = vu.usage;
     return vk.vkCreateImageView(V.dev, &ci, NULL, out);
 }
-
-// Block drain (DM_VK_IMG_DRAIN_MB=<MiB>, live, default 256; 0 = off). Small images share 64 MiB blocks (vka_imgmem.c), and a block's memory goes back only with its last
-// image, so evicting an image whose block keeps others frees no RAM: neither the limit's prune nor the age-out shrank the blocks. Ocarina of Time's grew to 2,048-2,240 MiB
+// Block drain (DM_VK_IMG_DRAIN_MB=<MiB>, default 256, 0 off). A shared 64 MiB block only goes with its last image. Ocarina of Time's grew to 2,048-2,240 MiB
 // over a route, 807-1,496 MiB of it free space (2026-12-08), the GPU memory climb that pushed its file-backed pools out of the page cache and the game toward lmkd.
 // At most every 60 frames, while the blocks' free space is over the cap, the blocks whose every image may go now and be uploaded again (img_age_out's rule, unused for
 // DM_VK_IMG_KEEP_FRAMES) are emptied, the emptiest first, up to DRAIN_STEP_MB of images a pass. An image comes back in the fullest block it fits when the game binds it
@@ -753,7 +753,7 @@ static vka_img *move_create(const vka_img *im, const vka_imem *plan, drain_slots
         view_ent *w = malloc(sizeof *w);
         if (!w) goto fail;
         *w = *v; w->next = NULL;
-        if (image_create_view(n, v->f, v->t, v->asp, v->l0, v->nl, v->a0, v->na, &v->swz, &w->v)) { free(w); goto fail; }
+        if (image_create_view(n, v->f, v->t, v->asp, v->l0, v->nl, v->a0, v->na, &v->swz, &w->v, &w->usage)) { free(w); goto fail; }
         *tail = w; tail = &w->next;
     }
     return n;

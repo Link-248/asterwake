@@ -111,10 +111,11 @@ def job_for(key, name, rec, w, facts):
         # compute lays out its driver constants in c[0] per shader: the control section gives both push blocks' word counts (+0xa9, +0xaa), counts its uniform buffer, storage
         # buffer, texture, separate texture and separate sampler entries (+0xb1, +0xb2, +0xb3, +0xb4, +0xb5; images, +0xb6, come last) and gives the size (+0xba);
         # the translator maps them to c[24] and NVN's fixed tables (InstEmitAmpere.cs AMapC0). Graphics keeps NVN's tables
+        if stage == 'cs' and any(rec[ci + 0xab:ci + 0xb1]): extra['push_blocks'] = [n * 4 for n in rec[ci + 0xab:ci + 0xb1]]   # blocks 2 to 7, likewise in words, only where one is used
         if stage == 'cs': extra['nvn2_cs'] = [rec[ci + 0xb1], rec[ci + 0xb2], rec[ci + 0xb3], struct.unpack_from('<H', rec, ci + 0xba)[0], rec[ci + 0xa9] * 4, rec[ci + 0xb4], rec[ci + 0xb5], rec[ci + 0xaa] * 4] \
             + ([rec[ci + 0xb6], rec[ci + 0xb7]] if rec[ci + 0xb7] else [])   # ray tracing structures, after the images; named only where there are any, so no other shader's job changes
         else:
-            # Block zero is shared. The next five graphics blocks are the stages' own buffer tables.
+            # Block zero is shared. The next five graphics blocks are the stages' own buffer tables, 6 and 7 any stage's.
             extra['stage_bank'] = {'vs': 25, 'ts': 25, 'hs': 26, 'ms': 26, 'ds': 27, 'gs': 28, 'ps': 29}[stage]
     else:
         c1o, c1t = struct.unpack_from('<2I', rec, ci + 0x700)   # control segment +0x700: c1 relative to the start of the instruction area, +0x704: total length of the instruction area (c1 = what lies between the two; lengths across the whole library are 0 / 256 / 512 / 768)

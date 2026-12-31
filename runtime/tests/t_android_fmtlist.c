@@ -42,9 +42,11 @@ int main(void) {
     enum { SAMPLED = 0x4, STORAGE = 0x8, COLOR = 0x10, XFER = 0x3, F_SAMPLED = 0x1, F_STORAGE = 0x2, F_COLOR = 0x80 };
     uint32_t u = XFER | SAMPLED | STORAGE | COLOR;
     CHECK(vkfl_view_usage(u, F_SAMPLED | F_STORAGE | F_COLOR) == u, "R32_UINT view of an RGB9E5 image: storage kept");
-    CHECK(vkfl_view_usage(u, F_SAMPLED) == (XFER | SAMPLED | COLOR), "RGB9E5 view of its own image (no storage feature): storage left out");
+    CHECK(vkfl_view_usage(u, F_SAMPLED) == (XFER | SAMPLED), "sampled-only alternate format drops attachment and storage use");
+    CHECK(vkfl_view_usage(u, F_STORAGE) == (XFER | STORAGE), "storage-only alternate format drops sampling and attachment use");
+    CHECK(vkfl_view_usage(u, F_SAMPLED | F_STORAGE) == (XFER | SAMPLED | STORAGE), "an alternate format without colour attachment support");
     CHECK(vkfl_view_usage(u, F_SAMPLED | F_COLOR) == (XFER | SAMPLED | COLOR), "sRGB twin view: storage left out");
-    CHECK(vkfl_view_usage(XFER | SAMPLED, F_STORAGE) == (XFER | SAMPLED), "an image without storage: no storage added");
+    CHECK(vkfl_view_usage(XFER | SAMPLED, F_STORAGE | F_SAMPLED) == (XFER | SAMPLED), "an image without storage: no storage added");
     // Turnip on the Adreno 740: a D16 array drawn into and sampled is made without compression; nothing else is (vka_tex.c image_create_handle)
     const uint32_t gpu = 0x43050a01, DEPTH = 0x20, D16 = 124, D32 = 126;
     CHECK(vkfl_turnip_depth_array(gpu, D16, 3, XFER | SAMPLED | DEPTH), "sampled D16 array on the affected GPU");
