@@ -260,7 +260,7 @@ public final class ShaderLibs {
         if (h.entryOff + h.entryCount * 64 > size || (h.entryOff & 7) != 0) return "entry table out of the file";
         if (h.bindOff + h.bindCount * 24 > size || (h.bindOff & 7) != 0) return "binding table out of the file";
         if (h.modOff + h.modCount * 16 > size || (h.modOff & 7) != 0) return "module table out of the file";
-        if (h.blobOff > size || h.blobSize > size - h.blobOff) return "blob out of the file";
+        if (h.blobOff < 0 || h.blobSize < 0 || h.blobOff > size || h.blobSize > size - h.blobOff) return "blob out of the file";
         return null;
     }
 

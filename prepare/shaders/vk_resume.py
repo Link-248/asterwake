@@ -1,5 +1,5 @@
 """Recover split checkpoints and reuse matching entries of older libraries."""
-import collections, concurrent.futures as cf, os, struct, time
+import collections, os, struct, time
 import shader_library
 from shader_library import VK
 from vk_results import _tmp_owner_gone, result_file, result_path, split_files, sync_results, write_result
@@ -75,14 +75,13 @@ def resume(_expected, checkpoint, _release_split_result):
         # its first count for as long as the older library's entries took to be written out
         _shown, _n = time.monotonic(), 0
         try:
-            with cf.ThreadPoolExecutor(NJ) as ex:
-                for k, v, err, tmp in ex.map(_reuse, _kc):
-                    _n += 1
-                    if time.monotonic() - _shown >= 0.5 or _n == len(_kc): print(f'progress {_n} {len(_kc)} keep', flush=True); _shown = time.monotonic()
-                    if err: print(f'[RED] delta: {k}: the older library\'s entry cannot be read ({err}): translated', flush=True)
-                    if v:
-                        _from[v] += 1; REUSED.add(k); _tmps.append((tmp, k))
-                        heads[k] = {'reused': v, 'ps_inputs': None}
+            for k, v, err, tmp in shader_library.map_entries(_reuse, _kc, NJ):
+                _n += 1
+                if time.monotonic() - _shown >= 0.5 or _n == len(_kc): print(f'progress {_n} {len(_kc)} keep', flush=True); _shown = time.monotonic()
+                if err: print(f'[RED] delta: {k}: the older library\'s entry cannot be read ({err}): translated', flush=True)
+                if v:
+                    _from[v] += 1; REUSED.add(k); _tmps.append((tmp, k))
+                    heads[k] = {'reused': v, 'ps_inputs': None}
             if _tmps: stage(f'saving the {len(_tmps):,} kept shaders to storage')
             sync_results(_tmps)
         finally:

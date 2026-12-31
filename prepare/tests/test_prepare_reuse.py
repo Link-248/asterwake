@@ -6,6 +6,7 @@ import os
 import struct
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from unittest.mock import patch
 
@@ -266,6 +267,27 @@ class Prepare(unittest.TestCase):
                 p.write_bytes(p.read_bytes()[:-1] + b'x')
                 self.assertEqual(shaders.retained_results(self.root, proofs, pairs, stamp), 1)
                 self.assertEqual([f.stem for f in self.root.glob('*.r')], ['compute'])
+
+    def test_update_releases_each_retained_reflection(self):
+        proofs = {str(i): str(i) for i in range(20)}
+        checks = {}
+        marker = self.root / 'proofs.json'
+        for key in proofs:
+            path = self.root / (key + '.r')
+            h = json.dumps(dict(key=key, inputs='old', st='ok', refl={'data': 'x' * (128 << 10)},
+                                modules=[[0, 3, 3, 0]])).encode()
+            path.write_bytes(b'DMVKRES1' + struct.pack('<I', len(h)) + h + b'abc')
+            checks[key] = shaders.file_hash(path)
+        marker.write_text(json.dumps(dict(inputs='old', keys=proofs, results=checks)))
+        tracemalloc.start()
+        try:
+            self.assertEqual(shaders.retained_results(self.root, proofs, {'0': {'1'}}, 'new'), len(proofs))
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 1500 << 10)
+        self.assertEqual(json.loads(marker.read_bytes())['retained'],
+                         {k: shaders.file_hash(self.root / (k + '.r')) for k in proofs})
 
     def test_certificates_preserve_mesh_dual_and_pixel_dependencies(self):
         g = type(split_config.GAME)(split_config.GAME.dir)

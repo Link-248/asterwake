@@ -165,6 +165,7 @@ int main(void) {
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include "vulkan/vka_cachefile.h"
 _Atomic int vka_cache_full;
 #include "vulkan/vka_psogate.h"
@@ -182,11 +183,20 @@ static int finish_last;
 static void vka_fp_host(const char *s) {} static int vka_init(void) { return 1; } static void pc_open(void) {}
 static void vka_pck_drop_other(int path) { closed++; }
 static unsigned made_on_disk;
-static void pass_progress(const char *s, unsigned done, unsigned total, unsigned skipped) {
+static int fail_progress;
+static int save_record(const char *name, const char *record, size_t length) {
+    unsigned done, total, skipped;
+    assert(!strcmp(name, "cursor.logged") && length == strlen(record));
+    assert(sscanf(record, "1 %*16s %u %u %u", &done, &total, &skipped) == 3);
     assert(skipped <= done && done <= total);
+    if (fail_progress) return 0;
     made_on_disk = done - skipped;
     if (done == total) full++;
+    return 1;
 }
+#define vka_cache_replace save_record
+#define VRED(...) ((void)0)
+''' + take('runtime/vulkan/vka_pso.c', 'pass_progress') + r'''
 static int vka_pso_checkpoint(void) { saved++; if (fail_save == ENOSPC) { errno = ENOSPC; vka_cache_io(-1); } return !fail_save; }
 static uint64_t now_ns(void) { return 1; }
 ''' + take('runtime/vulkan/vka_pso.c', 'g_prep gate_cap') + r'''
@@ -208,8 +218,13 @@ static int run(int first, int last) {
     return nxhost_vk_prepare_logged(limit, limits);
 }
 int main(void) {
+    setenv("DM_VK_IMPORT_PROGRESS", "cursor", 1);
     assert(!vkpg_import_slots(-1, 8192, 2048, 1, 65530, 0).slots);   // the compute loop drains on the same signal
     assert(run(0, 0) == 0 && closed && full && !g_pw_threads);   // no memory, as in g_logged
+    fail_progress = 1;
+    assert(run(0, 0) == -3 && !closed && !full);
+    assert(run(2, 0) == -3 && !closed && !full && saved);
+    fail_progress = 0;
     assert(run(-1, -1) == 1 && !closed && !full && !g_pw_threads);
     assert(run(3, -1) == 1 && !closed && !full && saved && checks == 3 && g_pw_threads == 3);
     assert(run(2, 0) == 0 && closed && full && saved);   // no memory and nothing made

@@ -241,6 +241,55 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 
 ## Packing on the phone
 
+### The split marker outlives a shader package
+
+- **Symptom:** Prepare says the shader search finished but the next step cannot open `shader_map.tsv` or find a record in `pkg/`. Retry reaches the same step.
+- **Cause:** A folder listing that failed looked like an empty folder to `Outputs.syncTree`. The launcher could mark the split complete without syncing its contents. A marker also survived the loss or truncation of a file after a stop.
+- **Fix:** `Outputs.begin` requires an empty directory. `finish` refuses an unreadable tree or missing tables and records file lengths during the existing sync. The next start checks them before using the split. A marker from an older app still needs the package directory and four tables. A fresh split uses the marker directly.
+- **Check:** `test_android_outputs.py` simulates a refused listing, a short package, a missing table and an older marker on the JVM.
+
+### A large shader library runs out of memory during verification or reuse
+
+- **Symptom:** Translation has finished or an update is finding entries to keep. Memory rises with the number of shaders and the phone can stop the process.
+- **Cause:** Each entry had a pending task. A completed hash task held the entry's stored modules as well as its hash until earlier entries were read.
+- **Fix:** Read ordered batches with a bounded number in flight. Return just the key and hash from a check, and release the mapping even when a check fails.
+- **Check:** `test_prepare_split_space.LibraryCheck` checks peak allocation in both passes, hash order and cleanup on a damaged entry.
+
+### A vertex shader has no result even though its second translation gave a reason
+
+- **Symptom:** Translation reaches its last count and a vertex shader is missing when the builder reads the results.
+- **Cause:** When vertex inputs are used only as integer bits, the translator must match their format class. The batch kept errors from the first call only. It discarded a failure of the second call as if neither call had answered.
+- **Fix:** Distinguish the absence of a module and diagnostic from a failed result. Keep the integer pass's own diagnostic for the normal failure report and Retry, including when the first pass succeeded.
+- **Check:** `test_vk_android_results.Results.test_integer_vertex_pass_keeps_its_own_failure` exercises both calls and reads back the failed result. The full-storage test covers a call without a diagnostic.
+
+### GPU preparation finishes and then starts again with the same driver
+
+- **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.
+- **Cause:** The final record was replaced after the cache checkpoint. A failed replacement other than a full disk went unreported, so the service accepted success while `ComputeProgress` still saw unfinished work.
+- **Fix:** Require the last record, even for an empty pass, before reporting success. Keep the earlier cache on an error. Check the reason for skipped parts before closing their count. A full disk still pauses preparation for storage.
+- **Check:** `t_android_partforms` blocks publication of the count and the low-space note. After access returns, the stored parts close the count without a compile. `test_android_hold` refuses the last write for recorded pipelines with and without workers.
+
+### The driver cache cannot grow past the first file-backed snapshot
+
+- **Symptom:** GPU preparation stops while reserving a cache snapshot after smaller saves worked. The volume may have enough free space for the cache.
+- **Cause:** Vulkan needs a contiguous buffer for the cache data. At 64 MiB the saver maps the staging file itself. Some writable volumes cannot lock it, reserve blocks or provide a writable shared mapping.
+- **Fix:** For those unsupported operations, map an unlinked file with space reserved in the app's private temporary directory. Publish through the existing bounded copy and atomic rename. A busy writer keeps its staging file. Full storage still stops the job. The ordinary file-backed path stays in place.
+- **Check:** `test_android_cache_snapshot` refuses the lock, reservation and mapping independently and tests a competing writer and full volumes. `test_android_cache_loss` checks the old and new cache bytes across interrupted saves.
+
+### A resumed pack keeps copying a truncated shader library
+
+- **Symptom:** The shaders step says it finished. Packing fails on the same damaged library after every restart, or replaces an earlier library with a shorter file.
+- **Cause:** The job checked only the file name. Its input stamp can survive a truncated blob. A length with the high bit set also looked negative to Java and passed the end check.
+- **Fix:** Before resuming a pending pack, check the library header, game, version, compatibility and file bounds. Reject offsets and lengths outside the signed file range. The existing missing-output transition rebuilds the library from saved results. A library just verified by the builder needs no second header read.
+- **Check:** `test_android_outputs` cuts the last byte with the stamp still present, checks an impossible length and a different game or library version, then restores the complete file.
+
+### An update keeps every old shader reflection in memory
+
+- **Symptom:** Android can end translation for memory before the first new shader when an update changes the library inputs.
+- **Cause:** `prepare_shaders.py` checked the old results and held their decoded headers until it could stamp all the retained files together. The reflections alone can take several GiB.
+- **Fix:** Check pixels before dependent vertices on an update. Rewrite each retained header from the same open source, flush the copy and close the source before replacement. Keep the checksums for the next interrupted build.
+- **Check:** `test_prepare_reuse.py` changes the stamp under large reflections, measures peak allocations and checks the retained files against their new checksums.
+
 ### An interrupted copy loses its place when the source is offline
 
 - **Symptom:** After an interruption, opening Home without the original file or folder available makes Copy into the app start over on the next pick. The partial copy still takes space.
@@ -331,6 +380,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Cause:** the job and its pack live in different places. `job.json` and the working files (`split/`, `xlate/`, `lib/`) are in the work folder beside the dump on shared storage (`<dump>/../<id>-work/ondevice/`, `Job.fileOf`), which outlives the app; the pack the job writes, rewritten code included, is in the app's own storage (`files/packs/<id>/`, `AppStorage.pack`), which Android deletes when the app is uninstalled (for example to move from an unofficial build to the official one). A job paused or stopped after its rewrite step, resumed by the newly installed app, still recorded the rewrite done: `PackService.work` ran the first step not done (`Job.next`, by `job.json` alone), finished the shaders, and the pack step found no code.
 - **Fix:** a step recorded done is checked against its outputs while a later step still needs them (`Job.dropMissing`, `Outputs.redo`): the rewrite's `<module>.patched.bin` and `<module>.android.key` in the pack folder for every module it wrote (`code_modules` in `job.json`, recorded when the step is done; `main` for an older job), the shaders step's library `v-<V>/dmsh_vk.lib` in the folder the pack step copies from. Jobs beside different dumps of a bundled title can share one pack. If another job stopped with `.swapping` present, the rewrite must finish the swap before `--keep-code`, even if all module keys are present. A step whose outputs went is set pending, with the steps made from it, and runs again: when the job starts or resumes, and again in the pack step before `--keep-code`, which goes back to the missing step instead of stopping (a step whose outputs vanish right after it ran in the same run fails with Retry instead of looping). Finished shader results in `xlate/` stay, so the shaders are kept. The simulated engine writes the module keys too. Tests: `OutputsJvmTest` (`app/tests/test_android_outputs.py`).
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md#found-on-this-game) on an AYN Odin 2 Pro (Snapdragon 8 Gen 2, Android 13; Forgejo issue #3): code rewritten on 0.1.5, shaders finished on v0.2.1 after a reinstall. Applies to every game prepared on the phone (current: JVM tests only, not yet run on a phone).
+
+### A module keeps its key but loses its layout
+
+- **Symptom:** Finishing the pack stops on a missing or invalid `main.fixups.tsv` even though the rewrite step says done. Retry reaches the same file.
+- **Cause:** The launcher's fast check sees the image and its key. Only `pack_android.py` checks the layout the loader needs, including the translation index for a 32-bit module. A failed check returned the ordinary tool error, so the next start kept the same code.
+- **Fix:** `--keep-code` reports an unfinished module as stale code (exit 3). `PackPolicy.retryRewrite` returns the job to the rewrite step once. A new survey sizes memory from the old modules only if their layouts are complete. The rewrite keeps the other complete modules and leaves the translated shaders in place.
+- **Check:** `test_android_discovery.py` removes the main layout between the two steps and checks that the restored pack retains the SDK. `test_android_packpolicy.py` checks the transition.
 
 ### Prepare stops at "Rewriting the game's code" with EPERM on `android-nro.partial` (Android)
 

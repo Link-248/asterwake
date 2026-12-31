@@ -1451,13 +1451,13 @@ public final class PackService extends Service {
                         new File(split, "pso_pairs.tsv").getPath()};
                 break;
             case "shaders": {
-                if (profile.noShaders && Outputs.complete(split)) {
+                boolean splitReady = Outputs.complete(split, ranNow.contains("split"));
+                if (profile.noShaders && splitReady) {
                     stepLog(j, "the game draws with Vulkan or OpenGL and brings its own shaders: nothing to translate");
                     j.stepProgress(s, 1, 1, "");
                     return null;
                 }
-                // the split went (a finished job deletes it; an APK update then translates again), or it is not complete (no marker; also an older build's split/): split first
-                if (!Outputs.complete(split) || generated && profile.shaderInputs.isEmpty()
+                if (!splitReady || generated && profile.shaderInputs.isEmpty()
                         || pair != null && !new File(split, "pkg/.split-source").isFile()) {
                     j.stepState("split", "pending");
                     return "interrupted";
@@ -2002,7 +2002,7 @@ public final class PackService extends Service {
     /** Job.dropMissing with a line in the step's log for each step that runs again; → those steps */
     private List<String> dropMissing(Job j, String when) {
         File cache = j.shaderCache();   // before the check: a library the pack held that went is no longer the job's
-        List<String> gone = j.dropMissing();
+        List<String> gone = j.dropMissing(!ranNow.contains("shaders") && !engine.simulated());
         if (!gone.isEmpty()) {
             stepLog(j, "outputs missing " + when + ": " + String.join(", ", gone) + " recorded done, but "
                     + (gone.contains("rewrite") ? "the pack folder " + j.pack() + " has no complete " + String.join(", ", j.codeModules()) + " (patched.bin and its key)" : "")

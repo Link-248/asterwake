@@ -22,21 +22,52 @@ public final class Outputs {
 
     private Outputs() {}
 
-    /** Whether the folder's outputs were all written and synced (its marker is there) */
-    public static boolean complete(File dir) { return new File(dir, MARKER).isFile(); }
+    public static boolean complete(File dir) { return complete(dir, false); }
+
+    /** A marker survives the loss of a package or a table on shared storage. Check lengths on resume without reading the shader bytes. */
+    public static boolean complete(File dir, boolean justSynced) {
+        File marker = new File(dir, MARKER);
+        if (!marker.isFile()) return false;
+        if (justSynced) return true;
+        if (!splitPresent(dir)) return false;
+        try (java.io.BufferedReader in = Files.newBufferedReader(marker.toPath(), StandardCharsets.UTF_8)) {
+            for (String row; (row = in.readLine()) != null; ) {
+                if (row.equals(MARKER)) return in.readLine() == null;   // older markers have just this line
+                int tab = row.indexOf('\t');
+                if (tab < 1) return false;
+                String name = row.substring(tab + 1);
+                java.nio.file.Path file = dir.toPath().resolve(name).normalize();
+                if (!file.startsWith(dir.toPath())) return false;
+                java.nio.file.attribute.BasicFileAttributes info = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+                if (!info.isRegularFile() || info.size() != Long.parseLong(row.substring(0, tab))) return false;
+            }
+        } catch (IOException | IllegalArgumentException e) { return false; }
+        return false;
+    }
+
+    private static boolean splitPresent(File dir) {
+        return new File(dir, "pkg").isDirectory() && new File(dir, "shader_map.tsv").isFile()
+                && new File(dir, "shader_facts.tsv").isFile() && new File(dir, "shader_pairs.tsv").isFile() && new File(dir, "pso_pairs.tsv").isFile();
+    }
 
     /** Empties the folder for a new run of its tool (the marker goes first), and makes it */
     public static void begin(File dir) throws IOException {
         delete(dir);
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot make " + dir);
+        if (!dir.isDirectory()) Files.createDirectories(dir.toPath());
+        else {
+            String[] remaining = dir.list();
+            if (remaining == null || remaining.length != 0) throw new IOException("cannot empty " + dir);
+        }
     }
 
     /** Syncs every output to the disk, then writes the marker: to a temporary name, synced, then renamed (a file's rename) */
     public static void finish(File dir) throws IOException {
-        syncTree(dir);
+        StringBuilder files = new StringBuilder();
+        syncTree(dir, "", files);
+        if (!splitPresent(dir)) throw new IOException("missing shader package or tables in " + dir);
         File m = new File(dir, MARKER), tmp = new File(dir, MARKER + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write("complete\n".getBytes(StandardCharsets.UTF_8));
+            out.write(files.append(MARKER).append('\n').toString().getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();
         }
         Files.move(tmp.toPath(), m.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -50,11 +81,17 @@ public final class Outputs {
     }
 
     /** Syncs every file under f to the disk */
-    static void syncTree(File f) throws IOException {
+    private static void syncTree(File f, String prefix, StringBuilder files) throws IOException {
         File[] kids = Files.isSymbolicLink(f.toPath()) ? null : f.listFiles();
-        if (kids != null) for (File k : kids) {
-            if (k.isDirectory()) syncTree(k);
-            else try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(k.toPath(), java.nio.file.StandardOpenOption.WRITE)) { ch.force(true); }
+        if (kids == null) throw new IOException("cannot list " + f);
+        for (File k : kids) {
+            String name = prefix + k.getName();
+            if (name.equals(MARKER + ".tmp")) continue;
+            if (k.isDirectory()) syncTree(k, name + "/", files);
+            else try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(k.toPath(), java.nio.file.StandardOpenOption.WRITE)) {
+                ch.force(true);
+                files.append(ch.size()).append('\t').append(name).append('\n');
+            }
         }
     }
 
@@ -84,8 +121,13 @@ public final class Outputs {
         return true;
     }
 
-    /** Whether a folder of shader libraries (the shaders step's ondevice/lib, or a pack's shaders/) holds the library of chain version v (v-&lt;V&gt;/dmsh_vk.lib) */
-    static boolean libraryComplete(File cache, String v) { return new File(new File(cache, "v-" + v), "dmsh_vk.lib").isFile(); }
+    /** A stamp can outlive the tail of a library. On resume check the header against the file before replacing the pack's copy. */
+    static boolean libraryComplete(File cache, String v, String title, String abi, boolean verify) {
+        File lib = new File(new File(cache, "v-" + v), "dmsh_vk.lib");
+        if (!verify) return lib.isFile();   // just verified by the builder, or simulated
+        ShaderLibs.Header h = ShaderLibs.header(lib);
+        return h != null && v.equals(h.vkChain) && ShaderLibs.importProblem(h, lib.length(), title, v, abi, null) == null;
+    }
 
     /**
      * The steps to run again because outputs went: step i is when it is recorded done, its outputs are not there (present[i] false), and a step that uses

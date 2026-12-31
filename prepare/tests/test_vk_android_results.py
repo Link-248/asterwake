@@ -70,12 +70,28 @@ class Results(unittest.TestCase):
         with self.assertRaises(ValueError): files(self.res, self.res)
         self.assertEqual(old.read_bytes(), b'previous')
 
+    def test_integer_vertex_pass_keeps_its_own_failure(self):
+        import vk_finish
+        key = 'vertex'
+        vk_results.STAGE_OF[key] = 'vs'
+        def first_pass(jobs, folder, tag):
+            (Path(folder) / (tag + '.res.json')).write_text('{}')
+            (Path(folder) / (tag + '.spv')).write_bytes(b'first pass')
+            return mock.Mock(stderr='', returncode=0)
+        job = mock.Mock(job_for=lambda *a: ({'stage': 'vs', 'attr': {}}, None))
+        with mock.patch.multiple(vk_batch, create=True, w=str(self.res), loc={key: ('pack', 0)}, _rec=lambda *a: b'', FACTS=None,
+                                 ANSWERS={}, STAGE_OF=vk_results.STAGE_OF, PS_INPUTS={}, TWINS={}, BATCH=1, shader_job=job,
+                                 stopped=lambda: False, translate=first_pass), \
+                mock.patch.multiple(vk_finish, Module=lambda data: None, integer_only_inputs=lambda m: {0: 1},
+                                    translate=lambda *a: mock.Mock(stderr='input rejected', returncode=1)):
+            vk_batch.run_batch([key], False)
+        self.assertEqual(read_result(key), (key, 'translation failed', 'integer-input retranslation: input rejected', None))
+
     def test_a_shader_lost_on_full_storage_names_the_storage(self):
         key, full = '00000000000000aa', OSError(errno.ENOSPC, 'No space left on device')
         job = mock.Mock(job_for=lambda *a: ({'code': ''}, None))
         with mock.patch.multiple(vk_batch, create=True, w=str(self.res), loc={key: ('pack', 0)}, _rec=lambda *a: b'', FACTS=None, ANSWERS={}, STAGE_OF={key: 'ps'}, PS_INPUTS={}, TWINS={},
-                                 BATCH=1, shader_job=job, stopped=lambda: False, translate=lambda *a: mock.Mock(stderr='', returncode=1),
-                                 fin=lambda k, *a: (k, 'translation failed', 'no spv', None)):
+                                 BATCH=1, shader_job=job, stopped=lambda: False, translate=lambda *a: mock.Mock(stderr='', returncode=1)):
             vk_batch.run_batch([key], False)   # room left: the shader has no result, a rerun translates it
             with mock.patch('os.fsync', side_effect=full), self.assertRaisesRegex(OSError, 'No space left'): vk_batch.run_batch([key], False)
         self.assertEqual(os.listdir(self.res), [])

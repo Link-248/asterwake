@@ -80,6 +80,12 @@ def shared_mesh_inputs(key, m):
     return locs
 
 
+def integer_input_failure(message):
+    reason = message.strip()
+    if reason: return 'translation failed', ('integer-input retranslation: ' + reason)[:160], None
+    return None   # no result to save, check storage just as for the first translation
+
+
 def finish(key, w, job, c1):
     stage = job['stage']; sp = os.path.join(w, key + '.spv')
     with open(os.path.join(w, key + '.res.json')) as f: res = json.load(f)
@@ -90,7 +96,7 @@ def finish(key, w, job, c1):
         if extra:
             job = dict(job, attr={**job['attr'], **extra})
             rx = translate([job], w, 'int_' + key)
-            if rx.returncode or not os.path.exists(sp): return 'translation failed', ('integer-input retranslation: ' + rx.stderr.strip())[:160], None
+            if rx.returncode or not os.path.exists(sp): return integer_input_failure(rx.stderr)
             res = json.load(open(os.path.join(w, key + '.res.json'))); m = Module(open(sp, 'rb').read())
     vcull = stage == 'gs' and private_viewport_mask(m)   # before strip_unused_caps: the capability goes with the output
     try: wide_image_atomics(m)
@@ -191,6 +197,10 @@ def ps_variants(key, m, iout):
 
 
 def fin(key, bd, job, c1, xerr):
-    if key in xerr or not os.path.exists(os.path.join(bd, key + '.spv')): return key, 'translation failed', xerr.get(key, 'no spv'), None
-    try: return (key,) + finish(key, bd, job, c1)
+    """Only a missing module with no diagnostic is absent. A second vertex translation has its own diagnostic."""
+    if key in xerr: return key, 'translation failed', xerr[key], None
+    if not os.path.exists(os.path.join(bd, key + '.spv')): return None
+    try:
+        result = finish(key, bd, job, c1)
+        return (key,) + result if result else None
     except (ValueError, KeyError, IndexError, StopIteration) as e: return key, 'reflection failed', f'{type(e).__name__}: {e}'[:160], None
