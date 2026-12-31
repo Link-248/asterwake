@@ -8,6 +8,7 @@ from shader_generic import GenState, gen_add, gen_loose, gen_why
 from shader_glslc import glslc_shaders
 from shader_key import CTL_MAGIC, nvn2_ctl
 from shader_objects import VIPER_GLSLC
+from shader_octane import check_prefix, octane
 from shader_program import CS_MAGIC, shader_sig, skey, stage_pairs
 from shader_sdc import padded, sdc
 
@@ -18,7 +19,10 @@ def zip_jobs(candidates, parts=64):
     zs = []
     for p, r in candidates:
         try:
-            with open(p, 'rb') as source, zipfile.ZipFile(source) as z: zs.append((p, r, [(i.filename, i.file_size) for i in z.infolist() if not i.is_dir()]))
+            with open(p, 'rb') as source, zipfile.ZipFile(source) as z:
+                infos = z.infolist()
+                if split_config.GENERIC: check_prefix(source, infos)
+                zs.append((p, r, [(i.filename, i.file_size) for i in infos if not i.is_dir()]))
         except (zipfile.BadZipFile, NotImplementedError, OSError, ValueError) as e: print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
     jobs, step = [], sum(n for _, _, es in zs for _, n in es) / parts
     for p, r, es in zs:
@@ -61,7 +65,7 @@ def read_member(z, name):
         return z.read(info)
 
 
-def zip_shaders(path, rel, names, out, lost):
+def zip_shaders(path, rel, names, out, lost, *, indexed=False):
     """A range of zip members (zip_jobs), each inflated and scanned like a loose file: scan_blob, then whole GLSLC outputs (Portal's .nvsb files: a 0x60-byte 'NVSB' header, then one
     GLSLC output of a vertex and a pixel shader). On a generic split, also take complete raw program records from otherwise unclaimed members"""
     raw, controls, codes = [], {}, {}
@@ -71,6 +75,12 @@ def zip_shaders(path, rel, names, out, lost):
         for nm in names:
             label, d, n = f'/{rel}/{nm}', b'', len(out)
             with lost.part(label): d = read_member(z, nm)
+            if indexed and d[8:12] == CTL_MAGIC:
+                with lost.part(label):
+                    p = octane(d, label)
+                    if not zip_stage_ok(*p[1:]): raise ValueError('short indexed ZIP shader')
+                    raw.append(p)
+                continue
             if split_config.GENERIC and d and nm.lower().endswith('.sdc'):
                 if sdc(d, label, out, lost) is not NotImplemented: continue
             if split_config.GENERIC and d[:4] == b'CPCK':

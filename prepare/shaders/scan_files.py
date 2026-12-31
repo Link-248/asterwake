@@ -31,6 +31,7 @@ from shader_lspk import lspk
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
 from shader_objects import phyre_shaders
+from shader_octane import OCTANE
 from shader_parc import parc
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, uniq_keys, var_pairs
 from shader_rdhs import rdhs
@@ -173,8 +174,8 @@ def scan_open(args, ext, stream):
     if len(args) > 2 and head[:4] == PDAT:   # a byte range of a phx archive (pdat_jobs)
         pdat_shaders(path, rel, args[2][1], args[2][2], found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] in (ZIP, VZIP) and args[2][0] == ZIP:   # members of a zip archive (zip_jobs)
-        lost = Lost(); disputed = zip_shaders(path, rel, args[2][1], found, lost)
+    if len(args) > 2 and head[:4] in (ZIP, VZIP, OCTANE) and args[2][0] == ZIP:   # members of a zip archive (zip_jobs)
+        lost = Lost(); disputed = zip_shaders(path, rel, args[2][1], found, lost, indexed=head[:4] == OCTANE)
         return rel, uniq_keys(found), var_pairs(found), lost.extra() or (('zip_pairs', disputed) if disputed else trees)
     if len(args) > 2 and args[2][0] == UE_LEGACY:   # files of a legacy Unreal pak (ue_legacy_jobs)
         lost = ue_legacy_shaders(path, rel, args[2][1], found, *args[2][2:])

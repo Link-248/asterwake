@@ -7,6 +7,7 @@ from scan_errors import no_format
 from shader_archives import CRA, cpk_jobs, cra_jobs, mvgl_jobs, pkz_jobs, smash_arc_jobs, trpfs_jobs, ttdat_jobs
 from shader_capcom import kpka_jobs
 from shader_monolith import arh_jobs
+from shader_octane import OCTANE
 from shader_resources import PDAT, bdt_jobs, frostbite_jobs, linkdata_jobs, pdat_jobs
 from shader_unreal import ue_legacy_jobs
 from shader_zip import zip_jobs
@@ -153,7 +154,7 @@ def archive_candidates(files):
             h = head[:4]
             if h == CRA: cra.append((p, r)); continue
             if h == PDAT: pdat.append((p, r)); continue
-            if h in (ZIP, VZIP): zips.append((p, r))
+            if h in (ZIP, VZIP) or split_config.GENERIC and h == OCTANE: zips.append((p, r))
             # A failed ZIP can still fall through to TT DAT. Rule out impossible spans here and leave signature reads to ttdat_jobs on unclaimed files.
             at = ttdat.index_at(head)
             if at and at[1]:

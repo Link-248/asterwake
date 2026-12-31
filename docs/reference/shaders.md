@@ -142,6 +142,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Check the local header, padding and checksum. Read one indexed or dated zlib stream at a time and verify each stage descriptor. Accept the alternate NVN2 fragment ordinal only here.
 - **Check:** `test_split_sdc` checks both headers, both generations, control tails, checksums, malformed indexes and unrelated members.
 
+### A ZIP directory follows a count and member index
+
+- **Symptom:** Indexed ZIP files are omitted from the archive jobs.
+- **Cause:** An eight-byte entry per member precedes the local headers. A complete stage begins with a repeated control length.
+- **Fix:** Check the count and first local offset against the central directory. Split work into ordinary ZIP ranges. Only accept a program whose control and code exactly fill its member.
+- **Check:** `test_split_octane` checks directory counts, graphics, headerless compute, empty code and a damaged neighbour.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
