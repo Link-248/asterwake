@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Python lint with a ratchet (.github/workflows/lint-python.yml): ruff (pyproject.toml's [tool.ruff]: lint rules for bugs, no formatting) over
+# Python lint with a ratchet (.github/workflows/check.yml): ruff (pyproject.toml's [tool.ruff]: lint rules for bugs, no formatting) over
 # prepare/ and tools/. The findings the code had when the check came in are listed in tools/lint_python_baseline.tsv, keyed by tool,
 # file, rule and message with a count (no line numbers: they survive edits elsewhere in the file). The check fails on a finding beyond its key's count (a new one) and on a
 # count above what the code has now (a fixed finding still listed: run --update). So the baseline only shrinks:

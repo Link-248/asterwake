@@ -1,76 +1,105 @@
-# What each module may use. A module is a folder: runtime/<module>, prepare/<module>, and a package below dev.nxnative.android in the launcher.
-# tools/arch.py compares this with the real links. known_links.txt lists the wrong links that are still there: that list may only get shorter.
+# What each module is for and what it may use. A module is a folder: runtime/<module>, prepare/<module>, and a package below dev.nxnative.android in the launcher.
+# tools/arch.py compares this with the real links. known_links.txt lists what is still wrong (links, and code outside runtime/extras that names one game): that list may only get shorter.
 # "files" names the launcher's classes that have to stay in the package dev.nxnative.android (Android, saved settings or the native code know them by that name).
 
 # The game process (C, some C++). Links: symbols one compiled file takes from another. From the bottom up: a module may only use some of those above it in this list.
 # Where a lower module needs something from a higher one, it calls a hook: a function with a weak stand-in beside the caller (or in base/console.c and base/front.c, when several modules
 # call it), which the higher module replaces. So every module works without those that use it.
 [runtime.base]
+about = "Log, clock, memory calls, the list of taken-over functions and access to the system"
 uses = []
 [runtime.guest]
+about = "Loads the game's code, answers its kernel calls, runs its threads, bridges 32-bit games"
 uses = ["base"]
 [runtime.gpu]
+about = "What the graphics API and the renderer both need: the command format, pools, programs, sparse memory, written pages"
 uses = ["base", "guest"]
 [runtime.files]
+about = "Game files, containers and saves"
 uses = ["base", "guest"]
 [runtime.vulkan]
+about = "The renderer: turns recorded commands into Vulkan (memory, textures, shaders, pipelines, draws, upscaling, display)"
 uses = ["base", "guest", "gpu"]
 [runtime.nvn]
+about = "The graphics API: answers what a game calls and records it as commands"
 uses = ["base", "guest", "gpu", "files", "vulkan"]
 [runtime.input]
+about = "Controllers, touch, motion and rumble"
 uses = ["base", "guest", "nvn"]
 [runtime.media]
+about = "Sound output, the audio renderer, and film and audio decoders"
 uses = ["base", "guest", "gpu", "files", "vulkan", "nvn"]
 [runtime.services]
+about = "System services: accounts, time, keyboard, network, Miis, applets"
 uses = ["base", "guest", "files", "vulkan", "nvn", "input", "media"]
 [runtime.extras]
+about = "Cheats, frame rate, second screen, engine hooks and all code for single games"
 uses = ["base", "guest", "gpu", "files", "vulkan", "nvn", "input", "services"]
 [runtime.shell]
+about = "Starts the process, takes settings and live commands. The only module that may know all others"
 uses = ["base", "guest", "gpu", "files", "vulkan", "nvn", "input", "media", "services", "extras"]
 
 # Preparation (Python). Links: imports, and functions one tool cuts out of another's text.
 [prepare.formats]
+about = "One reader per file format: NSO, NUP, NSP, RomFS and the archives of game engines"
 uses = []
 [prepare.survey]
+about = "What a game is and needs, from its profile or worked out from its files"
 uses = ["formats"]
 [prepare.rewrite]
+about = "Changes the game's code so its console calls reach the game process"
 uses = ["formats", "survey"]
 [prepare.shaders]
+about = "Finds the shaders, translates and adjusts them, builds the library"
 uses = ["formats", "survey"]
 [prepare.pack]
+about = "Runs the steps and puts the finished pack together"
 uses = ["formats", "survey", "rewrite", "shaders"]
 
 # The launcher (Java). Links: classes one class names.
 [launcher.base]
+about = "Texts, JSON, logs and the link to native code"
 uses = []
 files = ["Native"]
 [launcher.formats]
+about = "Reads and writes game files. Knows nothing about the library"
 uses = ["base"]
 [launcher.ui]
+about = "Colours, buttons, lists and focus"
 uses = ["base"]
 [launcher.settings]
+about = "The stored settings and what they mean, each defined once"
 uses = ["base", "formats", "ui"]
 [launcher.library]
+about = "Everything stored about games: packs, shader libraries, saves on disk. Knows no screens"
 uses = ["base", "formats", "ui", "settings"]
 files = ["NxPlayback"]
 [launcher.devices]
+about = "Graphics drivers, the NPU and device checks"
 uses = ["base", "formats", "ui", "settings", "library"]
 files = ["NpuLink"]
 [launcher.controllers]
+about = "Button mapping, motion and rumble"
 uses = ["base", "formats", "ui", "settings", "library"]
 [launcher.saves]
+about = "Backups, users and Miis"
 uses = ["base", "formats", "ui", "settings", "library"]
 [launcher.updates]
+about = "App updates, problem reports and exit records"
 uses = ["base", "formats", "ui", "settings", "library", "devices", "controllers", "saves"]
 files = ["ReportService"]
 [launcher.prepare]
+about = "The preparation queue, its steps and its screen"
 uses = ["base", "formats", "ui", "settings", "library", "devices", "controllers", "saves", "updates"]
 files = ["ChargingPrepare", "NxConvertService", "OodleService", "PackNative", "PackService"]
 [launcher.options]
+about = "The pages that show and change settings"
 uses = ["base", "formats", "ui", "settings", "library", "devices", "controllers", "saves", "updates", "prepare"]
 [launcher.play]
+about = "The game screen, its overlay, touch controls and the second screen"
 uses = ["base", "formats", "ui", "settings", "library", "devices", "controllers", "saves", "updates", "prepare", "options"]
 files = ["GameActivity"]
 [launcher.home]
+about = "The library, game pages and covers, and starts from other apps"
 uses = ["base", "formats", "ui", "settings", "library", "devices", "controllers", "saves", "updates", "prepare", "options", "play"]
 files = ["FrontendLaunch", "MainActivity"]
