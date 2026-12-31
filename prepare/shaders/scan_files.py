@@ -35,6 +35,7 @@ from shader_nintendo import shn_shaders
 from shader_objects import phyre_shaders
 from shader_octane import OCTANE
 from shader_parc import parc
+from shader_pools import prefixed_frames, shader_pools
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, uniq_keys, var_pairs
 from shader_rdhs import rdhs
 from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_shaders, heaps_file, idrk_shaders, iga_shaders,
@@ -317,6 +318,7 @@ INDEXED = {
 CONTAINERS = (
     rdhs,
     tgp,
+    shader_pools,
     chunked,
 )
 
@@ -336,7 +338,8 @@ def scan_buffer(d, path, rel, head, found, trees):
     if d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC:
         found += phyre_shaders(d, '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC): d = unsized(d, '/' + rel)   # HAL's .cmp containers (Kirby and the Forgotten Land: 7,201 of them, 5,121 zstd frames with 19,364 BNSH inside and 2,080 LZ4 frames). Read raw, the split found 121 shaders and the game asked for 900 it did not have ("[RED] shader ... is not in the shader map")
+    if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC) and not (split_config.GENERIC and prefixed_frames(d)):
+        d = unsized(d, '/' + rel)   # HAL's .cmp containers (Kirby and the Forgotten Land: 7,201 of them, 5,121 zstd frames with 19,364 BNSH inside and 2,080 LZ4 frames). Read raw, the split found 121 shaders and the game asked for 900 it did not have ("[RED] shader ... is not in the shader map")
     if d[:4] == b'Yaz0': d = yaz0(d, '/' + rel, fail=red)
     if d[:3] == b'XNB' and d[4] == 5 and d[5] & 0xC0 and len(d) > 14:   # a compressed XNB (Stardew Valley: 3,535 LZ4 files, 8 LZX): only effects (EffectReader) carry MGFX shaders, and for LZX the reader names sit in the first block, so it decides whether the rest is worth decoding
         if d[5] & 0x80:

@@ -163,6 +163,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Use the index to schedule each unique library once. Check stored and zlib block spans, then locate code and control by their lengths at the end of each record.
 - **Check:** `test_split_tiger` checks both versions, repeated references, targeted scans, variable metadata and a damaged neighbour.
 
+### A program table and its code occupy separate pools
+
+- **Symptom:** The search returns an unrelated control and code combination or misses a whole shader library.
+- **Cause:** Self-relative pointers in the first pool reference controls. Code offsets start at the next pool, which can occupy many independently sized frames.
+- **Fix:** Validate both tables, each control extent and each code range. Walk the code frames once in offset order and emit the stages in program order.
+- **Check:** `test_split_pools` checks shared pool layouts, reversed code order, matching size prefixes, a damaged pointer and independent graphics beside a bad compute record.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
