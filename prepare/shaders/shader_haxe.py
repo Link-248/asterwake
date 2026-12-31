@@ -30,7 +30,6 @@ def program(text, stage):
 
 
 def haxe(d, label, state, stage):
-    if label != 'main' and not label.endswith('/main') and not label.startswith('main@'): return
     remaining = min(unmarked.FILE_BYTES, state.left)
     for i, match in enumerate(finditer(STRING, d)):
         where = f'{label}#{match.start():#x}'

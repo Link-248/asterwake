@@ -149,6 +149,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Check the count and first local offset against the central directory. Split work into ordinary ZIP ranges. Only accept a program whose control and code exactly fill its member.
 - **Check:** `test_split_octane` checks directory counts, graphics, headerless compute, empty code and a damaged neighbour.
 
+### KPK libraries are stored in compressed blocks
+
+- **Symptom:** A library is missed in an archive or inside the executable.
+- **Cause:** An aligned directory names members whose aPLib blocks each restart their dictionary.
+- **Fix:** Validate the directory in its declared byte order and every block length. Feed one bounded member at a time to the existing program readers.
+- **Check:** `test_split_kpk` checks both byte orders, embedded data, repeated matches, truncated blocks, overlaps and an intact neighbour.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

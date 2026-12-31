@@ -64,5 +64,21 @@ def scan_members(stream, size, label, found, reader, visit, *, load=decode, lost
     return lost.extra()
 
 
+def indexed_stream(reader):
+    """Adapt a decoded member iterator shared by file and executable scans."""
+    def scan(stream, size, label, found):
+        if label.endswith('/main'): return NotImplemented  # executable data can contain multiple archives
+        state, programs, lost = GenState(size, False), Held(), Lost()
+        with lost.part(label):
+            for data, where in reader(lambda at, n: read_at(stream, at, n), size, label, state):
+                with lost.part(where): programs += gen_buffer(data, where, state, 1)
+                del data
+            result, short = gen_results(state, programs, label)
+            gen_add(found, result)
+            if short: raise ValueError(short)
+        return lost.extra()
+    return scan
+
+
 def ordinary(m, data, where, state):
     return gen_buffer(data, where, state, 1)

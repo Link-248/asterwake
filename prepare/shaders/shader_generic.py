@@ -8,6 +8,7 @@ from scan_windows import finditer, holds, search_windows
 from shader_blob import may_hold_shaders, scan_blob
 from shader_glslc import glslc_shaders
 from shader_haxe import haxe
+from shader_kpk import executable as kpk_executable
 from shader_pieces import GLSLC, PREFIXES, ProgramTail, adjacent
 from shader_key import CTL_MAGIC, compute_facts, nvn2_ctl
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, check, glslc_stage, key_ctl, nvn2_ray, record_problem, shader_sig, skey
@@ -663,7 +664,11 @@ def generic_programs(d, label, readers=True, loose=True, known=(), whole=False, 
         state.probes.left = min(state.probes.left, state.left)
         state.probes.stream = min(state.probes.stream, GEN_STREAM)
     progs = gen_table(d, label, state, pieces) if pieces is not None else gen_buffer(d, label, state, 0, readers, loose, known)
-    progs += haxe(d, label, state, gen_stage)
+    if label == 'main' or label.endswith('/main') or label.startswith('main@'):
+        progs += haxe(d, label, state, gen_stage)
+        for data, where in kpk_executable(d, label, state):
+            progs += gen_buffer(data, where, state, 1)
+            del data
     return gen_results(state, progs, label, part)
 
 def gen_results(state, progs, label, part=False):
