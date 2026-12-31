@@ -9,7 +9,7 @@ permissions: {}
 jobs:
   announce:
     # Re-running a completed or partially delivered announcement must not ping twice.
-    if: github.repository == 'Link-248/asterwake' && !github.event.release.draft && github.run_attempt == '1'
+    if: github.repository == 'Link-248/asterwake' && !github.event.release.draft && startsWith(github.event.release.tag_name, 'v') && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

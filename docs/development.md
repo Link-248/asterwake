@@ -32,6 +32,8 @@ Reuse the stage for launcher edits. Rebuild it when its native tools change. For
 
 Use the test app `dev.nxnative.android` and a copy of a save. Start with the [graphics self-test](../platform/android/TESTING.md#test-2-graphics-self-test), then [add a game](../platform/android/TESTING.md#5-add-the-game).
 
+Releases are built on GitHub: [Releasing](releasing.md).
+
 ## Build the Linux host
 
 Use Docker on x86-64 or ARM64. The build uses the image named by `NX_CROSS_IMAGE` or builds the default image on first use. Supply SDL3 in `platform/linux/sysroot` or let the build fetch and compile it.

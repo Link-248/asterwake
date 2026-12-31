@@ -26,15 +26,12 @@ def badging(text):
 
 
 def packaged(apk):
-    """The hash of every asset and native library, and the games the APK has a host for"""
+    """The hash of every asset and native library"""
     with zipfile.ZipFile(apk) as z:
-        hashes = {n: sha256(z.read(n)) for n in sorted(z.namelist()) if n.startswith(('assets/', 'lib/'))}
-    hosts = sorted(m.group(1) for n in hashes if (m := re.fullmatch(r'lib/arm64-v8a/libnxhost_(\w+)\.so', n)))
-    return hashes, hosts
+        return {n: sha256(z.read(n)) for n in sorted(z.namelist()) if n.startswith(('assets/', 'lib/'))}
 
 
 def manifest(args, app, support):
-    hashes, hosts = packaged(args.apk)
     with open(args.source, 'rb') as f:
         source = sha256(f.read())
     with tarfile.open(args.source) as tar:
@@ -45,7 +42,7 @@ def manifest(args, app, support):
             'optional_npu': {'package': support['package'], 'version_code': support['version_code'], 'url': args.npu_url, 'size': len(npu), 'apk_sha256': sha256(npu)},
             'snapshot_commit': args.commit, 'source_tree': args.tree, 'release_package': app['package'], 'version': args.tag[1:],
             'version_code': app['version_code'], 'source_archive_sha256': source, 'archived_source_entries': entries, 'min_sdk': app['min_sdk'],
-            'target_sdk': app['target_sdk'], 'lsfg': True, 'hosts': hosts, 'packaged_input_hashes': hashes}
+            'target_sdk': app['target_sdk'], 'lsfg': True, 'packaged_input_hashes': packaged(args.apk)}
 
 
 def main(argv=None):
