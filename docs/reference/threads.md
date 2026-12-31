@@ -2,6 +2,15 @@
 
 Guest threads, their synchronization and how the host schedules them. Each entry: symptom, cause, fix, the games it was found on. The [symptom index](../agents/symptoms.md) lists every symptom.
 
+## Android callbacks
+
+### Stop holds the game window open during a pipeline cache save
+
+- **Symptom:** leaving a game keeps the last window unresponsive, especially with a large cache.
+- **Cause:** the final main-handler callback joined the background step for up to three seconds. Recording a deliberate stop also took the unfinished-shader lock and wrote to storage on the caller's thread. These waits added to the window and lifecycle waits.
+- **Fix:** `ExitWatch.stopped` records the exit once on its own thread. After the cover leaves and the record is complete, `RunGuard.saveBeforeEnd` runs the graphics drain and save on a worker. Completion or the existing three-second cache deadline ends the process once. The deadline only covers the optional pipeline snapshot. The game's exit request remains separate.
+- **Check:** `test_android_gametask.py` holds the record open, blocks the save and delivers completion and the deadline in both orders. The caller can continue while the save runs.
+
 ## Thread creation and cores
 
 ### Publishing a new thread's scheduler fields

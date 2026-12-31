@@ -280,6 +280,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Threads
 
+- leaving a game keeps the last window unresponsive, especially with a large cache. → [Stop holds the game window open during a pipeline cache save](../reference/threads.md#stop-holds-the-game-window-open-during-a-pipeline-cache-save)
 - TSan reports `thread_main` writing `host_work` while `thr_runnable` reads it during a same-core yield (`t_notify_sched`, issue #411). → [Publishing a new thread's scheduler fields](../reference/threads.md#publishing-a-new-threads-scheduler-fields)
 - Red Dead Redemption's Switch 2 program stays on a black screen. → [The cores a game may use](../reference/threads.md#the-cores-a-game-may-use)
 - a game that chooses from what it is allowed, or that relies on a refusal, waits forever or takes another path than on a console. No game is known yet: found by comparing the answers. → [What the kernel answers about threads](../reference/threads.md#what-the-kernel-answers-about-threads)

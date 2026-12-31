@@ -580,6 +580,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private static final long STOP_NOTICE_MS = 400;
     private boolean stopping;
+    private static boolean ending;
 
     /**
      * The game ends with its screen: end() (Stop, Back at a start that cannot go on) and onDestroy of a screen that goes for good (RunGuard.endsProcess: any
@@ -589,10 +590,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * for a frontend's game, whose end shows no Home to do it. Twice (end(), then its onDestroy) is harmless
      */
     private void endProcess() {
+        if (ending) return;
+        ending = true;
         ThorLowerScreen.release(this);   // (an end through onDestroy: the cover goes first, as at end())
         GameHold.stop();
         Companion.finish();
-        ExitWatch.stopped();   // once per process: the player's end, not one to tell as unexpected
+        java.util.concurrent.CompletableFuture<Void> recorded = ExitWatch.stopped();
         GameReturn.homeInRecents(this, true);
         // On its own handler: onDestroy clears ui's callbacks. The delay lets Android take the finish first, as end() always did; the kill then waits up to END_COVER_MS
         // for the Thor's lower-screen cover to go (ThorLowerScreen.coverGone): taken down with the process, its window stayed the system's lower-screen keyboard target
@@ -601,27 +604,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         h.postDelayed(new Runnable() {
             @Override public void run() {
                 if (!ThorLowerScreen.coverGone() && android.os.SystemClock.uptimeMillis() < until) { h.postDelayed(this, 50); return; }
-                saveBeforeEnd();
-                android.os.Process.killProcess(android.os.Process.myPid());
+                RunGuard.saveBeforeEnd(recorded, started ? () -> Native.lifecycle(1) : null,
+                        () -> android.os.Process.killProcess(android.os.Process.myPid()), h::postDelayed);
             }
         }, 300);
     }
 
     private static final long END_COVER_MS = 2000;
-
-    private static final long END_SAVE_MS = 3000;
-    /**
-     * The host's background step before the kill, off screen: graphics drained and the pipeline cache saved (vka_pso_save(1)). onStop may not come before the kill, and a
-     * cache over 32 MiB is not saved on a schedule in play (DM_VK_PCACHE_SAVE_BIG_S: a 376 MB save stalled 4 frames), so without it Stop kept none of the pipelines made in
-     * play until the next boot hold made them again. On its own thread, waited for at most END_SAVE_MS: a save cut off by the kill leaves the old cache whole (written to a
-     * snapshot, renamed when complete). Twice (end(), then onDestroy) is harmless: the host's step does nothing when it is already in the background
-     */
-    private void saveBeforeEnd() {
-        if (!started) return;
-        Thread save = new Thread(() -> Native.lifecycle(1), "end-save");
-        save.start();
-        try { save.join(END_SAVE_MS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-    }
 
     /**
      * By default every game ends on Home's screen, a frontend's too (the user's choice, 2026-11-27: a frontend's game used to end on the frontend, which on the Thor's
