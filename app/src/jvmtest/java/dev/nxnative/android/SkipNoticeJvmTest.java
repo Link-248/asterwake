@@ -19,6 +19,8 @@ public final class SkipNoticeJvmTest {
             case "causes": System.out.println("causes " + SkipNotice.causes(s)); break;
             case "nomesh": System.out.println("nomesh " + SkipNotice.noMesh(s) + " " + SkipNotice.textNoMesh(Integer.parseInt(a[2]))); break;
             case "missing": System.out.println("missing " + SkipNotice.missingShaders(s) + " " + SkipNotice.textMissingShaders(Integer.parseInt(a[2]))); break;
+            case "unmade": System.out.println("unmade " + SkipNotice.unmadeShaders(s) + " " + SkipNotice.textFor(s)); break;
+            case "reportable": System.out.println("reportable " + SkipNotice.reportable(s)); break;
             case "text": System.out.println("text " + SkipNotice.text(Integer.parseInt(a[1]))); break;
             case "driver": System.out.println("driver " + SkipNotice.driverName(a[1].equals("-") ? null : a[1], d -> d.equals(a[2]) ? "Mesa Turnip (27.0)" : null)); break;
             default: throw new IllegalArgumentException(a[0]);

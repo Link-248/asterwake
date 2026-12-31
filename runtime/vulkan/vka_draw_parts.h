@@ -48,11 +48,12 @@ uint64_t vka_draw_skip_counts(vka_skip_counts *out);
 #define COUNT_SKIP_BASE(why) do { g_skipped++; atomic_fetch_add_explicit(&g_skip_kind[skip_dispatch][why], 1, memory_order_relaxed); } while (0)
 extern uint64_t g_skip_dev[VKS_N];
 // The cause of a draw or dispatch skipped for its shaders (resolve's bad): a shader the pack's library does not have (VKA_BAD_MISSING) is the pack's, not the driver's
-// What a skipped draw counts for the skipped-work notice (vka_skipwarn.h): a refused shader is the driver's; a shader the pack's library lacks is counted as missing only
-// when the run-time layer cannot supply it (DM_VK_LAYER=0 or no layer folder): with the layer on, a missing shader is requested and made while the game runs, so its draws
-// are skipped for a while and nobody is told to prepare the game again
+// What a skipped draw counts for the skipped-work notice (vka_skipwarn.h): a refused shader is the driver's; a shader the pack's library lacks counts as missing without the
+// run-time layer (DM_VK_LAYER=0 or no layer folder). With it the shader is requested and made while the game runs, so its draws are skipped for a while without a word; one
+// that is still missing long after counts as one that could not be made
+#define VKA_BAD_STAYS (VKA_BAD_MISSING << 1)   // resolve's bad only: missing for longer than the run-time layer needs (vka_skipwarn.h vks_stays_missing)
 int vka_layer_on(void);
-#define SKIP_COUNT(bad) do { if (!((bad) & VKA_BAD_MISSING)) g_skip_dev[VKS_SHADER]++; else if (!vka_layer_on()) g_skip_dev[VKS_MISSING]++; } while (0)
+#define SKIP_COUNT(bad) do { if (!((bad) & VKA_BAD_MISSING)) g_skip_dev[VKS_SHADER]++; else if (!vka_layer_on()) g_skip_dev[VKS_MISSING]++; else if ((bad) & VKA_BAD_STAYS) g_skip_dev[VKS_UNMADE]++; } while (0)
 extern uint32_t g_claim_words;
 #define SKIPD(c, ...) do { g_skip_dev[c]++; SKIP_AS(VKS_OTHER, c, __VA_ARGS__); } while (0)   // (SKIP, counted as a device cause)
 #define GEO_SKIP(site, ...) SKIPD(VKS_GUESTMEM, __VA_ARGS__)

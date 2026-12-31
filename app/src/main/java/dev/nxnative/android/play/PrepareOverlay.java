@@ -19,6 +19,7 @@ import dev.nxnative.android.ui.ProgressRing;
 import dev.nxnative.android.ui.Ui;
 import dev.nxnative.android.updates.ExitWatch;
 import dev.nxnative.android.updates.LogProvider;
+import dev.nxnative.android.updates.Reports;
 
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -338,11 +339,19 @@ public final class PrepareOverlay {
         String drv = SkipNotice.driverName(runDriverLine, dir -> { for (GpuDriver.Info i : GpuDriver.installed(act)) if (i.dir.getPath().equals(dir)) return i.label(); return null; });   // the run's driver, not the settings' pick
         String st = Native.skipStatus();
         Native.note("skipped work: notice shown (" + pct + " % of draws; causes: " + SkipNotice.causes(st) + "; driver: " + drv + ")");
-        notice(SkipNotice.noMesh(st) ? SkipNotice.textNoMesh(pct) : SkipNotice.missingShaders(st) ? SkipNotice.textMissingShaders(pct) : SkipNotice.text(pct));
+        if (!Reports.enabled() || !SkipNotice.reportable(st)) { notice(SkipNotice.textFor(st)); return; }
+        android.content.SharedPreferences seen = Prefs.of(act);
+        String key = "skip_reported_" + act.titleId();
+        if (seen.getInt(key, 0) == BuildConfig.VERSION_CODE) return;   // told once for this game and version: the panel's Report a problem stays
+        seen.edit().putInt(key, BuildConfig.VERSION_CODE).apply();
+        notice(SkipNotice.textFor(st), act::reportGame);
     }
 
     /** A small text over the game for 20 seconds, or until it is tapped */
-    public void notice(String text) {
+    public void notice(String text) { notice(text, null); }
+
+    /** report: opens the report's review from a button under the text (nothing is sent before the player says so there), null for none. Touch only: the pad stays the game's */
+    private void notice(String text, Runnable report) {
         TextView h = new TextView(act);
         h.setText(text);
         h.setTextColor(Color.WHITE);
@@ -360,10 +369,18 @@ public final class PrepareOverlay {
         h.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin = Math.round(24 * dp);
-        act.rootView().addView(h, act.panelView() != null ? act.rootView().indexOfChild(act.panelView()) : act.rootView().getChildCount(), lp);
-        Runnable gone = () -> h.animate().alpha(0).setDuration(600).withEndAction(() -> act.rootView().removeView(h)).start();
+        LinearLayout card = new LinearLayout(act);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.addView(h);
+        act.rootView().addView(card, act.panelView() != null ? act.rootView().indexOfChild(act.panelView()) : act.rootView().getChildCount(), lp);
+        Runnable gone = () -> card.animate().alpha(0).setDuration(600).withEndAction(() -> act.rootView().removeView(card)).start();
         h.setOnClickListener(v -> gone.run());
-        h.postDelayed(gone, 20000);
+        if (report != null) {
+            android.widget.Button b = Ui.add(card, Ui.button(act, Tx.s(R.string.report_problem), Ui.Kind.TONAL, v -> { act.rootView().removeView(card); report.run(); }), 8);
+            b.setFocusable(false);
+        }
+        card.postDelayed(gone, report == null ? 20000 : 40000);
     }
 
     /**

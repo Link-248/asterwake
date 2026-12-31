@@ -24,7 +24,7 @@ class Wiring(unittest.TestCase):
     def test_the_launcher_reads_the_hosts_cause_names(self):
         # SkipNotice matches the host's cause names (vka_skipwarn.h vks_name) by their text: a renamed cause would silently lose its notice
         h, java = (REPO / 'runtime/vulkan/vka_skipwarn.h').read_text(encoding='utf-8'), SRC.read_text(encoding='utf-8')
-        for name in ('mesh draws without VK_EXT_mesh_shader', 'shaders missing from the pack'):
+        for name in ('mesh draws without VK_EXT_mesh_shader', 'shaders missing from the pack', 'shaders that could not be made', 'guest memory the GPU cannot see'):
             self.assertIn(f'"{name}"', h); self.assertIn(f'"{name}"', java)
 
 
@@ -63,6 +63,16 @@ class Notice(unittest.TestCase):
                             'change this. Prepare the game again from a complete dump: its page › Prepare again.')
         self.assertTrue(self.java('missing', '20 shaders refused 400, shaders missing from the pack 10', 20).startswith('false'))   # the largest cause decides
         self.assertTrue(self.java('nomesh', '99 shaders missing from the pack 488394', 99).startswith('false'))
+
+    def test_shaders_that_could_not_be_made(self):
+        r = self.java('unmade', '22 shaders that could not be made 400, pipelines not made 9')
+        self.assertTrue(r.startswith("true Part of the picture is not drawn: this app can't convert"), r); self.assertIn('22 %', r)
+        self.assertEqual(self.java('unmade', '9 shaders refused 40'), 'false Part of the picture is not drawn (9 % of draws skipped).')
+
+    def test_report_is_offered_only_where_it_helps(self):
+        for status, want in (('22 shaders that could not be made 400', 'true'), ('3 shaders refused 40, guest memory the GPU cannot see 2', 'true'), ('9 pipelines not made 50', 'true'),
+                             ('30 mesh draws without VK_EXT_mesh_shader 900', 'false'), ('99 shaders missing from the pack 4', 'false'), ('99 guest memory the GPU cannot see 4', 'false'), ('', 'false')):
+            self.assertEqual(self.java('reportable', status or '-'), want, status)
 
     def test_no_warning(self):
         for s in ('-', '', '0 x', 'abc', '101 x', '-3 x'):

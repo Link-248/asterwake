@@ -49,6 +49,29 @@ public final class SkipNotice {
                 + "Prepare the game again from a complete dump: its page › Prepare again.";
     }
 
+    /** Whether the largest cause is shaders the app was asked to make during play and did not (vka_skipwarn.h VKS_UNMADE): the translator refused them */
+    public static boolean unmadeShaders(String status) { return causes(status).startsWith("shaders that could not be made"); }
+
+    /** The notice for them: neither a driver nor another preparation helps, a report does (it holds the reasons, ShaderFailures) */
+    public static String textUnmadeShaders(int percent) {
+        return "Part of the picture is not drawn: this app can't convert some of this game's shaders yet (" + percent + " % of draws skipped). "
+                + "Another GPU driver or preparing again will not change this. A problem report tells us which shaders.";
+    }
+
+    /**
+     * Whether a report helps: the app is what has to change, not the phone (no mesh shading, memory its driver does not map) and not the preparation. Such a notice comes with
+     * the report button, once for a game and app version
+     */
+    public static boolean reportable(String status) {
+        return percent(status) > 0 && !noMesh(status) && !missingShaders(status) && !causes(status).startsWith("guest memory the GPU cannot see");
+    }
+
+    /** The notice's text for the host's status */
+    public static String textFor(String status) {
+        int percent = percent(status);
+        return noMesh(status) ? textNoMesh(percent) : missingShaders(status) ? textMissingShaders(percent) : unmadeShaders(status) ? textUnmadeShaders(percent) : text(percent);
+    }
+
     /**
      * The notice: what is wrong, in one line, with no driver advice (the settings' pick is not what runs when a DM_VK_DRIVER line of env.txt or the game's own lines wins, so the
      * notice never names a driver; the log line does, {@link #driverName}). The host counts only skips of the device: a pipeline still being made in the background is none

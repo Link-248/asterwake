@@ -52,6 +52,18 @@ int main(void) {
     win(&l, 9000, 1000, 0, 0, 0, 5);
     CHECK(win(&l, 50, 50, 0, 0, 0, 5) == 0 && l.s.strikes == 0, "a window with little work resets");
 
+    // a shader the run-time layer was asked for counts only once it had time to make it, and then its notice sends nobody after a driver
+    CHECK(!vks_stays_missing(0, 5000), "never missing");
+    CHECK(!vks_stays_missing(5000, 5000 + VKS_STAYS_S - 1), "still being made");
+    CHECK(vks_stays_missing(5000, 5000 + VKS_STAYS_S), "not on its way any more");
+    run n = {0}; n.f = 1500; vkskip_step(&n.s, n.f, 0, n.dev, 0, 5);
+    int fired = 0; for (int i = 0; i < 2; i++) { n.f += VKS_WINDOW; n.work += 400; n.dev[VKS_UNMADE] += 600; fired = vkskip_step(&n.s, n.f, n.work, n.dev, n.other, 5); }
+    CHECK(fired && n.s.pct == 60 && !strcmp(n.s.causes, "shaders that could not be made 600"), "unmade shaders warn: %d percent, '%s'", n.s.pct, n.s.causes);
+    run few = {0}; few.f = 1500; vkskip_step(&few.s, few.f, 0, few.dev, 0, 5);
+    for (int i = 0; i < 2; i++) { few.f += VKS_WINDOW; few.work += 9800; few.dev[VKS_UNMADE] += 200; fired = vkskip_step(&few.s, few.f, few.work, few.dev, few.other, 5); }
+    CHECK(fired && few.s.pct == 2, "2 percent of shaders that never come are told, 2 percent of other causes are not");
+    CHECK(strstr(vks_advice(n.s.causes), "could not make") && strstr(vks_advice("pipelines not made 9, shaders that could not be made 1"), "may not suit"), "the advice follows the largest cause");
+
     // shaders missing from the pack (VKS_MISSING, BananaNative #356) count, and are named first when they are the largest cause: the launcher's notice then names no driver
     run m = {0}; m.f = 1500; vkskip_step(&m.s, m.f, 0, m.dev, 0, 5);
     m.f += VKS_WINDOW; m.work += 1000; m.dev[VKS_MISSING] += 9000; m.dev[VKS_SHADER] += 10; vkskip_step(&m.s, m.f, m.work, m.dev, m.other, 5);

@@ -2593,7 +2593,7 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
         vka_ly_put(&g_ly, h);
         if (same) { out->layer_gen = gen; program_cache(p->serial, out); return 1; }
     }
-    memset(out, 0, sizeof *out);
+    uint32_t miss_s = e ? out->miss_s : 0; memset(out, 0, sizeof *out);   // (kept over a layer's growth: the program still waits)
     int ok = lib_ready();
     if (!ok) return 0;
     // A program with a shader the prepared library lacks takes its other stages from the layer too, where the layer has them: the layer built the program's vertex shader padded for
@@ -2627,7 +2627,7 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
         }
         if (!en) { en = prepared[i]; L = &g_lib; }
         if (!en) {
-            out->bad |= VKA_BAD_MISSING; missing = 1;
+            out->bad |= VKA_BAD_MISSING; missing = 1; out->miss_s = miss_s ? miss_s : (uint32_t)(now_ns() / 1000000000ull);
             miss_note(p, i, key);
             miss_compute(p, i, key);
             static _Atomic int n;
