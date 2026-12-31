@@ -259,6 +259,9 @@ static void *allocate(size_t n, size_t size) {
 #define VKA_PSO_PARTS_H
 #include "vulkan/vka_psoparts.h"
 #define __ANDROID__ 1
+int g_pt_workers;   // (vka_partwarm.c only makes modules earlier)
+void pt_warm(const ptpair *p, uint32_t n) { CHECK(n && n <= PT_WARM && p->vs); }
+void pt_warm_end(void) {}
 #include "vulkan/vka_psopartjobs.c"
 #include "vulkan/vka_psotwins.c"
 #include "vulkan/vka_psoparts.c"
@@ -455,9 +458,9 @@ static void inputs(void) {
 }
 // Go through the real store again after every interruption. An ordinary pixel name can hold the
 // forced shader in an old store. Keep those bytes at their old offset under the new name.
-static int passes(void *arg) { return (*(int *)arg)-- > 0; }
+static int passes(void *arg) { int *groups = arg; if (!g_pt_workers && *groups > 0) return 1; return (*groups)-- > 0; }   // (the first call only sizes the plan's workers)
 static int prepare(int groups) {
-    reads = builds = isolated = twinned = 0;
+    reads = builds = isolated = twinned = g_pt_workers = 0;
     int rc = nxhost_vk_prepare_parts(passes, &groups);
     pt_close();
     CHECK(pt_open(1) == 1);

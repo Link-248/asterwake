@@ -683,6 +683,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     const uint64_t forms = g_pt_n ? pt_forms_done(0) : 1; int renew = !forms;
     uint32_t tried = retry || renew ? pt_tried_open(renew) : 0;
     ptplan plan = {0}; uint8_t *seen = calloc(g_pt_n + 1, 1);
+    g_pt_workers = pt_slots(limit(arg), 0);
     int planned = seen && pt_jobs(&plan, all, n, retry, renew, seen);
     uint64_t next = plan.staged ? plan.staged : 1;
     if (planned && forms != next) {

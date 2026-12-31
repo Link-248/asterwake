@@ -274,9 +274,15 @@ int pt_stage_list(ptplan *a) {
     if (f) { if (used || ferror(f)) a->listed = 0; fclose(f); }
     return 1;
 }
+static int pt_ordinary(ptplan *a, const ptpair *all, uint32_t n) {
+    int ok = 1;
+    for (uint32_t i = 0; i < n && ok; i++) { if (!(i % PT_WARM)) pt_warm(all + i, n - i < PT_WARM ? n - i : PT_WARM); ok = pt_forms(a, all[i], NULL); }
+    pt_warm_end();
+    return ok;
+}
 int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen) {
     *a = (ptplan){.had = g_pt_n, .retry = retry, .renew = renew, .seen = seen, .typed = vka_pass_typed(TYPED_ASK)};
-    for (uint32_t i = 0; i < n; i++) if (!pt_forms(a, all[i], NULL)) return 0;
+    if (!pt_ordinary(a, all, n)) return 0;
     a->listed = a->total != 0;   // at least one usable pair from the list or library, before adding recipes
     size_t o = 0; int ok, more = 0; pwrec r; const uint8_t *kb;
     if (g_pw_load_len) {

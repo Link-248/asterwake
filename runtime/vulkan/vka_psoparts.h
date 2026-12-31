@@ -28,6 +28,10 @@ typedef struct {
     ptjob *job; uint32_t n, cap, had, total, left, count[PT_REASONS], starts, recipes, limit; uint64_t used, staged;
     uint8_t *seen; int retry, renew, typed, listed; uint16_t programs;   // seen: 1 met, 2 an older store may have this name on another sample mode
 } ptplan;
+enum { PT_WARM = 128 };   // pairs whose shaders are read ahead of the plan at once (vka_partwarm.c)
+extern int g_pt_workers;
+void pt_warm(const ptpair *p, uint32_t n);
+void pt_warm_end(void);
 typedef struct { pstate *P; vka_part_twin t; uint32_t made; } pt_twin;   // a form the plain part's compile gives too (vka_psotwins.c)
 uint64_t pt_name(const pstate *P, const vka_gkey *k, const gpl_parts *G, int fs);
 void pt_twins(ptplan *a);
