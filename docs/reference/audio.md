@@ -285,6 +285,20 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Fix:** `hle_audio.c` gained the 4-argument hook, which opens through the same `out_open_at` and leaves the release event NULL (`out_open_at(g, NULL, name, param, __builtin_return_address(0))`), so the output polls its released buffers. The log then reads `OpenAudioOut … , no release event (the game polls)`.
 - **Found on:** [Well Dweller](../../titles/0100217023F6C000/README.md) (SDK 22.2.0); the game's first `AudioOut` is the "DeviceOut" form, the second its 48 kHz music output.
 
+### Two opens for the last AudioOut slot
+
+- **Symptom:** opening an output ends the process with `more than 8 AudioOuts open at once`.
+- **Cause:** two opens could see the same free slot, both start their workers and both publish a guest object. The second then had no slot to put its output in.
+- **Fix:** reserve the slot under the registry lock before setup. Keep the unfinished output private until the helper returns. An overlapping open with no room gets ResultOutOfResource.
+- **Check:** `t_audio.c` starts a second open during the last output's event binding, checks the result and object map, then closes and reuses the slot.
+
+### Output channel counts beyond the device capacity
+
+- **Symptom:** a wide output can corrupt the silent sink's stack as playback starts or the device disconnects.
+- **Cause:** the output advertised any positive channel count. At 96 kHz, five milliseconds of nine-channel PCM16 take 8,640 bytes. The sink held 7,696 bytes and the resampler could process eight channels. The stream interface also narrowed the count to 16 bits before opening its AudioOut.
+- **Fix:** use the resampler's channel limit for the sink, feeder, format query and both opens. Refuse wider outputs with InvalidChannelCount before allocating a stream or narrowing the count. AudioOut still takes zero as the stereo default.
+- **Check:** `t_audio` opens eight channels and refuses nine at the maximum rate. `t_output_stream` checks both the query and the open, including a count that would narrow to two.
+
 ### AudioOut at another rate than 48 kHz
 
 - **Symptom:** `AudioOut sample rate 44100 not supported`, and the game ends at boot.
@@ -472,6 +486,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Fix:** the render thread plays the renderer's output at the game's pace (`audio_sync.c`; presented frames from the present thread over the game's frame rate, against real time, and the sound's lead), and the next render moves by the frames it gave out. By default (`DM_AUDIO_FOLLOW=1`) it follows within 1 % only, through a resampler (inaudible). Following in full (a WSOLA time-stretch, pitch kept, down to 0.5) is `DM_AUDIO_FOLLOW=2` only: turned on automatically for a game seen pausing and restarting a group of voices within 300 ms twice within 60 s while it ran slow, it slowed and stretched the sound under a frame rate cap below the game's own rate (Breath of the Wild, Tears of the Kingdom at a 30 to 45 fps cap), which makes a game do exactly that. That sign is now only logged once (`audio sync: the game paused and restarted its sound twice`). `DM_AUDIO_FOLLOW=0` off.
 - **Found on:** [Super Mario Odyssey](../../titles/0100000000010000/README.md) 1.4.1 on the AYN Thor. Not run with this tree yet.
 - **Check:** `t_audio_sync` (`make -C runtime/tests GAME=<id> audio-sync`: fixed tempos keep length and pitch with no clicks, a tempo of 1 is sample-exact, the default stays within 1 %); on the phone, with `DM_LOG=audio`, the `audio sync: game … of real time` lines give the pace, the lead and the tempo, and a `DM_AUDIO_DUMP` shows no runs of exact zeros inside the sound.
+
+### Reading the input stream format
+
+- **Symptom:** a game faults on the first load through the result of `GetInputStreamFormat`. The address contains the sample format and channel count.
+- **Cause:** the caller expects a reference to `StreamFormat`. Returning the 12-byte structure by value puts its first two fields in x0 and the rate in w1. The caller then uses those fields as a pointer.
+- **Fix:** return the address of the opened stream's format, as in `GetOutputStreamFormat`. An unopened stream has a constant default format with a stable address.
+- **Check:** `t_audio` keeps a reference across a query on a second stream with another format and checks the default before opening and after closing.
 
 ### The Switch 2's built-in microphone, muted
 

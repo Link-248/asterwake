@@ -236,6 +236,32 @@ static void crash_code(uint64_t pc) {
     if (pc < 16 || (pc & 3) || plat_mem_read(pc - 16, w, sizeof w)) return;
     fprintf(stderr, "[dm] code up to pc: %08x %08x %08x %08x %08x\n", w[0], w[1], w[2], w[3], w[4]);
 }
+// SP itself may be in the guard on overflow. Read through the kernel, splitting at page
+// boundaries so an unreadable page on either side does not cost us the readable frames.
+static void crash_stack(uint64_t sp, uint64_t fp) {
+    uint64_t words[32];
+    int aligned = sp && !(sp & 7);
+    fprintf(stderr, "[dm] fp=%#llx  0x100 bytes below sp:", (unsigned long long)fp);
+    if (aligned && sp >= sizeof words && !plat_mem_read(sp - sizeof words, words, sizeof words))
+        for (int i = 0; i < 32; i++) fprintf(stderr, "%s%llx", i % 4 ? " " : "\n[dm]   ", (unsigned long long)words[i]);
+    fprintf(stderr, "\n[dm] stack scan sp=%#llx:", (unsigned long long)sp);
+    size_t page = plat_page_size();
+    for (int i = -32, n = 0, count; aligned && i < 512 && n < 24; i += count) {
+        uint64_t addr = sp + i * 8;
+        count = (int)((page - (addr & (page - 1))) / 8);
+        if (count > 32) count = 32;
+        if (count > 512 - i) count = 512 - i;
+        if (plat_mem_read(addr, words, count * sizeof *words)) continue;
+        for (int j = 0; j < count && n < 24; j++) {
+            uint64_t v = dm_code_addr(words[j]); Dl_info di;
+            if (v < 0x100000000ull || (v & 3)) continue;
+            int mod = -1; for (int k = 0; k < g_nmod; k++) { uint64_t b = (uint64_t)(uintptr_t)g_mod[k].base; if (v >= b && v < b + g_mod[k].size) mod = k; }
+            if (mod >= 0) { fprintf(stderr, " [%+d]%s+%#llx", (i + j) * 8, g_mod[mod].name, (unsigned long long)(v - (uint64_t)(uintptr_t)g_mod[mod].base)); n++; }
+            else if (dladdr((void *)v, &di) && di.dli_sname && di.dli_fname && strstr(di.dli_fname, "dmhost")) { fprintf(stderr, " [%+d]%s+%#llx", (i + j) * 8, di.dli_sname, (unsigned long long)(v - (uint64_t)di.dli_saddr)); n++; }
+        }
+    }
+    fputc('\n', stderr);
+}
 static void on_crash(int sig, siginfo_t *si, void *uc_) {
     ucontext_t *uc = uc_;
     if (sig == SIGTRAP && g_trap_hook && g_trap_hook(uc)) return;
@@ -304,7 +330,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         fault_report_ns = watch_now_ns();
     }
     crash_gate(sig);
-    void (*note)(void) = atomic_load(&g_crash_note); if (note && sig != SIGALRM && sig != SIGABRT) note();
+    void (*note)(void) = atomic_load(&g_crash_note); if (note && sig != SIGALRM) note();
     crash_gpu_dump();
     // The stderr lock may be held by another thread (stuck or suspended): the fprintf below would hang with it, the time limit's SIGALRM could not end the run, and the log would get nothing.
     // If it still cannot be taken after 1 s, write a single line with write() (pc / lr as module offsets) and exit. When this thread itself holds the lock, ftrylockfile still succeeds (file locks are recursive), unaffected
@@ -334,21 +360,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         fputc('\n', stderr);
     }
     crash_code(PLAT_UC_PC(uc)); dm_backtrace(PLAT_UC_FP(uc));
-    // Stack scan: when the frame chain is broken (a return address was overwritten, pc = lr lands on garbage) the backtrace prints nothing; scan 512 words up from sp and list everything that resolves to a module / host symbol (nearest callers first)
-    {   uint64_t sp = PLAT_UC_SP(uc);   // The frame just popped (when a return address was overwritten, the bad value and the leftovers of whatever overwrote it sit below sp)
-        fprintf(stderr, "[dm] fp=%#llx  0x100 bytes below sp:", (unsigned long long)PLAT_UC_FP(uc));
-        for (int i = -32; i < 0 && sp && !(sp & 7); i++) fprintf(stderr, "%s%llx", (i + 32) % 4 ? " " : "\n[dm]   ", (unsigned long long)((uint64_t *)sp)[i]);
-        fputc('\n', stderr); }
-    {   uint64_t sp = PLAT_UC_SP(uc); int n = 0;
-        fprintf(stderr, "[dm] stack scan sp=%#llx:", (unsigned long long)sp);
-        for (int i = -32; i < 512 && n < 24 && sp && !(sp & 7); i++) {
-            uint64_t v = dm_code_addr(((uint64_t *)sp)[i]); Dl_info di;
-            if (v < 0x100000000ull || (v & 3)) continue;
-            int mod = -1; for (int k = 0; k < g_nmod; k++) { uint64_t b = (uint64_t)(uintptr_t)g_mod[k].base; if (v >= b && v < b + g_mod[k].size) mod = k; }
-            if (mod >= 0) { fprintf(stderr, " [%+d]%s+%#llx", i * 8, g_mod[mod].name, (unsigned long long)(v - (uint64_t)(uintptr_t)g_mod[mod].base)); n++; }
-            else if (dladdr((void *)v, &di) && di.dli_sname && di.dli_fname && strstr(di.dli_fname, "dmhost")) { fprintf(stderr, " [%+d]%s+%#llx", i * 8, di.dli_sname, (unsigned long long)(v - (uint64_t)di.dli_saddr)); n++; }
-        }
-        fputc('\n', stderr); }
+    crash_stack(PLAT_UC_SP(uc), PLAT_UC_FP(uc));
     if (g_dump_hook) g_dump_hook();
 #if PLAT_ANDROID
     // Hand the signal on to the handler that was there before ours (debuggerd's, behind ART's libsigchain), so the phone also writes a tombstone and logs a native backtrace with

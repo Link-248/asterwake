@@ -149,6 +149,12 @@ class ExitNotice(unittest.TestCase):
         self.assertEqual(self.java('line', 'java.lang.IllegalStateException', 'two\nlines'), 'java.lang.IllegalStateException: two lines')
         self.assertEqual(self.java('line', 'java.lang.NullPointerException', '-'), 'java.lang.NullPointerException')
 
+    def test_a_crash_without_an_update_points_to_it(self):
+        crash, base = 'The game ran into an error and crashed.', self.file(RUN + 'base_only=1\nstate=native\n')
+        self.assertIn('some games only start with their update', self.java('tip', base, crash))
+        self.assertEqual(self.java('tip', base, 'Android closed it because it stopped responding.'), '')
+        self.assertEqual(self.java('tip', self.file(RUN + 'state=native\n'), crash), '')
+
     def test_meaning_text_builder(self):
         self.assertEqual(self.java('meaning', 'What happened.', 'Technical cause.'), 'What happened.\\n\\nTechnical cause.')
         self.assertEqual(self.java('meaning', 'What happened.', '-'), 'What happened.')

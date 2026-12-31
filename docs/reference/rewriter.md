@@ -489,6 +489,20 @@ Where no padding lies within reach of both ends, `reach_via` takes two hops (202
 - **Check:** on Sunshine 1.1.4, 24 of 30 synthetic resampler cases differed from the original with the old rewrite. All 30 match the original PCM and final state with the new rewrite, and all returns restore `sp`. `test_x18_select.py` checks both source positions and widths with an unmapped guest stack, and checks that live registers are rejected.
 - **Found on:** Super Mario Sunshine (upstream nxnative; no profile in this repository) ([issue #2623](https://github.com/seedds/nxnative/issues/2623#issuecomment-6949393946)).
 
+### Stack writeback while loading or storing x18
+
+- **Symptom:** after a large stack pop that loads x18, two unrelated registers contain stack data. A large push can stop preparation at an `sp delta` assertion.
+- **Cause:** the stub saved its temporary pair at sp−112 and restored it relative to the new sp. A pop of 416 bytes requires a displacement of −528. The pair load encodes multiples of eight from −512 through 504, so the offset wrapped to +496. A four-byte pop also lost four bytes of the displacement.
+- **Fix:** `rewrite_x18.py` changes sp outside the save and restore. The stub can omit the old slot read on a load or the slot write on a store. Authenticated loads keep their writeback and use a temporary base for the restore.
+- **Check:** `test_x18_stack.py` checks the effective addresses, stack change and instruction count for both target layouts and the base adjustment on authenticated loads.
+
+### A stack access through sp collides with the x18 save
+
+- **Symptom:** a load of x18 from just below sp reads another register's value, or a store changes an unrelated register.
+- **Cause:** the x18 stub spilled its scratch pair into the 16 bytes below sp. A load from sp−8 read the second spill. A pair store at sp−24 overwrote the first spill before the restore.
+- **Fix:** place the pair below the access. For a transfer spanning sp−16, push and pop the pair and adjust the guest displacement. This keeps both registers within the suspended thread's stack scan without growing the stub.
+- **Check:** `test_x18_stack.py` checks negative offsets, including unaligned single transfers and a pair crossing the spill boundary.
+
 ### Stack pointer writes through x18
 
 - **Symptom:** `jump table <addr>` assertion in `patch_nso.py`, in a Unity / IL2CPP `main`, at an `alloca` (`mov sp, x18`).
@@ -534,6 +548,13 @@ Where no padding lies within reach of both ends, `reach_via` takes two hops (202
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md), the first game booted on Android (arm64 emulator).
 
 ## Relocations and module layout
+
+### Empty entries in an AArch64 relocation table
+
+- **Symptom:** the loader faults in `relocate` at startup trying to write the first word of an executable module.
+- **Cause:** an all-zero RELA entry has type `R_AARCH64_NONE`. It describes no change to the image. Treating it as a symbol relocation bound symbol zero and used the offset zero as a destination in the already sealed text.
+- **Fix:** `runtime/guest/loader.c` checks the relocation type before using the symbol or the slot, including when rebinding imports on an NRO load or unload and when computing `DM_LOADHASH`.
+- **Check:** `runtime/tests/t_nro.c` mixes empty entries and a named `NONE` with live imports. The header and data stay intact while the imports bind and rebind.
 
 ### Packed relative relocations (DT_RELR)
 

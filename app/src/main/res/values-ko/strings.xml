@@ -999,6 +999,7 @@
     <string name="err_the_game_reached_something_the">게임이 앱에서 아직 처리할 수 없는 부분에 도달해서 중지됐어요.</string>
     <string name="err_the_game_ran_into_an">게임에서 오류가 발생해 충돌했어요.</string>
     <string name="err_the_game_files_are_damaged">게임 파일 일부를 읽지 못한 뒤 게임이 충돌했어요. 게임 파일이 손상되었을 수 있어요. 파일을 다시 복사한 다음 게임을 다시 준비하세요.</string>
+    <string name="err_try_the_update">이 게임은 업데이트 없이 실행되고 있어요. 업데이트가 있다면 추가하세요. 업데이트가 있어야만 시작되는 게임도 있어요.</string>
     <string name="err_the_app_ran_into_an">앱에서 오류가 발생해 게임을 종료해야 했어요.</string>
     <string name="err_the_game_stopped_unexpectedly">게임이 예기치 않게 중지됨</string>
     <string name="ready_missing_degraded">"없음(기능 저하): "</string>

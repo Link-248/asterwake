@@ -171,6 +171,13 @@ public final class ExitNotice {
         }
     }
 
+    /** What to try after a crash of a game played without an update ("base_only" in the record): early builds of some games stop at the start. "" when it does not apply */
+    public static String updateTip(Map<String, String> rec, String cause) {
+        boolean crashed = NATIVE().equals(cause) || FATAL().equals(cause) || HOST_ERROR().equals(cause);
+        return crashed && "1".equals(rec.get("base_only"))
+                ? "\n\n" + Words.s("err_try_the_update", "This game runs without an update. If it has one, add it: some games only start with their update.") : "";
+    }
+
     /** The notice's text: the game's name and the sentence, then where to find the details */
     public static String message(String name, String cause) { return message(name, cause, null); }
 

@@ -498,8 +498,9 @@ static void relocate(module_t *m) {
     for (int t = 0; t < 2; t++)
         for (uint64_t i = 0; i < rl.n[t]; i++) {
             const Elf64_Rela *r = &rl.tab[t][i];
-            uint64_t *where = (uint64_t *)(m->base + r->r_offset);
             unsigned type = ELF64_R_TYPE(r->r_info), si = ELF64_R_SYM(r->r_info);
+            if (type == R_AARCH64_NONE) continue;   // no slot, even when the entry names a symbol
+            uint64_t *where = (uint64_t *)(m->base + r->r_offset);
             if (type == R_AARCH64_RELATIVE) { *where = (uint64_t)m->base + r->r_addend; cnt[0]++; continue; }
             const Elf64_Sym *s = &m->symtab[si]; int other, weak0;
             uint64_t v = bind_sym(m, s, &other, &weak0);
@@ -590,7 +591,7 @@ static unsigned rebind(module_t *k, module_t *nm, int load) {
         for (uint64_t i = 0; i < rl.n[t]; i++) {
             const Elf64_Rela *r = &rl.tab[t][i];
             unsigned type = ELF64_R_TYPE(r->r_info);
-            if (type == R_AARCH64_RELATIVE) continue;
+            if (type == R_AARCH64_NONE || type == R_AARCH64_RELATIVE) continue;
             const Elf64_Sym *s = &k->symtab[ELF64_R_SYM(r->r_info)];
             uint64_t *where = (uint64_t *)(k->base + r->r_offset), add = type == R_AARCH64_JUMP_SLOT ? 0 : (uint64_t)r->r_addend, cur = *where - add;
             if (load ? s->st_shndx || !module_sym(nm, k->strtab + s->st_name) : !(cur >= lo && cur < hi)) continue;
@@ -650,19 +651,14 @@ void loader_hash_log(void) {
     for (int k = 0; k < g_nmod; k++) {
         module_t *m = &g_mod[k];
         uint8_t *cp = malloc(m->size); memcpy(cp, m->base, m->size);
-        uint64_t rela = 0, relasz = 0, jmprel = 0, pltsz = 0, relr = 0, relrsz = 0;
-        for (const Elf64_Dyn *d = m->dyn; d->d_tag; d++) switch (d->d_tag) {
-            case DT_RELA: rela = d->d_un.d_ptr; break; case DT_RELASZ: relasz = d->d_un.d_val; break;
-            case DT_JMPREL: jmprel = d->d_un.d_ptr; break; case DT_PLTRELSZ: pltsz = d->d_un.d_val; break;
-            case DT_RELR: relr = d->d_un.d_ptr; break; case DT_RELRSZ: relrsz = d->d_un.d_val; break;
-        }
+        relocs_t rl = relocs_of(m);
         // DT_RELR slots: subtracting the base makes them address-independent (done on the copy, reusing relr_apply's walk)
-        if (relr) { uint8_t *b = m->base; m->base = cp; relr_apply(m, relr, relrsz, -(uint64_t)b); m->base = b; }
-        const Elf64_Rela *tabs[2] = {(const Elf64_Rela *)(m->base + rela), (const Elf64_Rela *)(m->base + jmprel)};
-        uint64_t sizes[2] = {relasz, pltsz}; unsigned nslot = 0;
+        if (rl.relr) { uint8_t *b = m->base; m->base = cp; relr_apply(m, rl.relr, rl.relrsz, -(uint64_t)b); m->base = b; }
+        unsigned nslot = 0;
         for (int t = 0; t < 2; t++)
-            for (uint64_t i = 0; i < sizes[t] / sizeof(Elf64_Rela); i++) {
-                const Elf64_Rela *r = &tabs[t][i]; uint64_t tok[1] = {0};
+            for (uint64_t i = 0; i < rl.n[t]; i++) {
+                const Elf64_Rela *r = &rl.tab[t][i]; uint64_t tok[1] = {0};
+                if (ELF64_R_TYPE(r->r_info) == R_AARCH64_NONE) continue;
                 if (ELF64_R_TYPE(r->r_info) != R_AARCH64_RELATIVE) {
                     uint64_t v = *(const uint64_t *)(m->base + r->r_offset); int hit = 0;
                     for (int j = 0; j < g_nmod; j++) if (v >= (uint64_t)g_mod[j].base && v < (uint64_t)g_mod[j].base + g_mod[j].size) { tok[0] = 1 + j; hit = 1; break; }
@@ -674,8 +670,9 @@ void loader_hash_log(void) {
             }
         plat_sha256_t c; plat_sha256_init(&c); plat_sha256_update(&c, cp, m->size);
         for (int t = 0; t < 2; t++)                                // Token tails (addend / offset) are appended in slot order, and together with the slot head uniquely determine the slot value
-            for (uint64_t i = 0; i < sizes[t] / sizeof(Elf64_Rela); i++) {
-                const Elf64_Rela *r = &tabs[t][i]; uint64_t tail = (uint64_t)r->r_addend;
+            for (uint64_t i = 0; i < rl.n[t]; i++) {
+                const Elf64_Rela *r = &rl.tab[t][i]; uint64_t tail = (uint64_t)r->r_addend;
+                if (ELF64_R_TYPE(r->r_info) == R_AARCH64_NONE) continue;
                 if (ELF64_R_TYPE(r->r_info) != R_AARCH64_RELATIVE) {
                     uint64_t v = *(const uint64_t *)(m->base + r->r_offset);
                     for (int j = 0; j < g_nmod; j++) if (v >= (uint64_t)g_mod[j].base && v < (uint64_t)g_mod[j].base + g_mod[j].size) { tail = v - (uint64_t)g_mod[j].base; break; }

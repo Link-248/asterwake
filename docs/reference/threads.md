@@ -30,6 +30,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Source:** Atmosphère libmesosphere `svc/kern_svc_thread.cpp`, `kern_svc_info.cpp`, `kern_svc_activity.cpp`, `kern_svc_synchronization.cpp`, `kern_k_capabilities.cpp`; switchbrew.org/wiki/NPDM. Switch 1; a Switch 2 is assumed to answer the same.
 - **Check:** `t_thread_answers` (75 answers), `t_svc_memory`, `test_nup.py` `test_jvm`. Not run on a device.
 
+### Thread time uses a different rate from the system counter
+
+- **Symptom:** a Switch 2 thread reports about 61 percent of its actual CPU time through `GetInfo(ThreadTickCount)`.
+- **Cause:** one second of CPU time always became 19,200,000 ticks. The Switch 2 SDK interprets those ticks at 31,250,000 Hz.
+- **Fix:** use the system counter's SDK selection when converting microseconds, both at a move between cores and when reading a thread's time.
+- **Check:** `t_thread_answers.c` supplies exactly one CPU second for each SDK and checks both the current core and all cores. It also compares totals across real moves.
+
 ### Starting a higher-priority thread on the caller's core
 
 - **Symptom:** a parent returns from `StartThread` before a newly runnable higher-priority child pinned to its core finishes its work (deterministic regression, not attributed to a game failure).
@@ -73,6 +80,19 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Cause:** the Boehm collector pauses each thread, reads its registers for roots and scans its stack. `SetThreadActivity` (0x32) and `GetThreadContext3` (0x33) were placeholders that only reported success: threads kept running and the context was empty, so roots held only in registers were missed.
 - **Fix:** both really pause and report registers (`hle_thread.c`). A thread inside an SVC counts as paused at once, with the gate frame as its context (`thr_svc_enter` / `thr_svc_leave` around every gate SVC; it waits at the SVC exit while paused). A thread in guest code gets SIGUSR2, and the handler saves the ucontext and waits there. A thread in host code is retried every 100 µs. The context is Horizon's 0x320-byte `ThreadContext`.
 - **Found on:** Unity / IL2CPP titles in general.
+
+### A thread enters a wait during a register dump
+
+- **Symptom:** a full thread dump stops in `svc_thread_dump` with a second fault at address `0x98`, or a live diagnostic dump crashes the game.
+- **Cause:** a thread entered a blocking SVC after the dump saw no gate frame. The stack scan found the new frame but the register print still read x19 through the old null pointer. A frame could also disappear before the print.
+- **Fix:** `svc_frames` in `hle_thread.c` copies the stack pointer and registers from the same frame through the kernel and checks that the wait still owns that frame. The print uses only the copy.
+- **Check:** `t_svc_dump` enters a wait between reads, checks a stable frame and supplies an unreadable frame.
+### A pause inside ExitThread
+
+- **Symptom:** a collector reading registers after a worker exits can get stale registers or fault in `ctx_fill`.
+- **Cause:** `SetThreadActivity` can acknowledge a pause in the gate for `ExitThread`. That call never returns through `thr_svc_leave`. The thread handle stayed open with its paused flag set and its frame pointing into a retired pthread stack.
+- **Fix:** `thread_exit` clears the paused flag and frame under the scheduler lock before signalling waiters. `GetThreadContext3` then returns InvalidState for the ended thread.
+- **Check:** `t_thread_activity` reads a known register during the pause, joins the worker and tries again through the same open handle.
 
 ### SVCs leave the stack below sp untouched
 
@@ -162,6 +182,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Found on:** every game (player reports; seen on the test phone with `dumpsys activity`).
 
 ## Synchronization and address arbitration
+
+### Unknown address arbiter operations
+
+- **Symptom:** a refused operation changes a synchronization word or puts a thread to sleep.
+- **Cause:** an unknown `WaitForAddress` type fell through to the less-than test. An unknown `SignalToAddress` type followed the increment-and-wake path.
+- **Fix:** check the 32-bit operation before accessing the word or wait queue. Types outside 0–3 for a wait or 0–2 for a signal return InvalidEnumValue (0xF001).
+- **Check:** `t_thread_answers` exercises each upper bound and −1, checks that a refused signal leaves the word alone, then decrements and increments it with supported operations.
 
 ### `SignalToAddress` type 2 with count ≤ 0
 
@@ -297,6 +324,13 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 - **Check:** a temporary per-thread count of the yields only this rule keeps in a run, and of the back-off sleeps those runs then took, on boots and play of other games: Tears of the Kingdom's main thread and ModuleSystem workers about 0.1% of their yields (761 of 926,116 on the main thread in 120 s) and no back-off sleep; Breath of the Wild outdoors at most 7 per thread in 150 s, no back-off sleep; Three Houses up to 95 per thread, Donkey Kong Country: Tropical Freeze about 1,000 on the main thread, neither with a back-off sleep from them; Kirby at most 1; Celeste, BALL x PIT, Bayonetta and Ghost Trick none. Their frame rates matched `main` in runs that kept the window's focus (a run whose window loses focus to another app drops to about 30 fps, on `main` as well).
 
 ## Events and notifications
+
+### Creating an event with one handle left
+
+- **Symptom:** creating an event stops the process with `FATAL handle table full` or faults in the host if allocation fails.
+- **Cause:** a kernel event needs two handles. SVC 0x45 assumed the event allocation succeeded and used a fatal allocation for each handle, even when only one slot remained.
+- **Fix:** `event_handles` in `hle_thread.c` gives the game both ends together. It releases a lone slot before unlocking and returns `OutOfHandles` (0xd201) or `OutOfResource` (0xce01) if the event itself could not be allocated.
+- **Check:** `t_thread_close` leaves one free slot, then none, fails the allocation separately and checks that the next event can still be signalled, reset and closed.
 
 ### Service-event producers follow the binding lifetime
 

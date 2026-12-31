@@ -3,33 +3,54 @@
 #include "vka_pso_parts.h"
 void crash_set_wait_dump(void (*fn)(void));
 void crash_set_note(void (*fn)(void));
-// The driver crashed while it compiled (vka_pwbusy.h vkpc_*): what this thread was compiling, one line more in <cache file>.crashed. In a signal handler: no libc state, and no lock but the save queue's, which a thread inside the driver does not hold
+int plat_maps_count(int *max);
+// The driver crashed while it compiled (vka_pwbusy.h vkpc_*): the compile the crash speaks against (vkpc_blame), one line more in <cache file>.crashed. The signal handler can interrupt a queue operation, so it must take no locks
 static char g_crash_path[1100];
 static vkpc_log g_crashed;
 static uint64_t g_crash_driver;   // set once (crash_load), before the first compile
 static _Atomic uint64_t g_crash_key;   // the shader whose compile crashed, as the busy list names it (build_end's key)
-static void build_crashed(void) {
-    pid_t me = gettid();
+static int build_blamed(char line[VKPC_LINE], uint64_t *key) {
+    struct { uint64_t pre, fs, key; } builds[NBUILD];
+    pid_t me = gettid(); int own = -1, oldest = -1, mx = 0; uint64_t since = UINT64_MAX, now = now_ns();
     for (int i = 0; i < NBUILD; i++) {
-        uint64_t a = atomic_load(&g_build[i].id[0]), b = atomic_load(&g_build[i].id[1]);
-        if (atomic_load(&g_build[i].tid) != me || !(a | b) || !g_crash_path[0]) continue;
-        char ln[VKPC_LINE]; vkpc_line(ln, a, b);
-        int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-        if (fd >= 0) { if (write(fd, ln, sizeof ln) < 0) {} fsync(fd); close(fd); }
-        // What the run made since the last save goes to the file first, or every start makes it again on its way to the next such shader: Ocarina on PanVK crashed about 20 s into
-        // the hold, before the first save was due, start after start (Pixel 9 Pro, 2026-12-25). 5 s: crash.c ends the process 15 s after the fault, and the report comes after this
-        uint64_t vs = atomic_load(&g_build[i].vs); atomic_store(&g_crash_key, vs ? vs : atomic_load(&g_build[i].fs));
-        if (g_sv_up) vka_save_crash(&g_save_queue, 5000);
-        return;
+        const struct build_state *b = &g_build[i];
+        pid_t tid = atomic_load(&b->tid);
+        if (tid <= 0) continue;
+        // Another worker may finish and reuse its slot even before the map count ends.
+        // Take both identities together while the same build still owns it.
+        uint64_t t0 = atomic_load(&b->t0), vs = atomic_load(&b->vs);
+        builds[i].pre = atomic_load(&b->id[0]);
+        builds[i].fs = atomic_load(&b->id[1]);
+        builds[i].key = vs ? vs : atomic_load(&b->fs);
+        if (!(builds[i].pre | builds[i].fs) || atomic_load(&b->tid) != tid || atomic_load(&b->t0) != t0) continue;
+        if (tid == me && own < 0) own = i;
+        if (t0 < since) { since = t0; oldest = i; }
     }
+    if (oldest < 0) return 0;
+    int maps = plat_maps_count(&mx);
+    int i = vkpc_blame(own, oldest, now > since ? now - since : 0, maps, mx);
+    if (i < 0) return 0;
+    vkpc_line(line, builds[i].pre, builds[i].fs);
+    *key = builds[i].key;
+    return 1;
+}
+static void build_crashed(void) {
+    char ln[VKPC_LINE]; uint64_t key;
+    if (!g_crash_path[0] || !build_blamed(ln, &key)) return;
+    int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd >= 0) { if (write(fd, ln, sizeof ln) < 0) {} fsync(fd); close(fd); }
+    // What the run made since the last save goes to the file first, or every start makes it again on its way to the next such shader: Ocarina on PanVK crashed about 20 s into
+    // the hold, before the first save was due, start after start (Pixel 9 Pro, 2026-12-25). 5 s: crash.c ends the process 15 s after the fault, and the report comes after this
+    atomic_store(&g_crash_key, key);
+    if (g_sv_up) vka_save_crash(&g_save_queue, 5000);
 }
 // The import's process has no crash.c handler: one of its own, which hands the fault on to the one before it (the tombstone)
 static struct sigaction g_import_prev[NSIG];
-static void import_fault(int sig, siginfo_t *si, void *uc) { (void)si; (void)uc; int e = errno; build_crashed(); errno = e; sigaction(sig, &g_import_prev[sig], NULL); }   // (returns: the instruction faults again)
+static void import_fault(int sig, siginfo_t *si, void *uc) { (void)si; (void)uc; int e = errno; build_crashed(); errno = e; sigaction(sig, &g_import_prev[sig], NULL); if (sig == SIGABRT) raise(sig); }   // (returns: the instruction faults again; an abort is sent again)
 static void build_reg(void) {
     crash_set_wait_dump(vka_pso_wait_dump);
     if (!vka_importing) { crash_set_note(build_crashed); return; }
-    static const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE};
+    static const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT};
     struct sigaction sa = {.sa_sigaction = import_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK}; sigemptyset(&sa.sa_mask);
     for (unsigned i = 0; i < sizeof sigs / sizeof *sigs; i++) sigaction(sigs[i], &sa, &g_import_prev[sigs[i]]);
 }

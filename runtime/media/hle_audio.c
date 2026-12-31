@@ -62,6 +62,7 @@ typedef struct {
 // started a silent sink, then Start started a second one over the same single-consumer queues (or the stream beside it); a Stop racing a suspend joined a sink that never existed
 #define AOMAX 8
 static aout *g_aos[AOMAX];
+static bool g_opening[AOMAX];   // slots reserved while setup runs outside the lock
 static pthread_mutex_t g_aos_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_suspended;
 // The app's volume (DM_AUDIO_VOLUME, 0 to 100 % at the start; nxhost_audio_volume live from the in-game panel): a gain on every output, the audio renderer's too, after the
@@ -204,7 +205,7 @@ uint64_t dm_audio_render_calls(void) { return atomic_load_explicit(&g_render_cal
 // other, two-channel output (blocks of 21 ms) had none. A feeder thread takes the game's blocks at the pace the sound card plays them, 1.5 ms looks, into a ring of downmixed frames holding
 // one burst and 5 ms (aa_feeder); the callback plays from the ring, so it comes up short only when the game itself has nothing queued. A low-latency stream (a burst under 10 ms) is left
 // as it was, and DM_AUDIO_FEED=0 / 1 turns the ring off / on for any stream (docs/reference/audio.md)
-enum { FEED_RING = 8192, FEED_MIN_BURST = 480, FEED_CHUNK = 240, FEED_MAXCH = 8 };
+enum { FEED_RING = 8192, FEED_MIN_BURST = 480, FEED_CHUNK = 240, FEED_MAXCH = RS_MAXCH };
 struct aa_out { AAudioStream *s; aout *a; int rate, ch; nx_rs rs; int16_t *scratch; uint32_t scratch_frames; _Atomic int lost;
                 int16_t *ring; uint32_t target; _Atomic uint32_t rh, rt; pthread_t ft; _Atomic int frun; int fon; };   // the ring, in frames of 48 kHz at the device's channels
 static void *aa_feeder(void *p) {
@@ -369,7 +370,7 @@ static void out_open(aout *a) {
 // making it up would pull hundreds of times in one go (seconds' worth), releasing all of the game's buffers and logging hundreds of underruns; a suspended console does not play that stretch either
 __attribute__((weak)) int dm_guest_suspended(void) { return 0; }   // hle_os.c's; the audio unit tests link this file without it
 static void *null_sink(void *p) {
-    aout *a = p; uint8_t scratch[(RATE_MAX / 200 + 1) * 2 * 8]; dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);   // paces the game's audio in real time
+    aout *a = p; uint8_t scratch[(RATE_MAX / 200 + 1) * 2 * RS_MAXCH]; dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);   // paces the game's audio in real time
     uint64_t t = now_ns(); unsigned part = 0;   // 5 ms at 44.1 kHz is 220.5 frames: the remainder carries over, so a second still takes exactly the rate
     while (atomic_load_explicit(&a->null_run, memory_order_acquire)) {
         // The app suspended (dm_guest_suspend): its audio threads stand still and nothing needs pacing; a pull every 5 ms would wake this thread 200 times a second for
@@ -483,14 +484,15 @@ static Result out_open_at(void *g, void *ev, const char *name, const uint8_t *pa
     static _Atomic int nopen;
     int ch = *(const uint16_t *)(param + 4); int rate = *(const int32_t *)param;
     if (!ch) ch = 2;
-    // 0 is the system's default. Games on early SDKs open at another rate (Mega Man Legacy Collection, SDK 3.7: 44.1 kHz): the queue is played at it, the device side converts
+    if (ch > RS_MAXCH) return AUD_BAD_CHANNELS;   // the silent sink and resampler both need a whole frame
     if (!rate) rate = RATE;
     if (rate < RATE_MIN || rate > RATE_MAX) { LOG("[RED] AudioOut sample rate %d not supported (%d to %d Hz): the open fails", rate, RATE_MIN, RATE_MAX); return AUD_BAD_RATE; }
     if (dm_sdk_ounce() && objmap_get(g)) { LOG("[RED] AudioOut %p is already open: the open fails", g); return AUD_ALREADY_OPEN; }   // as the SDK does before it asks the service (22, OpenAudioOut)
     pthread_mutex_lock(&g_aos_lock);
-    int room = 0; for (int i = 0; i < AOMAX; i++) room |= !g_aos[i];
+    int slot = -1;
+    for (int i = 0; i < AOMAX; i++) if (!g_aos[i] && !g_opening[i]) { slot = i; g_opening[i] = true; break; }
     pthread_mutex_unlock(&g_aos_lock);
-    if (!room) { LOG("[RED] more than %d AudioOuts open at once: the open fails", AOMAX); return AUD_OUT_OF_RESOURCE; }   // the SDK's answer when its own list is full (2 long in 22)
+    if (slot < 0) { LOG("[RED] more than %d AudioOuts open at once: the open fails", AOMAX); return AUD_OUT_OF_RESOURCE; }   // the SDK's answer when its own list is full (2 long in 22)
     aout *a = calloc(1, sizeof *a); a->rate = rate;
     pthread_mutex_init(&a->m, NULL); a->event = ev; a->ch = ch;
     a->host_out = !lr && name && !strcmp(name, "AudioRenderer");   // aa_open's feeder ring default
@@ -510,9 +512,7 @@ static Result out_open_at(void *g, void *ev, const char *name, const uint8_t *pa
     if (use_stream) out_open(a);
     objmap_put(g, a);
     pthread_mutex_lock(&g_aos_lock);
-    int slot = -1; for (int i = 0; i < AOMAX; i++) if (!g_aos[i]) { slot = i; break; }
-    if (slot < 0) die("more than %d AudioOuts open at once", AOMAX);
-    g_aos[slot] = a;
+    g_aos[slot] = a; g_opening[slot] = false;
     pthread_mutex_unlock(&g_aos_lock);
     if (use_stream) { static pthread_once_t wd = PTHREAD_ONCE_INIT; pthread_once(&wd, out_watchdog_start); }
     out_info(g, rate, ch, STATE_STOPPED);
@@ -712,7 +712,7 @@ HLE_FORCE("_ZN2nn5audio19FlushAudioInBuffersEPNS0_7AudioInE", "flush the recordi
 
 // ---------- SDK 21's OutputStream (Xenoblade Chronicles 2's Switch 2 Edition, SDK 21.4.4) ----------
 enum { OS_NONE = 0, OS_STOPPED = 1, OS_STARTED = 2, OS_PCM8 = 1, OS_PCM16 = 2, OS_PCM24 = 3, OS_PCM32 = 4, OS_FLOAT = 5 };   // nn::audio::SampleFormat
-typedef struct { int32_t format, channels, rate; } os_format;   // nn::audio::StreamFormat, 12 bytes: returned in registers
+typedef struct { int32_t format, channels, rate; } os_format;   // nn::audio::StreamFormat, 12 bytes. Both stream getters return a reference.
 typedef struct { uint8_t key[64]; pthread_mutex_t m; os_format format; int ch, fmt, cap, queued, nblk, state; char name[64];
                  uint64_t writes, frames, refused, polls, polls_full, purges, purged, starts, stops, last_ns, t0_ns; int peak_queued; } ostream;   // the counters since the last log line (under m)   // key: the AudioOut's object (out_info writes its first 16 bytes)
 typedef struct { gbuf b; int frames; int16_t pcm[]; } oblock;
@@ -743,7 +743,7 @@ HLE_FORCE("_ZN2nn5audio32GetVirtualOutputDevicePropertiesEPNS0_23VirtualDevicePr
     return RES_OK;
 }
 // What a stream opens with: the device side converts any rate AudioOut takes, os_pcm16 every linear format. The query below gives the same answer, so a game that asks first and one that just opens agree
-static bool os_format_ok(int f, int ch, int rate) { return f >= OS_PCM8 && f <= OS_FLOAT && ch > 0 && (!rate || (rate >= RATE_MIN && rate <= RATE_MAX)); }
+static bool os_format_ok(int f, int ch, int rate) { return f >= OS_PCM8 && f <= OS_FLOAT && ch > 0 && ch <= RS_MAXCH && (!rate || (rate >= RATE_MIN && rate <= RATE_MAX)); }
 static void os_pcm16(int16_t *out, const void *data, size_t n, int fmt) {
     const uint8_t *b = data; const int32_t *w = data; const float *in = data;
     switch (fmt) {
@@ -756,7 +756,7 @@ static void os_pcm16(int16_t *out, const void *data, size_t n, int fmt) {
 }
 static Result os_open(void *g, void *ev, const int32_t *fmt, int frames, void *lr) {
     int f = fmt[0], ch = fmt[1], rate = fmt[2];
-    if (!os_format_ok(f, ch, rate) || frames <= 0) { LOG("[RED] OutputStream of sample format %d, %d channels, %d Hz, %d frames: not supported, the open fails", f, ch, rate, frames); return f < OS_PCM8 || f > OS_FLOAT ? AUD_BAD_FORMAT : ch <= 0 ? AUD_BAD_CHANNELS : frames <= 0 ? RES_FAIL : AUD_BAD_RATE; }
+    if (!os_format_ok(f, ch, rate) || frames <= 0) { LOG("[RED] OutputStream of sample format %d, %d channels, %d Hz, %d frames: not supported, the open fails", f, ch, rate, frames); return f < OS_PCM8 || f > OS_FLOAT ? AUD_BAD_FORMAT : ch <= 0 || ch > RS_MAXCH ? AUD_BAD_CHANNELS : frames <= 0 ? RES_FAIL : AUD_BAD_RATE; }
     if (!rate) rate = RATE;
     ostream *o = calloc(1, sizeof *o); if (!o) die("OutputStream calloc");
     pthread_mutex_init(&o->m, NULL); o->ch = ch; o->fmt = f; o->cap = frames; o->state = OS_STOPPED; o->format = (os_format){f, ch, rate};
@@ -918,7 +918,7 @@ HLE_FORCE("_ZN2nn5audio16CloseInputStreamEPNS0_15InputStreamTypeE", "close the i
 HLE_FORCE("_ZN2nn5audio16StartInputStreamEPNS0_15InputStreamTypeE", "start the input stream", Result, h_is_Start, void *g) { istream *s = objmap_get(g); if (!s) return RES_FAIL; s->state = OS_STARTED; return RES_OK; }
 HLE_FORCE("_ZN2nn5audio15StopInputStreamEPNS0_15InputStreamTypeE", "stop the input stream", void, h_is_Stop, void *g) { istream *s = objmap_get(g); if (s) s->state = OS_STOPPED; }
 HLE_FORCE("_ZN2nn5audio19GetInputStreamStateEPKNS0_15InputStreamTypeE", "input stream state: 0 not open, 1 stopped, 2 started", int, h_is_State, const void *g) { istream *s = objmap_get(g); return s ? s->state : OS_NONE; }
-HLE_FORCE("_ZN2nn5audio20GetInputStreamFormatEPKNS0_15InputStreamTypeE", "input stream format; 48 kHz mono PCM16 when not open", os_format, h_is_Format, const void *g) { istream *s = objmap_get(g); return s ? s->fmt : (os_format){OS_PCM16, 1, RATE}; }
+HLE_FORCE("_ZN2nn5audio20GetInputStreamFormatEPKNS0_15InputStreamTypeE", "input stream format; 48 kHz mono PCM16 when not open", const os_format *, h_is_Format, const void *g) { static const os_format none = {OS_PCM16, 1, RATE}; const istream *s = objmap_get(g); return s ? &s->fmt : &none; }
 HLE_FORCE("_ZN2nn5audio15ReadInputStreamEPNS0_15InputStreamTypeEPvi", "input stream: nothing recorded", int, h_is_Read, void *g, void *buf, int frames) { (void)g; (void)buf; (void)frames; return 0; }
 HLE_FORCE("_ZN2nn5audio30GetInputStreamFilledFrameCountEPKNS0_15InputStreamTypeE", "input stream: nothing recorded", int, h_is_Filled, const void *g) { (void)g; return 0; }
 HLE_FORCE("_ZN2nn5audio16PurgeInputStreamEPNS0_15InputStreamTypeE", "input stream: nothing recorded", void, h_is_Purge, void *g) { (void)g; }

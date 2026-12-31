@@ -137,6 +137,22 @@ static uint32_t h_try_new(int type, void *obj) {     // Caller holds G
     for (int i = 1; i < MAX_H; i++) if (!g_h[i].type) { g_h[i].type = type; g_h[i].obj = obj; return 0x1000 + i; }
     return 0;
 }
+// Allocate both ends or neither. The guest gets the write handle first, a host service the read handle first or alone.
+static uint32_t event_handles(int first_kind, uint32_t *first, uint32_t *second) {
+    if (second) *second = 0;
+    event_t *e = calloc(1, sizeof *e);
+    if (!e) { *first = 0; return R_OUT_OF_RES; }
+    e->refs = second ? 2 : 1;
+    pthread_mutex_lock(&G);
+    *first = h_try_new(first_kind, e);
+    if (*first && second) {
+        *second = h_try_new(first_kind == O_EVENT_R ? O_EVENT_W : O_EVENT_R, e);
+        if (!*second) { g_h[*first - 0x1000] = (handle_t){0}; *first = 0; }
+    }
+    pthread_mutex_unlock(&G);
+    if (!*first) free(e);
+    return *first ? 0 : R_OUT_OF_HANDLES;
+}
 static uint32_t h_new(int type, void *obj) {
     uint32_t h = h_try_new(type, obj);
     if (!h) die("handle table full");
@@ -646,7 +662,7 @@ static void thread_exit(thr_t *t) {
     t->exit_ns = now_ns(); t->exit_tick = dm_thread_tick_fn ? dm_thread_tick_fn() : 0;
     // No logging here: the exit happens on the guest thread's own stack (some are only a dozen or so KiB), and a printf with floating point would blow the stack (real-device smoke test: SIGBUS when LibcurlResolver exits, backtrace fprintf → __dtoa). Only the time is recorded, and it is printed later in the state dump
     pthread_mutex_lock(&G);
-    t->exited = 1;
+    t->exited = 1; t->paused = 0; atomic_store(&t->svc_regs, NULL);   // ExitThread never calls thr_svc_leave. Its gate frame dies with the pthread.
     if (t->pause_req) pthread_cond_broadcast(&t->pcv);
     wake_sync_waiters(t);
     pthread_setspecific(g_keythr, NULL);
@@ -1063,13 +1079,13 @@ static const char *thr_name(thr_t *t, char *nb, size_t n) {   // SDK ThreadType+
     nb[n - 1] = 0; return nb;
 }
 static const char *const g_wkname[] = {"", "mutex", "condvar", "address", "sync"};
-// A thread in an SVC: the guest code that called it, from its stack. Engines built without frame pointers (Batman: Arkham Knight's Unreal Engine 3) leave the frame-pointer backtrace
-// at the SVC wrapper, so the words of its stack that point into a module are listed, nearest first, with x19-x28. The gate block's sp (regs[99]) holds the x29 / x30 the block
-// pushed (x30 = the return address into the wrapper's caller, which the backtrace skips: the wrappers are leaf functions), the guest stack at the SVC follows at +16.
-// Read page by page up to the first unreadable one: a thread waiting near its stack top (a shallow worker) has PROT_NONE stack region above it, and one read would fail whole
-static int svc_frames(thr_t *t, char *out, size_t len) {
-    uint64_t *sr = atomic_load(&t->svc_regs), stk[160]; size_t got = 0, q = 0; int nfr = 0; if (!sr || !t->wkind) return 0;
-    for (uint64_t sa = sr[99], pg = plat_page_size(); got < sizeof stk;) {
+// Scan the guest stack from the gate's saved sp (word 99, pointing at the pushed x29 and x30), one page at a time up to the guard page.
+// A full dump runs without G. Copy x19-x28 and sp from the same gate frame through the kernel while the thread may enter or leave its wait.
+static int svc_frames(thr_t *t, char *out, size_t len, uint64_t *saved) {
+    const uint64_t *sr = atomic_load(&t->svc_regs); uint64_t sa, stk[160]; size_t got = 0, q = 0; int nfr = 0;
+    if (!sr || !t->wkind || plat_mem_read((uintptr_t)sr + 99 * 8, &sa, sizeof sa)) return 0;
+    if (saved && plat_mem_read((uintptr_t)sr + 19 * 8, saved, 10 * 8)) return 0;
+    for (uint64_t pg = plat_page_size(); got < sizeof stk;) {
         size_t n = sizeof stk - got, room = pg - ((sa + got) & (pg - 1)); if (n > room) n = room;
         if (plat_mem_read(sa + got, (uint8_t *)stk + got, n)) break; else got += n;
     }
@@ -1106,7 +1122,7 @@ int svc_thread_stall_dump(void) {
             char nb[48];
             snprintf(r->name, sizeof r->name, "%s", thr_name(t, nb, sizeof nb));
             r->cpu_us = t->mport && !t->exited ? plat_thread_cpu_us(t->mport) : -1;
-            svc_frames(t, r->at, sizeof r->at);
+            svc_frames(t, r->at, sizeof r->at, NULL);
             // The guest thread updates its counter outside G. Sample it through the kernel.
             plat_mem_read((uintptr_t)&t->nsvc, &r->nsvc, sizeof r->nsvc);
         }
@@ -1279,9 +1295,9 @@ void svc_thread_dump(void) {
                 if (t->hist[k].svc == 0x11 || t->hist[k].svc == 0x1B || t->hist[k].svc == 0x1C || t->hist[k].svc == 0x1D || t->hist[k].svc == 0x35 || t->hist[k].n) q += snprintf(ln + q, sizeof ln - q, " made %u", t->hist[k].n); }
             if (q) fprintf(stderr, "[dm]   %#x history (age, svc(x0, x1) = result; of %u):%s\n", t->handle, t->nhist, ln);
         }
-        char at[1100] = ""; const uint64_t *sr = atomic_load(&t->svc_regs);
-        if (svc_frames(t, at, sizeof at)) fprintf(stderr, "[dm]   %#x guest stack:%s | x19=%#llx x20=%#llx x21=%#llx x22=%#llx x23=%#llx x24=%#llx x25=%#llx x26=%#llx x27=%#llx x28=%#llx\n",
-                    t->handle, at, sr[19], sr[20], sr[21], sr[22], sr[23], sr[24], sr[25], sr[26], sr[27], sr[28]);
+        char at[1100] = ""; uint64_t saved[10];
+        if (svc_frames(t, at, sizeof at, saved)) fprintf(stderr, "[dm]   %#x guest stack:%s | x19=%#llx x20=%#llx x21=%#llx x22=%#llx x23=%#llx x24=%#llx x25=%#llx x26=%#llx x27=%#llx x28=%#llx\n",
+                    t->handle, at, saved[0], saved[1], saved[2], saved[3], saved[4], saved[5], saved[6], saved[7], saved[8], saved[9]);
         thr_bt(t);
     }
     // Threads created by the host itself (graphics present, audio, movie decoding, etc.): not in the guest thread table, enumerated as mach threads, the first 12 frames symbolized with dladdr
@@ -1534,7 +1550,7 @@ int svc_thread(int num, uint64_t *regs) {
 }
 static int64_t thread_cpu_ticks(thr_t *t) {
     int64_t us = plat_thread_cpu_us(t->mport);
-    return us > 0 ? us * 96 / 5 : 0;
+    return us <= 0 ? 0 : dm_sdk_ounce() ? us * 125 / 4 : us * 96 / 5;   // guest_ticks' 31.25 or 19.2 MHz
 }
 // GetInfo(ThreadTickCount): CPU ticks on the requested guest core, or on every core for UINT64_MAX.
 int64_t dm_thread_ticks(uint32_t h, uint64_t core, uint32_t *res) {
@@ -1763,9 +1779,10 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         regs[0] = 0; return 1;
     }
 
-    case 0x34: {  // WaitForAddress(x0 address, w1 type, x2 value, x3 timeout): 0 wait if less than, 1 decrement if less than then wait, 2 wait if equal, 3 wait if the 64-bit value is equal
-        // (Horizon 18; SDK 19's nn::os::WaitForAddress(const long*, long) uses it, which before fell into the 32-bit less-than test)
-        thr_t *t = cur(); uint64_t addr = regs[0]; int type = (int)regs[1]; int32_t val = (int32_t)regs[2];
+    case 0x34: {  // WaitForAddress: 0 less than, 1 decrement if less than then wait, 2 equal, 3 equal on 64 bits (Horizon 18)
+        uint64_t addr = regs[0]; uint32_t type = (uint32_t)regs[1]; int32_t val = (int32_t)regs[2];
+        if (type > 3) { regs[0] = R_BAD_ENUM; return 1; }
+        thr_t *t = cur();
         pthread_mutex_lock(&G);
         int64_t r; uint32_t v = ld32(addr);
         int ok = type == 3 ? ld64(addr) == regs[2] : type == 2 ? (int32_t)v == val : (int32_t)v < val;
@@ -1778,20 +1795,19 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         regs[0] = (uint64_t)r; return 1;
     }
     case 0x35: {  // SignalToAddress(x0 address, w1 type, w2 value, w3 count): 0 wake, 1 increment if equal and wake, 2 if equal modify the value by waiter count and wake
-        uint64_t addr = regs[0]; int type = (int)regs[1]; int32_t val = (int32_t)regs[2]; int cnt = (int)regs[3];
+        uint64_t addr = regs[0]; uint32_t type = (uint32_t)regs[1]; int32_t val = (int32_t)regs[2]; int cnt = (int)regs[3];
+        if (type > 2) { regs[0] = R_BAD_ENUM; return 1; }
         pthread_mutex_lock(&G);
-        int nw = 0; for (thr_t *w = g_wait; w; w = w->next) if (w->wkind == 3 && w->waddr == addr) nw++;
         int64_t r = 0;
         if (type != 0) {
             int32_t nv = val + 1;
             if (type == 2) {
-                // Waking all (count <= 0) with waiters subtracts 2, not 1 (mesosphere KAddressArbiter::SignalAndModifyByWaitingCountIfEqual; Ryujinx and yuzu agree).
-                // It used to subtract 1: Unity's (Engage) job fences decide from this value whether jobs are done, waiters were let through early, and the particle geometry job disagreed with the main thread's counts and wrote out of bounds (indices into texture objects, writes to a null pointer).
+                // KAddressArbiter::SignalAndModifyByWaitingCountIfEqual subtracts 2 when waking all waiters. A decrement of 1 can let job fences pass early.
+                int nw = 0; for (thr_t *w = g_wait; w; w = w->next) if (w->wkind == 3 && w->waddr == addr) nw++;
                 if (cnt <= 0) nv = nw > 0 ? val - 2 : val + 1;
                 else nv = nw == 0 ? val + 1 : nw <= cnt ? val - 1 : val;
             }
-            uint32_t e = (uint32_t)val;
-            if (!cas32(addr, &e, (uint32_t)nv)) r = R_BAD_STATE;
+            uint32_t e = (uint32_t)val; if (!cas32(addr, &e, (uint32_t)nv)) r = R_BAD_STATE;
         }
         if (!r) { int n = 0;
             for (thr_t *w; (cnt <= 0 || n < cnt) && (w = pick(3, addr)); n++) wake(w, 0); }
@@ -1800,9 +1816,9 @@ static int svc_thread_impl(int num, uint64_t *regs) {
     }
 
     case 0x45: {  // CreateEvent(→w1 write end, w2 read end)
-        event_t *e = calloc(1, sizeof *e); e->refs = 2;
-        pthread_mutex_lock(&G); uint32_t hw = h_new(O_EVENT_W, e), hr = h_new(O_EVENT_R, e); pthread_mutex_unlock(&G);
-        regs[0] = 0; regs[1] = hw; regs[2] = hr; return 1;
+        uint32_t hw, hr;
+        regs[0] = event_handles(O_EVENT_W, &hw, &hr);
+        regs[1] = hw; regs[2] = hr; return 1;
     }
     case 0x11: case 0x12: case 0x17: {  // SignalEvent(write end) / ClearEvent(either end) / ResetSignal(read end, error if not signaled)
         pthread_mutex_lock(&G);
@@ -1862,9 +1878,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
 }
 
 // ---------- SystemEvent of the service layer ----------
-// Real device: the service hands the read end of a kernel event to the client, and the guest waits on it through SDK nn::os. Host: on a guest thread, call the SDK's own
-// CreateSystemEvent(inter-process=true), and the SDK creates the kernel event through SVC 0x45; the write-end handle is recorded, after which any thread (including the host audio thread) can signal it.
-// The binding table (g_se) sits with the handle table at the top: CloseHandle unbinds through it
+// The guest SDK creates the kernel event through SVC 0x45. The host keeps its write handle until CloseHandle.
 void hle_bind_system_event(void *ev, int autoclear) {      // Must be called on a guest thread (it has to execute SDK code)
     pthread_mutex_lock(&g_se_lock); uint32_t wh = se_find(ev); pthread_mutex_unlock(&g_se_lock);
     if (wh) return;
@@ -1901,22 +1915,8 @@ uint32_t hle_new_event(uint32_t *write_end) {   // A new kernel event, as svcCre
     return h;
 }
 uint32_t hle_try_new_event(uint32_t *write_end) {
-    if (write_end) *write_end = 0;
-    event_t *e = calloc(1, sizeof *e);
-    if (!e) return 0;
-    e->refs = write_end ? 2 : 1;
-    pthread_mutex_lock(&G);
-    uint32_t r = h_try_new(O_EVENT_R, e);
-    if (r && write_end) {
-        *write_end = h_try_new(O_EVENT_W, e);
-        if (!*write_end) {
-            g_h[r - 0x1000] = (typeof(g_h[0])){0};
-            r = 0;
-        }
-    }
-    pthread_mutex_unlock(&G);
-    if (!r) free(e);
-    return r;
+    uint32_t read_end; event_handles(O_EVENT_R, &read_end, write_end);
+    return read_end;
 }
 uint64_t hle_system_event_binding(void *ev) {
     uint64_t id = 0;

@@ -8,6 +8,6 @@
 // What the renderer reads of a shader library (dmsh_abi.h, dmsh_abi_vk.h). Raise it, and DM_SHADERS_VERSION with it, when an older library must not be played any more.
 #define DM_LIBRARY_VERSION "d6172bd66067"
 // The rewritten game code (prepare/rewrite/patch_nso.py and what it uses). Games then rewrite their code again, which takes minutes. The shaders stay.
-#define DM_CODE_VERSION "202612300001"
+#define DM_CODE_VERSION "202612310002"
 // What preparation finds out about a game by itself (prepare/pack/android_profile.py). Games are then surveyed again at their next preparation.
 #define DM_SURVEY_VERSION "202612300001"

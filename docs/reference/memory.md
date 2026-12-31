@@ -975,6 +975,20 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** a save after a real compile still copies and writes the whole cache (1.25 GiB, five times in 110 s of the demo with a few new pipelines each, each followed by 126,000 to 269,000 major page faults in 5 s; what they cost in frames is not measured), and loading it still costs about 3.8 GB before the first pipeline. Variant shader objects (instanced, remapped, generated forms: `own_mod`) keep their own modules. Device measurements with GPL and module release both on are pending. A sampled keep's differing entries still compile on the frame path, and its verify runs in a game are ended by the low-memory killer as the known transition's were.
 - **Found on:** [Kirby Air Riders](../../titles/040077201BE50000/README.md#found-on-this-game), [Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game).
 
+### A later shader inherits another compile's crash (Android)
+
+- **Symptom:** after two crashes near the memory map limit, a draw or dispatch is left out even though its shader only started compiling after the fault.
+- **Cause:** the fault handler selected a worker's slot, counted the maps and then read the shader IDs from the slot. The worker could already be compiling another shader there. A second change while writing the crash record could also put a different shader in the busy file.
+- **Fix:** `vka_psocrash.c` takes the IDs and busy key together. It checks the slot's owner and start time before using the copy for both files.
+- **Check:** `test_android_psocrash.py` reuses the slot during the map count twice and checks which pipeline the next start leaves out.
+
+### A crash during a pipeline cache request hangs the process (Android)
+
+- **Symptom:** near the memory map limit, a crash leaves a shader record on disk but the process hangs before it can finish reporting the fault.
+- **Cause:** a long compile can exhaust the maps on behalf of a different thread. If a signal interrupted that thread with the cache queue locked, the handler tried to take the same mutex before its bounded wait even began.
+- **Fix:** `vka_pso_saver.h` publishes the crash request with an atomic flag and wakes the saver with `sem_post` on Android. Only ordinary requests and the worker use the mutex. The worker can still be unable to save if the interrupted thread holds a lock it needs.
+- **Check:** `t_android_cachefile` holds the queue mutex across the crash request and checks that the request survives the timeout and supersedes a pending save.
+
 ### A compile that ended the process is tried again at every start (Android)
 
 - **Symptom:** (Android) the game aborts at the same moment of every start, during the prewarm of earlier runs' pipelines, before it needs them: Pokopia on System Driver v800.72 (Odin 3) at about 100 s on its first-boot language screen, `Scudo ERROR: internal map failure`, `std::bad_alloc`, at `memory maps: 66083 of 65530`, with `being made now: compute pipeline by thread … 'vk-prewarm' for 60.0 s (shaders af8f64d9f5542ef2 …)` (4 of 4 starts). With `DM_VK_PREWARM=0` the same screen runs 120 s at 5,725 maps.

@@ -175,6 +175,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** the guest gets the host's handle shifted left by 4, 16-byte aligned like an AArch64 heap block (`FH_OUT` / `FH_IN`). Each guest path resolver (`img_path`, `host_path_ex`, `set_guest_name`, `dir_snapshot`) turns backslashes into slashes first, so overlays, `..` and guest names see the same path (`hle_fs.c`; `runtime/tests/t_fs.c`).
 - **Found on:** Metroid Prime 4: Beyond (SDK 19; bring-up in [issue #229](https://github.com/seedds/nxnative/issues/229), from [PR #513](https://github.com/seedds/nxnative/pull/513)); not in the games table yet.
 
+### A successful file open gives a null handle
+
+- **Symptom:** `OpenFile` succeeds with handle zero, then `GetFileSize` or `ReadFile` fails and the file stays open.
+- **Cause:** when standard input is closed, the next file can get descriptor zero. Shifting it left for alignment still gives zero, the value reserved for a missing file.
+- **Fix:** `file_fd` in `hle_fs.c` moves descriptor zero to a free descriptor before publishing a handle. This also covers a replacement file or a patched font.
+- **Check:** `t_fs_results` closes standard input, opens a file, checks its size, reads it and closes it.
+
 ### An unhooked `fs::ReadFile` overload falls through to the SDK's own
 
 - **Symptom:** a fault inside `sdk` at boot, right after the save data is mounted: `ldr w8, [x0, #0x24]` with `x0` holding a host file handle (SD GUNDAM G GENERATION CROSS RAYS: `sdk+0x62a78`, `x0 = 0x4000000000000390`), while `GetFileSize` on the same handle answered just before.
@@ -203,6 +210,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** the game is walking RomFS, and every path component scanned its whole parent directory. That scan calls `getxattr` on each entry, and Engage has directories of 38,000 files. The rest of the time was the listing itself: `ReadDirectory` called `stat`, `getxattr` and a failing `fopen("<file>.holes")` for every entry.
 - **Fix:** read-only mounts now use a per-directory name index built at the first lookup (`dir_index_get` in `hle_fs.c`), which also speeds up every file Wwise opens during play. In listings, now only `.dm-case-*` names (the only ones that carry the xattr) read it, directories take their type from `d_type`, and files use `fstatat` / `openat` relative to the directory.
 - **Found on:** [Fire Emblem Engage](../../titles/0100A6301214E000/README.md).
+
+### An image read ends inside a RomFS file
+
+- **Symptom:** `GetFileSize` says a file contains the requested range, but a read returns success with part of the data or no bytes. An exact read of the same range reports an out-of-range argument.
+- **Cause:** the mounted index sets the end of each RomFS file. If the backing image shrank after mount, the host treated its earlier end as the end of the game's file.
+- **Fix:** `h_fs_ReadFile` limits the request to the indexed file size. If storage runs out before that range is complete it returns a read error and logs `fs pread truncated image`. Reads at the file's own end still succeed with zero bytes.
+- **Check:** `t_fs` truncates a mounted image inside an open file and checks both partial and empty reads, then reads at the indexed end.
 
 ### ReadFile into write-protected texture pool pages
 

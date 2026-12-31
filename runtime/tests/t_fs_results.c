@@ -119,6 +119,21 @@ static void refused_changes(const char *save) {
     }
 }
 
+static void open_without_stdin(void) {
+    int saved = dup(STDIN_FILENO);
+    close(STDIN_FILENO);
+    uint64_t h = 0;
+    int64_t size = 0;
+    size_t got = 0;
+    char buf[8];
+    IS(h_fs_OpenFile(&h, "s:/f", MODE_READ), OK);
+    CHECK(h && !(h & 15) && !h_fs_GetFileSize(&size, h) && size == 8 &&
+          !h_fs_ReadFile(&got, h, 0, buf, sizeof buf) && got == 8, "an open with stdin closed gives a usable file handle");
+    h_fs_CloseFile(h);
+    CHECK(fcntl(STDIN_FILENO, F_GETFD) == -1 && errno == EBADF, "closing the file leaves no open descriptor at zero");
+    if (saved >= 0) { dup2(saved, STDIN_FILENO); close(saved); }
+}
+
 int main(void) {
     setenv("DM_LOG", "none", 1);   // as a phone runs: nothing may depend on a log line being printed
     char root[1024], save[1100]; const char *tmp = getenv("TMPDIR");
@@ -133,6 +148,7 @@ int main(void) {
     IS(h_fs_CreateDirectory("s:/d"), OK); IS(h_fs_CreateFile("s:/d/in", 0), OK);
     IS(h_fs_DeleteDir("s:/d"), NOT_EMPTY);
 
+    open_without_stdin();
     listing_errors(save);
     // a rename of the other kind finds nothing, and leaves the entry where it was
     IS(h_fs_RenameFile("s:/d", "s:/d2"), NOT_FOUND); IS(h_fs_RenameDir("s:/f", "s:/f2"), NOT_FOUND);

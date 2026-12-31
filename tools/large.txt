@@ -1,7 +1,7 @@
 app/src/main/cpp/nxlaunch.c 914
-app/src/main/java/dev/nxnative/android/GameActivity.java 966  # its size on 2026-12-30, when the limits became exact
+app/src/main/java/dev/nxnative/android/GameActivity.java 967  # one line: the run's record says that the game has no update
 app/src/main/java/dev/nxnative/android/GameActivity.java onCreate 120
-app/src/main/java/dev/nxnative/android/GameActivity.java start 72
+app/src/main/java/dev/nxnative/android/GameActivity.java start 73  # one line: the run's record says that the game has no update
 app/src/main/java/dev/nxnative/android/MainActivity.java 834
 app/src/main/java/dev/nxnative/android/MainActivity.java manage 88
 app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 64
@@ -164,13 +164,13 @@ runtime/gpu/nvn_capture.c cap_rec_fields 130
 runtime/gpu/nvn_dirty.c nvn_dirty_add_range 61
 runtime/gpu/nvn_dirty.c nvn_dirty_protect 65
 runtime/guest/arm32_svc.c dispatch 213
-runtime/guest/crash.c on_crash 126
+runtime/guest/crash.c on_crash 112
 runtime/guest/hle_svc.c 1335  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_svc.c svc_dispatch 383  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_thread.c 1980
 runtime/guest/hle_thread.c svc_thread_dump 91
 runtime/guest/hle_thread.c svc_thread_impl 305
-runtime/guest/loader.c 1112  # its size on 2026-12-30, when the limits became exact
+runtime/guest/loader.c 1109  # its size on 2026-12-30, when the limits became exact
 runtime/guest/loader.c read_layout 73
 runtime/input/hle_hid.c 1653
 runtime/media/hle_audio.c 980
@@ -263,7 +263,7 @@ runtime/vulkan/vka_pso.c gfx_build 64
 runtime/vulkan/vka_pso.c gfx_obtain 75
 runtime/vulkan/vka_pso.c layout_make 86
 runtime/vulkan/vka_pso.c pstate_fill_parts 182
-runtime/vulkan/vka_psocache.c pc_open_once 91
+runtime/vulkan/vka_psocache.c pc_open_once 90
 runtime/vulkan/vka_psocache.c save_now 77
 runtime/vulkan/vka_psohold.c pw_main 159
 runtime/vulkan/vka_psolib.c 994

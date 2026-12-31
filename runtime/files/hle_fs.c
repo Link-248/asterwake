@@ -59,11 +59,15 @@ _Static_assert(sizeof(DirectoryEntry) == 0x310, "DirectoryEntry layout");
 #define IMG_H(h) (((h) >> 58) == 1)
 #define IMG_M(h) ((int)(((h) >> 32) & 0x3ffffff))
 #define IMG_K(h) ((uint32_t)(h))
-// On Horizon a FileHandle is a pointer to the SDK's FileAccessor, a heap object, so its low bits are clear, and a game may use them: Metroid Prime 4's file device masks
-// them off (handle & ~7) before ReadFile, which read image entry 7 as entry 0 (another file, then a null pointer at boot). The guest sees the host's handle shifted
-// left by 4, 16-byte aligned as AArch64 heap blocks are (the image flag then lands on bit 62, as before): FH_OUT where a handle goes to the guest, FH_IN in each call that takes one
+// Horizon FileHandle is a non-null, aligned FileAccessor pointer. Games can mask off its low bits before ReadFile.
 #define FH_OUT(h) ((uint64_t)(h) << 4)
 #define FH_IN(h) ((uint64_t)(h) >> 4)
+static int file_fd(int fd) {   // With stdin closed a successful open can give fd 0, which FH_OUT would turn into a null handle.
+    if (fd != 0) return fd;
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3), e = errno;
+    close(fd); errno = e;
+    return copy;
+}
 typedef struct {
     char name[32]; char dir[1024]; char overlay[4096]; char commit[1024];
     romfs_img *img;                  // non-NULL: dir is a RomFS image file
@@ -1617,11 +1621,7 @@ static int zstd_head_bad(const uint8_t h[4]) {   // neither a zstd frame nor a s
     uint32_t mg = (uint32_t)h[0] | (uint32_t)h[1] << 8 | (uint32_t)h[2] << 16 | (uint32_t)h[3] << 24;
     return mg != 0xFD2FB528u && (mg & 0xFFFFFFF0u) != 0x184D2A50u;
 }
-// The same check for a game file in a folder (a read-only mount: the RomFS folder, an overlay): a *.zs whose first 4 bytes are no zstd frame is answered as a damaged image
-// entry is, with the same [RED] line (served as the substitute, a file of the same mount, when the profile names one; else "not found"). Before, a folder served it as it was and
-// only the game's own decompression failed, with no line from the host (Donkey Kong Bananza logs "LoadResult = 5" for such a model, then reads its null result). It does not
-// find a file cut short after a good first block (the frame is not walked). Returns the descriptor to use: fd itself, the substitute's (fd closed), or -1 (fd closed).
-// Called with the path lock held (host_path_ex)
+// Under the path lock, check a folder's *.zs header as for an image. Keep fd or close it and return a substitute or -1.
 static int folder_zcheck(int fd, const struct stat *st, const char *path) {
     size_t pl = strlen(path);
     if (!zstd_check_on() || pl <= 3 || strcmp(path + pl - 3, ".zs") || st->st_size < 4) return fd;
@@ -1740,9 +1740,9 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
     struct stat st; fstat(fd, &st);
     if (S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
     if (resolved->ro && !resolved->save && (fd = folder_zcheck(fd, &st, path)) < 0) return RES_PATH_NOT_FOUND;   // a damaged *.zs game file (above)
+    if ((fd = file_fd(fd)) < 0) return writes ? change_err("dup", hp, in_txn_dir(hp)) : err_res("dup", hp);
     if (fd >= (int)sizeof g_fmode) die("fd beyond the table");
     g_fmode[fd] = (uint8_t)mode; *out = FH_OUT(fd);
-    if (fd == 0) LOG("[RED] fs open %s returned descriptor 0 (stdin was closed in this process): the guest sees a null handle", hp);
     atomic_store(&g_ftxn[fd], (uint16_t)(resolved->txn_root + 1));
     if (g_fslog && fd < 4096) { pthread_mutex_lock(&g_fslog_lock); free(g_fdpath[fd]); g_fdpath[fd] = strdup(path); pthread_mutex_unlock(&g_fslog_lock); }
     fs_stat_note(0, fst0, 0);
@@ -1799,9 +1799,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
             ? image->reader(image->aux, (uint64_t)base, (uint64_t)off + got, dst, sz - got)
             : pread(fd, dst, sz - got, base + off + got);
         if (r < 0) { if (errno == EINTR) continue;
-            // The graphics layer write-protects tracked pages again after each upload (nvn_dirty.c), so a page made writable above can be read-only again by the time pread
-            // writes it: a plain write would fault into the tracker's handler, a system call gets EFAULT. Prepare the rest again (unprotect, mark dirty) and read on. Monster Train 2
-            // at 60 fps lost one read this way in two of three runs on the Mac (0x2c000 bytes of pool pages, protection read-only), never at 30 fps, where uploads come half as often
+            // An upload can protect the destination again before pread writes it. A system call gets EFAULT instead of the dirty tracker's write fault.
             if (errno == EFAULT && reprep++ < 8) {
                 static _Atomic int once; if (!once++) LOGQ(fs, "[fs] ReadFile into %p+%#zx: the destination was write-protected again during the read, prepared again at +%#zx (first case)", buf, sz, got);
                 dm_guest_write_prepare((uint8_t *)buf + got, sz - got); continue; }
@@ -1811,7 +1809,9 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
                 LOG("[RED] fs ReadFile into %p+%#zx failed at +%#zx (EFAULT): VM region %#lx+%#lx protection %d%s", buf, sz, got, (unsigned long)ra, (unsigned long)rs, !kr ? prot : -1, !kr ? "" : " (none)");
                 errno = e; }
             return err_res("pread", "fd"); }
-        if (r == 0) break;
+        if (!r) {   // An image read already ends at or before the entry's EOF. The backing storage ended earlier.
+            if (!image) break;
+            errno = EIO; return err_res("pread", "truncated image"); }
         got += r;
     }
     if (!got && sz && !image) { struct stat st; if (!fstat(fd, &st) && off > st.st_size) return refused("read", h, off, sz, RES_OUT_OF_RANGE); }   // past the end; at the end is a read of 0 bytes
@@ -2063,7 +2063,7 @@ static int labels_open(const char *path, int mode) {
         size_t len = dn - b * 131072 < 131072 ? dn - b * 131072 : 131072; uint32_t hd = (uint32_t)(len << 3) | (b + 1 == nb ? 1u : 0u);
         o[w++] = (uint8_t)hd; o[w++] = (uint8_t)(hd >> 8); o[w++] = (uint8_t)(hd >> 16); memcpy(o + w, a + b * 131072, len); w += len;
     }
-    fd = lb_anon_fd();
+    fd = file_fd(lb_anon_fd());
     if (fd < 0 || fd >= (int)sizeof g_fmode) { if (fd >= 0) close(fd); fd = -1; goto out; }
     for (size_t put = 0; put < w;) { ssize_t k = write(fd, o + put, w - put); if (k <= 0) { close(fd); fd = -1; goto out; } put += (size_t)k; }
     LOGQ(fs, "Xbox button labels: %s served with %s swapped in %d font(s)", path, labels_on() == 2 ? "X/Y" : "A/B and X/Y", nf);
