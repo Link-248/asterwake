@@ -553,6 +553,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** follow both possible whole-word values until a definite overwrite. An overlapping partial write or atomic invalidates the proof. Constant offsets and word-aligned differences from the same base still prove that spills are separate. A handle without a unique source still needs a binding the host can resolve.
 - **Check:** `test_vk_slot_images.py` covers indexed overwrites, bytes and half-words and disjoint words at a computed address.
 
+### The fully bound library check reports empty storage images
+
+- **Symptom:** The library check reports empty image bindings with every slot bound, including for compute modules that passed conversion and validation.
+- **Cause:** The check supplied uniform buffer addresses but returned zero for every read through them. An image handle of zero correctly resolves to an empty binding.
+- **Fix:** Only the fully bound fixture supplies nonzero handles for word reads and aligned storage addresses for double-word reads. The binding code and the separate checks for zero handles stay unchanged.
+- **Check:** In `t_android_shlib.c`, `test_real` walks each entry of a saved library. Use a library with image handles read from uniform buffers.
+
 ### Images whose handle is loaded through a uniform slot's address
 
 - **Symptom:** a Switch 2 game's 3D scene stays black or dark behind a correct 2D interface, at full speed. The build fails compute shaders with `NotSupportedException: Metal image atomics require a statically resolved image handle.` (on Vulkan too: the message is older than the Android build), and its summary counts nearly all other compute shaders under `shaders with a binding whose slot was not decoded`, as `IMG cp_i2d_cb0_40000000_`, `cp_i3d_cb0_40000000_`, `cp_ib_cb0_40000000_`. Some have `Failed to find handle source for bindless access of type "image3D"`.
