@@ -35,6 +35,7 @@ from shader_members import indexed_stream
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
 from shader_mt import MT, mt_file, ordered
+from shader_mvgl import NARROW, narrow
 from shader_nxsd import nxsd
 from shader_objects import phyre_shaders
 from shader_octane import OCTANE
@@ -193,6 +194,9 @@ def scan_open(args, ext, stream):
 
 
 def scan_range(path, rel, head, job, found, trees):
+    if head[:4] == MVGL and job[0] == NARROW:
+        extra = narrow(path, rel, job[1], found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
     if head[:8] == ONEPACK:   # a range of Trinity packs (trpfs_jobs)
         lost = trinity_shaders(path, rel, job, found)
         return rel, uniq_keys(found), var_pairs(found), lost or trees

@@ -17,12 +17,15 @@ MATCH = [(0xff, 2, 0, 0, 1), (0xffff, 2, 0, 0, 2), (0xffff, 6, 15, 2, 2), (0xfff
 TAIL = 8
 
 
-def doboz(b):
+def doboz(b, *, expected=None):
     a = b[0]
     if a & 7: raise ValueError('doboz version %d' % (a & 7))
     w = ((a >> 3) & 7) + 1
     size, csize = int.from_bytes(b[1:1 + w], 'little'), int.from_bytes(b[1 + w:1 + 2 * w], 'little')
     i = 1 + 2 * w
+    if expected is not None:
+        if size != expected or csize != len(b) or i > csize: raise ValueError('inconsistent Doboz header')
+        if a & 0x80 and i + size != csize: raise ValueError('invalid literal size')
     if a & 0x80: return bytes(b[i:i + size])
     out = bytearray(); src = b + b'\0' * 8; ctl = 1
     while len(out) < size:
@@ -37,11 +40,14 @@ def doboz(b):
         else:
             word = int.from_bytes(src[i:i + 4], 'little'); m = MATCH[word & 7]
             off = (word & m[0]) >> m[1]; n = ((word >> m[3]) & m[2]) + 3; i += m[4]
+            if expected is not None and (not 1 <= off <= len(out) or len(out) + n > size):
+                raise ValueError('invalid Doboz match')
             s = len(out) - off
             if off >= n: out += out[s:s + n]
             else:
                 for k in range(n): out.append(out[s + k])
         ctl >>= 1
+    if expected is not None and i != csize: raise ValueError('inconsistent Doboz stream length')
     if i - (1 + 2 * w) > csize + 4: raise ValueError('doboz stream overrun')
     return bytes(out)
 

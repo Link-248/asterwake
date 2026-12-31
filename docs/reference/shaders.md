@@ -219,6 +219,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Check the directory before loading any block. Decode one member at a time and check the stage number and both lengths against its program.
 - **Check:** `test_split_bpak` exercises graphics and compute, stage mismatches, bad dimensions, truncated headers and overlapping members.
 
+### A narrow MVGL archive hides its NX shader records
+
+- **Symptom:** A stored record with an older header is missed. Compressed stages have no visible program markers.
+- **Cause:** The 32-bit index has smaller tree and name slots. Its compressed members use Doboz.
+- **Fix:** Check the table boundaries, split work by size and visit stored and Doboz members in physical order. Verify NX stage tags and ranges independently.
+- **Check:** `test_split_mvgl_legacy` mixes ordinary data, both codecs and broken entries. `test_split_mvgl_wide` covers the other two index layouts.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
