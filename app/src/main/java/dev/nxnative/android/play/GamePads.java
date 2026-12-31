@@ -61,7 +61,7 @@ public final class GamePads {
     public void startRumble(String id) {
         // Rumble (Game settings, Settings) once the host has its environment and the log (Native.start): its DM_RUMBLE / DM_RUMBLE_GAIN are read then, and the
         // setup lines reach the game's log. Pads registered before get their vibrator now
-        if (Setting.RUMBLE.get(act, id)) { rumble = new Rumble(act); if (!rumble.start()) rumble = null; else for (int p : pads) rumble.route(p, joys); }
+        if (Setting.RUMBLE.get(act, id)) { rumble = new Rumble(act); if (!rumble.start()) rumble = null; else rumble.reroute(pads, joys); }
     }
 
     public void listen() {
@@ -113,7 +113,7 @@ public final class GamePads {
         if (!act.started()) return;
         if (rumble == null && on) {
             Rumble r = new Rumble(act);
-            if (r.start()) { rumble = r; for (int p : pads) r.route(p, joys); }
+            if (r.start()) { rumble = r; r.reroute(pads, joys); }
         }
         if (rumble != null) { rumble.mute(!on); Native.note("rumble: " + (on ? "on" : "off") + " (the in-game panel)"); }
     }
@@ -168,7 +168,8 @@ public final class GamePads {
         halfLost = false;
         order.replace(pad(d));
         Native.devicePair(lead, true);
-        if (pads.contains(lead)) { if (rumble != null) rumble.route(lead, joys); padMotion.attach(other); }
+        if (rumble != null) rumble.reroute(pads, joys, lead);
+        if (pads.contains(lead)) padMotion.attach(other);
         Native.note("input: two Joy-Con are one player (devices " + lead + " and " + other + ")");
     }
     /** One Joy-Con of a pair went: the other keeps the player alone, or joins one that waits. lead: the id the host knew the pair by */
@@ -183,8 +184,8 @@ public final class GamePads {
         } else {
             Native.devicePair(lead, false);
             if (d != null) order.replace(pad(d));
-            if (rumble != null && pads.contains(lead)) rumble.route(lead, joys);
         }
+        if (rumble != null) rumble.reroute(pads, joys, stays);
         int waiting = joys.match(stays);
         if (waiting >= 0) joinPair(waiting, stays);
         else if (one != null && one.id == lead) { halfLost = true; ui.removeCallbacks(padLost); ui.postDelayed(padLost, PAD_LOST_MS); }
@@ -200,13 +201,9 @@ public final class GamePads {
      * The host moves a controller to another player when the game does not read its own (input_android.c fill: after a connect or a disconnect, when the game's supported
      * npads change, when its controller applet opens), so the players are looked at once a second and the rumble follows them
      */
-    private final java.util.HashMap<Integer, Integer> padPlayer = new java.util.HashMap<>();
     private final Runnable padPlayers = new Runnable() {
         @Override public void run() {
-            boolean moved = false;
-            for (int id : pads) { int p = Native.devicePlayer(id); Integer was = padPlayer.put(id, p); if (was != null && was != p) moved = true; }
-            padPlayer.keySet().retainAll(pads);
-            if (moved && rumble != null) rumble.reroute(pads, joys);
+            if (rumble != null) rumble.reroute(pads, joys);
             ui.postDelayed(this, 1000);
         }
     };
@@ -225,7 +222,10 @@ public final class GamePads {
         Native.deviceRemoved(id); deviceAxes.remove(id);
         if (padMotion != null) padMotion.detach(id);
         if (order != null) order.removed(id);
-        if (pads.remove(id)) controls.setGamepad(!pads.isEmpty());
+        if (pads.remove(id)) {
+            controls.setGamepad(!pads.isEmpty());
+            if (rumble != null) rumble.reroute(pads, joys);
+        }
         if (one != null && one.id == id && one.external) { ui.removeCallbacks(padLost); ui.postDelayed(padLost, PAD_LOST_MS); }
     }
     /**
@@ -244,7 +244,7 @@ public final class GamePads {
     private void padConnected(int id) {
         if (!pads.add(id)) return;
         controls.setGamepad(true);
-        if (rumble != null) rumble.route(id, joys);
+        if (rumble != null) rumble.reroute(pads, joys);
         if (padMotion == null) return;
         if (!joys.paired(id)) { padMotion.attach(id); return; }
         padMotion.attach(joys.half(id, JoyCons.LEFT)); padMotion.attach(joys.half(id, JoyCons.RIGHT));
@@ -252,6 +252,7 @@ public final class GamePads {
     public void onInputDeviceChanged(int id) {
         deviceAxes.remove(id);
         if (padMotion != null) padMotion.changed(id);
+        if (rumble != null && pads.contains(joys.host(id))) rumble.reroute(pads, joys, joys.host(id));
         if (order != null && joys.side(id) < 0 && PadKeys.joySide(InputDevice.getDevice(id)) >= 0) onInputDeviceAdded(id);   // a Joy-Con whose motion sensors Android listed before its buttons
     }
 

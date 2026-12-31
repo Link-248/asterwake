@@ -143,8 +143,8 @@ Your game isn't here? It may work, we just haven't tested it yet. Try it and
 - **PRAGMATA** can freeze for up to a second and then continue.
 - **Orbitals** is still slow on the Thor, about 15 fps in the first room and 22 further in. White flecks can show near the ceiling.
 - **Kirby Air Riders** can be slow and uneven at the start of a race.
-- **Local co-op** is slower than playing alone. In Kirby Air Riders it rarely freezes for about a second. Rumble for the
-  second player goes to the device, not to their controller.
+- **Local co-op** is slower than playing alone. In Kirby Air Riders it rarely freezes for about a second. Only player one can use the
+  device's vibrator. Other players need a controller whose motors Android recognizes.
 - **Short pauses** can happen the first time you reach a new area.
 - **Snapdragon 8 Elite and Exynos 2400:** 2.0.0 includes changes meant to help with reported graphics
   failures. We don't have these devices, so they are untested.

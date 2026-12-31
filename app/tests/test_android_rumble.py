@@ -53,19 +53,21 @@ public class VibratorManager {
 }""",
     'android/view/InputDevice.java': """package android.view;
 public class InputDevice {
-    private static final InputDevice pad = new InputDevice(true), other = new InputDevice(false);
+    private static final InputDevice[] pads = {null, new InputDevice(true), new InputDevice(false), new InputDevice(true), new InputDevice(true)};
     private final android.os.VibratorManager vm = new android.os.VibratorManager();
     private InputDevice(boolean hasMotor) { vm.hasMotor = hasMotor; }
-    public static InputDevice getDevice(int id) { return id == 1 ? pad : other; }
+    public static InputDevice getDevice(int id) { return pads[id]; }
     public String getName() { return "pad"; }
     public android.os.VibratorManager getVibratorManager() { return vm; }
 }""",
     'dev/nxnative/android/Native.java': """package dev.nxnative.android;
 final class Native {
     static boolean setRumbleListener(Object listener) { return true; }
-    static void rumbleRoute(int player, boolean on) {}
+    static final int[] players = {-1, 0, 1, 2, 3};
+    static final boolean[] routes = new boolean[16];
+    static void rumbleRoute(int player, boolean on) { routes[player] = on; }
     static void note(String msg) {}
-    static int devicePlayer(int id) { return id - 1; }
+    static int devicePlayer(int id) { return players[id]; }
 }""",
 }
 

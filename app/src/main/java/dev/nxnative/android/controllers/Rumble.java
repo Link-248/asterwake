@@ -17,10 +17,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The game's rumble (the host's rumble thread, nxhost_rumble_callback) on a vibrator: a controller's own (InputDevice.getVibratorManager), else the phone's, which is
- * also player 1's without a controller (the on-screen controls). A handheld's built-in pad has no vibrator of its own and need not say it is built in: the AYN Odin 2
+ * The game's rumble (the host's rumble thread, nxhost_rumble_callback) on a vibrator: a controller's own (InputDevice.getVibratorManager), else the phone's for player 1, who
+ * also uses it with on-screen controls. A handheld's built-in pad has no vibrator of its own and need not say it is built in: the AYN Odin 2
  * Portal's is an "Xbox Wireless Controller" on USB that reports itself external, and its motor is the phone's vibrator. The host sends a player's vibration only while
- * route() has given it one (Native.rumbleRoute), and only when it changes.
+ * reroute() has given it one (Native.rumbleRoute), and only when it changes.
  * A Switch 2 game streams HD rumble: Donkey Kong Bananza sends 400 values a second, short peaks (0.3-0.55) between near-silence. Passed on one by one, every value
  * cancelled the vibration before it and lasted about 12 ms, too short for a phone's motor to spin up: it ran at 6-9 %. So the vibrator follows the rumble's envelope
  * instead: every TICK_MS the strongest value since the last tick (and the value holding now), easing off by DECAY a tick once the game goes quiet, and a new vibration
@@ -33,8 +33,8 @@ public final class Rumble {
     private final VibrationAttributes attrs = android.os.Build.VERSION.SDK_INT >= 33 ? new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_MEDIA).build() : null;   // API 33
     private static final int TICK_MS = 40, STEP = 6;   // the envelope's rate, and the least amplitude change (of 255) worth a new vibration
     private static final float DECAY = 0.6f;            // a tick's fall once the game goes quiet: about 0.2 s from full to off
-    /** Per vibrator (players can share the phone's): the value now, the peak since the last tick, the level sent (0..1, under this) */
-    private static final class Env { float now, peak, out; int amp, player; }
+    /** Per vibrator: the value now, the peak since the last tick, the level sent (0..1, under this) */
+    private static final class Env { float now, peak, out; int amp; }
     private final Map<Vibrator, Env> env = new IdentityHashMap<>();
     private final Object output = new Object();   // serialize vibrate and cancel without holding the host callback's lock across device calls
     private volatile int generation;   // stopAll also discards input already waiting for the lock
@@ -58,28 +58,45 @@ public final class Rumble {
     private static final int RIGHT_HALF = 8;   // the host's number for the right Joy-Con of player p + 1's pair: p + 8 (nxhost_rumble_route)
     private static Vibrator own(InputDevice d) { return d != null && d.getVibratorManager().getVibratorIds().length > 0 ? d.getVibratorManager().getDefaultVibrator() : null; }
 
-    /** A controller has a player (after its first key, or when connected): its own vibrator, else the phone's. Two Joy-Con together (JoyCons): each its side of the game's rumble */
-    public void route(int device, JoyCons joys) {
-        int p = Native.devicePlayer(device);
+    private Map<Integer, Integer> owners = Map.of();   // player to device, on the UI thread
+
+    /** Follow host assignments. Release moved motors before reusing them, leaving other players' held effects alone. */
+    public void reroute(Iterable<Integer> devices, JoyCons joys) { reroute(devices, joys, -1); }
+
+    /** Also refresh a controller whose capabilities or Joy-Con partner changed without changing its player. */
+    public void reroute(Iterable<Integer> devices, JoyCons joys, int changed) {
+        Map<Integer, Integer> next = new HashMap<>();
+        for (int id : devices) {
+            int p = Native.devicePlayer(id);
+            if (p >= 0) next.put(p, id);
+        }
+        for (int p : owners.keySet()) {
+            if (owners.get(p).equals(next.get(p))) continue;
+            set(p + RIGHT_HALF, null);
+            set(p, p == 0 && !next.containsKey(p) ? phone : null);
+        }
+        for (int p : next.keySet()) {
+            int device = next.get(p);
+            if (device != changed && next.get(p).equals(owners.get(p))) continue;
+            route(p, device, joys);
+        }
+        owners = next;
+    }
+
+    private void route(int p, int device, JoyCons joys) {
         InputDevice d = InputDevice.getDevice(device);
-        if (p < 0 || d == null) return;
         Vibrator left = own(d), right = null;
         if (joys.paired(device)) {
             left = own(InputDevice.getDevice(joys.half(device, JoyCons.LEFT)));
             right = own(InputDevice.getDevice(joys.half(device, JoyCons.RIGHT)));
             if (left == null) { left = right; right = null; }   // one vibrator only: it gets both sides
         }
-        Vibrator v = left != null ? left : phone;
+        Vibrator v = left != null ? left : p == 0 ? phone : null;
         boolean halves = set(p + RIGHT_HALF, right);
-        if (set(p, v) || halves) Native.note("rumble: player " + (p + 1) + " (" + d.getName() + ") on " + (v == null ? "no vibrator" : right != null ? "both Joy-Con's vibrators" : left != null ? "the controller's vibrator" : "the phone's vibrator"));
-    }
-
-    /** The host moved controllers to other players (GameActivity.padPlayers, Native.deviceFirst): every route is made again from the devices' players now */
-    public void reroute(Iterable<Integer> devices, JoyCons joys) {
-        Integer[] players;
-        synchronized (this) { players = byPlayer.keySet().toArray(new Integer[0]); }
-        for (int p : players) set(p, p == 0 ? phone : null);
-        for (int id : devices) route(id, joys);
+        if (set(p, v) || halves) {
+            String target = v == null ? "no vibrator" : right != null ? "both Joy-Con's vibrators" : left != null ? "the controller's vibrator" : "the phone's vibrator";
+            Native.note("rumble: player " + (p + 1) + " (" + (d == null ? "gone" : d.getName()) + ") on " + target);
+        }
     }
 
     /** A player's vibrator; true when it changed */
@@ -90,8 +107,7 @@ public final class Rumble {
                 was = byPlayer.get(player);
                 if (was == v && byPlayer.containsKey(player)) return false;
                 byPlayer.put(player, v);
-                Env e = env.get(was);
-                if (e != null && e.player == player) env.remove(was);   // the phone can still have another player's input
+                env.remove(was);
             }
             if (was != null) was.cancel();
         }
@@ -110,7 +126,7 @@ public final class Rumble {
             v = byPlayer.get(player);
             if (v == null) return;
             Env e = env.get(v); if (e == null) env.put(v, e = new Env());
-            e.player = player; e.now = Math.max(0, Math.min(1, intensity)); e.peak = Math.max(e.peak, e.now);
+            e.now = Math.max(0, Math.min(1, intensity)); e.peak = Math.max(e.peak, e.now);
             if (ticker == null && e.now > 0) {
                 ticker = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "rumble"); t.setDaemon(true); return t; });
                 ticker.scheduleAtFixedRate(this::tick, 0, TICK_MS, TimeUnit.MILLISECONDS);
