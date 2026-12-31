@@ -145,7 +145,7 @@ int plat_maps_count(int *max) {
         *max = m;
     }
     int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC); if (fd < 0) return -1;
-    char b[16384]; ssize_t k; int n = 0;
+    char b[4096]; ssize_t k; int n = 0;   // (the kernel gives a page a read; small: the crash handler counts on its signal stack)
     while ((k = read(fd, b, sizeof b)) > 0) for (ssize_t i = 0; i < k; i++) n += b[i] == '\n';
     close(fd);
     return k < 0 ? -1 : n;

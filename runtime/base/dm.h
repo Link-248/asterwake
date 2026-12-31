@@ -227,7 +227,7 @@ int svc_thread_stall_dump(void);   // zero while the scheduler lock is busy
 void crash_watch_pregame_done(void);
 uint64_t crash_watch_progress_count(void);
 void crash_set_gpu_dump(void (*fn)(void));   // fatal signals and watchdogs. Only lock-free state and signal-safe output here.
-void crash_set_note(void (*fn)(void));   // called first on the thread of a fatal fault (not of an abort or a watchdog), after the hooks that resolve faults. Signal-safe calls only
+void crash_set_note(void (*fn)(void));   // called first on the thread of a fatal fault or an abort (not of a watchdog), after the hooks that resolve faults. Signal-safe calls only
 void crash_dump_now(const char *why);   // Dump state on demand (threads + graphics wait points), without exiting
 // Diagnostic switches: read once from environment variables when main starts (getenv takes the libc global environment lock, and on a hot path it would make all guest threads queue up)
 extern uint64_t g_t0_ns;   // Host start time (now_ns), used for relative times in the log

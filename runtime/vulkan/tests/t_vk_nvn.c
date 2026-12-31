@@ -1835,6 +1835,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL x_make(VkDevice d, VkPipelineCache pc, uin
     return g_create(d, pc, n, ci, a, p);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL x_cs(VkDevice d, VkPipelineCache pc, uint32_t n, const VkComputePipelineCreateInfo *ci, const VkAllocationCallbacks *a, VkPipeline *p) {
+    if (g_boom && !strcmp(getenv("T_CRASH"), "csabort")) abort();
     if (g_boom) *(volatile int *)(uintptr_t)0x121 = 1;
     return g_cscreate(d, pc, n, ci, a, p);
 }
@@ -1843,7 +1844,7 @@ static void g_crash(void) {
     const char *mode = getenv("T_CRASH");
     if (!mode) {
         static const struct { const char *mode, *what; int dies, lines; } R[] = {{"play", "a crash in play", 1, 1}, {"import", "a crash of the import", 1, 2}, {"left", "a start after two", 0, 2}, {"driver", "another driver", 1, 3},
-                                                                              {"cs", "a compute shader's crash", 1, 4}, {"cs", "its second", 1, 5}, {"csleft", "a start after those", 0, 5}};
+                                                                              {"cs", "a compute shader's crash", 1, 4}, {"csabort", "its second, an abort", 1, 5}, {"csleft", "a start after those", 0, 5}};
         char me[1000], cmd[1200], p[1100]; CHECK(own_path(me, sizeof me)); snprintf(p, sizeof p, "%s.crashed", getenv("DM_VK_PCACHE")); unlink(p);
         for (unsigned i = 0; i < sizeof R / sizeof *R; i++) {
             snprintf(cmd, sizeof cmd, "T_CRASH=%s '%s' crash > crash-%u.log 2>&1", R[i].mode, me, i); int r = system(cmd);

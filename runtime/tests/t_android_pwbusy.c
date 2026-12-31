@@ -66,6 +66,12 @@ int main(void) {
     l.n = 0; vkpc_parse(&l, ln, 2 * VKPC_LINE - 3); CHECK(l.n == 1, "a write cut short is skipped");
     l.n = 0; vkpc_line(ln, v1, 0); vkpc_line(ln + VKPC_LINE, v1, 0); vkpc_parse(&l, ln, 2 * VKPC_LINE); CHECK(vkpc_unsafe(&l, v1, 0) && !vkpc_unsafe(&l, 0, f1) && !vkpc_unsafe(&l, 0, 0), "a compute shader; none is never unsafe");
 
+    // which compile a crash speaks against: the thread's own; the longest running one when the maps are used up
+    const uint64_t s1 = 1000000000ull;
+    CHECK(vkpc_blame(2, 5, 90 * s1, 20000, 65530) == 2 && vkpc_blame(-1, 5, 90 * s1, 20000, 65530) == -1, "maps left: the thread's own compile or none");
+    CHECK(vkpc_blame(2, 5, 90 * s1, 65530, 65530) == 5 && vkpc_blame(-1, 5, 90 * s1, 66119, 65530) == 5, "maps used up: the longest one, whichever thread died");
+    CHECK(vkpc_blame(2, 5, 3 * s1, 65530, 65530) == 2 && vkpc_blame(-1, -1, 0, 65530, 65530) == -1 && vkpc_blame(2, 5, 90 * s1, -1, 0) == 2, "no long compile, or no count: its own");
+
     if (fails) { printf("t_android_pwbusy: %d failed\n", fails); return 1; }
     printf("t_android_pwbusy: ok\n");
     return 0;

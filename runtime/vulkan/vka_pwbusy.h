@@ -98,4 +98,11 @@ static inline int vkpc_unsafe(const vkpc_log *l, uint64_t pre, uint64_t fs) {
     int both = 0; for (int i = 0; pre && fs && i < l->n; i++) both += l->id[i][0] == pre && l->id[i][1] == fs;
     return both >= VKPC_LIMIT || vkpc_against(l, pre, 0) >= VKPC_LIMIT || vkpc_against(l, fs, 1) >= VKPC_LIMIT;
 }
+// Which running compile a fatal fault speaks against (a slot, -1: none): the faulting thread's own. With the process's memory maps used up, whichever thread asks for the next
+// one dies, so there it is the compile that has run longest, once it is a long one: a driver's compiler can take tens of thousands of maps for one shader and end in std::bad_alloc
+enum { VKPC_MAPS_PCT = 95, VKPC_LONG_S = 10 };
+static inline int vkpc_blame(int own, int oldest, uint64_t oldest_ns, long maps, long max) {
+    int full = max > 0 && maps * 100 >= max * VKPC_MAPS_PCT;
+    return full && oldest >= 0 && oldest_ns >= VKPC_LONG_S * 1000000000ull ? oldest : own;
+}
 #endif
