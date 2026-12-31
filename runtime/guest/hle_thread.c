@@ -1063,13 +1063,13 @@ static const char *thr_name(thr_t *t, char *nb, size_t n) {   // SDK ThreadType+
     nb[n - 1] = 0; return nb;
 }
 static const char *const g_wkname[] = {"", "mutex", "condvar", "address", "sync"};
-// A thread in an SVC: the guest code that called it, from its stack. Engines built without frame pointers (Batman: Arkham Knight's Unreal Engine 3) leave the frame-pointer backtrace
-// at the SVC wrapper, so the words of its stack that point into a module are listed, nearest first, with x19-x28. The gate block's sp (regs[99]) holds the x29 / x30 the block
-// pushed (x30 = the return address into the wrapper's caller, which the backtrace skips: the wrappers are leaf functions), the guest stack at the SVC follows at +16.
-// Read page by page up to the first unreadable one: a thread waiting near its stack top (a shallow worker) has PROT_NONE stack region above it, and one read would fail whole
-static int svc_frames(thr_t *t, char *out, size_t len) {
-    uint64_t *sr = atomic_load(&t->svc_regs), stk[160]; size_t got = 0, q = 0; int nfr = 0; if (!sr || !t->wkind) return 0;
-    for (uint64_t sa = sr[99], pg = plat_page_size(); got < sizeof stk;) {
+// Scan the guest stack from the gate's saved sp (word 99, pointing at the pushed x29 and x30), one page at a time up to the guard page.
+// A full dump runs without G. Copy x19-x28 and sp from the same gate frame through the kernel while the thread may enter or leave its wait.
+static int svc_frames(thr_t *t, char *out, size_t len, uint64_t *saved) {
+    const uint64_t *sr = atomic_load(&t->svc_regs); uint64_t sa, stk[160]; size_t got = 0, q = 0; int nfr = 0;
+    if (!sr || !t->wkind || plat_mem_read((uintptr_t)sr + 99 * 8, &sa, sizeof sa)) return 0;
+    if (saved && plat_mem_read((uintptr_t)sr + 19 * 8, saved, 10 * 8)) return 0;
+    for (uint64_t pg = plat_page_size(); got < sizeof stk;) {
         size_t n = sizeof stk - got, room = pg - ((sa + got) & (pg - 1)); if (n > room) n = room;
         if (plat_mem_read(sa + got, (uint8_t *)stk + got, n)) break; else got += n;
     }
@@ -1106,7 +1106,7 @@ int svc_thread_stall_dump(void) {
             char nb[48];
             snprintf(r->name, sizeof r->name, "%s", thr_name(t, nb, sizeof nb));
             r->cpu_us = t->mport && !t->exited ? plat_thread_cpu_us(t->mport) : -1;
-            svc_frames(t, r->at, sizeof r->at);
+            svc_frames(t, r->at, sizeof r->at, NULL);
             // The guest thread updates its counter outside G. Sample it through the kernel.
             plat_mem_read((uintptr_t)&t->nsvc, &r->nsvc, sizeof r->nsvc);
         }
@@ -1279,9 +1279,9 @@ void svc_thread_dump(void) {
                 if (t->hist[k].svc == 0x11 || t->hist[k].svc == 0x1B || t->hist[k].svc == 0x1C || t->hist[k].svc == 0x1D || t->hist[k].svc == 0x35 || t->hist[k].n) q += snprintf(ln + q, sizeof ln - q, " made %u", t->hist[k].n); }
             if (q) fprintf(stderr, "[dm]   %#x history (age, svc(x0, x1) = result; of %u):%s\n", t->handle, t->nhist, ln);
         }
-        char at[1100] = ""; const uint64_t *sr = atomic_load(&t->svc_regs);
-        if (svc_frames(t, at, sizeof at)) fprintf(stderr, "[dm]   %#x guest stack:%s | x19=%#llx x20=%#llx x21=%#llx x22=%#llx x23=%#llx x24=%#llx x25=%#llx x26=%#llx x27=%#llx x28=%#llx\n",
-                    t->handle, at, sr[19], sr[20], sr[21], sr[22], sr[23], sr[24], sr[25], sr[26], sr[27], sr[28]);
+        char at[1100] = ""; uint64_t saved[10];
+        if (svc_frames(t, at, sizeof at, saved)) fprintf(stderr, "[dm]   %#x guest stack:%s | x19=%#llx x20=%#llx x21=%#llx x22=%#llx x23=%#llx x24=%#llx x25=%#llx x26=%#llx x27=%#llx x28=%#llx\n",
+                    t->handle, at, saved[0], saved[1], saved[2], saved[3], saved[4], saved[5], saved[6], saved[7], saved[8], saved[9]);
         thr_bt(t);
     }
     // Threads created by the host itself (graphics present, audio, movie decoding, etc.): not in the guest thread table, enumerated as mach threads, the first 12 frames symbolized with dladdr

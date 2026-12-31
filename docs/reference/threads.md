@@ -74,6 +74,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Fix:** both really pause and report registers (`hle_thread.c`). A thread inside an SVC counts as paused at once, with the gate frame as its context (`thr_svc_enter` / `thr_svc_leave` around every gate SVC; it waits at the SVC exit while paused). A thread in guest code gets SIGUSR2, and the handler saves the ucontext and waits there. A thread in host code is retried every 100 µs. The context is Horizon's 0x320-byte `ThreadContext`.
 - **Found on:** Unity / IL2CPP titles in general.
 
+### A thread enters a wait during a register dump
+
+- **Symptom:** a full thread dump stops in `svc_thread_dump` with a second fault at address `0x98`, or a live diagnostic dump crashes the game.
+- **Cause:** a thread entered a blocking SVC after the dump saw no gate frame. The stack scan found the new frame but the register print still read x19 through the old null pointer. A frame could also disappear before the print.
+- **Fix:** `svc_frames` in `hle_thread.c` copies the stack pointer and registers from the same frame through the kernel and checks that the wait still owns that frame. The print uses only the copy.
+- **Check:** `t_svc_dump` enters a wait between reads, checks a stable frame and supplies an unreadable frame.
+
 ### SVCs leave the stack below sp untouched
 
 - **Symptom:** in a garbage-collected title whose collector stops threads cooperatively, live objects freed while their thread sleeps, and their memory reused: a crash in the collected runtime's code on a pointer made of another object's bytes (Streets of Rage 4: `CRASH sig=11` at `main+0x46a4`, BRUTE's `SyncBlock::GetSyncBlock`, on `0x5b005b00000002`, a string's length 2 and "[["), in about two boots of three, during the first seconds of loading.

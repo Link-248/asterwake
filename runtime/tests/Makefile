@@ -381,9 +381,12 @@ $(B)/t_altstack: t_altstack.c t_altstack_stub.c ../guest/crash.c ../base/dm.h $(
 	$(CLANG) -O1 -Wno-unused-function $(GINC) -o $@ t_altstack.c t_altstack_stub.c ../guest/crash.c
 $(B)/t_stall_dump: t_stall_dump.c t_altstack_stub.c ../guest/crash.c ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 $(GINC) -o $@ t_stall_dump.c t_altstack_stub.c
+$(B)/t_svc_dump: t_svc_dump.c t_condvar_stub.c ../guest/hle_thread.c ../base/dm.h $(GAME_H) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_svc_dump.c t_condvar_stub.c
 .PHONY: stall-dump
-stall-dump: $(B)/t_stall_dump
+stall-dump: $(B)/t_stall_dump $(B)/t_svc_dump
 	$(B)/t_stall_dump
+	$(B)/t_svc_dump
 run: stall-dump
 $(B)/t_pctl: t_pctl.c ../services/hle_misc.c ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_pctl.c
