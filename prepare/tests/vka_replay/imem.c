@@ -72,7 +72,8 @@ static void zero_bind(void) {
     retire_first = 1;
     assert(vka_imem_bind_zero(b, 0, &mr, &key, sizeof key, &next, &fresh) == VK_ERROR_OUT_OF_HOST_MEMORY);
     assert(!fresh && !next.dm && !first.dm && !Z.n);
-    assert(made == 1 && live == 0);
+    assert(made == 1 && live == 1 && vka_imem_spare_bytes());   // a spare now, held by no image
+    spare_free(SPARE_PRESSURE); assert(!live);
 }
 static void requirements(VkDevice d, const VkImageMemoryRequirementsInfo2 *info, VkMemoryRequirements2 *r) {
     VkMemoryDedicatedRequirements *req = r->pNext;
@@ -230,6 +231,36 @@ static void holes(void) {
     spare_free(SPARE_PRESSURE); assert(live == 1);                                                   // the one empty block
 }
 
+// A game that changes its scene size makes its targets again each time: a new image is bound to shared zeroed memory, takes memory of its own at its first write, and both come back
+static vka_imem zero_image(uint32_t key, uint64_t size) {
+    vka_imem m; int fresh; VkMemoryRequirements mr = {.size = size, .alignment = 4096};
+    assert(!vka_imem_bind_zero(VK_NULL_HANDLE, 0, &mr, &key, sizeof key, &m, &fresh) && m.z && m.size >= size); return m;
+}
+static void zeros(void) {
+    vka_imem held[2] = {{0}}; int first = 0;
+    for (uint32_t n = 0; n < 20; n++) {   // one target always 25 MiB, one that follows the scene in small steps
+        uint64_t size[2] = {25 * MB, 17 * MB - n % 4 * (MB / 8)};
+        for (int i = 0; i < 2; i++) {
+            vka_imem z = zero_image(i ? 100 + n % 4 : 1, size[i]), o = holes_image(size[i], VK_NULL_HANDLE);
+            assert(z.dm != o.dm);
+            vka_imem_free(&z); vka_imem_free(&held[i]); held[i] = o;
+        }
+        if (n == 7) first = made;
+    }
+    assert(made == first && !vka_imem_zbytes());   // no new allocation once every size has come twice
+    vka_imem_free(&held[0]); vka_imem_free(&held[1]);
+    assert(!S.ded && !S.ded_bytes && vka_imem_spare_bytes() <= 96 * MB);
+    spare_free(SPARE_PRESSURE); assert(!live && !vka_imem_spare_bytes());
+    // shared by two images: a spare only once both are gone, and then counted at its whole size by a smaller image
+    vka_imem a = zero_image(7, 40 * MB), b = zero_image(7, 40 * MB); assert(a.dm == b.dm && live == 1);
+    vka_imem_free(&a); vka_imem c = holes_image(40 * MB, VK_NULL_HANDLE); assert(c.dm != b.dm && live == 2);
+    VkDeviceMemory dm = b.dm; vka_imem_free(&b); a = zero_image(8, 38 * MB);
+    assert(a.dm == dm && a.size == 40 * MB && vka_imem_zbytes() == 40 * MB && live == 2);
+    vka_imem_free(&a); vka_imem_free(&c);
+    skip_ns = 11000000000ull; spare_free(SPARE_AGE); assert(!live);
+    a = zero_image(9, 341 * MB); vka_imem_free(&a); assert(!live);   // over what the large list keeps
+}
+
 static const VkMemoryRequirements BIG = {.size = 189 * MB, .alignment = 4096};
 static vka_imem ahead_image(uint64_t serial, VkImage img) { vka_imem m; vka_imem_ahead_for = serial; assert(!vka_imem_bind_kind(img, 0, &BIG, 0, &m) && m.size == BIG.size && !m.blk); return m; }
 static void *helper(void *a) { while (vka_imem_ahead_make()) {} return a; }
@@ -348,6 +379,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "blocks")) blocks();
     else if (!strcmp(argv[1], "zero_bind")) zero_bind();
     else if (!strcmp(argv[1], "holes")) holes();
+    else if (!strcmp(argv[1], "zeros")) zeros();
     else if (!strcmp(argv[1], "ahead")) ahead();
     else if (!strcmp(argv[1], "mixed")) mixed();
     else if (!strcmp(argv[1], "owners")) memory_owners();

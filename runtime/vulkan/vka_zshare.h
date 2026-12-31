@@ -1,7 +1,7 @@
 // Zero-shared image memory (vka_imgmem.c vka_imem_bind_zero, vka_tex.c img_own): the bookkeeping, free of Vulkan so the Mac's unit test (runtime/tests/t_android_zshare.c)
 // can check it. A large image whose content is the GPU's (ST_ZERO) and that nothing has written yet holds zeros; images of one create info (the key: flags with
 // VK_IMAGE_CREATE_ALIAS_BIT, format, extent, levels, layers, samples, usage, format list, memory type, size, alignment) are bound at offset 0 of one zeroed allocation,
-// which Vulkan's aliasing rules let them read alike. An entry is that allocation (handle, size) and the images bound to it (refs); the allocation is freed with its last image
+// which Vulkan's aliasing rules let them read alike. An entry is that allocation (handle, size) and the images bound to it (refs); with its last image the allocation goes to the spares (vka_imgmem.c)
 #ifndef VKA_ZSHARE_H
 #define VKA_ZSHARE_H
 #include <stdint.h>
@@ -41,7 +41,7 @@ static inline int vkz_add(vkz_tab *t, const void *key, uint32_t klen, uint64_t h
     vkz_ent *e = &t->e[t->n]; memset(e, 0, sizeof *e); memcpy(e->key, key, klen); e->klen = klen; e->h = h; e->size = size; e->refs = 1; t->made++;
     return t->n++;
 }
-// An image of allocation h let go: 1 when it was the last (the entry is gone; the caller frees h), 0 when others remain, -1 when h is no entry's
+// An image of allocation h let go: 1 when it was the last (the entry is gone; h is the caller's), 0 when others remain, -1 when h is no entry's
 static inline int vkz_unref(vkz_tab *t, uint64_t h) {
     int i = vkz_find_h(t, h); if (i < 0) return -1;
     if (--t->e[i].refs > 0) return 0;

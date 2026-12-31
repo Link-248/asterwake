@@ -234,16 +234,20 @@ uint64_t vka_imem_spare_bytes(void) { pthread_mutex_lock(&g_imu); uint64_t b = s
 // (Ocarina of Time: 280-480 MiB of it all through play), and only then an allocation. With the phone short of memory the kernel took 14-41 ms for one of 4 to 18 MiB on the
 // recording thread, 4 of the 17 frames of 50 ms or more in a run. At most a quarter of a block, so never with RAM saver's small ones. No block is made for such an image
 static int hole(uint32_t type, int kind, const VkMemoryRequirements *mr, vka_imem *m);
+static vksp_ent spare_take(uint32_t type, uint64_t size) {   // mem 0: none
+    vksp_tab *s = spare_tab(size);
+    pthread_mutex_lock(&g_imu);
+    vksp_ent e = vksp_take(s, type, size);
+    if (s == &g_sp) { if (e.mem) { g_sp_hit++; g_sp_hit_b += e.size; } } else if (e.mem) { g_sps_hit++; g_sps_hit_b += e.size; } else g_sps_miss++;
+    pthread_mutex_unlock(&g_imu);
+    return e;
+}
 static VkResult dedicated(VkImage img, uint32_t type, int kind, const VkMemoryRequirements *mr, vka_imem *m) {   // one allocation for the image, or space in a block after all (hole)
     VkResult r = VK_SUCCESS; vksp_ent e = {0};
     int named = wants_dedicated(img), spare = mr->size <= spare_cap_of(mr->size) && !named;
     if (!named) m->dm = ahead_take(type, mr->size);
     if (spare && !m->dm) {
-        vksp_tab *s = spare_tab(mr->size);
-        pthread_mutex_lock(&g_imu);
-        e = vksp_take(s, type, mr->size);
-        if (s == &g_sp) { if (e.mem) { g_sp_hit++; g_sp_hit_b += e.size; } } else if (e.mem) { g_sps_hit++; g_sps_hit_b += e.size; } else g_sps_miss++;
-        pthread_mutex_unlock(&g_imu);
+        e = spare_take(type, mr->size);
         m->dm = (VkDeviceMemory)(uintptr_t)e.mem;
         if (!m->dm && hole(type, kind, mr, m)) {
             if ((r = vk.vkBindImageMemory(V.dev, img, m->dm, m->off))) vka_imem_free(m);
@@ -265,7 +269,7 @@ static VkResult dedicated(VkImage img, uint32_t type, int kind, const VkMemoryRe
     pthread_mutex_lock(&g_imu); S.ded++; S.ded_bytes += m->size; pthread_mutex_unlock(&g_imu);
     return VK_SUCCESS;
 }
-static void dedicated_free(vka_imem *m) {   // kept as a spare, for which the oldest ones make room, or freed
+static void spare_put(const vka_imem *m) {   // kept as a spare, for which the oldest ones make room, or freed
     uint64_t cap = m->spare ? spare_cap_of(m->size) : 0;
     vksp_tab *s = spare_tab(m->size);
     vksp_ent e = {.mem = (uint64_t)(uintptr_t)m->dm, .size = m->size, .t = now_ns(), .type = m->spare - 1}, old = {0};
@@ -275,6 +279,9 @@ static void dedicated_free(vka_imem *m) {   // kept as a spare, for which the ol
         if (!kept) vk.vkFreeMemory(V.dev, (VkDeviceMemory)(uintptr_t)old.mem, NULL);
     } while (!kept && old.mem);
     if (!kept) vk.vkFreeMemory(V.dev, m->dm, NULL);
+}
+static void dedicated_free(const vka_imem *m) {
+    spare_put(m);
     if (m->size) { pthread_mutex_lock(&g_imu); S.ded--; S.ded_bytes -= m->size; pthread_mutex_unlock(&g_imu); }   // (size 0: an allocation made elsewhere, vka_framegen.c)
 }
 static int take(iblock *b, int kind, uint32_t n, uint32_t al, const VkMemoryRequirements *mr, vka_imem *m) {   // n units of b (caller holds g_imu): 1, or 0 when they do not fit
@@ -410,14 +417,16 @@ VkResult vka_imem_bind_kind(VkImage img, uint32_t type, const VkMemoryRequiremen
 
 // Zero-shared memory (vka_zshare.h; vka_tex.c "Zero-shared images"): the image is bound at offset 0 of the allocation its key names, made (size mr->size, type) at the key's
 // first image. *fresh: 1 when this call made it (the caller counts its bytes once). VK_SUCCESS, or the Vulkan error with nothing bound (the caller binds the image as before).
-// An image the driver requires a dedicated allocation for is refused (VK_ERROR_FEATURE_NOT_PRESENT): a dedicated allocation names one image
+// An image the driver requires a dedicated allocation for is refused (VK_ERROR_FEATURE_NOT_PRESENT): a dedicated allocation names one image.
+// The allocation comes from the spares when one fits, and goes back to them with its last image: a game that changes its scene size makes its targets again each time, and every
+// one took a fresh allocation here that its first write gave up in the same frame. A spare's old content does no harm: each image's first use clears it
 static vkz_tab Z;
-static void zero_release(VkDeviceMemory dm) {
+static void zero_release(const vka_imem *m) {
     pthread_mutex_lock(&g_imu);
-    int last = vkz_unref(&Z, (uint64_t)(uintptr_t)dm);
+    int last = vkz_unref(&Z, (uint64_t)(uintptr_t)m->dm);
     pthread_mutex_unlock(&g_imu);
     if (last < 0) VRED_ONCE("zero-shared image memory given back twice or never taken (left as it is)");
-    if (last == 1) vk.vkFreeMemory(V.dev, dm, NULL);
+    if (last == 1) spare_put(m);
 }
 VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh) {
     memset(m, 0, sizeof *m); *fresh = 0;
@@ -432,24 +441,29 @@ VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequiremen
     pthread_mutex_lock(&g_imu);
     int i = vkz_ref(&Z, key, klen);
     VkDeviceMemory dm = i >= 0 ? (VkDeviceMemory)(uintptr_t)Z.e[i].h : VK_NULL_HANDLE;
+    uint64_t size = i >= 0 ? Z.e[i].size : mr->size;   // (a spare may be larger than the image)
     pthread_mutex_unlock(&g_imu);
     VkResult r;
     if (i < 0) {   // the key's first image: its allocation (callers hold vka_tex.c's table lock, so no other image of the key comes meanwhile)
-        uint64_t t0 = now_ns();
-        r = image_allocate(VK_NULL_HANDLE, type, mr->size, &dm);
-        atomic_fetch_add_explicit(&g_ded_ns, now_ns() - t0, memory_order_relaxed);
-        if (r) return r;
-        atomic_fetch_add_explicit(&g_ded_n, 1, memory_order_relaxed); atomic_fetch_add_explicit(&g_ded_b, mr->size, memory_order_relaxed);
+        vksp_ent e = mr->size <= spare_cap_of(mr->size) ? spare_take(type, mr->size) : (vksp_ent){0};
+        if (e.mem) { dm = (VkDeviceMemory)(uintptr_t)e.mem; size = e.size; }
+        else {
+            uint64_t t0 = now_ns();
+            r = image_allocate(VK_NULL_HANDLE, type, mr->size, &dm);
+            atomic_fetch_add_explicit(&g_ded_ns, now_ns() - t0, memory_order_relaxed);
+            if (r) return r;
+            atomic_fetch_add_explicit(&g_ded_n, 1, memory_order_relaxed); atomic_fetch_add_explicit(&g_ded_b, mr->size, memory_order_relaxed);
+        }
         if ((r = vk.vkBindImageMemory(V.dev, img, dm, 0))) { vk.vkFreeMemory(V.dev, dm, NULL); return r; }
-        pthread_mutex_lock(&g_imu); int k = vkz_add(&Z, key, klen, (uint64_t)(uintptr_t)dm, mr->size); pthread_mutex_unlock(&g_imu);
+        pthread_mutex_lock(&g_imu); int k = vkz_add(&Z, key, klen, (uint64_t)(uintptr_t)dm, size); pthread_mutex_unlock(&g_imu);
         if (k < 0) { m->dm = dm; return VK_SUCCESS; }   // no room in the table: the allocation is this image's own (size 0: freed outside the stats)
         *fresh = 1;
     } else if ((r = vk.vkBindImageMemory(V.dev, img, dm, 0))) {
         // Completion may have retired every other image while the driver was binding this one.
-        zero_release(dm);
+        zero_release(&(vka_imem){.dm = dm, .size = size, .spare = type + 1});
         return r;
     }
-    m->dm = dm; m->size = mr->size; m->z = 1;
+    m->dm = dm; m->size = size; m->spare = type + 1; m->z = 1;
     return VK_SUCCESS;
 }
 uint64_t vka_imem_zbytes(void) { uint64_t b; pthread_mutex_lock(&g_imu); vkz_stats(&Z, NULL, NULL, &b, NULL); pthread_mutex_unlock(&g_imu); return b; }
@@ -537,8 +551,8 @@ void vka_imem_finish(const vka_imem *src, const vka_imem *dst, uint32_t runs, in
 // The memory back (after vkDestroyImage of the image bound to it, once the GPU is done with it)
 void vka_imem_free(vka_imem *m) {
     if (!m->dm) return;
-    if (m->z) {   // a zero-shared allocation: freed with its last image
-        zero_release(m->dm);
+    if (m->z) {   // a zero-shared allocation: a spare again, or freed, with its last image
+        zero_release(m);
         memset(m, 0, sizeof *m); return;
     }
     if (!m->blk) {

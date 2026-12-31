@@ -405,7 +405,7 @@ typedef struct {
 int vka_fmt_of(int nvn_format, vka_fmt *f);         // 0 = no Vulkan format (logged once per format)
 VkFormatFeatureFlags vka_texel_format(int nf, vka_fmt *f);   // direct buffer views, independent of image support
 // An image's memory (vka_imgmem.c): space in a shared block (blk, at off, units of 256 bytes) or a dedicated allocation (blk NULL, off 0); size = its memory requirements' size
-// z: zero-shared memory (vka_imem_bind_zero; dm is the shared allocation, freed with its last image). zb (with z, no dm): every piece bound to one block of zeros (vks_zero), size its address space
+// z: zero-shared memory (vka_imem_bind_zero; dm is the shared allocation, a spare again with its last image). zb (with z, no dm): every piece bound to one block of zeros (vks_zero), size its address space
 typedef struct { VkDeviceMemory dm; uint64_t off, size; void *blk; uint32_t units, align_units; int z; uint32_t spare; struct vks_img *zb; } vka_imem;   // spare: the memory type + 1 of a dedicated allocation that may hold another image later (0: freed with this one)
 VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m);   // allocated and bound, or the error with nothing allocated
 VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh);   // bound to the zeroed allocation of its key (vka_zshare.h)

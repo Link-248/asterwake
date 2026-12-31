@@ -162,6 +162,9 @@ class ReplayTextures(unittest.TestCase):
     def test_larger_images_take_space_in_blocks(self):
         run_replay("imem", "holes")
 
+    def test_zero_shared_memory_is_used_again(self):
+        run_replay("imem", "zeros")
+
     def test_memory_of_large_textures_ahead(self):
         run_replay("imem", "ahead")
 

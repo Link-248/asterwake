@@ -870,6 +870,15 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix** Record a pending pressure request in the same atomic word that owns the worker. The worker consumes the request or hands off to a new worker when going idle. Ordinary age sweeps cannot clear it. Only memory already returned to the spare lists and unused allocations made ahead of a draw can be taken.
 - **Check** `test_pressure_during_spare_release` in `runtime/tests/test_vka_texture_replay.py` requests pressure and then ordinary aging from inside a driver free. The fresh spare survives the control sweep and goes during the overlapping request.
 
+### A game that changes its scene size takes new memory for its targets each time (Android)
+
+- **Symptom:** long frames all through play in a game with a dynamic scene size, with a dozen or more new images, nothing uploaded, and nearly all their time under `image memory: dedicated` (1 to 3 allocations, 25 to 46 MiB, 6 to 9 ms).
+- **Cause:** at each new size the game makes its targets again. A target of `DM_VK_ZSHARE_MB` or more starts [zero-shared](#cleared-images-the-gpu-never-writes-hold-memory-of-their-own-android), so its first use allocated zeroed memory, its first write in the same frame gave it memory of its own, and the zeroed memory was freed. The memory of its own came from the spares; the zeroed one never did.
+- **Fix:** general (`runtime/vulkan/vka_imgmem.c` `vka_imem_bind_zero`, `vka_imem_free`): zero-shared memory comes from the spares and goes back to them with its last image, under their limits (`DM_VK_IMG_SPARE_SMALL_MB`, `DM_VK_IMG_SPARE_MB`), ages and release under memory pressure. Old content does no harm: each image's first use clears it.
+- **Check:** `runtime/tests/test_vka_texture_replay.py` `test_zero_shared_memory_is_used_again`: of 20 size changes over four sizes, the last 12 take no allocation.
+- **Open:** the speed on a phone.
+- **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md).
+
 ### Complete memory stalls during area loads (Android)
 
 - **Symptom:** Android ends the foreground game with "device is not responding" as new images arrive. The worst second can have hundreds of milliseconds of full memory stalls even while PSI `some avg10` stays below the image cache's shrink threshold.
