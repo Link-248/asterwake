@@ -31,6 +31,7 @@ from shader_rdhs import rdhs
 from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_shaders, heaps_file, idrk_shaders, iga_shaders,
                               kt_file, linkdata_shaders, nlg_shaders, pdat_shaders, snowdrop_file, vbf_shaders, vfs3_shaders)
 from shader_retro import retro_file
+from shader_rpkg import rpkg
 from shader_tgp import tgp
 from shader_unity import unity_shaders
 from shader_unreal import UE_IO, UE_LEGACY, _PAKS, close_paks, ue3_file, ue_io_shaders, ue_legacy_shaders
@@ -43,6 +44,7 @@ from ue3 import ue3_package
 # NotImplemented lets a tentative match (Heaps) continue as an ordinary file.
 INDEXED_STREAMS = {
     b'FPUV': apf,
+    b'2KPR': rpkg,
 }
 
 INDEXED_SUFFIXES = {

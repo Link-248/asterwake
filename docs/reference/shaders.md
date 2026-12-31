@@ -65,6 +65,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Read the version 13 single-volume directory and check each material's stage ranges and tags before pairing programs within that material.
 - **Check:** `test_split_lspk` checks mixed codecs, bad offsets and stage conflicts alongside a valid material.
 
+### RPKG materials store control data after the code
+
+- **Symptom:** The search misses indexed graphics programs in base packages.
+- **Cause:** The resource table holds compressed sizes while a second table gives the bounds of each program inside a material.
+- **Fix:** Check both tables and the program's relative control offset, size and stage. Read each resource within the shared file budget.
+- **Check:** `test_split_rpkg` checks stored and LZ4 resources, invalid index sizes and incorrect program lengths.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
