@@ -5,6 +5,7 @@
 // until the shader side lands. Every transfer op is followed by a full memory barrier: correct, not fast
 #if defined(__ANDROID__)
 #include "vka_exec_parts.h"
+#include "vka_dlss_input.h"
 qstate S;
 vka_tf_queue *vka_tf_current(void) { return &S.tf; }
 enum { NQS = 8 };
@@ -814,21 +815,17 @@ void vka_pso_pause(int on);
 // The pipeline threads stop last: the work still to be recorded may wait for one of their pipelines (DM_VK_CS_WAIT_MS), and paused they would let it wait for its whole limit
 void mtl_drain(void) { vka_sup_report(); vka_pso_save(1); mtl_present_flush(); mtl_finish(); vka_pso_pause(1); if (vka_ok()) vka_queue_idle(); }
 
-// NVN2's DLSS (OP_DLSS, hle_nvn.c "NVN2's DLSS"): the network has no Vulkan counterpart, so the replay writes the output texture itself, so the game's post chain reads a
-// picture (Fire Emblem Fortune's Weave's 3D was black with the evaluation dropped). DM_VK_DLSS (live) picks how: 4 = FSR 3.1 (vka_fsr3.c, the default; 3 where it cannot run), 3 = Snapdragon GSR2 3-pass, 2 = FSR 1 with
-// the jitter taken out, both in vka_dlss.c; 1 = a bilinear blit of the input subrectangle to the output size (also what 2 and 3 fall back to); 0 leaves the output unwritten (A/B).
-// The colour's and the output's sRGB-ness is the textures' (NVN formats), not their images': the replay stores an sRGB texture as its UNORM twin, and one image may be shared
-// by a texture and its twin. An sRGB input is read through its decoding view and an sRGB output written encoded, as DLSS reads and writes them on the console; a blit, which
-// moves the stored values as they are, is used only where both textures agree
-static void dlss_eval(const p_dlss *o) {
+// OP_DLSS writes the output the game's post processing consumes. DM_VK_DLSS
+// selects FSR 3.1 (4), FSR 4.1 Lite (5), GSR2 (3), FSR 1 (2), bilinear (1)
+// or no evaluation (0). The NVN textures specify sRGB even if the renderer
+// shares an image with their UNORM twins.
+static void dlss_eval(const p_dlss *record) {
 #if VKA_MLFG
     int capture = vka_mlfg_eval();
 #endif
     static uint64_t n;
-    // Motion refers to the previous evaluation. Even a short spatial fallback breaks that history.
-    static int fsr3_valid;
-    int previous_fsr3 = fsr3_valid;
-    fsr3_valid = 0;
+    static vka_dlss_sequence sequence;
+    p_dlss *o = vka_dlss_begin(&sequence, record);
     vka_dlss_ran();
     int mode = VKA_ENV("DM_VK_DLSS", 4);
     if (mode <= 0) return;
@@ -844,7 +841,7 @@ static void dlss_eval(const p_dlss *o) {
     const int dw = (int)vka_img_mip_dim(d->w, dl), dh = (int)vka_img_mip_dim(d->h, dl);
     int iw = o->iw > 0 ? o->iw : sw, ih = o->ih > 0 ? o->ih : sh, ow = o->ow > 0 ? o->ow : dw, oh = o->oh > 0 ? o->oh : dh;
     int sx = o->base[DLSS_COLOR][0], sy = o->base[DLSS_COLOR][1], dx = o->base[DLSS_OUTPUT][0], dy = o->base[DLSS_OUTPUT][1];
-    {   // each combination of sizes (at most 16) at its first and its 256th evaluation: the network's (ow, oh), the game's textures, the images that stand for them, and how often the game dropped the history
+    {   // Log the first and 256th uses of each combination of sizes.
         static struct { uint64_t h; uint32_t n, resets; } seen[16]; static int ns;
         const int k[] = {o->iw, o->ih, o->ow, o->oh, ct->d.width, ct->d.height, ot->d.width, ot->d.height, sw, sh, dw, dh, (int)sl, (int)dl, s == d}; uint64_t h = 1469598103934665603ull;
         for (unsigned i = 0; i < sizeof k / sizeof *k; i++) h = (h ^ (uint32_t)k[i]) * 1099511628211ull;
@@ -888,16 +885,17 @@ static void dlss_eval(const p_dlss *o) {
         vka_img *m = o->tex[DLSS_MOTION] ? vka_tex_get(o->tex[DLSS_MOTION], g_cb) : NULL; uint32_t ml = 0;
         VkImageView v = m && (m->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && m->samples == 1 && vka_img_lv(m, &ml) ? vka_view(m, m->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, ml, 1, 0, 1, NULL) : VK_NULL_HANDLE;
         if (v && vka_dlss_scale(g_cb, v, o->base[DLSS_MOTION][0], o->base[DLSS_MOTION][1], iw, ih, vka_img_mip_dim(m->w, ml), vka_img_mip_dim(m->h, ml), d, dl, dx, dy, ow, oh, enc)) {
-            vka_dlss_forget(); vka_img_read(m); vka_img_written(d, VKA_SUP_COPY); g_stat_ops++; return;
+            vka_img_read(m); vka_img_written(d, VKA_SUP_COPY); g_stat_ops++; return;
         }
     }
     if (mode == 4) {   // FSR 3.1 (vka_fsr3.c): its inputs as a copy record's rectangles; GSR 2 when it cannot run (a dynamic resolution, a format), which is temporal too
+        o->reset = sequence.previous != 4;
         p_dlss_t2t f = {0};
         f.c.src = ct; f.c.dst = ot; f.c.sr = (NVNcopyRegion){sx, sy, 0, iw, ih, 1}; f.c.dr = (NVNcopyRegion){dx, dy, 0, ow, oh, 1};
-        f.depth = o->tex[DLSS_DEPTH]; f.motion = o->tex[DLSS_MOTION]; memcpy(f.jitter, o->jitter, sizeof f.jitter); memcpy(f.mv, o->mv, sizeof f.mv); f.reset = o->reset || !previous_fsr3;
+        f.depth = o->tex[DLSS_DEPTH]; f.motion = o->tex[DLSS_MOTION]; memcpy(f.jitter, o->jitter, sizeof f.jitter); memcpy(f.mv, o->mv, sizeof f.mv); f.reset = o->reset;
         vka_img *z = f.depth ? vka_tex_get(f.depth, g_cb) : NULL, *m = f.motion ? vka_tex_get(f.motion, g_cb) : NULL;
         if (!o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1] && vka_dlss_fsr3(g_cb, s, sfmt, d, enc, z, m, &f, o)) {
-            fsr3_valid = 1; vka_dlss_forget();
+            sequence.last = 4;
             vka_img_read(s); vka_img_read(z); vka_img_read(m); vka_img_written(d, VKA_SUP_COPY);
 #if VKA_MLFG
             if (capture) g_mlfg_recorded |= vka_mlfg_capture(g_cb, o, s, d, z, m, mode, g_job_frame_set ? g_job_frame : g_frame, g_frame);
@@ -909,12 +907,11 @@ static void dlss_eval(const p_dlss *o) {
     if (mode == 5) {   // FSR 4.1 Lite (vka_ndsr.c): the game's depth, motion vectors and jitter, the NPU's network; GSR 2 when it cannot run
 #ifdef NX_FSR4_LITE
         vka_img *z = o->tex[DLSS_DEPTH] ? vka_tex_get(o->tex[DLSS_DEPTH], g_cb) : NULL, *m = o->tex[DLSS_MOTION] ? vka_tex_get(o->tex[DLSS_MOTION], g_cb) : NULL;
-        // The Lite interface receives raw depth and motion image handles at level zero.
-        // Keep subrectangles and level aliases on the existing GSR2 path.
+        o->reset = sequence.previous != 5;   // Lite takes whole depth and motion images at level zero.
         if (z && m && !z->base && !m->base && !z->lvk && !m->lvk &&
             !o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1] &&
             vka_dlss_fsr4(o, s, sl, sfmt, sx, sy, iw, ih, d, dl, enc, dx, dy, ow, oh, z, m)) {
-            vka_dlss_forget(); vka_img_read(s); vka_img_read(z); vka_img_read(m); vka_img_written(d, VKA_SUP_COPY);
+            sequence.last = 5; vka_img_read(s); vka_img_read(z); vka_img_read(m); vka_img_written(d, VKA_SUP_COPY);
 #if VKA_MLFG
             if (capture) g_mlfg_recorded |= vka_mlfg_capture(g_cb, o, s, d, z, m, mode, g_job_frame_set ? g_job_frame : g_frame, g_frame);
 #endif
@@ -923,8 +920,10 @@ static void dlss_eval(const p_dlss *o) {
 #endif
         mode = 3;
     }
+    if (mode == 3) o->reset = sequence.previous != 3;
     int used = mode >= 2 ? vka_dlss_run(g_cb, o, mode, s, sl, sfmt, sx, sy, iw, ih, d, dl, enc, dx, dy, ow, oh) : 0;
     if (used) {
+        sequence.last = used;
         vka_img_read(s); vka_img_written(d, VKA_SUP_COPY);
 #if VKA_MLFG
         // Only the temporal pass uses these textures. A spatial substitution returns 2.

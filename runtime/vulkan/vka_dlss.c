@@ -245,7 +245,6 @@ int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, i
     return vka_dlss_scale_alpha(cb, in, sx, sy, iw, ih, tw, th, in, (float)sx, (float)sy, iw, ih, tw, th, d, dl, dx, dy, ow, oh, enc);
 }
 int vka_dlss_ready(void) { return dl_ready(); }
-void vka_dlss_forget(void) { D.lmode = 0; }
 
 // Each sampled rectangle is relative to its own image level. Check the extent
 // before adding the base in the shader, including when a texture aliases a mip.

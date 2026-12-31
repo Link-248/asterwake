@@ -1,0 +1,82 @@
+// Exercise the real evaluation dispatcher. Track the backend that produced
+// each output, including the frames where the first choice cannot run.
+#include "fixture.h"
+#if defined(__APPLE__)
+static int gettid(void) { return 1; }
+#endif
+#include "vulkan/vka_exec.c"
+
+static vka_img images[DLSS_TEXTURES];
+static int temporal, reset_seen, fail4, spatial;
+vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) { return &images[t->serial]; }
+void vka_tex_own(vka_img *im, VkCommandBuffer cb) {}
+void vka_img_read(vka_img *im) { assert(im); }
+void vka_img_written_at(vka_img *im, const char *file, int line, int kind) { assert(im == &images[DLSS_OUTPUT]); }
+void vka_barrier_at(VkCommandBuffer cb, const char *file, int line) {}
+void vka_dlss_ran(void) {}
+int vka_fmt_of(int nvn_format, vka_fmt *f) { *f = images[DLSS_COLOR].f; return 1; }
+VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level,
+                     uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz) { return (VkImageView)1; }
+int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th,
+                   vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc) { return 1; }
+int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst, int enc, vka_img *depth,
+                  vka_img *motion, const p_dlss_t2t *o, const p_dlss *g) {
+    if (fail4) return 0;
+    temporal = 4; reset_seen = o->reset;
+    return 1;
+}
+int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx,
+                 int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh) {
+    if (spatial || mode == 2) return 2;
+    temporal = 3; reset_seen = o->reset;
+    return 3;
+}
+static void VKAPI_CALL properties(VkPhysicalDevice pd, VkFormat fmt, VkFormatProperties *p) {
+    p->optimalTilingFeatures = VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+        VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+}
+static void VKAPI_CALL blit(VkCommandBuffer cb, VkImage src, VkImageLayout a, VkImage dst, VkImageLayout b,
+                            uint32_t n, const VkImageBlit *copy, VkFilter filter) { assert(n == 1 && filter == VK_FILTER_LINEAR); }
+static void frame(p_dlss *o, int mode, int result, int reset) {
+    reset_seen = temporal = 0;
+    set_number("DM_VK_DLSS", mode);
+    p_dlss saved = *o;
+    dlss_eval(o);
+    assert(!memcmp(o, &saved, sizeof saved));
+    assert(temporal == result && reset_seen == reset);
+}
+int main(void) {
+    vk.vkGetPhysicalDeviceFormatProperties = properties;
+    vk.vkCmdBlitImage = blit;
+    p_dlss o = {.net=7,.flags=2,.iw=32,.ih=32,.ow=32,.oh=32};
+    tex_t tex[DLSS_TEXTURES] = {0};
+    for (int i = 0; i < DLSS_TEXTURES; ++i) {
+        tex[i].serial = i;
+        images[i] = (vka_img){.img=(VkImage)(uintptr_t)(i+1), .w=32,.h=32,.levels=1,.layers=1,.samples=1,
+            .f={.vk=VK_FORMAT_R16G16B16A16_SFLOAT, .view=VK_FORMAT_R16G16B16A16_SFLOAT, .bw=1},
+            .aspect=VK_IMAGE_ASPECT_COLOR_BIT, .usage=VK_IMAGE_USAGE_SAMPLED_BIT};
+        if (i != DLSS_BIAS && i != DLSS_EXPOSURE) o.tex[i] = tex+i;
+    }
+    frame(&o, 4, 4, 1);
+    frame(&o, 4, 4, 0);
+    ++o.net;
+    frame(&o, 4, 4, 1);
+    fail4 = 1;
+    frame(&o, 4, 3, 1);
+    frame(&o, 4, 3, 0);
+    frame(&o, 1, 0, 0);
+    frame(&o, 3, 3, 1);
+    frame(&o, 0, 0, 0);
+    frame(&o, 3, 3, 1);
+    spatial = 1;
+    frame(&o, 3, 0, 0);
+    spatial = 0;
+    frame(&o, 3, 3, 1);
+    frame(&o, 3, 3, 0);
+    o.reset = 1;
+    frame(&o, 3, 3, 1);
+    o.reset = 0;
+    fail4 = 0;
+    frame(&o, 4, 4, 1);
+    return 0;
+}

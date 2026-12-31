@@ -864,13 +864,20 @@ static void nvn2_records(void) {
     clear(params);
     input(params, 720, 450);
     eval(&cb, network, params);
+    finalize(network);
+    size(builder, 1440, 900); flags(builder, 5);
+    EXPECT("reuse the network address", 1, init(network, builder));
+    eval(&cb, network, params);
+    uint64_t first_id = 0;
     uint8_t *at = (uint8_t *)P(nvnCommandBufferEndRecording)(&cb);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         op_hdr op; memcpy(&op, at, sizeof op);
-        EXPECT("two ordered evaluation records", OP_DLSS, op.op);
+        EXPECT("ordered evaluation records", OP_DLSS, op.op);
         if (op.op != OP_DLSS || op.size < 8 + sizeof(p_dlss)) break;
         const p_dlss *r = (const p_dlss *)(at + 8);
-        EXPECT("network survives builder reset", 1, r->ow==1440 && r->oh==900 && r->flags==5 && r->net==(uintptr_t)network);
+        EXPECT("network survives builder reset", 1, r->ow==1440 && r->oh==900 && r->flags==5 && r->net!=0);
+        if (!i) first_id = r->net;
+        EXPECT("new history only after initialize", i < 2, first_id == r->net);
         EXPECT("network output agrees with readback", 1, r->ow==w && r->oh==h);
         if (!i) {
             EXPECT("first evaluation snapshots texture", 1, r->tex[DLSS_COLOR] && r->tex[DLSS_COLOR]->serial==57);

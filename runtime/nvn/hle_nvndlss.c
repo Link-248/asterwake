@@ -14,7 +14,7 @@ typedef struct {
     uint32_t flags;
     int32_t method, preset, w, h, entries, ids[32];
 } dlss_builder_t;
-typedef struct { int32_t w, h, method, preset; uint32_t flags; int32_t max_w, max_h; } dlss_net_t;
+typedef struct { uint32_t id; int32_t w, h; uint32_t flags; int32_t max_w, max_h; } dlss_net_t;
 typedef struct {
     const NVNtexture *tex[DLSS_TEXTURES];
     int32_t iw, ih, base[DLSS_TEXTURES][2];
@@ -72,7 +72,9 @@ static const char *dlss_unmet(uint32_t flags) {
     return flags & 4 ? "motion vectors with the jitter in them" : flags & ~0x6fu ? "a flag not known here" : NULL;
 }
 NVN_NOPROTO(nvnDlssNetworkInitialize, NVNboolean, dlss_net_t *n, const dlss_builder_t *b) {
-    *n = (dlss_net_t){ b->w, b->h, b->method, b->preset, b->flags, b->w, b->h };
+    // Finalize and Initialize can reuse the same storage between two recorded evaluations.
+    static _Atomic uint32_t next;
+    *n = (dlss_net_t){atomic_fetch_add_explicit(&next, 1, memory_order_relaxed) + 1, b->w, b->h, b->flags, b->w, b->h};
     LOGQ(nvn, "[nvn] DLSS network %dx%d, method %d (input 1/%d), preset %d, flags %#x: the Vulkan stand-in draws it (vka_exec.c dlss_eval)", b->w, b->h, b->method, dlss_factor(b->method), b->preset, b->flags);
     const char *unmet = dlss_unmet(b->flags); if (unmet) ONCE_LOG("[RED] DLSS flags %#x: %s, which the stand-in does not follow; edges may smear when things move", b->flags, unmet);
     return 1;
@@ -144,7 +146,7 @@ NVN_NOPROTO(nvnCommandBufferEvaluateDlss, void, NVNcommandBuffer *c, const dlss_
         o->tex[k] = tex_snap(o, SNAP_OFF(p_dlss), k, p->tex[k], (uint64_t)__builtin_return_address(0));
         memcpy(o->base[k], p->base[k], sizeof o->base[k]);
     }
-    o->net = (uint64_t)(uintptr_t)n; o->iw = p->iw; o->ih = p->ih; o->ow = n->w; o->oh = n->h; o->flags = n->flags;
+    o->net = n->id; o->iw = p->iw; o->ih = p->ih; o->ow = n->w; o->oh = n->h; o->flags = n->flags;
     memcpy(o->mv, p->mv, sizeof o->mv); memcpy(o->jitter, p->jitter, sizeof o->jitter); o->pre_exposure = p->pre_exposure; o->reset = p->reset != 0;
 }
 
