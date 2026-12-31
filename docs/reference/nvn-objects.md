@@ -391,6 +391,13 @@ Games read this count as a position in their own command memory and size their h
 - **Check:** `t_android_qsched` (runtime/tests) runs the scheduler with a stand-in replay: the consumer submitted before its producer, the predicates and their wrap, queued `WRITE` and `ADD` values, a store through memory, a queue's backlog behind its park, a continuation inside a called list, a never-fenced and a parked-fence sync wait, a queue-level wait, the commits and the effects' order, a present behind its own queue only, and each safety valve.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game) (the Android port is pending its phone check). A general queue contract: no game key or shader-key check. The wait on a sync not yet fenced: DRAGON BALL Sparking! ZERO, upstream.
 
+### A GPU wait passes after another thread stops waiting
+
+- **Symptom:** a submission runs before the CPU has written the event it waits for. This can happen when two threads wait for different fences and the later fence's wait times out.
+- **Cause:** the replay worker remembered the largest fence until the last waiter left. A remaining SyncWait on the gated submission then looked like a wait for later work. After 2 ms idle the gate could open on a word still at zero. A finished host wait could also release parked queues.
+- **Fix:** `vka_worker.c` keeps one entry per blocked thread. It publishes the current fence limits for parks and gates under the worker lock when a wait starts or ends. SyncWait alone still leaves its own gate shut.
+- **Check:** `test_vka_completion` ends the larger of two waits, polls the real gate past 2 ms and then writes its word. It also ends the older wait first with an acquire still waiting.
+
 ### A gate opened by its time while the host held the game's thread (Android)
 
 - **Symptom:** (Android) `[RED] vk: a GPU wait for the CPU (event …: wants == N, holds N-3; submission …) waited 200 ms with the GPU idle (… ms in all): opened, and its event parks the replay from now on`, logged while frame generation makes its chain (`[vk] frame generation: chain for 2560x1440 made in 327.0 ms` right after); from then on that event's waits park the replay, for the rest of the run.

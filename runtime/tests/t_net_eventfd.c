@@ -1,7 +1,21 @@
 // eventfd unit test (hle_net.c): the counter's read / write semantics, the semaphore flag, nonblocking reads and their errno (the socket error code and the C library's),
 // poll and select readiness, a poll woken by a write from another thread, fcntl's O_NONBLOCK, close, and that other descriptors are offline sockets (a poll on one reports nothing ready).
 // gRPC's poller (The Legend of Zelda: Ocarina of Time) checks for an eventfd, then drains one with EAGAIN and EINTR handled as on Linux. Expected values are written by hand.
+#include <pthread.h>
+#include <time.h>
+static int back;
+static int test_clock(clockid_t c, struct timespec *ts) {
+    int r = clock_gettime(back ? CLOCK_MONOTONIC : c, ts);
+    if (back && c == CLOCK_REALTIME) ts->tv_sec += 3600;
+    return r;
+}
+static int counter_wait(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
+#define clock_gettime test_clock
+#include "base/cond_wait.h"
+#define dm_cond_wait_until counter_wait
 #include "services/hle_net.c"
+#undef dm_cond_wait_until
+#undef clock_gettime
 void dm_guest_sleep_ns(int64_t ns) { struct timespec t = {ns / 1000000000, ns % 1000000000}; nanosleep(&t, NULL); }
 static int g_errno;
 static int *errno_loc(void) { return &g_errno; }   // the guest's __errno_location
@@ -12,8 +26,20 @@ static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC,
 static int g_wfd;
 static void *late_write(void *p) { (void)p; dm_guest_sleep_ns(150000000); h_sk_EventFdWrite(g_wfd, 3); return NULL; }   // after the poll's first 100 ms slice
 
+static int counter_wait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *ts) {
+    if (back) {
+        uint64_t dl = (uint64_t)ts->tv_sec * 1000 + ts->tv_nsec / 1000000;
+        CHECK(dl <= now_ms() + 100, "a wall clock change cannot lengthen the polling slice");
+        return ETIMEDOUT;
+    }
+    return dm_cond_wait_until(cv, mu, ts);
+}
+
 int main(void) {
     uint64_t v = 0;
+    pthread_mutex_lock(&g_efd_mu);
+    back = 1; efd_wait(-1); back = 0;
+    pthread_mutex_unlock(&g_efd_mu);
     // gRPC's availability check: EventFd(0, 0), then close
     int a = h_sk_EventFd(0, 0);
     CHECK(a >= 512 && a < 1024, "EventFd(0, 0) gives a descriptor below select's 1024");

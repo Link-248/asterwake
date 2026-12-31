@@ -134,8 +134,8 @@ static void reuse_handle(uint64_t h) {
     uint64_t r[32] = {0, (uintptr_t)&old, 1, (uint64_t)-1};
     assert(svc_thread(0x18, r) && !r[0]);
     pthread_mutex_lock(&G);   // in one step: between a close and a create the word would name no thread, which ArbitrateLock refuses
-    thr_t *gone = g_h[old - 0x1000].obj, *t = g_h[next - 0x1000].obj;
-    g_h[old - 0x1000].obj = t; t->handle = old; g_h[next - 0x1000].obj = gone; gone->handle = next;
+    thr_t *gone = g_h[h_slot(old)].obj, *t = g_h[h_slot(next)].obj;
+    g_h[h_slot(old)].obj = t; t->handle = old; g_h[h_slot(next)].obj = gone; gone->handle = next;
     pthread_mutex_unlock(&G);
     close_thread(next);
     start(old);

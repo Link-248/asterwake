@@ -120,7 +120,7 @@ static int working, stopped, fails;
 static uint64_t vka_thread_cpu_ns(int tid) { return tid == working ? now : 1; }
 #define now_ns() now
 static int test_clock(clockid_t c, struct timespec *t) {
-    assert(c == CLOCK_REALTIME); t->tv_sec = now / 1000000000; t->tv_nsec = now % 1000000000; return 0;
+    assert(c == CLOCK_MONOTONIC); t->tv_sec = now / 1000000000; t->tv_nsec = now % 1000000000; return 0;
 }
 #define clock_gettime test_clock
 static int test_wait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *t) {
@@ -142,7 +142,6 @@ static int test_wait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct times
     }
     now = until; return ETIMEDOUT;
 }
-#define pthread_cond_timedwait test_wait
 #define pthread_cond_wait(cv, mu) abort()
 '''
 TIMING = r'''
@@ -232,8 +231,10 @@ class ComputeWait(unittest.TestCase):
         wait = take('runtime/vulkan/vka_pso.c', 'CSW_RUN_MAX csw_budget csw_sleep csw_job csw_main csw_start csw_wait')
         with tempfile.TemporaryDirectory() as d:
             c, exe = Path(d) / 't.c', Path(d) / 't'
-            c.write_text(STUBS + clock + wait + take('runtime/vulkan/vka_pso.c', 'ca_wait cs_obtain') + main)
-            subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-Werror', '-o', exe, c, '-pthread'], check=True)
+            cond = '#include "base/cond_wait.h"\n'
+            if clock == CLOCK: cond += '#define dm_cond_wait_until test_wait\n'
+            c.write_text(STUBS + clock + cond + wait + take('runtime/vulkan/vka_pso.c', 'ca_wait cs_obtain') + main)
+            subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-Werror', '-I', VK.parent, '-o', exe, c, '-pthread'], check=True)
             subprocess.run([exe], check=True, timeout=60)
 
     def test_waits_then_skips(self):

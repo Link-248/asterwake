@@ -433,9 +433,8 @@ static void *ts_main(void *a) {
         int q = -1; for (int i = 0; i < TS_REQ; i++) if (g_tsq[i].state == 1) { q = i; break; }
         uint64_t now = ts_now();
         if (q < 0 && now < next) {   // nothing asked and not yet time for a reading: wait for either
-            uint64_t dl = next - now; struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_sec += (time_t)(dl / 1000000000ull); ts.tv_nsec += (long)(dl % 1000000000ull); if (ts.tv_nsec >= 1000000000l) { ts.tv_sec++; ts.tv_nsec -= 1000000000l; }
-            pthread_cond_timedwait(&g_tscv, &g_tsmu, &ts); continue;
+            struct timespec ts = dm_wait_deadline(next - now);
+            dm_cond_wait_until(&g_tscv, &g_tsmu, &ts); continue;
         }
         uint64_t since = q >= 0 ? g_tsq[q].since : 0, fq = q >= 0 ? g_tsq[q].f : 0;
         pthread_mutex_unlock(&g_tsmu);

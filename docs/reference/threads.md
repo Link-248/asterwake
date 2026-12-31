@@ -26,9 +26,16 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Symptom:** a game that chooses from what it is allowed, or that relies on a refusal, waits forever or takes another path than on a console. No game is known yet: found by comparing the answers.
 - **Cause:** the host said that no thread priority is allowed (`GetInfo` 1), that no thread ever ran (`GetInfo` 25), put every main thread at priority 44 on core 0, and accepted every core, priority and mask. `WaitSynchronization` reported a cancel although an object was signalled.
 - **Fix:** priorities, main thread and process core come from the game's `main.npdm` (`Pack.npdmEnv`: `DM_NPDM_PRIO`, `DM_NPDM_MAIN`), and the calls refuse what Horizon refuses, with its results: `CreateThread`, `StartThread`, `SetThreadPriority`, `SetThreadCoreMask`, `SetThreadActivity`, `GetThreadContext3`, `WaitSynchronization`. Cores and priorities are refused only when the file is known. The host's own threads are exempt. A refusal is logged: `refused as Horizon does`.
-- **Open:** thread, event and handle limits are not enforced (their size on a Switch 2 is not known). `CloseHandle` accepts any handle.
+- **Open:** thread, event and handle limits are not enforced (their size on a Switch 2 is not known).
 - **Source:** Atmosphère libmesosphere `svc/kern_svc_thread.cpp`, `kern_svc_info.cpp`, `kern_svc_activity.cpp`, `kern_svc_synchronization.cpp`, `kern_k_capabilities.cpp`; switchbrew.org/wiki/NPDM. Switch 1; a Switch 2 is assumed to answer the same.
-- **Check:** `t_thread_answers` (75 answers), `t_svc_memory`, `test_nup.py` `test_jvm`. Not run on a device.
+- **Check:** `t_thread_answers`, `t_svc_memory`, `test_nup.py` `test_jvm`. Not run on a device.
+
+### A closed handle names a new object
+
+- **Symptom:** signalling a closed event wakes a waiter on an unrelated event, or a second close takes away the new owner's handle.
+- **Cause:** the number was the first free table slot plus a constant. A thread or event could reuse it while a caller still held a copy. Even a close of an unused slot reported success.
+- **Fix:** `handle_table.h` gives the slot a new generation on each use. Lookups, waits and closes check the complete number under the scheduler lock. The upper two bits stay free for mutex tags and pseudo handles. A stale handle returns `InvalidHandle` (0xe401), except from a close, which still answers success and logs a `[RED]` line: the SDK ends the game on a failed close. A wait already registered retains the original object. The host retires a slot at the end of its 15-bit generation range.
+- **Check:** `t_thread_answers` signals, waits, copies and closes through stale handles and exhausts one slot's generations. `t_sync_wait` and `t_sync_stress` replace a handle during a wait.
 
 ### Thread time uses a different rate from the system counter
 
@@ -143,6 +150,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Cause:** the [same-core handoff](#same-core-wake-handoffs) held the waker until every higher-priority thread its wake made runnable on its core had blocked, whatever the waker's own affinity mask. Batman: Arkham Knight's job workers (priority 43, mask 0x5) finish a job and signal the main thread (priority 29, pinned to core 0), which right away hands them two more jobs and spins on a counter until both are done (`main+0x12f8010`, the counter `main+0x511c0f0`); it never blocks, so the worker that signalled it never came back, and as New Story loaded neither job ran. Horizon's scheduler moves a thread preempted on one core to another core of its mask that runs nothing of higher priority (Mesosphere's `KScheduler` migrates suggested threads), so there the worker goes on on core 2. The host also gave the guest main thread an affinity mask of 7, where Horizon creates every thread, the main thread too, with its ideal core alone (`KThread::Initialize`).
 - **Fix:** `dm_yield_to_core_peers` returns at once for a caller whose mask allows another core, and such a waker is not marked for the handoff (`note_runnable`, `hle_thread.c`); the main thread's mask is 1 (core 0). A pinned waker keeps the handoff as before. `make -C runtime/tests GAME=<id> preempt` has the case (exclusion 7: the signaller's mask is 0x5, and it returns before the woken worker's payload).
 - **Found on:** [Batman: Arkham Knight](../../titles/0100ACD0163D0000/README.md): every route run froze at New Story (frame 7,800 in one, 11,700 in another); with the fix the opening cutscene plays.
+
+### Changing the waker's core during a handoff
+
+- **Symptom:** a worker moves its starter to a free core and waits for work, but the starter never returns from `StartThread`.
+- **Cause:** `dm_yield_to_core_peers` checked the starter's core and affinity only on entry. Even after `SetThreadCoreMask` moved the starter, the worker on the old core still held it. Horizon can schedule both threads once they have separate cores.
+- **Fix:** read the current affinity on each pass. A single bit identifies the only core that can hold the caller. A mask with several bits releases it as in the [ordinary handoff](#a-same-core-handoff-holds-only-a-waker-pinned-to-that-core).
+- **Check:** `t_preempt` changes mask 1 to 2 and to 3 inside the handoff. The starter must return with the higher-priority worker still runnable. The pinned cases still require the worker to finish or block first.
 
 ### Lock-free queues published without barriers
 
@@ -298,6 +312,13 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 - **Found on:** no game run here: written from reports of audio and loading threads that poll this way.
 - **Check:** `t_pollwait`: such a loop sleeps from 2 ms on and not before; a changed value or a signalled event is answered at once; loops that move on, poll several objects in turn or work between their polls never sleep. A power line of a game on a device is still to be measured.
 
+### A host timeout lasts until the clock catches up
+
+- **Symptom:** moving the phone's clock back during a load can leave a fence, a film buffer or a save waiting for the whole adjustment. The UI timeout on pause or surface destruction can also be missed.
+- **Cause:** the kernel's timed guest waits already used elapsed time on Android. Host condition variables still used calendar deadlines. Even the replay worker's 1 ms check for a store to a mapped event could wait an hour when no signal accompanied the store.
+- **Fix:** `base/cond_wait.h` makes deadlines on `CLOCK_MONOTONIC` and waits on the same clock. The host, file, service, video and Vulkan waits keep their budgets across unrelated wake-ups. Calendar and file timestamps keep their wall time.
+- **Check:** `test_vka_completion` moves the clock back one hour between the deadline calculation and a fence wait without a producer. It must time out in 2 ms. `t_net_eventfd` checks the 100 ms poll interval. `test_android_motion_async` and `test_vk_compute_wait` check the gate and pipeline deadlines.
+
 ### Timed waits on the wall clock (Android)
 
 - **Symptom:** after the phone's clock is set back during play (network time, the user), a game thread that waits with a timeout sleeps for the time the clock went back; a game that polls with timed waits stops, as if a wake-up were lost.
@@ -331,6 +352,19 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 - **Cause:** a kernel event needs two handles. SVC 0x45 assumed the event allocation succeeded and used a fatal allocation for each handle, even when only one slot remained.
 - **Fix:** `event_handles` in `hle_thread.c` gives the game both ends together. It releases a lone slot before unlocking and returns `OutOfHandles` (0xd201) or `OutOfResource` (0xce01) if the event itself could not be allocated.
 - **Check:** `t_thread_close` leaves one free slot, then none, fails the allocation separately and checks that the next event can still be signalled, reset and closed.
+### Two first requests for a service event lose its signal
+
+- **Symptom:** two threads ask for the same notification event at startup. A later notification arrives but a wait on the returned event never finishes.
+- **Cause:** both callers saw an empty slot before calling the SDK. Each created a kernel event. The second creation overwrote the guest's handles while the service signalled the first binding.
+- **Fix:** `hle_bind_system_event` reserves the address under the binding lock and releases the lock for the SDK call. Other callers for that address wait for publication. Unrelated creation and close can still proceed.
+- **Check:** `t_system_event` overlaps the first two requests, closes an earlier event and binds another. One signal must satisfy a zero-timeout wait on the guest's actual read handle. Closing it must leave no extra binding.
+
+### A delayed service notification wakes a different waiter
+
+- **Symptom:** a controller or sound device change, network request, audio buffer release or Opus completion wakes an unrelated service after the game reuses event storage.
+- **Cause:** the producer saved the address and looked for a live event there when it had work to report. Destruction closes the original handle. A later event at that address has a different lifetime even if its handle number also matches.
+- **Fix:** `hle_hid.c`, `hle_audren.c`, `hle_nifm.c`, `hle_audio.c` and `hle_codec.c` keep the binding ID from registration. The kernel checks that ID at signal time. A completed buffer or packet remains available to its owner.
+- **Check:** `t_hid`, `t_audren_service`, `t_nifm`, `t_audio_spsc` and `t_opus_hw` replace the event before delivery. `t_system_event` covers handle reuse through the kernel.
 
 ### Service-event producers follow the binding lifetime
 

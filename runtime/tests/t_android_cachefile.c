@@ -75,7 +75,7 @@ static void test_recipe_saves(void) {
     // No full save and no further frames: the worker must still return the batch.
     assert(vka_save_next(&queue) == VKA_SAVE_RECIPES && !queue.pending);
     struct timespec now;
-    clock_gettime(CLOCK_REALTIME, &now);
+    clock_gettime(CLOCK_MONOTONIC, &now);
     assert(now.tv_sec > first.tv_sec || (now.tv_sec == first.tv_sec && now.tv_nsec >= first.tv_nsec));
     vka_save_request(&queue, VKA_SAVE_RECIPES);
     pthread_t full;

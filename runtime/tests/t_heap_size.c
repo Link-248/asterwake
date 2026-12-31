@@ -25,6 +25,8 @@ static _Noreturn void heap_abort(void);
 module_t *g_mod;
 int g_nmod;
 struct dm_flags g_flag;
+__thread dm_guest_local_memory dm_guest_local;
+uint32_t sf_send_sync_request(uint32_t h, uint32_t *m, uint64_t size) { abort(); }
 void hlecount_svc(int num) { (void)num; }
 int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 module_t *module_of(const void *p) { (void)p; return NULL; }

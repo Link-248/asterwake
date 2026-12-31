@@ -1084,9 +1084,8 @@ static inline int wait_done(uint64_t fence, uint64_t timeout_ns, int how) {   //
     }
     while (!ok && left) {
         uint64_t step = late && left > LATE_STEP_NS ? LATE_STEP_NS : left;
-        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
-        uint64_t ns = (uint64_t)dl.tv_nsec + step; dl.tv_sec += (time_t)(ns / 1000000000ull); dl.tv_nsec = (long)(ns % 1000000000ull);
-        while (!(ok = one ? vka_fence_ended(fence) : g_done >= fence)) if (pthread_cond_timedwait(&g_fcv, &g_fmu, &dl)) { ok = one ? vka_fence_ended(fence) : g_done >= fence; break; }
+        struct timespec dl = dm_wait_deadline(step);
+        while (!(ok = one ? vka_fence_ended(fence) : g_done >= fence)) if (dm_cond_wait_until(&g_fcv, &g_fmu, &dl)) { ok = one ? vka_fence_ended(fence) : g_done >= fence; break; }
         left -= step;
         if (!ok && late) {
             uint64_t now = now_ns(), elapsed = now - start;
@@ -1265,8 +1264,8 @@ static void *gate_main(void *arg) {
         while (g_gate_out == g_gate_in) pthread_cond_wait(&g_gcv, &g_gmu);
         gate_poll_locked();
         if (g_gate_out == g_gate_in) continue;
-        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 1000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-        pthread_cond_timedwait(&g_gcv, &g_gmu, &dl);
+        struct timespec dl = dm_wait_deadline(1000000);
+        dm_cond_wait_until(&g_gcv, &g_gmu, &dl);
     }
     return NULL;
 }
@@ -1338,13 +1337,13 @@ int vka_gate_drain(uint64_t start_ns, uint64_t timeout_ns) {
     pthread_mutex_lock(&g_gmu);
     while (g_gate_out < g_gate_in) {
         // The budget can expire while dropping the queue lock or taking this lock.
-        struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
+        struct timespec dl; clock_gettime(CLOCK_MONOTONIC, &dl);
         uint64_t elapsed = now_ns() - start_ns;
         if (elapsed >= timeout_ns) break;
         uint64_t left_ns = timeout_ns - elapsed;
         dl.tv_nsec += left_ns < 500000 ? (long)left_ns : 500000;
         if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-        pthread_cond_timedwait(&g_gidle, &g_gmu, &dl);
+        dm_cond_wait_until(&g_gidle, &g_gmu, &dl);
     }
     int left = (int)(g_gate_in - g_gate_out);
     pthread_mutex_unlock(&g_gmu);
@@ -1641,7 +1640,7 @@ static void *ready_main(void *a) {
                                                     u1.ru_minflt - u0.ru_minflt, (now_ns() - t1) / 1e6, u2.ru_minflt - u1.ru_minflt);
         pthread_mutex_lock(&g_smu);
         if (!b && vka_hung()) { g_rstate = 2; pthread_mutex_unlock(&g_smu); return NULL; }
-        if (!b) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1; pthread_cond_timedwait(&g_rcv, &g_smu, &ts); continue; }   // (memory short for now: tried again in a second)
+        if (!b) { struct timespec ts = dm_wait_deadline(1000000000); dm_cond_wait_until(&g_rcv, &g_smu, &ts); continue; }   // (memory short for now: tried again in a second)
         b->next = g_ready; g_ready = b; g_ready_bytes += b->size; g_nready++;
     }
 }
