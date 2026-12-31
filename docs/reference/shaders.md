@@ -9,6 +9,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** `shader_pieces.py` keeps the unfinished program until its declared end. The next frame must be adjacent or follow its exact size words. `chunk_tables.py` checks complete size tables and FZLC end offsets before scanning stored and compressed blocks. `raw_pieces.py` checks length-delimited raw deflate and LZ4 blocks within the existing trial allowance.
 - **Check:** `prepare/tests/test_split_pieces.py` compares the control and code bytes, keys, order and pairs across cuts and rejects gaps and invalid ends.
 
+### A resumed search skips a file the new reader can open
+
+- **Symptom:** A fresh scan finds shaders that a resumed scan misses.
+- **Cause:** A result with no programs could carry across a reader change. The scan and preparation caches also missed changes to native decoders.
+- **Fix:** `scan_cache.py` retries empty jobs when the digest changes. A normal resume still keeps them. Both caches include the packaged reader identity and local decoder inputs from `split_reader.py`. Building the reader stamp also tracks the native CPK source.
+- **Check:** `prepare/tests/test_split_resume.py` changes the reader, source and library independently and moves an empty job next to a completed one.
+
 ## Containers by engine
 
 ### One scrambled archive indexed by the NRO

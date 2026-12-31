@@ -4,6 +4,7 @@ from romfs import file_identity, open, os
 from shader_key import nvn2_ctl
 from shader_program import entry_code, shader_sig, share_bytes
 from shader_unreal import UE_IO
+from split_reader import native_digest
 
 
 class ScanCache:
@@ -105,8 +106,8 @@ class ScanCache:
         # DM_SPLIT_MISSING can carry results across tool changes. Rescan a job
         # whose saved signatures still include the assembly listing.
         def current(result):
-            # A newer reader or different settings may find shaders before the limit.
-            if isinstance(result[3], tuple) and result[3][0] == 'file-limit': return False
+            # A new reader may find shaders in an apparently empty file or before a trial limit.
+            if not result[1] or isinstance(result[3], tuple) and result[3][0] == 'file-limit': return False
             return all(shader_sig(v[2], entry_code(v)) == v[4][0] for v in result[1].values()
                        if len(v[2]) > 0x880 and not nvn2_ctl(v[2]))
         for f in os.listdir(d):
@@ -190,7 +191,7 @@ def job_names(jobs, identities):
 def scan_digest(argv, jobs, sources=None, identities=None):
     """ScanCache's digest: the split's arguments and environment (with DM_PACKER_COMMIT, the app's commit on the phone), every job with its
     supplier identity and the content of the tools and the profile (digest_sources)"""
-    h = hashlib.sha256()
+    h = hashlib.sha256(native_digest())
     if split_decoder._OOZ: h.update(b'ooz\0' + os.fsencode(split_decoder._OOZ.library))
     h.update(repr((argv, [os.environ.get(k) for k in ('DM_GAME', 'DM_GLSLC_CAPTURE', 'DM_UE_SHADERS', 'DM_PACKER_COMMIT', 'DM_NRO_DIR')])).encode())
     if split_config.GENERIC: h.update(f'\0generic\0{os.environ.get("DM_SPLIT_NVN", "")}'.encode())   # the generic program finder's results, and the NVN generation it keeps
