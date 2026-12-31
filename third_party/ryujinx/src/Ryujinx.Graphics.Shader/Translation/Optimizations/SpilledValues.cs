@@ -56,8 +56,22 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             {
                 LinkedListNode<INode> node = way.Last;
 
-                while (node != null && !IsWriteTo(node.Value, load))
+                while (node != null)
                 {
+                    if (node.Value is Operation write && MayWriteTo(write, load))
+                    {
+                        if (write.Inst != Instruction.Store || write.StorageKind != load.StorageKind)
+                        {
+                            return false;   // an atomic or a partial write can change the word
+                        }
+
+                        values.Add(write.GetSource(2));
+                        if (IsSame(write.GetSource(1), load.GetSource(1), 0))
+                        {
+                            break;   // definitely replaced it. An indexed write that might miss leaves both values possible.
+                        }
+                    }
+
                     node = node.Previous;
                 }
 
@@ -71,21 +85,35 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         }
                     }
                 }
-                else if (((Operation)node.Value).Inst == Instruction.Store)
-                {
-                    values.Add(node.Value.GetSource(2));
-                }
-                else
-                {
-                    return false;   // an atomic: a word invocations share, not a spill
-                }
             }
 
             return values.Count != 0;
         }
 
-        private static bool IsWriteTo(INode node, Operation load) => node is Operation write && write.StorageKind == load.StorageKind && write.Inst != Instruction.Load &&
-            IsSame(write.GetSource(0), load.GetSource(0), 0) && IsSame(write.GetSource(1), load.GetSource(1), 0);
+        private static bool MayWriteTo(Operation write, Operation load)
+        {
+            bool partial = load.StorageKind == StorageKind.SharedMemory && write.StorageKind is StorageKind.SharedMemory8 or StorageKind.SharedMemory16;
+            if (write.Inst == Instruction.Load || (!partial && write.StorageKind != load.StorageKind) || !IsSame(write.GetSource(0), load.GetSource(0), 0))
+            {
+                return false;
+            }
+
+            Operand dst = write.GetSource(1), src = load.GetSource(1);
+            if (dst.Type == OperandType.Constant && src.Type == OperandType.Constant)
+            {
+                // Subword shared stores still have byte addresses here. Full words use word indices.
+                return (partial ? dst.Value >>> 2 : dst.Value) == src.Value;
+            }
+
+            // Two spills at different offsets from the same invocation's base address.
+            if (!partial && GlobalToStorage.TryGetByteOffset(write, out Operand a, out int x) &&
+                GlobalToStorage.TryGetByteOffset(load, out Operand b, out int y) && IsSame(a, b, 0))
+            {
+                return unchecked(x - y) is > -4 and < 4;
+            }
+
+            return true;
+        }
 
         private static bool IsSame(Operand a, Operand b, int depth)
         {

@@ -441,6 +441,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** three parts. The translator passes the bank on for SUATOM and SURED as for SULD and SUST (`InstEmitAmpereMem.cs` `ASuatom` / `ASured`, `InstEmitSurface.cs` `EmitSuatom` / `EmitSured`; upstream nxnative does the same). The library build files `<stage>_i<type>_cb<3..16>_<handle>` as `IMG_UBO` (`vk_layout.py` `ubo_img`: uniform slot bank − 3, byte offset the handle's word × 4; flags `ATOMIC` and `RW` as `IMG`'s). The replay reads the handle at bind time and binds the storage image of its texture ID with the pool base, as `TEX_UBO` does (`vka_bind.c`).
 - **Found on:** [Orbitals](../../titles/040032B023CA4000/README.md): 1,034 compute shaders refused (1,006 SUATOM, 28 SURED), 2,871 bindings with no slot in 2,820 compute, 50 pixel and 1 vertex shader (handles at `c[3]` words 0 to 0xE). With the fix, 7,044 `img_ubo` bindings and no binding without a slot.
 
+### A spill overwritten through a different address
+
+- **Symptom:** a dispatch writes the wrong image when another local or shared memory store can overwrite the uniform address it saved.
+- **Cause:** `SpilledValues.cs` walked past every write whose address expression differed from the load's. A computed index can hit the very same word. Shared byte and half-word stores have a separate storage kind and still use byte offsets when this pass runs.
+- **Fix:** follow both possible whole-word values until a definite overwrite. An overlapping partial write or atomic invalidates the proof. Constant offsets and word-aligned differences from the same base still prove that spills are separate. A handle without a unique source still needs a binding the host can resolve.
+- **Check:** `test_vk_slot_images.py` covers indexed overwrites, bytes and half-words and disjoint words at a computed address.
+
 ### Images whose handle is loaded through a uniform slot's address
 
 - **Symptom:** a Switch 2 game's 3D scene stays black or dark behind a correct 2D interface, at full speed. The build fails compute shaders with `NotSupportedException: Metal image atomics require a statically resolved image handle.` (on Vulkan too: the message is older than the Android build), and its summary counts nearly all other compute shaders under `shaders with a binding whose slot was not decoded`, as `IMG cp_i2d_cb0_40000000_`, `cp_i3d_cb0_40000000_`, `cp_ib_cb0_40000000_`. Some have `Failed to find handle source for bindless access of type "image3D"`.

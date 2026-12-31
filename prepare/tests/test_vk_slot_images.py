@@ -26,8 +26,8 @@ TEST = inst(0x919, 20, fields=((72, 8, 0x21),)) + inst(0x80c, 0, 20, ((32, 32, 5
 def load(offset, size=4, always=7): return inst(0x981, 12, fields=((32, 6, 4), (40, 24, offset), (64, 3, 7 - always), (72, 1, 1), (73, 3, size), (91, 1, 1)))   # LDG R12, [UR4 + offset]
 def load_past_constant(offset): return inst(0xa02, 6, 0, ((38, 16, 0), (54, 5, 1), (72, 4, 15))) + inst(0x981, 12, 6, ((32, 6, 4), (40, 24, offset), (72, 1, 1), (73, 3, 4), (91, 1, 1)))   # R6 = c[1][0]; LDG R12, [R6 + UR4 + offset]
 def entry(register, word): return inst(0xa02, register, 0, ((38, 16, 0x10 + 0x10 * SLOT + 4 * word), (72, 4, 15)))   # a register = the slot's entry in c[0]
-def spill(op, register, place): return inst(op, 255, 255, ((32, 8, register), (40, 24, place), (73, 3, 4)))   # STL / STS [place], register
-def reload(op, register, place): return inst(op, register, 255, ((40, 24, place), (73, 3, 4)))   # LDL / LDS
+def spill(op, register, place, base=255): return inst(op, 255, base, ((32, 8, register), (40, 24, place), (73, 3, 4)))   # STL / STS [base + place], register
+def reload(op, register, place, base=255): return inst(op, register, base, ((40, 24, place), (73, 3, 4)))   # LDL / LDS
 def spilled_address(put, get, between=b''):
     """R12 = the word at + 0x20 of the slot's address, which was parked in a place other values use before and after"""
     park = entry(6, 0) + entry(7, 1) + spill(put, 2, 0) + reload(get, 8, 0) + spill(put, 6, 0) + spill(put, 7, 4) + between
@@ -78,6 +78,24 @@ class SlotImages(unittest.TestCase):
     def test_a_parked_address_that_may_be_overwritten_is_not_guessed(self):
         overwrite = TEST + under_guard(spill(0x387, 20, 0))
         self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(spilled_address(0x387, 0x983, overwrite) + store(3))])
+
+    def test_writes_that_alias_a_parked_address(self):
+        # Park slot 1 at bytes 0..7. A write indexed by the group number can replace its low word with slot 0's.
+        other = inst(0xa02, 10, 0, ((38, 16, 0x10), (72, 4, 15)))
+        index = TEST + inst(0x824, 21, 20, ((32, 32, 8), (64, 8, 255), (81, 3, 7)))
+        for put, get in ((0x387, 0x983), (0x388, 0x984)):
+            indexed = index + spill(put, 10, 0, 21)
+            for size, overwrite in [('word', indexed), ('byte', inst(put, 255, 255, ((32, 8, 10), (73, 3, 0)))),
+                                    ('half', inst(put, 255, 255, ((32, 8, 10), (40, 24, 2), (73, 3, 2))))]:
+                with self.subTest(put=put, size=size):
+                    body = spilled_address(put, get, other + overwrite) + store(3)
+                    self.assertNotIn((abi.KIND_IMG_UBO, SLOT, 0x20), self.images(body))
+            away = inst(put, 255, 255, ((32, 8, 10), (40, 24, 8), (73, 3, 2)))
+            self.assertEqual(self.images(spilled_address(put, get, other + away) + store(3)), [(abi.KIND_IMG_UBO, SLOT, 0x20)])
+            # R21 and R21 + 4 cannot alias even though neither address is constant.
+            pair = index + entry(6, 0) + entry(7, 1) + spill(put, 6, 0, 21) + spill(put, 7, 4, 21)
+            pair += reload(get, 6, 0, 21) + reload(get, 7, 4, 21) + inst(0x381, 12, 6, ((40, 24, 0x20), (72, 1, 1), (73, 3, 4)))
+            self.assertEqual(self.images(pair + atomic(3)), [(abi.KIND_IMG_UBO, SLOT, 0x20)])
 
 
 if __name__ == '__main__': unittest.main()
