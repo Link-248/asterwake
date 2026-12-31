@@ -93,6 +93,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Check the directory, SHAD extent and block checksums when present. Feed stored and zlib pieces to the bounded code-first record reader.
 - **Check:** `test_split_blte` checks very small blocks, an invalid table, a changed checksum and a damaged record followed by a valid stage.
 
+### An LNK shader crosses an aligned chunk boundary
+
+- **Symptom:** A material loses a program when its header, control or code is split.
+- **Cause:** The compression flag is packed into the length and padding separates consecutive chunks.
+- **Fix:** Check the directory and the length of every piece, using a fresh unfinished-program buffer for each member.
+- **Check:** `test_split_lnk` checks mixed stored and compressed pieces, padding, malformed entries and the next intact member.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

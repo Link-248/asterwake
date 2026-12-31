@@ -24,6 +24,7 @@ from shader_containers import chunked, read_container
 from shader_generic import GEN_STREAMS, gen_add, gen_more, generic_file
 from shader_glslc import glslc_shaders
 from shader_godot import godot
+from shader_lnk import lnk
 from shader_lspk import lspk
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
@@ -47,6 +48,7 @@ from ue3 import ue3_package
 INDEXED_STREAMS = {
     b'BLTE': blte,
     b'FPUV': apf,
+    b'b000': lnk,
     b'2KPR': rpkg,
 }
 
