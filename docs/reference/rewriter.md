@@ -496,6 +496,13 @@ Where no padding lies within reach of both ends, `reach_via` takes two hops (202
 - **Fix:** `rewrite_x18.py` changes sp outside the save and restore. The stub can omit the old slot read on a load or the slot write on a store. Authenticated loads keep their writeback and use a temporary base for the restore.
 - **Check:** `test_x18_stack.py` checks the effective addresses, stack change and instruction count for both target layouts and the base adjustment on authenticated loads.
 
+### A stack access through sp collides with the x18 save
+
+- **Symptom:** a load of x18 from just below sp reads another register's value, or a store changes an unrelated register.
+- **Cause:** the x18 stub spilled its scratch pair into the 16 bytes below sp. A load from sp−8 read the second spill. A pair store at sp−24 overwrote the first spill before the restore.
+- **Fix:** place the pair below the access. For a transfer spanning sp−16, push and pop the pair and adjust the guest displacement. This keeps both registers within the suspended thread's stack scan without growing the stub.
+- **Check:** `test_x18_stack.py` checks negative offsets, including unaligned single transfers and a pair crossing the spill boundary.
+
 ### Stack pointer writes through x18
 
 - **Symptom:** `jump table <addr>` assertion in `patch_nso.py`, in a Unity / IL2CPP `main`, at an `alloca` (`mov sp, x18`).

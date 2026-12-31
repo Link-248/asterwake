@@ -1,14 +1,14 @@
-"""Stack writeback in an x18 stub must preserve the other registers and the guest memory access."""
+"""An x18 stub must preserve the other registers and the guest stack access."""
 import unittest
 
 from prepare.tests import test_x18_sysreg as slots
-from nso_asm import LDP_POST, STP_PRE
+from nso_asm import LDP, LDP_POST, LDUR, STP, STP_PRE, STUR
 from rewrite_x18 import site_plain
 
 
 def accesses(code):
     """Effective addresses from the original sp, including writeback."""
-    sp, seen = 0, []
+    sp, seen, spill_depth = 0, [], None
     for ins in code:
         op = ins.operands
         if ins.mnemonic in ('add', 'sub') and ins.op_str.startswith('sp, sp,'):
@@ -19,11 +19,13 @@ def accesses(code):
         seen.append(({'ldur': 'ldr', 'stur': 'str'}.get(ins.mnemonic, ins.mnemonic), sp + mem.disp))
         if ins.writeback:
             sp += mem.disp if '!' in ins.op_str else op[-1].imm
-    return seen, sp
+        if len(seen) == 1:
+            spill_depth = sp - seen[0][1]
+    return seen, sp, spill_depth
 
 
 class StackWriteback(unittest.TestCase):
-    def check_access(self, word, guest, offset, delta):
+    def check_access(self, word, guest, offset, delta, width=16):
         for target in ('android', 'apple'):
             with self.subTest(target=target, instruction=hex(word)):
                 rw = slots.emitter()
@@ -31,14 +33,25 @@ class StackWriteback(unittest.TestCase):
                 site_plain(rw, rw.dis(word, slots.SITE))
                 code = list(rw.md.disasm(bytes(rw.patch), slots.PATCH_BASE))
                 self.assertLessEqual(len(code), 11 if target == 'android' else 10)
-                self.assertFalse(any('x18' in i.op_str or 'w18' in i.op_str for i in code))
+                self.assertNotRegex(' '.join(i.op_str for i in code), r'\b[xw]18\b')
                 self.assertEqual((code[-1].mnemonic, code[-1].operands[0].imm), ('b', slots.SITE + 4))
-                (save, access, restore), sp = accesses(code)
+                (save, access, restore), sp, depth = accesses(code)
                 self.assertEqual(sp, delta)
                 self.assertEqual(access, (guest, offset))
                 self.assertEqual(restore, ('ldp', save[1]))
                 self.assertEqual(save[0], 'stp')
-                self.assertTrue(save[1] + 16 <= offset or offset + 16 <= save[1])
+                self.assertTrue(save[1] + 16 <= offset or offset + width <= save[1])
+                # The context scan begins 32 bytes below the current sp.
+                self.assertLessEqual(depth, 32)
+
+    def test_negative_offset(self):
+        for off in (-32, -24, -16, -8):
+            self.check_access(LDP(19, 18, 31, off), 'ldp', off, 0)
+            self.check_access(STP(18, 19, 31, off), 'stp', off, 0)
+        for off in (-24, -23, -17, -16, -8, -1):
+            self.check_access(LDUR(18, 31, off), 'ldr', off, 0, 8)
+            self.check_access(STUR(18, 31, off), 'str', off, 0, 8)
+        self.check_access(STP_PRE(18, 19, 31, -24), 'stp', -24, -24)
 
     def test_pop(self):
         for size in (16, 400, 416, 496, 504):

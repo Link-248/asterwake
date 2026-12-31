@@ -80,8 +80,22 @@ def site_auth_stack(rw, ins, S, T, dlt):
     return start
 
 
+def stack_words(ins, w, S, T, disp):
+    """Keep the scratch pair clear of the access and within the suspended context's 32-byte scan below sp."""
+    if -32 < disp < -16:
+        pair = ins.mnemonic in ('ldp', 'stp', 'ldnp', 'stnp', 'ldpsw')
+        width = (8 << (w >> 31)) if pair else (1 << (w >> 30))
+        if disp + width > -16:
+            # The access straddles sp-16. Push the pair below it and rebase the offset by the same amount.
+            shift, mask, scale = (15, 127, width // 2) if pair else (12, 511, 1)
+            w = (w & ~(mask << shift)) | (((disp + 48) // scale) << shift)
+            return STP_PRE(S, T, 31, -48), w, LDP_POST(S, T, 31, 48)
+    save = -32 if -16 <= disp < 0 else -16
+    return STP(S, T, 31, save), w, LDP(S, T, 31, save)
+
+
 def site_stack(rw, ins, S, T, dlt):
-    """Keep sp fixed between the scratch save and restore. A pop can put the save beyond LDP's signed, scaled offset.
+    """Keep guest writeback outside the scratch save and restore. A pop can put the save beyond LDP's signed, scaled offset.
     A pre-indexed push reserves its frame first. Otherwise keep the access relative to the old sp and apply writeback last.
     Here sp is the base and x18 is data only, so a load needs no old K18 and a store needs no K18 update."""
     w = subst(rw, ins, S)
@@ -95,16 +109,16 @@ def site_stack(rw, ins, S, T, dlt):
         assert w & 0x3F200400 == 0x38000400, f'sp writeback {ins.address:x} {ins.mnemonic} {ins.op_str}'
         w &= ~(3 << 10)                     # unscaled single
         if not disp: w &= ~(511 << 12)
-    save = (disp - 16) & ~7 if -32 < disp < 0 else -16
+    save, w, restore = stack_words(ins, w, S, T, disp)
     load = ins.mnemonic.startswith('ld')
     adjust = (ADDI if dlt > 0 else SUBI)(31, 31, abs(dlt))
     start = rw.here()
     if push: rw.emit(adjust)
-    rw.emit(STP(S, T, 31, save)); rw.emit_tp(T); rw.emit_slot_addr(T, S, 'K18')
+    rw.emit(save); rw.emit_tp(T); rw.emit_slot_addr(T, S, 'K18')
     if not load: rw.emit(LDRX(S, T))
     rw.emit(w)
     if load: rw.emit(STRX(S, T))
-    rw.emit(LDP(S, T, 31, save))
+    rw.emit(restore)
     if not push: rw.emit(adjust)
     rw.emit(rw.bx(rw.here(), ins.address + 4))
     return start
@@ -116,11 +130,13 @@ def site_plain(rw, ins):
     if dlt:
         if ins.mnemonic in ('ldraa', 'ldrab'): return site_auth_stack(rw, ins, S, T, dlt)
         return site_stack(rw, ins, S, T, dlt)
+    disp = ins.operands[-1].mem.disp if '[sp, #' in ins.op_str else 0
+    save, w, restore = stack_words(ins, subst(rw, ins, S), S, T, disp)
     start = rw.here()
-    rw.emit(STP(S, T, 31, -16)); rw.emit_tp(T); rw.emit_slot_addr(T, S, 'K18'); rw.emit(LDRX(S, T))
-    rw.emit(subst(rw, ins, S))
+    rw.emit(save); rw.emit_tp(T); rw.emit_slot_addr(T, S, 'K18'); rw.emit(LDRX(S, T))
+    rw.emit(w)
     rw.emit(STRX(S, T))                 # Always write back: capstone can miss reporting a write (the adds w18 instance)
-    rw.emit(LDP(S, T, 31, -16)); rw.emit(rw.bx(rw.here(), ins.address + 4))
+    rw.emit(restore); rw.emit(rw.bx(rw.here(), ins.address + 4))
     return start
 
 def select_x18(ins):
