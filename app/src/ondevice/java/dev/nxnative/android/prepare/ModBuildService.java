@@ -17,6 +17,7 @@ import dev.nxnative.android.library.ModVariant;
 import dev.nxnative.android.library.PackLock;
 import dev.nxnative.android.library.PackZip;
 import dev.nxnative.android.library.PickedNup;
+import dev.nxnative.android.settings.Profile;
 import dev.nxnative.android.updates.ExitWatch;
 
 import android.app.Notification;
@@ -122,7 +123,7 @@ public final class ModBuildService extends Service {
     private boolean build(Game g, String selection, File log) throws Exception {
         File dump = new File(g.gameDir);
         Pack normal = Pack.read(new File(g.packDir));
-        if (!normal.titleId.equals(g.titleId) || normal.simulated || normal.program != 0 || "fake".equals(BuildConfig.NX_PACK_ENGINE))
+        if (!normal.titleId.equals(g.titleId) || normal.simulated || "fake".equals(BuildConfig.NX_PACK_ENGINE))
             throw new IOException(Tx.s(R.string.mods_need_pack));
         String problem = PackCheck.blocking(this, normal, dump);
         if (problem != null) throw new IOException(problem);
@@ -134,14 +135,17 @@ public final class ModBuildService extends Service {
             DumpCheck.Result r = new DumpCheck.Result();
             r.dump = dump;
             r.titleId = g.titleId;
-            r.version = Long.parseLong(normal.gameVersion(dump));
+            r.version = Long.parseLong(normal.program > 0 ? normal.version : normal.gameVersion(dump));
+            r.program = normal.program;
             r.work = variant.pack.getParentFile();
             Job job = Job.create(r, part, true);
             job.modArgs = variant.args.toArray(new String[0]);
             job.reuseShaders(normal.dir);
             PackNative.context(this);
             File tool = new File(PackNative.repo(), "prepare/pack/pack_android.py");
-            String[] env = java.util.Arrays.asList("DM_GAME=" + g.titleId, "DM_GAMES_DIR=", "DM_GAMES_FIRST=", "DM_REWRITE_J=1",
+            Profile profile = Pack.profileFor(normal.dir, g.titleId);   // a game without a profile: the one its normal pack was made with, which the tool only reads
+            boolean generated = profile != null && profile.generated;
+            String[] env = java.util.Arrays.asList("DM_GAME=" + g.titleId, "DM_GAMES_DIR=" + (generated ? profile.gamesDir : ""), "DM_GAMES_FIRST=" + (generated ? "1" : ""), "DM_REWRITE_J=1",
                     "DM_PACKER_COMMIT=" + BuildConfig.NX_COMMIT, "TMPDIR=" + getCacheDir(),
                     "DM_NUP_FD=" + (fd == null ? "" : fd.getFd() + ":" + dump.getAbsolutePath())).toArray(new String[0]);
             if (timedOut || PackLock.layerStopAsked()) throw new IOException(Tx.s(R.string.mods_busy));

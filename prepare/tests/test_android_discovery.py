@@ -266,11 +266,47 @@ class Discovery(unittest.TestCase):
                 args = [stand, '--out', out, mode, '--in-process', '--no-shaders', '--program', '1', '--version', '0']
                 rc = pack_android.run_in_process(REPO / 'prepare/pack/pack_android.py', args, {'DM_GAME': f'{EDITION:016X}'}, log)
                 self.assertEqual(rc, 0, log.read_text()[-1500:])
+            raw = (gamedump.program_dir(stand, 1)[1] / 'exefs/main').read_bytes()   # its code mods, from the same survey
+            patch = self.root / (raw[0x40:0x60].hex() + '.ips'); patch.write_bytes(b'PATCH' + bytes.fromhex('002100 0001 ff') + b'EOF')
+            args = [stand, '--out', self.root / 'modded', '--in-process', '--no-shaders', '--program', '1', '--version', '0', '--mod-patches', f'main={patch}']
+            rc = pack_android.run_in_process(REPO / 'prepare/pack/pack_android.py', args, {'DM_GAME': f'{EDITION:016X}'}, log)
+            self.assertEqual(rc, 0, log.read_text()[-1500:])
         rows = (out / 'pack.tsv').read_text().splitlines()
+        self.assertEqual((self.root / 'modded/pack.tsv').read_text().splitlines(), rows)
+        self.assertNotEqual((self.root / 'modded/main.patched.bin').read_bytes(), (out / 'main.patched.bin').read_bytes())
         for row in (f'application\t{SWITCH:016X}', 'program\t1', f'title_id\t{EDITION:016X}',
                     f'romfs_program\t0\tgame.nup:update/{VER}/romfs', 'romfs_program\t1\tgame.nup:program/1/romfs',
                     f'aoc\t1\tgame.nup:addon/{SWITCH + 0x1001:016x}/romfs'):
             self.assertIn(row, rows)
+
+    @unittest.skipUnless(find_spec('capstone') and find_spec('lz4'), 'android-pack dependency group required')
+    def test_code_mods_build_with_the_survey_of_the_normal_pack(self):
+        log, other = self.root / 'pack.log', self.root / 'another-job'
+        raw = (self.exe / 'main').read_bytes()
+        patch = self.root / (raw[0x40:0x60].hex() + '.ips')
+        patch.write_bytes(b'PATCH' + bytes.fromhex('002100 0001 ff') + b'EOF')
+
+        def run(out, *args):
+            env = {'DM_GAMES_DIR': str(self.profiles), 'DM_GAMES_FIRST': '1', 'NX_PACK_WORK': str(other)}
+            code = pack_android.run_in_process(REPO / 'prepare/pack/pack_android.py', [self.dump, '--out', out, '--in-process', *args], env, log)
+            self.assertEqual(code, 0, log.read_text())
+
+        def files(*folders): return {p: p.read_bytes() for d in folders for p in d.rglob('*') if p.is_file()}
+
+        normal, modded = self.root / 'normal', self.root / 'modded'
+        for mode in ('--code-only', '--keep-code'): run(normal, mode, '--no-shaders')
+        shutil.rmtree(other, ignore_errors=True)
+        for fresh in (False, True):   # the second time without a survey to start from
+            if fresh: shutil.rmtree(self.profiles); shutil.rmtree(modded)
+            before = files(normal, self.profiles)
+            run(modded, '--optional-shaders', '--shader-cache', normal / 'shaders', '--modules', 'main,subsdk1,subsdk4,sdk', '--mod-patches', f'main={patch}')
+            self.assertEqual(files(normal, self.profiles), before)
+            self.assertFalse(other.exists())
+            rows = [[l for l in (d / 'pack.tsv').read_text().splitlines() if l.startswith(('title_id', 'version', 'modules', 'build', 'source_build'))] for d in (normal, modded)]
+            self.assertEqual(*rows)
+            self.assertNotEqual((normal / 'main.patched.bin').read_bytes(), (modded / 'main.patched.bin').read_bytes())
+            self.assertEqual((normal / 'sdk.patched.bin').read_bytes(), (modded / 'sdk.patched.bin').read_bytes())
+            self.assertEqual([p.name for p in modded.iterdir() if p.name.startswith('.mod-work')], [])
 
     def test_folder_and_fd_two_phase_pack(self):
         try: import capstone, lz4.block
