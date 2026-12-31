@@ -122,7 +122,7 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 
 - **Symptom:** a shader reads an old list or the device is lost when the game returns to a buffer texture it stopped reading.
 - **Cause:** a copied buffer view has no ordinary image serial. When feedback expired, the empty replacement was left out of the descriptor writes. Evicting the copy then left a destroyed view in the sampled table.
-- **Fix:** keep each published copy through the next preparation of the table. When its slot loses the view, clear the sampled descriptor before retiring the copy, including when the ID becomes a storage image. Drivers that need a real view get the zero image of the same numeric class.
+- **Fix:** keep each published copy through the next preparation of the table. When its slot loses the view, clear the sampled descriptor before retiring the copy, including when the ID becomes a storage image. Drivers that need a real view get the zero image of the same numeric class. An ID that named an ordinary texture and is a list now is cleared the same way until the list has a filled copy.
 
 ### Logging a buffer texture in the pool
 

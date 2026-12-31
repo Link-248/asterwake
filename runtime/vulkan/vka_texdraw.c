@@ -22,11 +22,16 @@ static int dim_view_type(uint8_t dim) {
 // descriptor before the copy can retire. The driver may reject null views.
 VkImageView vka_pool_zero[3];
 void clear_buffer_slot_locked(int id, VkWriteDescriptorSet *pending, int *n) {
-    if ((uint32_t)id >= g_sv[0].n || !g_sv[0].e[id].v || g_sv[0].e[id].serial) return;
+    // An ID that is a list now gives up an ordinary texture too: its pixels, read
+    // as the number of rounds of a loop, hang the GPU.
+    int list = !g_treg[id].img && vka_tex_id_is_buffer(id);
+    if ((uint32_t)id >= g_sv[0].n || !g_sv[0].e[id].v || (g_sv[0].e[id].serial && !list)) return;
     VkDescriptorImageInfo di = {.imageLayout = VK_IMAGE_LAYOUT_GENERAL};
     if (!V.null_desc || V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) {
+        if (list && g_pfb_st && !buffer_class_locked(id, &g_treg[id])) return;
         unsigned cls = g_pfb_st ? g_pfb_st[id] >> 6 : 0;
         di.imageView = vka_pool_zero[cls];
+        if (!di.imageView) return;
     }
     // A re-registration while write_tex released the lock may have queued
     // another write to this very ID. Publish those in order.

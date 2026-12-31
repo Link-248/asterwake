@@ -2065,7 +2065,7 @@ int main(void) {
         self.assertIn("ID 5 slot write", run_texture("buffer_log", capture=True))
 
     def test_expired_buffer_slot(self):
-        for replace in ("0", "1", "2", "3", "4"):
+        for replace in ("0", "1", "2", "3", "4", "5"):
             with self.subTest(replace=replace):
                 run_texture("buffer_expired", replace)
 

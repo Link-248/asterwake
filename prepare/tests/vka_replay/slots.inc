@@ -190,6 +190,14 @@ static void buffer_expired(int replace) {
     vk.vkUpdateDescriptorSets = slot_update;
     tex_t t = {.serial = 123, .d.target = NVN_TEXTURE_TARGET_BUFFER, .d.format = NVN_FORMAT_R32UI};
     mtl_reg_tex(5, &t, NULL);
+    if (replace == 5) {   // the ID named an ordinary texture before, and the list has no filled copy yet
+        assert(slot_put_locked(0, 5, (VkImageView)(uintptr_t)55, 77, 2));
+        expected = VK_NULL_HANDLE;
+        vka_tex_prepare(vka_rp_cb());
+        assert(writes[0][5] == 1 && !g_sv[0].e[5].v && !g_sv[0].e[5].serial);
+        vkps_free(g_sv);
+        return;
+    }
     expected = buffer_view = (VkImageView)(uintptr_t)99;
     vka_tex_prepare(vka_rp_cb());
     assert(writes[0][5] == 1 && g_sv[0].e[5].v == buffer_view);
