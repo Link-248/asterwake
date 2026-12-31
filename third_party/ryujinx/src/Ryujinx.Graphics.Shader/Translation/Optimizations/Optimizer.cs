@@ -33,7 +33,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             if (context.Ampere && context.Stage == ShaderStage.Compute)
             {
-                UniformSlotImages.RunPass(context.Blocks);   // nxnative: before their loads become storage buffer reads
+                UniformSlotImages.RunPass(context.Blocks, context.GpuAccessor);   // nxnative: before their loads become storage buffer reads
             }
 
             GlobalToStorage.RunPass(context.Hfm, context.Blocks, context.ResourceManager, context.GpuAccessor, context.TargetLanguage, context.Ampere);

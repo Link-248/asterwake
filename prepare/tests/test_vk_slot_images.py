@@ -24,6 +24,7 @@ TEST = inst(0x919, 20, fields=((72, 8, 0x21),)) + inst(0x80c, 0, 20, ((32, 32, 5
 
 
 def load(offset, size=4, always=7): return inst(0x981, 12, fields=((32, 6, 4), (40, 24, offset), (64, 3, 7 - always), (72, 1, 1), (73, 3, size), (91, 1, 1)))   # LDG R12, [UR4 + offset]
+def load_past_constant(offset): return inst(0xa02, 6, 0, ((38, 16, 0), (54, 5, 1), (72, 4, 15))) + inst(0x981, 12, 6, ((32, 6, 4), (40, 24, offset), (72, 1, 1), (73, 3, 4), (91, 1, 1)))   # R6 = c[1][0]; LDG R12, [R6 + UR4 + offset]
 def store(dim, register=12): return inst(0x99c, 0, 2, ((32, 8, 4), (64, 8, register), (61, 3, dim), (72, 4, 15), (81, 3, 7)))
 def atomic(dim, result=8): return inst(0x394, result, 2, ((32, 8, 4), (64, 8, 12), (61, 3, dim), (81, 3, 7)))
 
@@ -33,12 +34,14 @@ class SlotImages(unittest.TestCase):
     def images(self, body):
         """(kind, uniform slot, byte offset, atomic or not) of the shader's images"""
         code = ENTRY + body + EXIT
+        constants = struct.pack('<2I', 0x40, 0)   # c[1]
         ctl = bytearray(0xd8)
         struct.pack_into('<II', ctl, 0, dmsh_ampere.CTL_MAGIC, dmsh_ampere.CTL_VERSION)
         struct.pack_into('<I', ctl, 0x38, len(code))
+        struct.pack_into('<II', ctl, 0x40, len(code), len(code) + len(constants))
         ctl[0xb1], ctl[0xba] = 2, 0x30   # two uniform slots
         with tempfile.TemporaryDirectory() as work:
-            job, _ = shader_job.job_for('k', 'cs', bytes(0x38) + code + ctl, work, {})
+            job, _ = shader_job.job_for('k', 'cs', bytes(0x38) + code + constants + ctl, work, {})
             job.update(ssbo_align=64, local=[8, 8, 1])
             (Path(work) / 'job.json').write_text(json.dumps([job]))
             run = subprocess.run([XLATE, f'{work}/job.json', work], capture_output=True, text=True)
@@ -51,6 +54,7 @@ class SlotImages(unittest.TestCase):
         forms = {'store': load(0x20) + store(3), 'first word': load(0) + store(3), 'volume': load(0x20) + store(5), 'buffer': load(0x20) + store(1),
                  'second word of a pair': load(0x20, 5) + store(3, 13), 'atomic': load(0x20) + atomic(3), 'atomic on a buffer': load(0x20) + atomic(1),
                  'atomic without a result': load(0x20) + atomic(3, 255), 'loaded under a guard': TEST + load(0x20, always=0) + atomic(3)}
+        forms['the offset in the shader\'s own constants'] = load_past_constant(-0x20 & 0xffffff) + atomic(3)
         for name, body in forms.items():
             with self.subTest(name):
                 offset = {'first word': 0, 'second word of a pair': 0x24}.get(name, 0x20)
