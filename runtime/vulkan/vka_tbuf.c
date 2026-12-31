@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-uint64_t vka_frame(void);
+uint64_t vka_frame(void); uint64_t vka_rp_fence(void);
 void vka_mem_describe(uint64_t addr, char *out, size_t n);   // (vka_mem.c, diagnostics)
 VkResult vka_imem_bind_kind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, int kind, vka_imem *m);   // (vka_imgmem.c)
 enum { ROW = 16384, NVIEW = 4096, NIMG = 4096, NBUCKET = 4096, IDLE = 300 };
@@ -117,12 +117,13 @@ VkBufferView vka_tbuf_view(int id, int writes) {
 // not made. The ones not read for IDLE frames go at the sweep as a frame begins (vka_tbuf_frame), with or without a new one to make. Their
 // memory is the shared image memory's (vka_imgmem.c), in the blocks of the images made from the game's storage, which an area change lets go together: 4,096
 // allocations of their own beside the textures' would run into the device's maxMemoryAllocationCount
-typedef struct { uint64_t addr, bytes, last, copied_sub; uint32_t elems, w, h; int format, is2d, laid, dirty, next; VkImage img; vka_imem m; VkImageView v; } timg;
+typedef struct { uint64_t addr, bytes, last, copied_sub, first; uint32_t elems, w, h; int format, is2d, laid, dirty, pool, next; VkImage img; vka_imem m; VkImageView v; } timg;   // first: the fence of its first copy; pool: a pool slot names it
 static timg g_i[NIMG]; static _Atomic int g_ni;
 static uint64_t g_ibytes;   // (g_mu held) the images' memory: the sum of img_mem
 // What an image's memory holds: its run's 256-byte units in a shared block, or its own allocation (one that held another image before can be an eighth larger than asked)
 static uint64_t img_mem(const vka_imem *m) { return m->blk ? (uint64_t)m->units * 256 : m->size; }
 static struct { uint64_t lo, hi; } g_ir[NIMG];   // each image's memory, for vka_tbuf_wrote
+static _Atomic int g_pool_stale;   // an image a pool slot names went dirty (vka_tbuf_pool_refresh)
 static int g_ih[NBUCKET];   // index + 1 of a bucket's first image, 0 = none
 static int *bucket(uint64_t addr, uint32_t elems, int format, int is2d) {
     uint64_t h = (addr ^ (uint64_t)elems << 40 ^ (uint64_t)(uint32_t)format << 8 ^ (uint64_t)is2d) * 0x9E3779B97F4A7C15ull;
@@ -133,7 +134,7 @@ static void img_unlink(int i) { int *b = bucket(g_i[i].addr, g_i[i].elems, g_i[i
 void vka_tbuf_wrote(uint64_t addr, uint64_t n) {
     if (!atomic_load_explicit(&g_ni, memory_order_relaxed)) return;
     pthread_mutex_lock(&g_mu);
-    for (int i = 0, k = g_ni; i < k; i++) if (addr < g_ir[i].hi && g_ir[i].lo < addr + n) g_i[i].dirty = 1;
+    for (int i = 0, k = g_ni; i < k; i++) if (addr < g_ir[i].hi && g_ir[i].lo < addr + n) { g_i[i].dirty = 1; if (g_i[i].pool) atomic_store_explicit(&g_pool_stale, 1, memory_order_relaxed); }
     pthread_mutex_unlock(&g_mu);
 }
 static void img_free(timg *x) {
@@ -200,7 +201,7 @@ static timg *img_make(const tb_t *t, int is2d) {   // (g_mu held)
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = t->f.vk != t->f.view ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0, .imageType = is2d ? VK_IMAGE_TYPE_2D : VK_IMAGE_TYPE_1D,
                             .format = t->f.vk, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    timg x = {t->addr, t->bytes, 0, 0, t->elems, w, h, t->format, is2d, 0, 1, 0, VK_NULL_HANDLE, {0}, VK_NULL_HANDLE};
+    timg x = {.addr = t->addr, .bytes = t->bytes, .elems = t->elems, .w = w, .h = h, .format = t->format, .is2d = is2d, .dirty = 1};
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &x.img);
     if (!r) {
         VkMemoryRequirements mr; vk.vkGetImageMemoryRequirements(V.dev, x.img, &mr);
@@ -264,7 +265,7 @@ void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) {
                                   .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = x->img,
                                   .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
-        x->laid = 1;
+        x->laid = 1; x->first = vka_rp_fence();
     }
     VkBufferImageCopy rg[2]; uint32_t nr = 0;
     if (is2d) {
@@ -294,8 +295,10 @@ VkImageView vka_tbuf_image_view(int id, uint8_t dim) { return vka_tbuf_image_vie
 // ---------- Buffer textures read through the pool ----------
 // A shader that takes a handle from a buffer of the game's (Unreal Engine 5) reads the texture out of the pool's table, which holds images: a buffer texture's slot held the
 // null view and the shader read zeros. The shaders report the IDs they read (vka_texpool.c pfb_hit); a buffer texture reported gets its image in the slot, copied from the
-// memory again at the start of each submission while it is reported.
-// ponytail: a write recorded in the same submission is seen from the next one on; ending the pass before a draw that reads the pool would show it at once, for a game that needs it
+// memory again at the start of each submission while it is reported, and before a dispatch or a render pass that reads the pool after a GPU write into the memory was recorded
+// (vka_tbuf_pool_refresh). What a shader reads there is often how many rounds a loop runs (Unreal Engine 5: a list's length, written by the dispatch before in memory another
+// list held last): an old or unfilled copy hangs the GPU, a zero does not. So the slot stays null until every part recorded before the image's first copy is done.
+// ponytail: a write inside a render pass is seen from the next pass on, ending the pass there costs a tile load and store at each such draw
 enum { POOL_IDS = 256, POOL_IDLE = 120 };
 #define POOL_BYTES (32ull << 20)   // copied a submission at most, the IDs reported first before the others
 static struct { int id; uint64_t frame; } g_pool_id[POOL_IDS]; static int g_npool_id;   // (the recording thread alone: vka_tex_prepare)
@@ -311,6 +314,7 @@ int vka_tbuf_pool_id(int k) {   // the k-th of them, 0 at the end; an ID registe
     while (k < g_npool_id && !vka_tex_id_is_buffer(g_pool_id[k].id)) g_pool_id[k] = g_pool_id[--g_npool_id];
     return k < g_npool_id ? g_pool_id[k].id : 0;
 }
+static uint8_t pool_dim(const tb_t *t) { return 1 | (t->f.kind == 1 ? DMSH_VK_DIM_UINT : t->f.kind == 2 ? DMSH_VK_DIM_SINT : 0); }
 // The view for its slot, its content copied in cb; none when no shader read it lately (the slot goes back to the null view before the image goes, IDLE)
 VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb) {
     int i = 0; while (i < g_npool_id && g_pool_id[i].id != id) i++;
@@ -320,7 +324,23 @@ VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb) {
     if (g_pool_sub != vka_rp_sub()) { g_pool_sub = vka_rp_sub(); g_pool_bytes = 0; }
     if (g_pool_bytes + t.bytes > POOL_BYTES) { VRED_ONCE("buffer textures read through the pool: over %llu MiB a submission, ID %d (%llu bytes) reads as zeros", POOL_BYTES >> 20, id, (unsigned long long)t.bytes); return VK_NULL_HANDLE; }
     g_pool_bytes += t.bytes;
-    uint8_t dim = 1 | (t.f.kind == 1 ? DMSH_VK_DIM_UINT : t.f.kind == 2 ? DMSH_VK_DIM_SINT : 0);
-    vka_tbuf_refresh(id, dim, cb);
-    return vka_tbuf_image_view(id, dim);
+    vka_tbuf_refresh(id, pool_dim(&t), cb);
+    pthread_mutex_lock(&g_mu);
+    timg *x = img_find(&t, 1); int filled = x && x->laid && vka_done() + 1 >= x->first;
+    if (x) x->pool = 1;
+    pthread_mutex_unlock(&g_mu);
+    return filled ? vka_tbuf_image_view(id, pool_dim(&t)) : VK_NULL_HANDLE;
+}
+int vka_tbuf_pool_stale(void) { return atomic_load_explicit(&g_pool_stale, memory_order_relaxed); }
+// The images written into since their copy, copied again (outside a render pass)
+void vka_tbuf_pool_refresh(VkCommandBuffer cb) {
+    if (!vka_tbuf_pool_stale()) return;
+    atomic_store_explicit(&g_pool_stale, 0, memory_order_relaxed);
+    for (int k = 0, id; (id = vka_tbuf_pool_id(k)); k++) {
+        tb_t t; if (!tb_of(id, &t)) continue;
+        pthread_mutex_lock(&g_mu);
+        const timg *x = img_find(&t, 1); int again = x && x->pool && x->dirty;
+        pthread_mutex_unlock(&g_mu);
+        if (again) vka_tbuf_refresh(id, pool_dim(&t), cb);
+    }
 }

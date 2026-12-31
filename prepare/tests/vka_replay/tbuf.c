@@ -19,6 +19,7 @@ static int format = NVN_FORMAT_R32UI;
 uint64_t vka_frame(void) { return frame; }
 uint64_t vka_rp_sub(void) { return frame; }
 uint64_t vka_fence_last(void) { return 7; }
+uint64_t vka_rp_fence(void) { return 8; }
 int vka_ub_overlaps(uint64_t addr, uint64_t len) { return 0; }
 int vka_tex_id_is_buffer(int id) { return id > 0; }
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fmt) {

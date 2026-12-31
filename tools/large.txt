@@ -208,13 +208,13 @@ runtime/vulkan/vka_crumbs.c prefix_history 82
 runtime/vulkan/vka_crumbs.c prefix_report 67
 runtime/vulkan/vka_dev.c 2218  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_dev.c init_once 573
-runtime/vulkan/vka_dispatch.c vka_dispatch 260
+runtime/vulkan/vka_dispatch.c vka_dispatch 261  # buffer textures read through the pool are copied again before a dispatch or pass that reads them
 runtime/vulkan/vka_dlss.c vka_dlss_run 96
 runtime/vulkan/vka_draw.c 2552
 runtime/vulkan/vka_draw.c draw_body 884
 runtime/vulkan/vka_draw.c vin_bind 69
 runtime/vulkan/vka_draw.c vka_state_op 162
-runtime/vulkan/vka_drawbind.c 1802
+runtime/vulkan/vka_drawbind.c 1803  # buffer textures read through the pool are copied again before a dispatch or pass that reads them
 runtime/vulkan/vka_drawbind.c __attribute__ 161
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 134

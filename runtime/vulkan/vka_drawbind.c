@@ -1451,6 +1451,7 @@ int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry) 
     (void)d; int any = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st]) continue;
+        if (g_wk.pool[st] && !R.on && vka_tbuf_pool_stale()) { any = 1; if (dry) return 1; vka_tbuf_pool_refresh(g_draw_cb); }
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) {
             if (!r[i].tid || (r[i].what == VKA_R_TEX && vka_slot_ready(VKA_SLOT(st, i), r[i].tid, r[i].dim))) continue;
