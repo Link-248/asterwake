@@ -79,6 +79,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Recognize the resource compression method, bounded sizes and zlib header before letting the normal search inspect the nested stream.
 - **Check:** `test_split_resource` checks stored and compressed programs, exact pairs and false prefixes.
 
+### An NX cache block cuts through a program
+
+- **Symptom:** Some stages in a version 13 or 28 cache disappear while later records remain visible.
+- **Cause:** The length header, code and trailing control section can all cross zlib block boundaries.
+- **Fix:** Read bounded blocks in order. Carry the unfinished record and validate its lengths, control and stage before adding it.
+- **Check:** `test_split_cache_blocks` checks both versions, cuts through every field, many blocks, unrelated files and inconsistent lengths.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
