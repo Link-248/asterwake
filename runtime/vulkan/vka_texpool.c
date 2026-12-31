@@ -15,7 +15,7 @@ enum { ZOMB_FRAMES = 3, LATE_FRAMES = 4 };
 uint64_t vka_frame(void);
 
 // ---------- Descriptor tables ----------
-// One update-after-bind set: binding 0 the texture pool (sampled images, up to 2^20), 1 the sampler pool (up to 4096), 2 images (storage). A registration writes its slot at the next
+// One update-after-bind set: binding 0 the texture pool (sampled images, up to 2^20), 1 the sampler pool (vka_samptable.h), 2 images (storage). A registration writes its slot at the next
 // submission. Nothing draws yet, so no command buffer holds the set while it is written
 samp_par *g_sreg;
 int g_nsreg;
@@ -232,7 +232,7 @@ void vka_bindless_init(void) {
     enum { RESERVE = 5 * DMSH_VK_STAGE_BINDINGS };
 #define HEAD(lim) ((lim) > 2 * RESERVE ? (lim) - RESERVE : (lim) / 2)
     g_ntex_slots = MIN(1u << 20, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSampledImages, p12.maxPerStageDescriptorUpdateAfterBindSampledImages)));
-    g_nsamp_slots = MIN(4096u, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSamplers, p12.maxPerStageDescriptorUpdateAfterBindSamplers)));
+    g_nsamp_slots = MIN(vka_samp_slots(), HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSamplers, p12.maxPerStageDescriptorUpdateAfterBindSamplers)));
     g_nimg_slots = MIN(1u << 16, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindStorageImages, p12.maxPerStageDescriptorUpdateAfterBindStorageImages)));
 #undef HEAD
 #undef MIN

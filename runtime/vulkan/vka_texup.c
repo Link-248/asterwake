@@ -1005,7 +1005,7 @@ void vka_tex_prepare(VkCommandBuffer cb) {
     zomb_poll_locked();
     for (int k = 0; k < g_nsd; k++) {
         int id = g_sdirty[k]; g_sdflag[id] = 0;
-        if (id >= (int)g_nsamp_slots) { VRED_ONCE("sampler ID %d beyond the table (%u)", id, g_nsamp_slots); continue; }
+        if (id >= (int)g_nsamp_slots) { VRED_ONCE("sampler ID %d beyond the table (%u): %s", id, g_nsamp_slots, vka_samp_keep(id, g_nsamp_slots) ? "longer from the next start on" : "not drawn right"); vka_samp_keep(id, g_nsamp_slots); continue; }
         VkSampler s = sampler_of(&g_sreg[id], vka_samp_filter);
         if (!s) continue;
         ii[nw] = (VkDescriptorImageInfo){s, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};

@@ -1,6 +1,7 @@
 // What the parts of the texture layer share: vka_tex.c (images and which texture has which), vka_texfmt.c, vka_texgw.c, vka_texup.c, vka_texsparse.c, vka_texmem.c, vka_texover.c, vka_texpool.c, vka_texdraw.c, vka_texread.c, vka_texgrid.c. Only these include it
 #pragma once
 #if defined(__ANDROID__)
+#include "vka_samptable.h"
 #include "vka.h"
 #include "vka_poolslot.h"
 #include "gpu/nvn_mtl.h"
