@@ -269,6 +269,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Require the last record, even for an empty pass, before reporting success. Keep the earlier cache on an error. Check the reason for skipped parts before closing their count. A full disk still pauses preparation for storage.
 - **Check:** `t_android_partforms` blocks publication of the count and the low-space note. After access returns, the stored parts close the count without a compile. `test_android_hold` refuses the last write for recorded pipelines with and without workers.
 
+### The driver cache cannot grow past the first file-backed snapshot
+
+- **Symptom:** GPU preparation stops while reserving a cache snapshot after smaller saves worked. The volume may have enough free space for the cache.
+- **Cause:** Vulkan needs a contiguous buffer for the cache data. At 64 MiB the saver maps the staging file itself. Some writable volumes cannot lock it, reserve blocks or provide a writable shared mapping.
+- **Fix:** For those unsupported operations, map an unlinked file with space reserved in the app's private temporary directory. Publish through the existing bounded copy and atomic rename. A busy writer keeps its staging file. Full storage still stops the job. The ordinary file-backed path stays in place.
+- **Check:** `test_android_cache_snapshot` refuses the lock, reservation and mapping independently and tests a competing writer and full volumes. `test_android_cache_loss` checks the old and new cache bytes across interrupted saves.
+
 ### An interrupted copy loses its place when the source is offline
 
 - **Symptom:** After an interruption, opening Home without the original file or folder available makes Copy into the app start over on the next pick. The partial copy still takes space.

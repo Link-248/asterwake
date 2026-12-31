@@ -93,7 +93,7 @@ public final class GpuPrepareService extends Service {
                 ThorProfile.ensureForPrepare(this, title);
                 env.addAll(RendererEnv.forPass(this, title));
                 Native.note(GpuDriver.env(this, title, env));
-                env.add("DM_TEMP=" + temp);
+                env.add("DM_TEMP=" + temp); env.add("TMPDIR=" + getCacheDir());   // the driver cache and private scratch, as in play
                 env.add("DM_VK_IMPORT_PROGRESS=" + ComputeProgress.file(this, temp, title));
                 env.add("DM_VK_SHLIB=" + library);
                 env.add("DM_VK_PREWARM=0");
