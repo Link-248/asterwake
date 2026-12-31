@@ -87,6 +87,15 @@ class Results(unittest.TestCase):
             vk_batch.run_batch([key], False)
         self.assertEqual(read_result(key), (key, 'translation failed', 'integer-input retranslation: input rejected', None))
 
+    def test_log_cleanup_keeps_the_shader_failure(self):
+        from vk_tools import XlateLib
+        log = self.res / 'batch.log'
+        reason = '[RED] vertex: unsupported input format\n'
+        log.write_text(reason)
+        with mock.patch('ctypes.CDLL') as library, mock.patch('os.unlink', side_effect=PermissionError(errno.EPERM, 'read only')):
+            library.return_value.dmsh_xlate_main.return_value = 1
+            self.assertEqual(XlateLib('fixture')([], str(log)).stderr, reason)
+
     def test_a_shader_lost_on_full_storage_names_the_storage(self):
         key, full = '00000000000000aa', OSError(errno.ENOSPC, 'No space left on device')
         job = mock.Mock(job_for=lambda *a: ({'code': ''}, None))

@@ -261,6 +261,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Keep the opcode in both forms of the instruction diagnostic. Remove the address and full instruction word when grouping failures by stage and reason.
 - **Check:** `test_failures_keep_the_refused_opcode` varies the operands of one instruction and keeps a different opcode in a separate group.
 
+### Cleaning up a batch loses the reason a shader failed
+
+- **Symptom:** The build reports a shader with no result even though its batch log contains the rejected input.
+- **Cause:** Reading the diagnostic and deleting the temporary file shared an error handler. A failed deletion discarded text already read, so the builder had no failure to save for the shader.
+- **Fix:** Start with an empty result and retain the text once read. The batch removes its work directory when it finishes.
+- **Check:** `test_log_cleanup_keeps_the_shader_failure` denies deletion after a successful read and checks that the original error reaches the caller.
+
 ### A vertex shader has no result even though its second translation gave a reason
 
 - **Symptom:** Translation reaches its last count and a vertex shader is missing when the builder reads the results.
