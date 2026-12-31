@@ -177,6 +177,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Let the ordinary search inspect the independent records. Preserve the first error for the job and avoid reporting the same file twice.
 - **Check:** `test_split_refused` checks adjacent frames, an unverified gap, truncated data, exact keys and one diagnostic. The RDHS, LNK and cache tests also check valid neighbours.
 
+### A damaged program table can join unrelated shader sections
+
+- **Symptom:** A damaged pool index gives a plausible program with a control from one entry and code from another.
+- **Cause:** When a confirmed table fails, searching across the boundary of the two pools can accept coincidentally equal lengths.
+- **Fix:** Report the damage within the pool reader. Keep the ordinary search available for an unrelated file with the same four leading bytes.
+- **Check:** `test_split_pools` checks reversed sections, an invalid offset in stored and framed data, and a prefix before an independent record.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

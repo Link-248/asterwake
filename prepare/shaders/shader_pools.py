@@ -2,6 +2,7 @@
 import struct
 
 from decomp import ZSTD_MAGIC, frame_size
+from scan_errors import Lost
 from shader_generic import GenState, Held, gen_add, gen_decode, gen_results, gen_stage, gen_why
 from shader_key import CTL_MAGIC
 from shader_sections import gen_ctl, gen_header
@@ -38,20 +39,27 @@ def prefixed_frames(d):
     return 8 < after < len(d) - 8 and d[after + 4:after + 8] == ZSTD_MAGIC
 
 
-def pools(d, state):
+def identify(d, state):
     """The header names the exact trailing code length. Require a frame boundary between the pools."""
     if d[:4] == MAGIC:
         if len(d) < 64: raise ValueError('short pool header')
-        at = len(d) - word(d, 4)
-        if not 64 <= at < len(d): raise ValueError('invalid code pool size')
-        data = memoryview(d)
-        return data[:at], (data[at:],)
+        if not (0 < word(d, 4) <= len(d) - 64 or 64 <= pointer(d, 40) < pointer(d, 44) < len(d)):
+            raise ValueError('invalid pool prefix')
+        return 0, memoryview(d)
     if not prefixed_frames(d): return
     try:
         pos, frame, size = block(d, 0, state)
         first = decode(frame, size, state)
     except ValueError: return
     if first[:4] != MAGIC or len(first) < 8: return
+    return pos, first
+
+
+def pools(d, state, pos, first):
+    if not pos:
+        at = len(d) - word(first, 4)
+        if not 64 <= at < len(d): raise ValueError('invalid code pool size')
+        return first[:at], (first[at:],)
     total, frames = len(first), []
     while pos < len(d):
         if pos + 8 > len(d) or len(frames) >= unmarked.FILE_LENGTHS: raise ValueError('invalid pool chunk count')
@@ -123,9 +131,17 @@ def read_codes(blocks, ranges):
 
 def shader_pools(d, label, found):
     state = GenState(len(d), False)
-    data = pools(d, state)
-    if data is None: return NotImplemented
-    main, blocks = data
+    start = identify(d, state)
+    if start is None: return NotImplemented
+    # No stage straddles the join. The last control may appear to fit the first code by chance.
+    lost = Lost()
+    with lost.part(label):
+        main, blocks = pools(d, state, *start)
+        read_pool(main, blocks, label, found, state)
+    return lost.extra()
+
+
+def read_pool(main, blocks, label, found, state):
     refs = list(references(main))
     if len(refs) > unmarked.FILE_PROGRAMS: raise ValueError('too many shader sections')
     total = sum(n for _, n in distinct((c, own) for c, _, own, *_ in refs))

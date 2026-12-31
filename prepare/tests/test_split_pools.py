@@ -57,6 +57,22 @@ class Pools(unittest.TestCase):
         main, pool = pools(self.stages[:2] + [(ctl, code)])
         self.check(chunked(main) + chunked(pool), self.stages[:2], True)
 
+    def test_pool_boundary_is_not_a_whole_record(self):
+        # The last control has the same size and stage as the first code, but references a different slot.
+        first, second = g.nvn1('vs', 230), g.nvn1('vs', 231)
+        main, code = pools([first, second, g.nvn1('vs', 232)])
+        main = main[:72] + words(1) + main[76:]
+        self.check(main + code, [], True)
+        self.check(chunked(main + code, len(main) + len(code) - 2) + chunked(code), [], True)
+
+    def test_unrelated_record_after_marker(self):
+        stage = self.stages[0]
+        found, pairs, extra, log = scan(words(0x1cecf981) + bytes(60) + b''.join(stage))
+        self.assertEqual(list(found.values()), [stage], log)
+        self.assertFalse(pairs)
+        self.assertEqual(log.count('[RED]'), 1, log)
+        self.assertEqual(extra[0], 'unreadable')
+
     def test_bad_range(self):
         main, code = pools(self.stages)
         for at, value in ((4, len(code) + 1), (44, 20), (72, 1), (76, 0), (200, len(code))):
