@@ -14,13 +14,13 @@ static void *try_alloc(size_t n) { return no_mem ? NULL : malloc(n); }
 
 enum { MAXH = 64 };
 #define MIB (1ull << 20)
-static uint64_t frame, backing;
+static uint64_t frame, backing, fence = 8, done = 7;
 static int format = NVN_FORMAT_R32UI;
 uint64_t vka_frame(void) { return frame; }
 uint64_t vka_rp_sub(void) { return frame; }
 uint64_t vka_fence_last(void) { return 7; }
-uint64_t vka_rp_fence(void) { return 8; }
-uint64_t vka_done(void) { return 7; }
+uint64_t vka_rp_fence(void) { return fence; }
+uint64_t vka_done(void) { return done; }
 int vka_ub_overlaps(uint64_t addr, uint64_t len) { return 0; }
 int vka_tex_id_is_buffer(int id) { return id > 0; }
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fmt) {
@@ -56,10 +56,11 @@ static void check_destroy_view(VkDevice d, VkImageView v, const VkAllocationCall
 static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { assert(!gone[(uintptr_t)i]); gone[(uintptr_t)i] = 1; }
 static void barrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags t, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b,
                     uint32_t ni, const VkImageMemoryBarrier *i) {}
+static uint32_t pending[32];
 static void copy(VkCommandBuffer cb, VkBuffer b, VkImage i, VkImageLayout l, uint32_t n, const VkBufferImageCopy *r) {
     if (b != (VkBuffer)page) return;
     assert(n == 1 && !r->bufferOffset && r->imageExtent.width <= 32);
-    memcpy(copied[(uintptr_t)i], page, r->imageExtent.width * sizeof *page);
+    memcpy(done + 1 < fence ? pending : copied[(uintptr_t)i], page, r->imageExtent.width * sizeof *page);
 }
 // The shared image memory as its callers see it (vka_imgmem.c): memory of the kind made from the game's storage, given back after vkDestroyImage. An image's memory is
 // a run of 256-byte units in a block, or (spare_mib) an allocation of its own that held another image before and is larger than asked
@@ -123,7 +124,7 @@ static void pool_lifetime(void) {
     device();
     frame = 100;
     vka_tbuf_pool_read(1);
-    VkImageView view = vka_tbuf_pool_view(1, (VkCommandBuffer)1);
+    VkImageView view = vka_tbuf_pool_view(1, (VkCommandBuffer)1, frame, 0);
     assert(view && view == img_of(1)->v);
     // Presentation can run ahead while a replay still uses the pool set.
     vka_tbuf_frame(frame = 500);
@@ -131,7 +132,7 @@ static void pool_lifetime(void) {
     assert(!gone[(uintptr_t)view] && img_of(1)->v == view);
     // The next prepare marks the ID dirty and retracts the idle view.
     assert(vka_tbuf_pool_id(0) == 1);
-    assert(!vka_tbuf_pool_view(1, (VkCommandBuffer)1));
+    assert(!vka_tbuf_pool_view(1, (VkCommandBuffer)1, frame, 0));
     vka_tbuf_frame(frame = 600);
     gpu_done();
     assert(gone[(uintptr_t)view] && !held);
@@ -144,7 +145,7 @@ static void virtual_copy(void) {
     read_tex(1);
     VkCommandBuffer cb = (VkCommandBuffer)1;
     vka_tbuf_pool_read(2);   // virtual address 0x20000
-    uintptr_t v = (uintptr_t)vka_tbuf_pool_view(2, cb);
+    uintptr_t v = (uintptr_t)vka_tbuf_pool_view(2, cb, frame, 0);
     assert(v && copied[v][1] == page[1]);
     vka_tbuf_wrote(backing + sizeof page, 4);
     assert(!vka_tbuf_pool_stale());
@@ -163,17 +164,46 @@ static void virtual_copy(void) {
     assert(copied[v][1] == 9);
     frame++;
     backing = 0x10000;
-    assert((uintptr_t)vka_tbuf_pool_view(2, cb) == v);
+    assert((uintptr_t)vka_tbuf_pool_view(2, cb, frame, 0) == v);
     vka_tbuf_wrote(0x50004, 4);
     assert(!vka_tbuf_pool_stale());
     // A shorter signed view of the same physical page sees the write too.
     vka_tbuf_pool_read(1);
-    uintptr_t other = (uintptr_t)vka_tbuf_pool_view(1, cb);
+    uintptr_t other = (uintptr_t)vka_tbuf_pool_view(1, cb, frame, 0);
     assert(other && other != v && copied[other][1] == 9);
     page[1] = 11;
     vka_tbuf_wrote(backing + 4, 4);
     vka_tbuf_pool_refresh(cb);
     assert(copied[v][1] == 11 && copied[other][1] == 11);
+}
+static void returning_copy(void) {
+    device();
+    frame = 1;
+    backing = 0x50000;
+    VkCommandBuffer cb = (VkCommandBuffer)1;
+    page[1] = 0x40000000;
+    vka_tbuf_pool_read(2);
+    uintptr_t view = (uintptr_t)vka_tbuf_pool_view(2, cb, 1, 0);
+    assert(view && copied[view][1] == page[1]);
+    frame += POOL_IDLE + 1;
+    assert(!vka_tbuf_pool_view(2, cb, 2, 8) && !vka_tbuf_pool_id(0));
+    assert(img_of(2));   // out of the pool, still in the image cache
+    // The read at fence 30 reported this ID. Readers at 31 and 32 can still
+    // run and will see whatever is put in the descriptor now, before copy 33.
+    frame++;
+    done = 30; fence = 33;
+    page[1] = 4;
+    vka_tbuf_pool_read(2);
+    uintptr_t early = (uintptr_t)vka_tbuf_pool_view(2, cb, 3, 32);
+    assert(pending[1] == 4);
+    if (early) fprintf(stderr, "earlier dispatch reads %#x before the new copy\n", copied[early][1]);
+    assert(!early);
+    frame++;
+    done = 32; fence = 34;
+    memcpy(copied[view], pending, sizeof pending);  // copy 33 runs before the dispatch at 33
+    page[1] = 5;
+    assert((uintptr_t)vka_tbuf_pool_view(2, cb, 4, 33) == view);
+    assert(copied[view][1] == 4 && pending[1] == 5);
 }
 static void limits(void) {
     device();
@@ -239,6 +269,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "numeric")) numeric();
     else if (!strcmp(argv[1], "pool")) pool_lifetime();
     else if (!strcmp(argv[1], "virtual_copy")) virtual_copy();
+    else if (!strcmp(argv[1], "returning_copy")) returning_copy();
     else if (!strcmp(argv[1], "limits")) limits();
     else abort();
 }

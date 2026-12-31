@@ -690,7 +690,7 @@ VkImageView vka_tbuf_image_view(int id, uint8_t dim);   // that image's view (af
 void vka_tbuf_wrote(uint64_t addr, uint64_t n);     // GPU work that writes guest memory [addr, addr+n) was recorded (vka_tex.c gw_add): images of buffer textures over it are copied again at their next use
 void vka_tbuf_frame(uint64_t f);                    // frame f begins (vka_exec.c mtl_set_frame): every 60 frames the images of buffer textures unread for 300 go, and the longest unread over a limit
 int vka_tex_id_pending(int id);                     // texture ID id is registered and its image is not made yet (its first use records commands)
-void vka_tbuf_pool_read(int id); int vka_tbuf_pool_id(int k); VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb); int vka_tbuf_pool_stale(void); void vka_tbuf_pool_refresh(VkCommandBuffer cb);   // buffer textures shaders read through the texture pool
+void vka_tbuf_pool_read(int id); int vka_tbuf_pool_id(int k); VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64_t last_read); int vka_tbuf_pool_stale(void); void vka_tbuf_pool_refresh(VkCommandBuffer cb);   // buffer textures shaders read through the texture pool
 int vka_tbuf_recopy(void); void vka_tbuf_refresh_force(int id, uint8_t dim, VkCommandBuffer cb);   // DM_VK_TBUF_RECOPY: each dispatch copies again (diagnostic)
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkImageLayout *layout);   // the same on the recording thread, through a memo (DM_VK_TEX_MEMO)
 VkImageView vka_tex_output_view(int id, VkCommandBuffer cb, uint8_t dim, vka_img **out);   // storage image for an emitted draw or dispatch

@@ -119,7 +119,7 @@ VkBufferView vka_tbuf_view(int id, int writes) {
 // not made. The ones not read for IDLE frames go at the sweep as a frame begins (vka_tbuf_frame), with or without a new one to make. Their
 // memory is the shared image memory's (vka_imgmem.c), in the blocks of the images made from the game's storage, which an area change lets go together: 4,096
 // allocations of their own beside the textures' would run into the device's maxMemoryAllocationCount
-typedef struct { uint64_t addr, last, copied_sub, first, pool; uint32_t elems, w, h; int format, is2d, laid, dirty, next; VkImage img; vka_imem m; VkImageView v; } timg;   // first: the fence of its first copy; pool: the prepare whose slots name it
+typedef struct { uint64_t addr, last, copied_sub, first, pool, asked; uint32_t elems, w, h; int format, is2d, laid, dirty, next; VkImage img; vka_imem m; VkImageView v; } timg;   // first: the first fence allowed to read it through the pool; pool: the prepare whose slots name it; asked: the last prepare that copied it for the pool
 static timg g_i[NIMG]; static _Atomic int g_ni;
 static uint64_t g_ibytes;   // (g_mu held) the images' memory: the sum of img_mem
 // What an image's memory holds: its run's 256-byte units in a shared block, or its own allocation (one that held another image before can be an eighth larger than asked)
@@ -329,7 +329,7 @@ int vka_tbuf_pool_id(int k) {   // the k-th of them, 0 at the end; an ID registe
 }
 static uint8_t pool_dim(const tb_t *t) { return 1 | (t->f.kind == 1 ? DMSH_VK_DIM_UINT : t->f.kind == 2 ? DMSH_VK_DIM_SINT : 0); }
 // The view for its slot, its content copied in cb; none when no shader read it lately (the slot goes back to the null view before the image goes, IDLE)
-VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb) {
+VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64_t last_read) {
     int i = 0; while (i < g_npool_id && g_pool_id[i].id != id) i++;
     if (i == g_npool_id) return VK_NULL_HANDLE;
     tb_t t; int live = vka_tex_id_is_buffer(id) && tbuf_mode() && tb_of(id, &t);
@@ -341,9 +341,16 @@ VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb) {
     pthread_mutex_lock(&g_mu);
     timg *x = img_find(&t, 1);
     VkImageView view = VK_NULL_HANDLE;
-    if (x && x->laid && x->copied_sub == g_pool_sub && !x->dirty && vka_done() + 1 >= x->first) {
-        x->pool = atomic_load_explicit(&g_pool_gen, memory_order_relaxed);
-        view = x->v;
+    if (x) {
+        // The image can outlive its slot. After a gap, earlier pool readers could
+        // see its old contents before this copy runs. Cover those readers once,
+        // keeping the same fence while successive prepares refresh the image.
+        if (x->asked + 1 < prep && x->first <= last_read) x->first = last_read + 1;
+        x->asked = prep;
+        if (x->laid && x->copied_sub == g_pool_sub && !x->dirty && vka_done() + 1 >= x->first) {
+            x->pool = atomic_load_explicit(&g_pool_gen, memory_order_relaxed);
+            view = x->v;
+        }
     }
     pthread_mutex_unlock(&g_mu);
     return view;

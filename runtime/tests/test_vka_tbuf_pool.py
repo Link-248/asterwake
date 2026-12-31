@@ -26,7 +26,7 @@ static int tb_of(int id, tb_t *t) { *t = (tb_t){id, size[id], {0}}; return 1; }
 static void refreshed(int id);
 static void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) { (void)cb; assert(dim == 1); copies++; refreshed(id); }
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER; static _Atomic int g_pool_stale; static uint64_t done = 100;
-typedef struct { int laid, dirty; uint64_t first, copied_sub, pool; VkImageView v; } timg; static timg image[600];
+typedef struct { int laid, dirty; uint64_t first, copied_sub, pool, asked; VkImageView v; } timg; static timg image[600];
 static _Atomic uint64_t g_pool_gen = 1;
 static int pool_bound(const timg *x) { return x->pool == g_pool_gen; }
 static timg *img_find(const tb_t *t, int is2d) { assert(is2d); return &image[t->id]; }
@@ -37,20 +37,20 @@ MAIN = r'''
 static void refreshed(int id) { image[id].laid = 1; image[id].dirty = 0; image[id].copied_sub = sub; image[id].v = (VkImageView)(uintptr_t)id; }
 int main(void) {
     for (int i = 1; i < 600; i++) { buffer[i] = 1; size[i] = 1 << 10; }
-    assert(!vka_tbuf_pool_view(5, 0) && !vka_tbuf_pool_id(0));            // nobody read it: the null view stays
+    assert(!vka_tbuf_pool_view(5, 0, sub, 0) && !vka_tbuf_pool_id(0));            // nobody read it: the null view stays
     vka_tbuf_pool_read(5); vka_tbuf_pool_read(6); vka_tbuf_pool_read(5);
     assert(vka_tbuf_pool_id(0) == 5 && vka_tbuf_pool_id(1) == 6 && !vka_tbuf_pool_id(2));
-    assert(vka_tbuf_pool_view(5, 0) == (VkImageView)5 && copies == 1);
-    image[5].first = 105; assert(!vka_tbuf_pool_view(5, 0));   // a part recorded before the first copy can still run: it would read the image unfilled
-    done = 104; sub++; assert(vka_tbuf_pool_view(5, 0));
+    assert(vka_tbuf_pool_view(5, 0, sub, 0) == (VkImageView)5 && copies == 1);
+    image[5].first = 105; assert(!vka_tbuf_pool_view(5, 0, sub, 0));   // a part recorded before the first copy can still run: it would read the image unfilled
+    done = 104; sub++; assert(vka_tbuf_pool_view(5, 0, sub, 0));
     copies = 1; image[5].dirty = 1; vka_tbuf_pool_refresh(0); assert(copies == 1);        // no pool image was written
     g_pool_stale = 1; vka_tbuf_pool_refresh(0); assert(copies == 2 && !vka_tbuf_pool_stale());   // copied again before the next read, once
     g_pool_stale = 1; vka_tbuf_pool_refresh(0); assert(copies == 2); copies = 1;
-    size[6] = POOL_BYTES; assert(!vka_tbuf_pool_view(6, 0) && copies == 1);   // over a submission's share
-    sub++; assert(vka_tbuf_pool_view(6, 0) == (VkImageView)6);
+    size[6] = POOL_BYTES; assert(!vka_tbuf_pool_view(6, 0, sub, 0) && copies == 1);   // over a submission's share
+    sub++; assert(vka_tbuf_pool_view(6, 0, sub, 0) == (VkImageView)6);
     buffer[5] = 0; assert(vka_tbuf_pool_id(0) == 6 && !vka_tbuf_pool_id(1));  // registered for an ordinary texture since
-    frame += POOL_IDLE; sub++; assert(vka_tbuf_pool_view(6, 0));
-    frame++; sub++; assert(!vka_tbuf_pool_view(6, 0) && !vka_tbuf_pool_id(0));   // no longer read
+    frame += POOL_IDLE; sub++; assert(vka_tbuf_pool_view(6, 0, sub, 0));
+    frame++; sub++; assert(!vka_tbuf_pool_view(6, 0, sub, 0) && !vka_tbuf_pool_id(0));   // no longer read
     for (int i = 10; i < 10 + POOL_IDS + 3; i++) vka_tbuf_pool_read(i);
     assert(vka_tbuf_pool_id(POOL_IDS - 1) && !vka_tbuf_pool_id(POOL_IDS));
     puts("ok"); return 0;

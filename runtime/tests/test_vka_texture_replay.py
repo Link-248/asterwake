@@ -2126,6 +2126,9 @@ int main(void) {
     def test_virtual_buffer_image_sees_a_write_to_its_physical_page(self):
         run_replay("tbuf", "virtual_copy")
 
+    def test_returning_buffer_copy_is_not_published_to_earlier_dispatches(self):
+        run_replay("tbuf", "returning_copy")
+
     def test_buffer_images_drop_move_and_limits(self):
         run_replay("tbuf", "limits")
 

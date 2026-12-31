@@ -136,6 +136,13 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 - **Fix:** `vka_texel_format` keeps the raw colour format and buffer features per NVN format. A buffer-only format needs both texel usages of the placed segment. The copied 1D and 2D images still need image support.
 - **Check:** `prepare/tests/vka_replay/texel.c` binds a 12-byte RGB32F texel for reading and writing, checks the written range and rejects the same format for an image.
 
+### A buffer texture returns to the pool before its new copy runs (Android)
+
+- **Symptom:** on returning to a scene, a dispatch reads a list length from the previous visit even though the new copy is in the command buffer.
+- **Cause:** a buffer can leave the pool's refresh list while its image stays in the cache. The image kept the fence of its first copy. Putting its view back in the shared descriptor set let older dispatches still in flight see that old content before the next copy.
+- **Fix:** after a gap in pool prepares, `vka_tbuf_pool_view` keeps the slot empty until earlier pool readers have finished. The fence stays put while the image is refreshed on consecutive prepares. Multiple IDs over the same image share it.
+- **Check:** `test_vka_texture_replay.py` lets the slot expire, queues a new length and checks what the dispatches before and after that copy can read.
+
 ### Buffer texture in a virtual pool misses a GPU write (Android)
 
 - **Symptom:** a sampled buffer texture still reads an earlier list length in the same submission after a store, fill or copy to its backing page.
