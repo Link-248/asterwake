@@ -53,7 +53,7 @@ class Error(Exception): pass
 
 
 class StaleCode(Error):
-    exit_code = 3   # --keep-code found a mismatched rewrite key
+    exit_code = 3   # --keep-code found an incomplete module or a mismatched rewrite key
 
 
 class StaleSplit(StaleCode):
@@ -1427,13 +1427,13 @@ def main():
             if (out / SWAPPING).exists(): gaps.append(SWAPPING)
             for v, names in variants(g) + [('fps60', ['main'])]:
                 gaps += unfinished(out / v, [m for m in names if (out / v / f'{m}.patched.bin').exists()])
-            if gaps: raise Error(f'--keep-code: the rewrite step has not finished for {", ".join(gaps)} in {out}: run the rewrite step again')
+            if gaps: raise StaleCode(f'--keep-code: the rewrite step has not finished for {", ".join(gaps)} in {out}: run the rewrite step again')
             print('  modules kept as they are (--keep-code)')
         else:
             work = nro_work
             if not generated: nros = collect_nros(exe, romfs, nro_work, a.in_process)   # into the pack's work folder (work_dir), as the shaders, unless a generated profile names NX_PACK_WORK
             is32 = (exe / 'main.npdm').is_file() and arm32_module.is_32bit(exe / 'main.npdm')
-            if generated and all((out / f'{m}.android.key').is_file() for m in mods): android_profile.refine_memory(g, out)   # a new survey: the earlier code plays with it until the swap
+            if generated and not g.get('mem_used', '') and not unfinished(out, mods): android_profile.refine_memory(g, out)   # a new survey can use complete earlier code until the swap
             keep_nros(work / 'android-nro', out)
             try:
                 if is32: parts = translate_32bit(srcs | nros, out, g, a.prepare_reuse)

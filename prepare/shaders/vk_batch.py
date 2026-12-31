@@ -138,7 +138,7 @@ def run_batch(batch, count=True):
     for key in batch:
         if stopped(): break   # a worker told to stop (Pool.close): the shaders left have no result, a rerun translates them
         res = fin(key, bd, jobs[key], c1s[key], xerr)
-        if res[1] == 'translation failed' and key not in xerr: lost = True; continue   # neither a module nor the translator's reason: not a result (a rerun translates it again)
+        if res is None: lost = True; continue   # neither a module nor the translator's reason: a rerun translates it again
         write_result(key, *res[1:], PS_INPUTS.get(key) if STAGE_OF[key] != 'vs' else None,
                      arch={None: 'Maxwell', 'sm86': 'Ampere'}.get(jobs[key].get('arch'), '?') if res[1] != 'ok' else None)
         if res[1] == 'ok': shared += write_twins(key, res[3])

@@ -8,6 +8,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -107,9 +108,33 @@ static inline int vka_cache_reserve(int fd, off_t length) {
     // ftruncate alone permits holes. A later ENOSPC in the driver's mapped writes would be SIGBUS.
     int err;
     do { err = posix_fallocate(fd, 0, length); } while (err == EINTR);
+    if (err) errno = err;
     if (err == ENOSPC) atomic_store(&vka_cache_full, 1);   // posix_fallocate returns the error directly
     return !err;
 #endif
+}
+
+// A writable cache directory may lack locks, block reservation or shared mappings. Give
+// Vulkan one contiguous mapping in private storage, unlinked before it grows. With fd
+// left at -1 the saver publishes in chunks as for a small snapshot. Never take over a
+// busy staging file, use a sparse mapping or move the whole allocation into RAM.
+static inline int vka_cache_private_snapshot(vka_cache_snapshot *s, int err) {
+    if (err != EOPNOTSUPP && err != ENOSYS && err != ENODEV && err != EPERM && err != EACCES && err != EINVAL) return 0;
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir) return 0;
+    vka_cache_snapshot_close(s);
+    int n = snprintf(s->tmp, sizeof s->tmp, "%s/pipeline-XXXXXX", dir);
+    if (n < 0 || (size_t)n >= sizeof s->tmp) return 0;
+    int fd = vka_cache_io(mkstemp(s->tmp));
+    if (fd < 0) return 0;
+    void *data = MAP_FAILED;
+    if (!unlink(s->tmp) && vka_cache_reserve(fd, (off_t)s->capacity))
+        data = mmap(NULL, s->capacity, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    int closed = vka_cache_io(close(fd));
+    if (data == MAP_FAILED) return 0;
+    if (closed) { munmap(data, s->capacity); return 0; }
+    s->data = data;
+    return 1;
 }
 
 static inline int vka_cache_snapshot_alloc(vka_cache_snapshot *s, const char *path, size_t size, int file) {
@@ -124,17 +149,22 @@ static inline int vka_cache_snapshot_alloc(vka_cache_snapshot *s, const char *pa
         int fd = vka_cache_io(open(s->tmp, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
         if (fd < 0) return 0;
         struct stat st, named;
-        if (flock(fd, LOCK_EX | LOCK_NB) || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+        if (flock(fd, LOCK_EX | LOCK_NB)) {
+            int err = errno;
+            close(fd);
+            return vka_cache_private_snapshot(s, err);
+        }
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
             lstat(s->tmp, &named) || st.st_dev != named.st_dev || st.st_ino != named.st_ino) {
             close(fd);
             return 0;
         }
         s->fd = fd;
-        if (vka_cache_io(ftruncate(fd, 0)) || !vka_cache_reserve(fd, (off_t)size)) return 0;
+        if (vka_cache_io(ftruncate(fd, 0)) || !vka_cache_reserve(fd, (off_t)size)) return vka_cache_private_snapshot(s, errno);
         flags = MAP_SHARED;
     }
     void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, flags, s->fd, 0);
-    if (data == MAP_FAILED) return 0;
+    if (data == MAP_FAILED) return file && vka_cache_private_snapshot(s, errno);
     s->data = data;
     return 1;
 }

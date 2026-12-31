@@ -119,10 +119,10 @@ static size_t vka_build_switches(char *b, size_t n) { return (size_t)snprintf(b,
 static int vka_layout_of(vka_shader **sh, int compute, vka_layout *lay) {
     (void)compute; lay->id = vs_units(sh); return 1;
 }
-static void pass_progress(const char *part, uint32_t done, uint32_t all, uint32_t skip) {
+static int pass_progress(const char *part, uint32_t done, uint32_t all, uint32_t skip) {
     char s[100]; CHECK(!strcmp(part, "parts"));
     int n = snprintf(s, sizeof s, "1 %016x %u %u %u\n", all, done, all, skip);
-    CHECK(vka_cache_replace("cursor.parts", s, n));
+    return vka_cache_replace("cursor.parts", s, n);
 }
 static int module_reads[2];
 static int pstate_fill_parts(pstate *p, vka_shader *const *sh, const vka_layout *lay, const vka_gkey *k, unsigned parts) {
@@ -892,6 +892,10 @@ static void files(void) {
     sync_error = ENOSPC;
     CHECK(prepare(1) == -ENOSPC && builds == 2 && !isolated && !reads); progress(2, 4, 0);
     sync_error = vka_cache_full = 0;
+    // The parts reached disk, but the last progress record cannot replace the earlier partial count.
+    CHECK(!mkdir("cursor.parts.tmp", 0700));
+    CHECK(prepare(0) == -3 && !builds && !reads); progress(2, 4, 0);
+    CHECK(!rmdir("cursor.parts.tmp"));
     CHECK(!prepare(0) && !builds && !reads); progress(4, 4, 0);
     heavy = 0;
     // A temporary failure to read the index says nothing about its contents.
@@ -926,6 +930,9 @@ static void files(void) {
     progress(3, 5, 0);
     // A disk with no room closes the visible pass, but must keep the migration checkpoint.
     short_disk = 1;
+    CHECK(!mkdir("cursor.parts.short.tmp", 0700));
+    CHECK(prepare(5) == -3 && !builds && !reads); progress(3, 5, 0);
+    CHECK(!rmdir("cursor.parts.short.tmp"));
     CHECK(!prepare(5) && !builds && !reads); progress(5, 5, 2);
     CHECK(!access("cursor.parts.short", F_OK) && !access("cache.parts.tried", F_OK) && access("cursor.parts.forms", F_OK));
     CHECK(!has(1, 3, (vka_gkey){.fs_variant = 3}));   // never alias the old, still ambiguous offset

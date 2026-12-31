@@ -663,10 +663,13 @@ void pw_start(int nt, int hold) {   // nt threads (0: off); hold: the boot hold'
 }
 
 // How far a later part of the import's pass is, in a record beside the compute pass's and in its form (ComputeProgress.java adds them)
-void pass_progress(const char *part, uint32_t done, uint32_t n, uint32_t skipped) {   // (n 0: nothing to make, which is done too)
+int pass_progress(const char *part, uint32_t done, uint32_t n, uint32_t skipped) {   // (n 0: nothing to make, which is done too)
     const char *base = getenv("DM_VK_IMPORT_PROGRESS"); char path[1100], rec[120];
-    if (!base || snprintf(path, sizeof path, "%s.%s", base, part) >= (int)sizeof path) return;
-    vka_cache_replace(path, rec, (size_t)snprintf(rec, sizeof rec, "1 %016x %u %u %u\n", n, done, n, skipped));
+    if (!base) return 1;
+    if (snprintf(path, sizeof path, "%s.%s", base, part) < (int)sizeof path &&
+        vka_cache_replace(path, rec, (size_t)snprintf(rec, sizeof rec, "1 %016x %u %u %u\n", n, done, n, skipped))) return 1;
+    VRED("GPU preparation could not save the %s progress record", part);
+    return 0;
 }
 // As the pass begins: the recorded pipelines, its last part, are counted from the start, so that its count is not full while they are still to come
 void vka_pso_logged_open(void) {
@@ -686,7 +689,11 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_logged(int (*limit)
     size_t before = g_pc_size;
     int workers = !g_pw_load_n || V.qcom_old || g_pw_threads ? 0 : limit(arg);
     if (workers < 0) return 1;   // keep the record open even before the first compile
-    if (!workers) { pass_progress("logged", 0, 0, 0); if (!vka_cache_full) vka_pck_drop_other(g_pc_path); return vka_cache_result(0); }   // (closed: left open, the pass would run again at every look)
+    if (!workers) {
+        if (!pass_progress("logged", 0, 0, 0)) return vka_cache_result(-3);
+        if (!vka_cache_full) vka_pck_drop_other(g_pc_path);
+        return vka_cache_result(0);
+    }
     pthread_mutex_lock(&g_prep_mu); g_prep_decided = 1; pthread_mutex_unlock(&g_prep_mu);   // (no submission decides here: there is no hold, and no work of one)
     pw_start(workers, 0);   // at most four, subject to the usual gate
     uint64_t noted = 0;
@@ -713,7 +720,10 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_logged(int (*limit)
         uint32_t ready = made ? made + atomic_load(&g_pw_restored) : 0;
         pass_progress("logged", checked, g_pw_target, checked > ready ? checked - ready : 0);
     }
-    if (!again) { pass_progress("logged", g_pw_target, g_pw_target, 0); if (!vka_cache_full) vka_pck_drop_other(g_pc_path); }   // (what failed is made at the start, as before)
+    else {
+        if (!pass_progress("logged", g_pw_target, g_pw_target, 0)) return vka_cache_result(-3);
+        if (!vka_cache_full) vka_pck_drop_other(g_pc_path);
+    }
     return vka_cache_result(again);
 }
 #endif

@@ -2,7 +2,7 @@
 
 An entry's hash covers the 64-byte entry with its places in the file zeroed, its binding records, its c1 bytes and each module's variant, size and SPIR-V words. It leaves out the
 header, the codec and the stored bytes, so two libraries give the same hash for a shader that is the same in both, whatever versions and zstd made them."""
-import concurrent.futures as cf, hashlib, mmap, os, re, struct
+import collections, concurrent.futures as cf, hashlib, mmap, os, re, struct
 
 HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.join(HERE, '../../runtime')
 ABI_VK = os.path.join(GFX, 'gpu/dmsh_abi_vk.h')
@@ -108,11 +108,26 @@ class Library:
     def close(self): self.m.close()
 
 
+def map_entries(fn, items, nj):
+    """In file order. Keep workers fed without a future per shader or a whole library of results waiting on the first entry."""
+    with cf.ThreadPoolExecutor(nj) as ex:
+        width = max(1, min(32, len(items) // (16 * nj)))
+        pending = collections.deque()
+        def batch(start):
+            return [fn(k) for k in items[start:start + width]]
+        for start in range(0, len(items), width):
+            pending.append(ex.submit(batch, start))
+            if len(pending) >= 8 * nj: yield from pending.popleft().result()
+        while pending: yield from pending.popleft().result()
+
+
 def library_hashes(path, zstd, nj=8):
     """(Library, {key: entry hash}) of every entry of a library file"""
     L = Library(path)
-    with cf.ThreadPoolExecutor(nj) as ex: out = {k: h for k, h, _ in ex.map(lambda i: L.hash_of(i, zstd), range(L.ne))}   # zstd and hashlib drop the GIL
-    return L, out
+    try: return L, dict(map_entries(lambda i: L.hash_of(i, zstd)[:2], range(L.ne), nj))
+    except BaseException:
+        L.close()
+        raise
 
 
 def restamp(path, version, abi):

@@ -402,7 +402,7 @@ int hc_present(uint64_t key);
 void hc_start(void);
 int hc_build(unsigned i);
 int hc_finish(unsigned made);
-void pass_progress(const char *part, uint32_t done, uint32_t n, uint32_t skipped);
+int pass_progress(const char *part, uint32_t done, uint32_t n, uint32_t skipped);
 void busy_wait(gval *g);
 typedef struct as_job { struct as_job *next; gval *g; size_t len; vka_shader *sh[VKA_NSTAGE]; vka_layout lay; vka_gkey k; uint64_t t0, cost; int cs; uint64_t umask, smask; } as_job;   // umask, smask: a compute job's retyped images (cs_obtain)
 extern as_job *g_as_head, **g_as_tail;

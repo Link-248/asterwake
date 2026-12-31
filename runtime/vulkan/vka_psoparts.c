@@ -297,7 +297,7 @@ static void pt_tried_close(int discard) {
     if (discard) unlink(path);
 }
 static void pt_line(char *s) { for (; *s; s++) if (*s == '\n') *s = s[1] ? ' ' : 0; }   // a switch a line, as one line
-static void pt_progress(uint32_t done, uint32_t n, uint32_t skipped);
+static int pt_progress(uint32_t done, uint32_t n, uint32_t skipped);
 static int pt_full(void) { uint64_t mb = (uint32_t)VKA_ENV("DM_VK_PARTS_MB", PT_MB); return mb && g_pt_end >> 20 >= mb; }   // the store at its own size
 static int pt_room(void) {   // the store under its size and the disk not nearly full
     struct statvfs v;
@@ -576,7 +576,7 @@ static uint32_t pt_pairs(ptpair **out) {
     *out = p;
     return n;
 }
-static void pt_progress(uint32_t done, uint32_t n, uint32_t skipped) { pass_progress("parts", done, n, skipped); }   // (a full store counts as done, with the rest as skipped)
+static int pt_progress(uint32_t done, uint32_t n, uint32_t skipped) { return pass_progress("parts", done, n, skipped); }   // (a full store counts as done, with the rest as skipped)
 // The app already checks the store after an update (Job.gpuPassOf). Play never needs to read or write this note.
 // Keep "1" for the old pass. For a mixed store remember the names, not just their count.
 static uint64_t pt_forms_done(uint64_t save) {
@@ -588,10 +588,11 @@ static uint64_t pt_forms_done(uint64_t save) {
     fclose(f); return ok ? id : 0;
 }
 // Beside that record while the disk, not the store's own size, left parts out: the app runs the pass again once there is room (ComputeProgress.partsRoom)
-static void pt_short(int on) {
+static int pt_short(int on) {
     const char *base = getenv("DM_VK_IMPORT_PROGRESS"); char path[1100];
-    if (!base || snprintf(path, sizeof path, "%s.parts.short", base) >= (int)sizeof path) return;
-    if (on) vka_cache_replace(path, "1\n", 2); else unlink(path);
+    if (!base) return 1;
+    if (snprintf(path, sizeof path, "%s.parts.short", base) >= (int)sizeof path) return 0;
+    return on ? vka_cache_replace(path, "1\n", 2) : !unlink(path) || errno == ENOENT;
 }
 static int pt_offset(const void *a, const void *b) {
     uint64_t x = ((const ptrec *)a)->off, y = ((const ptrec *)b)->off;
@@ -651,7 +652,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     int opened = (n || g_pw_load_n || pt_stage_list(NULL)) && gpl_on() && !g_pre_adapt ? pt_open(1) : 0;
     if (vka_cache_full) { free(all); return -ENOSPC; }
     if (opened < 0) { VLOG("prepare limit: phase=parts reason=allocation object=index"); free(all); return 1; }
-    if (!opened) { VLOGQ(pso, "shader parts before play: none (%u pairs in the game's list, pipeline libraries %s)", n, gpl_on() ? "on" : "off"); pt_progress(0, 0, 0); free(all); return vka_cache_result(0); }
+    if (!opened) { VLOGQ(pso, "shader parts before play: none (%u pairs in the game's list, pipeline libraries %s)", n, gpl_on() ? "on" : "off"); free(all); return vka_cache_result(pt_progress(0, 0, 0) ? 0 : -3); }
     pt_short(0);
     uint64_t t0 = now_ns(), noted = t0; uint32_t kept = 0;
     char set[2048], set_now[2048]; int same = pt_set_same(set, sizeof set, set_now, sizeof set_now), retry = g_pt_n && !same;
@@ -673,7 +674,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
         for (uint32_t i = 0; i < had; i++) if (!seen[i] && *pt_find(g_pt[i].id) == i + 1) { next = 2; break; }
     }
     if (planned && !plan.total && had) {   // no usable pairs or recipes: nothing here proves the old store obsolete
-        free(g_pt_stage); g_pt_stage = NULL; free(all); free(seen); pt_tried_close(0); pt_progress(0, 0, 0); return vka_cache_result(0);
+        free(g_pt_stage); g_pt_stage = NULL; free(all); free(seen); pt_tried_close(0); return vka_cache_result(pt_progress(0, 0, 0) ? 0 : -3);
     }
     if (planned && plan.listed && !older && g_pt_end > 2 * plan.used && !renew) {   // (no part of any pair known: the list or the library is wrong, not the store)
         g_pt_n = atomic_load(&g_pt_disk); free(plan.job); free(plan.names); plan.job = NULL; plan.names = NULL;
@@ -757,13 +758,13 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     // Keep the stored parts and recheck their IDs on resume after a failed sync.
     if (!rc && !full && renew && !pt_forms_done(next)) rc = -3;
     pt_tried_close(!synced || (!rc && !full));
-    if (!rc && !vka_cache_full && full) pt_short(!pt_full());
+    if (!rc && !vka_cache_full && full && !pt_short(!pt_full())) { VRED("GPU preparation could not record why shader parts were skipped"); rc = -3; }
     if (retry || kept) VLOG("shader parts before play: %u stored parts still fit and stay", kept);
     uint64_t appended = g_pt_end - start;   // compaction can shrink the store below its initial size
     if (saved && live && !vka_cache_full) pt_compact(live, 0);
     free(live);
     if (saved && trade && !vka_cache_full) { VLOG("shader parts before play: the parts of the older order went to make room, %u are left for the next process", left); pt_progress(total - left, total, 0); rc = 1; }
-    if (!rc && !vka_cache_full) pt_progress(total, total, full);
+    if (!rc && !vka_cache_full && !pt_progress(total, total, full)) rc = -3;
     rc = vka_cache_result(rc);
     VLOG("shader parts before play: %u parts made in %.1f s (%.1f ms each), %llu bytes on disk each, %u the driver refused, %u left, result %d", made, s, made ? s * 1000 / made : 0.0,
          (unsigned long long)(made ? appended / made : 0), none, left, rc);

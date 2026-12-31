@@ -323,6 +323,26 @@ class Discovery(unittest.TestCase):
             self.assertEqual(*results)
             self.assertFalse(stand.exists())
 
+    @unittest.skipUnless(find_spec('capstone') and find_spec('lz4'), 'android-pack dependency group required')
+    def test_pack_requests_rewrite_of_a_module_that_lost_its_layout(self):
+        out, log = self.root / 'pack', self.root / 'pack.log'
+
+        def run(mode):
+            args = [self.dump, '--out', out, mode, '--in-process', '--no-shaders']
+            return pack_android.run_in_process(REPO / 'prepare/pack/pack_android.py', args, {}, log)
+
+        self.assertEqual(run('--code-only'), 0, log.read_text())
+        layout = out / 'main.fixups.tsv'
+        original = layout.read_bytes()
+        layout.unlink()   # Job still sees the image and its key
+        self.assertEqual(run('--keep-code'), 3, log.read_text())
+        self.assertIn('main.fixups.tsv', log.read_text())
+        self.assertFalse((out / 'pack.tsv').exists())
+        self.assertEqual(run('--code-only'), 0, log.read_text())
+        self.assertIn('sdk: unchanged, kept', log.read_text())
+        self.assertEqual(layout.read_bytes(), original)
+        self.assertEqual(run('--keep-code'), 0, log.read_text())
+
     def test_a_game_prepared_without_its_profile_gets_a_survey(self):
         """DM_GAMES_FIRST=1, as the app sets it for a game that starts without its profile: the tools' folder of that title must not stand in for the survey that is still to be made"""
         if not find_spec('capstone') or not find_spec('lz4') or not find_spec('lz4.block'):

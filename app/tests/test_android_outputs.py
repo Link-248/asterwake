@@ -18,7 +18,9 @@ class SplitOutputs(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix='outputs_'))
         try:
             classes = tmp / 'classes'
-            subprocess.run(['javac', '-d', str(classes), str(SRC), str(TEST)], check=True)
+            main = launcher_src.APP / 'main/java/dev/nxnative/android'
+            shared = [str(main / (name + '.java')) for name in ('ShaderLibs', 'Pace', 'ShaderFailures', 'Words')]
+            subprocess.run(['javac', '-d', str(classes), str(SRC), str(TEST), *shared], check=True)
             work = tmp / 'work'; work.mkdir()
             r = subprocess.run(['java', '-cp', str(classes), 'dev.nxnative.android.OutputsJvmTest', str(work)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

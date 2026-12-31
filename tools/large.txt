@@ -61,7 +61,7 @@ app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
 app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
 app/src/ondevice/java/dev/nxnative/android/PackService.java step 405  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
-app/src/ondevice/java/dev/nxnative/android/library/Job.java 1385  # its size on 2026-12-30, when the limits became exact
+app/src/ondevice/java/dev/nxnative/android/library/Job.java 1384  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
 app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2217
 platform/android/ondevice/spv_words.c drop 61
@@ -101,7 +101,6 @@ prepare/rewrite/rewrite_rules.py apply_rules 67
 prepare/rewrite/rewrite_spin.py spin_region1 91
 prepare/rewrite/ue_malloc.py find 79
 prepare/rewrite/ue_malloc.py find_fixed_ptrs 72
-prepare/shaders/prepare_shaders.py retained_results 64
 prepare/shaders/scan_files.py scan_open 80
 prepare/shaders/scan_pool.py pooled 72
 prepare/shaders/shader_blob.py scan_blob 65  # its size on 2026-12-30, when the limits became exact
@@ -133,7 +132,7 @@ prepare/shaders/spv_locals.py _promote_function 74
 prepare/shaders/spv_reduce.py warp_reduces 87
 prepare/shaders/vk_finish.py finish 89
 prepare/shaders/vk_publish.py publish 107  # its size on 2026-12-30, when the limits became exact
-prepare/shaders/vk_resume.py resume 62
+prepare/shaders/vk_resume.py resume 61
 prepare/shaders/vk_workers.py run_worker 62
 prepare/survey/game.py header 347
 runtime/base/generic_profile.c parse 75
