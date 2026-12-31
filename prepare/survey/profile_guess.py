@@ -193,13 +193,13 @@ def host_hooks():   # the host's own functions for imports, leaving out the HLE_
     return nso_syms.host_hooks(str(Path(__file__).resolve().parents[2] / 'runtime'), forced=False)
 
 
-def guess(F, hooks=None, nro_imports=()):
-    """{key: (value, reason)} for the keys the files decide, in profile order; keys left out keep game.py's defaults"""
-    G, mods, R = {}, F['mods'], F['romfs']
-    imp = mods['main']['imports']
-    hooks = host_hooks() if hooks is None else hooks
-    preset = engine(F)
+# runtime/shell/main.c calls these exports by name, outside the import graph.
+STARTUP_EXPORTS = {'_init_libc0', 'nnosInitialize', '_init_libc1', 'nninitInitializeSdkModule', '_ZN2nn2os11SetHostArgcEi',
+                   '_ZN2nn2os11SetHostArgvEPPc', 'nninitStartup', '_init_libc2', 'nnMain'}
 
+
+def needed_modules(mods, hooks, nro_imports):
+    imp = mods['main']['imports']
     # Code modules: a subsdk main takes nothing from (nothing the host does not supply itself) is not loaded: NVIDIA's OpenGL / Vulkan drivers and the Vulkan loader under a Vulkan game
     # (the host's Vulkan layer answers main's vk* calls, and a loaded driver would take them first), GLSLC and nn::pcm under Super Mario Galaxy. The movie modules stay.
     # NVIDIA's OpenGL and Vulkan drivers are never loaded: they program the GPU through NvRm, which the host does not have. Absolum (FNA3D on NVN) imports EGL for SDL3's GL support, never used
@@ -211,8 +211,27 @@ def guess(F, hooks=None, nro_imports=()):
         supplied = hooks.union(*(mods[n].get('exports', ()) for n in keep))
         add = {n for n in mods if n not in keep and n != 'rtld' and mods[n]['kind'] not in GPU_DRIVERS
                and (want - supplied) & mods[n]['exports']}
-        if not add: break
+        if not add:
+            # A module already needed by the game may supply a startup symbol. Only
+            # after following those dependencies, add the first missing provider.
+            missing = STARTUP_EXPORTS.difference(*(mods[n].get('exports', ()) for n in keep))
+            if not missing: break
+            provider = next((n for n in sorted(mods, key=load_order) if n not in keep and n != 'rtld'
+                             and mods[n]['kind'] not in GPU_DRIVERS and missing & mods[n]['exports']), None)
+            if not provider: break
+            add = {provider}
         keep.update(add)
+    return keep
+
+
+def guess(F, hooks=None, nro_imports=()):
+    """{key: (value, reason)} for the keys the files decide, in profile order; keys left out keep game.py's defaults"""
+    G, mods, R = {}, F['mods'], F['romfs']
+    imp = mods['main']['imports']
+    hooks = host_hooks() if hooks is None else hooks
+    preset = engine(F)
+
+    keep = needed_modules(mods, hooks, nro_imports)
     order = sorted(keep, key=load_order)
     drop = [f'{n} ({mods[n]["kind"]})' for n in mods if n not in keep and n != 'rtld']
     G['modules'] = (' '.join(order), 'loaded module dependencies; omitted: ' + ', '.join(drop) if drop else 'loaded module dependencies')

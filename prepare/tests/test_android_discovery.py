@@ -82,6 +82,15 @@ class Discovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different dump metadata'): self.discover()
         self.assertNotEqual(g.get('survey_key'), self.discover(self.root / 'other-build').get('survey_key'))
 
+    def test_boot_exports_needed_only_by_the_host(self):
+        # No import in main or sdk points at these. The host makes the startup calls itself.
+        (self.exe / 'subsdk7').write_bytes(module('startup', ('init_locks',), ('_init_libc0', 'nnosInitialize')))
+        (self.exe / 'subsdk2').write_bytes(module('locks', exports=('init_locks',)))
+        self.assertEqual(self.discover().get('modules'), 'main subsdk1 subsdk2 subsdk4 subsdk7 sdk')
+        # The calls already resolve in a module the game needs. Leave the extra copy out.
+        (self.exe / 'subsdk4').write_bytes(module('io', exports=('scene_io', '_init_libc0', 'nnosInitialize')))
+        self.assertEqual(self.discover(self.root / 'other').get('modules'), 'main subsdk1 subsdk4 sdk')
+
     def test_control_beside_a_nested_program(self):
         # The console's layout keeps each content at program/0/, with the code in program/0/program/ when another content shares the index
         nested = self.base / 'program/0/program'; nested.mkdir(parents=True)
