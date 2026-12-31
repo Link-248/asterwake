@@ -2129,6 +2129,9 @@ int main(void) {
     def test_returning_buffer_copy_is_not_published_to_earlier_dispatches(self):
         run_replay("tbuf", "returning_copy")
 
+    def test_buffer_image_loses_its_backing(self):
+        run_replay("tbuf", "lost_backing")
+
     def test_buffer_images_drop_move_and_limits(self):
         run_replay("tbuf", "limits")
 

@@ -264,19 +264,25 @@ void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) {
     if (!x || (x->copied_sub == vka_rp_sub() && !x->dirty && !g_force)) { pthread_mutex_unlock(&g_mu); return; }
     uint64_t n = is2d ? t.elems : x->w, bytes = n * t.f.bpb, physical;
     VkBuffer buf = VK_NULL_HANDLE; VkDeviceSize off = 0;
-    if (vka_buffer_run(t.addr, bytes, &buf, &off, &physical) < bytes) { pthread_mutex_unlock(&g_mu); not_placed(&t, "sampled image"); return; }
+    // A new mapping can fail after an earlier one filled this image. Keep its
+    // layout but withdraw the old contents from direct bindings and pool slots.
+    if (vka_buffer_run(t.addr, bytes, &buf, &off, &physical) < bytes) { x->copied_sub = 0; pthread_mutex_unlock(&g_mu); not_placed(&t, "sampled image"); return; }
     if (off % t.f.bpb) {
+        x->copied_sub = 0;
         pthread_mutex_unlock(&g_mu); static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)
             VRED("buffer texture ID %d at %#llx: offset %#llx in its segment is not a multiple of its texel size (%u): not copied into its image", id, (unsigned long long)t.addr, (unsigned long long)off, t.f.bpb);
         return;
     }
     vka_barrier(cb);   // the work recorded before (stores into the memory) before the copy reads it
-    if (!x->laid) {
-        VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = 0, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                                  .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = x->img,
-                                  .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-        vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
-        x->laid = 1; x->first = vka_rp_fence();
+    if (!x->copied_sub) {
+        if (!x->laid) {
+            VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = 0, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                      .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = x->img,
+                                      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+            vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+            x->laid = 1;
+        }
+        x->first = vka_rp_fence();
     }
     VkBufferImageCopy rg[2]; uint32_t nr = 0;
     if (is2d) {
@@ -347,7 +353,7 @@ VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64
         // keeping the same fence while successive prepares refresh the image.
         if (x->asked + 1 < prep && x->first <= last_read) x->first = last_read + 1;
         x->asked = prep;
-        if (x->laid && x->copied_sub == g_pool_sub && !x->dirty && vka_done() + 1 >= x->first) {
+        if (x->copied_sub && x->copied_sub == g_pool_sub && !x->dirty && vka_done() + 1 >= x->first) {
             x->pool = atomic_load_explicit(&g_pool_gen, memory_order_relaxed);
             view = x->v;
         }

@@ -150,6 +150,19 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 - **Fix:** `vka_tbuf_refresh` records the backing range returned by that same lookup. Each view keeps its registered address for lookup and its physical range for overlapping writes, even when another image leaves the cache.
 - **Check:** `test_vka_texture_replay.py` writes one word, moves the image in the cache, remaps the texture and checks two views of the new page.
 
+### A buffer image keeps data from a previous mapping (Android)
+
+- **Symptom:** a buffer texture still supplies an old value after a warning that its storage is missing, too short or misaligned for a copy.
+- **Cause:** a failed refresh left `copied_sub` set. The cached image was still in its Vulkan layout, but its contents came from the earlier mapping.
+- **Fix:** `vka_tbuf_refresh` invalidates the contents on either error path. A direct binding or a pool slot needs a successful copy again. The next copy takes a new first fence and keeps the existing layout.
+- **Check:** `test_vka_texture_replay.py` removes, shortens and misaligns the backing range in turn. Each time it checks both bindings, restores the range and checks the new word.
+
+### Logging a buffer texture in a pool slot (Android)
+
+- **Symptom:** `DM_VK_ID_LOG` crashes in `write_tex` for a buffer texture, or `DM_VK_POOL_HANDLES_LOG` calls a live buffer copy a null view.
+- **Cause:** buffer copies have views but no ordinary texture image or serial. The first diagnostic tried to read the missing image's fields. The second took serial zero to mean the descriptor was empty.
+- **Fix:** `vka_texpool.c` identifies the buffer copy at the slot write and checks the cached view when describing a handle. `test_vka_texture_replay.py` checks both logs with the copy present and gone.
+
 ### More buffer textures read as images in a frame than the list kept (Android)
 
 - **Symptom:** (Android) a scene falls to 1 to 3 fps while the GPU is not the limit: the `vk-replay` thread is busy, and `logs perf on` shows `images+pass+key` at over 100 us a draw in the `pace cost` lines, with several thousand copies and passes a frame (Orbitals' first area: 1.4 us a draw before it, 138 us in it; copies 334 to 6,905 and passes 797 to 6,688 a frame).

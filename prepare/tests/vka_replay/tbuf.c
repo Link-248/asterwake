@@ -1,14 +1,15 @@
 // Buffer image copies, invalidation, eviction and retirement on a fake device.
 #include "fixture.h"
 
-static int no_mem, reds;
+static int no_mem, reds, transitions;
+static enum { PLACED, MISSING, SHORT, UNALIGNED } placement;
 static void *try_alloc(size_t n) { return no_mem ? NULL : malloc(n); }
 #define malloc(n) try_alloc(n)
 // Count attempts to report a limit even when the logger would collapse repeats.
 #undef VRED_ONCE
 #define VRED_ONCE(...) (reds++)
 #undef VRED
-#define VRED(...) abort()
+#define VRED(...) do { assert(placement != PLACED); reds++; } while (0)
 #include "vulkan/vka_tbuf.c"
 #undef malloc
 
@@ -38,11 +39,11 @@ static uint32_t page[32], copied[MAXH][32];
 uint64_t vka_buffer_run(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o, uint64_t *p) {
     if (backing && a == 0x20000) a = backing;
     *b = a == backing ? (VkBuffer)page : (VkBuffer)(uintptr_t)1;
-    *o = 0;
+    *o = placement == UNALIGNED ? 2 : 0;
     if (p) *p = a;
-    return n;
+    return placement == MISSING ? 0 : placement == SHORT ? n - 4 : n;
 }
-void vka_mem_describe(uint64_t a, char *out, size_t n) { abort(); }
+void vka_mem_describe(uint64_t a, char *out, size_t n) { assert(placement == MISSING || placement == SHORT); *out = 0; }
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) { return 0; }
 void vka_barrier_at(VkCommandBuffer cb, const char *file, int line) { assert(cb); }
 
@@ -55,7 +56,7 @@ static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *c, const Vk
 static void check_destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks *a) { assert(!gone[(uintptr_t)v]); }
 static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { assert(!gone[(uintptr_t)i]); gone[(uintptr_t)i] = 1; }
 static void barrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags t, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b,
-                    uint32_t ni, const VkImageMemoryBarrier *i) {}
+                    uint32_t ni, const VkImageMemoryBarrier *i) { transitions += ni; }
 static uint32_t pending[32];
 static void copy(VkCommandBuffer cb, VkBuffer b, VkImage i, VkImageLayout l, uint32_t n, const VkBufferImageCopy *r) {
     if (b != (VkBuffer)page) return;
@@ -205,6 +206,37 @@ static void returning_copy(void) {
     assert((uintptr_t)vka_tbuf_pool_view(2, cb, 4, 33) == view);
     assert(copied[view][1] == 4 && pending[1] == 5);
 }
+static void lost_backing(void) {
+    device();
+    frame = 1;
+    backing = 0x50000;
+    VkCommandBuffer cb = (VkCommandBuffer)1;
+    vka_tbuf_pool_read(2);
+    page[1] = 0x40000000;
+    uintptr_t view = (uintptr_t)vka_tbuf_pool_view(2, cb, frame, 0);
+    assert(view && copied[view][1] == page[1]);
+    int stale = 0;
+    for (int error = MISSING; error <= UNALIGNED; error++) {
+        placement = error;
+        frame++; done = fence++;
+        page[1] = 2 + error;
+        uintptr_t old = (uintptr_t)vka_tbuf_pool_view(2, cb, frame, done);
+        assert(reds == error);
+        if (old) fprintf(stderr, "placement error %d, unbound buffer still reads %#x\n", error, copied[old][1]);
+        stale += !!old + !!vka_tbuf_image_view(2, 1);
+        placement = PLACED;
+        frame++; fence++;
+        // The failed submission can still read the pool. The replacement
+        // becomes available when that submission finishes.
+        assert(!vka_tbuf_pool_view(2, cb, frame, fence - 1));
+        done = fence - 1;
+        memcpy(copied[view], pending, sizeof pending);
+        frame++; fence++;
+        assert((uintptr_t)vka_tbuf_pool_view(2, cb, frame, fence - 1) == view);
+        assert(copied[view][1] == page[1] && transitions == 1);
+    }
+    assert(!stale);
+}
 static void limits(void) {
     device();
     for (int k = 1; k <= 5; k++) { frame = 1000 + (unsigned)k; read_tex(k); }   // five images, read in frames 1001 to 1005
@@ -270,6 +302,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "pool")) pool_lifetime();
     else if (!strcmp(argv[1], "virtual_copy")) virtual_copy();
     else if (!strcmp(argv[1], "returning_copy")) returning_copy();
+    else if (!strcmp(argv[1], "lost_backing")) lost_backing();
     else if (!strcmp(argv[1], "limits")) limits();
     else abort();
 }
