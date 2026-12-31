@@ -1041,6 +1041,8 @@ class ProgressTest {
         java.util.Map<String,JSONObject> steps = new java.util.HashMap<>();
         JSONObject step(String s) { return steps.computeIfAbsent(s, k -> new JSONObject()); }
         String stepState(String s) { return step(s).optString("state"); }
+        void stepState(String s, String state) { step(s).put("state", state); }
+        boolean otherEngine() { return false; }   // JobKeptFixture (test_shader_library.py) has the reset after another engine
         File dir() { return file.getParentFile(); }
         File pack() { return new File(dir(), "pack"); }
         JSONObject apk() { return new JSONObject(); }
