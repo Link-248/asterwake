@@ -179,6 +179,12 @@ class Scan(Base):
         with self.assertRaisesRegex(gamedump.Error, 'not a base title ID'): gamedump.scan(d)
         with self.assertRaisesRegex(gamedump.Error, 'no base/exefs'): gamedump.scan(self.dump.parent)
 
+    def test_paths_in_the_pack_start_at_the_games_folder(self):   # an add-on the app imported lies outside it: the pack step stopped there with a ValueError
+        import pack_android, romfs
+        at = lambda p: pack_android.from_folder(romfs.Path(p), Path('/games/a'))
+        self.assertEqual(at('/games/a/g.nup:update/65536/romfs'), 'g.nup:update/65536/romfs')
+        self.assertEqual(at('/app/imports/d.nup:addon/0100000000001001/romfs'), '../../app/imports/d.nup:addon/0100000000001001/romfs')
+
     def test_layout_is_the_only_input(self):
         self.assertTrue(gamedump.is_dump(self.dump))
         self.assertFalse(gamedump.is_dump(self.dump / 'dlc'))

@@ -1267,6 +1267,11 @@ def pack_profile(g, dest, generated, vdir, version):
     dest.write_bytes(data)
 
 
+def from_folder(path, top):
+    """A pack.tsv path, from the folder that holds the game. An update or DLC the app imported lies outside it"""
+    return Path(os.path.relpath(path, top)).as_posix()
+
+
 def main():
     ap = argparse.ArgumentParser(description='Pack a dumped game for the Android launcher: its code modules rewritten with --target android, no RomFS')
     ap.add_argument('game', type=Path, help='the game folder (base/exefs, base/romfs or an update\'s romfs, updates/<version>/, dlc/), a .nup file, or an .nx archive (extracted beside itself first, needs nxconvert)')
@@ -1468,7 +1473,7 @@ def main():
         pack_profile(g, profile_tmp, generated, vdir, ver); gamedump.settle(); os.replace(profile_tmp, out / 'game.tsv')
         scenes = scene_overlays(g, romfs, out)
         top = split.path.parent if split else folder.parent if gamedump.nup.is_nup(folder) else folder
-        rel = lambda p: p.relative_to(top).as_posix()
+        rel = lambda p: from_folder(p, top)
         # the launcher offers the DLSS upscaler's choices from the first start on (VersionExtras.dlss); only a title of the Switch 2 (040...) can have it
         dlss = f'{app:016X}'.startswith('04') and any(uses_dlss((out / f'{m}.patched.bin').read_bytes()) for m in mods if m not in ('rtld', 'sdk'))
         rows = [('format', str(FORMAT)), ('title_id', f'{app:016X}'), ('name', g.get('name', '')), ('version', str(ver)), ('target', 'android'),
