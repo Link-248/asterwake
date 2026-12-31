@@ -46,8 +46,8 @@ static struct { uintptr_t lo, hi; } g_give_drop;   // under g_pendmu
 // detach from racing it. Wait for a give-back already detached, including one preparing
 // to enter the FIFO. The worker needs neither g_pl nor the guest SVC's mapping lock.
 void give_map_wait(uintptr_t lo, uintptr_t hi, int release) {
-    // At either saver level a full, untracked alias about to be unmapped
-    // needs no copy into resident memory. give_restore still publishes it.
+    // The alias bitmap is already clear. The SVC has excluded host pages
+    // with a live neighbour and holds the guest mapping lock until we finish.
     int drop = release && lo >= g_give_region[1].lo && hi <= g_give_region[1].hi &&
                VKA_ENV("DM_VK_RAM_SAVER", 0) > 0;
     for (;;) {
@@ -73,7 +73,7 @@ int dm_gfx_guest_open(void *lo, size_t len) {
 }
 
 typedef struct { uint64_t start, locked, copied, published; size_t pages; int dropped; } give_times;
-static give_times give_restore(const seg_t *s, void *stage, int discard) {
+static give_times give_restore(const seg_t *s, void *stage, uintptr_t lo, uintptr_t hi) {
     size_t n = s->hi - s->lo;
     uint64_t t0 = mono_ns();
     // No fence waits under either lock. The tracker can neither open a write-protected
@@ -83,10 +83,15 @@ static give_times give_restore(const seg_t *s, void *stage, int discard) {
     uint64_t locked = mono_ns();
     if (sw_mprotect(s->lo, n, PROT_READ))
         die("async pool give-back %#lx+%#zx: could not freeze writers (errno %d)", (unsigned long)s->lo, n, errno);
-    // Keep the permission change, atomic publication and retirement even for a
-    // fully discarded segment. The fresh staging VMA needs no resident pages.
-    int dropped = untracked && discard;
-    size_t copied = dropped ? 0 : vkg_copy(stage, (const void *)s->lo, n);
+    // Only the intersection with the committed unmap is dead. Keep the live
+    // ends at their original offsets and publish the entire segment at once.
+    int dropped = untracked && lo < hi;
+    size_t copied = 0;
+    if (!dropped) copied = vkg_copy(stage, (const void *)s->lo, n);
+    else {
+        if (s->lo < lo) copied = vkg_copy(stage, (const void *)s->lo, lo - s->lo);
+        if (hi < s->hi) copied += vkg_copy((uint8_t *)stage + (hi - s->lo), (const void *)hi, s->hi - hi);
+    }
     uint64_t copy = mono_ns();
     // The exported fd alias is independent of the driver's CPU map. Replace the
     // read-only alias with the filled mapping in one syscall, without a driver hole.
@@ -126,11 +131,12 @@ static void give_segment(const seg_t *s, uint64_t fence, int waited) {
     }
 
     pthread_mutex_lock(&g_pendmu);
-    int discard = s->lo >= g_give_drop.lo && s->hi <= g_give_drop.hi;
+    uintptr_t lo = s->lo > g_give_drop.lo ? s->lo : g_give_drop.lo;
+    uintptr_t hi = s->hi < g_give_drop.hi ? s->hi : g_give_drop.hi;
     g_give_ready = s;
     atomic_store(&g_give_visible, 1);
     pthread_mutex_unlock(&g_pendmu);
-    give_times t = give_restore(s, stage, discard);
+    give_times t = give_restore(s, stage, lo, hi);
     pthread_mutex_lock(&g_pendmu);
     g_give_ready = NULL;
     atomic_store(&g_give_visible, 0);

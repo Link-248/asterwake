@@ -1997,7 +1997,7 @@ void vka_tex_drop_pool(const void *pool) {
     if (V.descriptor_join) memo_flush();
     size_t serials = vksm_release_pool(&g_smap, pool, unref_locked);
     if (ndrop || serials) {
-        for (int id = 1; id < g_ntreg; id++) {
+        TREG_EACH(id) {
             if (g_treg[id].t.pool == pool)
                 redirty_id(id);
         }

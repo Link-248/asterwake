@@ -589,7 +589,7 @@ static void reup_log(const vka_img *im, size_t lo, size_t hi) {
     if (logged >= lim) return;
     logged++;
     unsigned nid = 0;
-    for (int id = 1; id < g_ntreg; id++) { if (!g_treg[id].t.serial) continue; smap_ent *e = map_get(g_treg[id].t.serial); if (e && e->im == im) nid++; }
+    TREG_EACH(id) { if (!g_treg[id].t.serial) continue; smap_ent *e = map_get(g_treg[id].t.serial); if (e && e->im == im) nid++; }
     uint64_t f = vka_frame();
     VLOG("reup log: frame %llu texture serial %llu %ux%ux%u layers %u format %#x target %d storage %p+%#llx: CPU-written bytes +%#zx..+%#zx re-uploaded; last used %llu frames ago; %u texture IDs name it; refs %d",
          (unsigned long long)f, (unsigned long long)im->serial, im->w, im->h, im->depth, im->layers, im->d.format, im->d.target, (const void *)im->mem, (unsigned long long)im->L.size,
@@ -726,7 +726,7 @@ void vka_tex_prepare(VkCommandBuffer cb) {
         if (rw && rw != last) {
             g_slots_incomplete = 1;   // diagnostic forgets even slots without a current registration
             vkps_free(&g_sv[0]); vkps_free(&g_sv[2]); int n = 0;
-            for (int id = 1; id < g_ntreg; id++) if (g_treg[id].t.serial) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id); n++; }
+            TREG_EACH(id) if (g_treg[id].t.serial) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id); n++; }
             VLOG("pool rewrite %d: frame %llu, %d texture IDs written again", rw, (unsigned long long)vka_frame(), n);
         }
         last = rw;

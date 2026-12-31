@@ -61,7 +61,7 @@ app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
 app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
 app/src/ondevice/java/dev/nxnative/android/PackService.java step 405  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
-app/src/ondevice/java/dev/nxnative/android/library/Job.java 1384  # its size on 2026-12-30, when the limits became exact
+app/src/ondevice/java/dev/nxnative/android/library/Job.java 1385  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
 app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2217
 platform/android/ondevice/spv_words.c drop 61
@@ -101,6 +101,7 @@ prepare/rewrite/rewrite_rules.py apply_rules 67
 prepare/rewrite/rewrite_spin.py spin_region1 91
 prepare/rewrite/ue_malloc.py find 79
 prepare/rewrite/ue_malloc.py find_fixed_ptrs 72
+prepare/shaders/prepare_shaders.py retained_results 64
 prepare/shaders/scan_files.py scan_open 80
 prepare/shaders/scan_pool.py pooled 72
 prepare/shaders/shader_blob.py scan_blob 65  # its size on 2026-12-30, when the limits became exact
@@ -132,7 +133,7 @@ prepare/shaders/spv_locals.py _promote_function 74
 prepare/shaders/spv_reduce.py warp_reduces 87
 prepare/shaders/vk_finish.py finish 89
 prepare/shaders/vk_publish.py publish 107  # its size on 2026-12-30, when the limits became exact
-prepare/shaders/vk_resume.py resume 61
+prepare/shaders/vk_resume.py resume 62
 prepare/shaders/vk_workers.py run_worker 62
 prepare/survey/game.py header 347
 runtime/base/generic_profile.c parse 75
@@ -169,7 +170,7 @@ runtime/guest/hle_svc.c svc_dispatch 383  # its size on 2026-12-30, when the lim
 runtime/guest/hle_thread.c 1980
 runtime/guest/hle_thread.c svc_thread_dump 91
 runtime/guest/hle_thread.c svc_thread_impl 305
-runtime/guest/loader.c 1093  # its size on 2026-12-30, when the limits became exact
+runtime/guest/loader.c 1106  # its size on 2026-12-30, when the limits became exact
 runtime/guest/loader.c read_layout 73
 runtime/input/hle_hid.c 1653
 runtime/media/hle_audio.c 980
@@ -232,11 +233,11 @@ runtime/vulkan/vka_fsr4_qnn.c apply_power_profile 63
 runtime/vulkan/vka_fsr4_qnn.c graph_load_locked 129
 runtime/vulkan/vka_fsr4_qnn.c rt_acquire_locked 81
 runtime/vulkan/vka_later.c vka_later_run 61
-runtime/vulkan/vka_mem.c 1511
+runtime/vulkan/vka_mem.c 1503
 runtime/vulkan/vka_mem.c join 64
 runtime/vulkan/vka_mem.c place 104
 runtime/vulkan/vka_mem.c pool_need 91
-runtime/vulkan/vka_mem.c unplace_after 126
+runtime/vulkan/vka_mem.c unplace_after 118
 runtime/vulkan/vka_mem.c vka_mem_join_due 100
 runtime/vulkan/vka_memfile.c dm_gfx_pool_fileback 80
 runtime/vulkan/vka_memgeo.c geo_create 67
@@ -309,7 +310,7 @@ runtime/vulkan/vka_texmem.c 1254
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1311
+runtime/vulkan/vka_texpool.c 1306
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74

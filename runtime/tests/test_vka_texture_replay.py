@@ -1270,7 +1270,7 @@ int main(void) {
         self.assertLess(bind.index("vka_tex_handle_words("), bind.index("stage_writes("))
 
     def test_large_image_room(self):
-        for scenario in ("", "dry", "oom", "start", "shared"):
+        for scenario in ("", "dry", "oom", "start", "shared", "off_spare", "normal_spare", "strong_spare"):
             with self.subTest(scenario=scenario):
                 run_texture("image_room", scenario)
 
@@ -1485,7 +1485,7 @@ static uint8_t data[128];
 #define vka_mem_type(...) (fail == 2 ? UINT32_MAX : 0u)
 // Failed calls may overwrite output handles. A handle is owned only on success.
 static VkResult create(VkDevice d, const VkBufferCreateInfo *b, const VkAllocationCallbacks *a, VkBuffer *out) {
-    *out = (VkBuffer)(uintptr_t)9;
+    *out = (VkBuffer)(uintptr_t)(9 + buffers);
     if (fail == 1) return VK_ERROR_OUT_OF_HOST_MEMORY;
     ++buffers; return VK_SUCCESS;
 }
@@ -1523,7 +1523,12 @@ int main(void) {
         assert(vka_static(16, 16, &span) && span.ptr == data + fail * 16);
     }
     fail = 0;
+    VkBuffer first = span.buf;
     assert(vka_static(4u<<20, 16, &span) && buffers == 2 && allocations == 2);
+    assert(!span.off && span.buf != first);
+    // A buffer used in full has no room for the next shader constant.
+    assert(vka_static(16, 32, &span) && span.buf == first && span.off == 96);
+    assert(buffers == 2 && allocations == 2);
 }
 """)
 
@@ -1735,6 +1740,29 @@ static void first_block(int saver, int enabled, int upload, VkDeviceSize expecte
     g_open[upload] = NULL; g_scratch_bytes = g_ubytes = 0;
     small = 1; test_saver = 2; vka_scr_up = 0;
 }
+static void full_blocks(int upload, int indices) {
+    uint8_t data[64], byte;
+    sblk tail = {.size=4*MB, .buf=1, .ptr=data, .up=upload, .indices=indices};
+    sblk spare = {.size=16*MB, .buf=4, .ptr=&byte, .indices=1, .fence=7};
+    sblk whole = {.size=16*MB, .buf=3, .ptr=&byte, .next=&spare, .fence=7};
+    sblk large = {.size=32*MB, .buf=2, .ptr=&byte, .next=&whole, .fence=7};
+    g_open[upload] = &tail; g_busy = &large; g_scratch_bytes = 68*MB;
+    vka_scr_up = upload;
+    vka_span s;
+    assert(vka_scratch(3, 1, &s) && s.buf == 1 && !s.off);
+    assert(vka_scratch(32*MB, 16, &s) && s.buf == 2 && !s.off);
+    assert(vka_scratch(16*MB, 16, &s) && s.buf == 3 && !s.off);
+    assert(upload ? vka_scratch(12, 16, &s) : vka_scratch_indices(12, 16, &s));
+    if (upload || indices) {
+        assert(s.buf == 1 && s.off == 16 && s.ptr == data + 16 && tail.used == 28);
+        assert(g_busy == &spare);
+    } else assert(s.buf == 4 && !s.off && !g_busy);   // the tail cannot serve indices
+    assert(g_ubytes == (upload ? 48*MB + 15 : 0));
+    retire(upload, 9);
+    assert(!g_open[upload] && !g_ubytes && tail.fence == 9 && whole.fence == 9 && large.fence == 9);
+    assert(large.up == upload && whole.up == upload && !sblk_idle(&whole, 7, 3));
+    g_busy = NULL; vka_scr_up = 0; g_scratch_bytes = 0; g_hwm = (vkhw){0};
+}
 static void small_pressure(void) {
     uint8_t byte;
     sblk ready = {.buf=7, .ptr=&byte, .size=16*MB, .indices=1};
@@ -1754,6 +1782,8 @@ static void small_pressure(void) {
 int main(void) {
     allocation_pressure();
     for (int upload = 0; upload <= 1; ++upload) {
+        full_blocks(upload, 0);
+        full_blocks(upload, 1);
         first_block(0, 1, upload, 16*MB);
         first_block(1, 1, upload, 4*MB);
         first_block(2, 1, upload, 4*MB);
@@ -1863,6 +1893,9 @@ int main(void) {
 
     def test_empty_block_on_allocation_failure(self):
         run_replay("imem", "oom")
+
+    def test_pressure_during_spare_release(self):
+        run_replay("imem", "spare_pressure")
 
     def staging_fixture(self):
         worker = (DM / "runtime/vulkan/vka_worker.c").read_text()
@@ -2066,9 +2099,13 @@ int main(void) {
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <vulkan/vulkan_core.h>
 #include "gpu/nvn_obj.h"
 #include "vulkan/vka_bind.h"
+static int no_reservation;
+#define mmap(...) (no_reservation ? MAP_FAILED : mmap(__VA_ARGS__))
 static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
 static int *g_tdirty, g_ntd, g_tdcap, *g_sdirty, g_nsd, g_sdcap;
 static uint8_t *g_tdflag, *g_sdflag, *g_pfb_st;
@@ -2087,7 +2124,8 @@ static int g_nsreg, g_nsres;
 #define VLOG(...) ((void)0)
 #define VRED_ONCE(...) ((void)0)
 """
-        code += take('runtime/vulkan/vka_tex.c', 'treg_ent g_treg g_ntreg REG_PAGE reg_page reg_pages g_high_tex page_entry direct_texture')
+        code += take('runtime/vulkan/vka_tex.c', 'treg_ent g_treg g_ntreg REG_PAGE reg_page reg_pages g_high_tex page_entry')
+        code += take('runtime/vulkan/vka_tex.c', 'g_treg_gap treg_range TREG_EACH grow_texture_registry direct_texture mark_video_entries video_registrations')
         code += take('runtime/vulkan/vka_tex.c', 'dirty treg vka_tex_id_is_buffer mtl_reg_tex mtl_reg_image high_sampler registered_sampler direct_sampler mtl_registered_samp mtl_reg_samp')
         code += take('runtime/vulkan/vka_tex.c', 'capture_id vka_cap_treg vka_cap_sreg')
         hle = whole(DM / "runtime/nvn/hle_nvn.c")
@@ -2102,7 +2140,8 @@ static struct { int tex_base, samp_base; } pools = {TEX_IDS, SAMP_IDS};
 """
         code += hle[start:hle.index("\n}", start) + 2]
         code += r"""
-int main(void) {
+int main(int argc, char **argv) {
+    no_reservation = argc > 1;
     vka_bstate state = {0};
     dmsh_vk_entry shader = {.bind_count = 3};
     dmsh_vk_bind binds[] = {{.kind=DMSH_VK_KIND_TEX_C2A, .off=DMSH_C2_TEX, .skind=DMSH_VK_KIND_SAMP_C2A, .soff=DMSH_C2_SAMP},
@@ -2145,9 +2184,41 @@ int main(void) {
     state.tex[1][0] = local; state.samp[1][0] = 4u << 20;
     assert(vka_walk(&state, 1, &shader, binds, 0, 0, NULL, NULL, out, 3, NULL, NULL, 0) == 3);
     assert(out[0].tid == 7 && out[0].sid == 6);
+    // A second pool may start well above the first pool's last written slot.
+    const int id = (1 << 17) - 1;
+    v = (view_t){.set_levels = 1, .base_level = 2};
+    t.serial = 5; mtl_reg_image(id, &t, &v);
+    assert(g_ntreg == id + 1 && direct_texture(7)->t.serial == 1);
+    video_registrations(5, 640);
+    assert(direct_texture(id)->t.d.stride == 640);
+    if (!no_reservation) {
+        size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+        uintptr_t hole = (uintptr_t)&g_treg[id / 2] & ~(pg - 1);
+        unsigned char resident;
+        assert(!mincore((void *)hole, pg, (void *)&resident) && !(resident & 1));
+    }
+    assert(!vka_cap_treg(0, id / 2, &actual, &t, &v, &hv, &img, &n) && n == id + 1);
+    assert(vka_cap_treg(0, id, &actual, &t, &v, &hv, &img, &n));
+    assert(actual == id && t.serial == 5 && hv && img && v.base_level == 2);
+    assert(direct_texture(2 * TEX_IDS + 7)->t.serial == 4);
+    mtl_reg_tex(id, &t, NULL);
+    assert(!direct_texture(id)->img && !direct_texture(id)->has_v && g_tver[id] == 2);
+    // Fill a gap without growing the table. Walk in order and stop at the first match.
+    mtl_reg_tex(REG_PAGE, &t, NULL);
+    mtl_reg_tex(REG_PAGE - 1, &t, NULL);
+    int expected[] = {7, REG_PAGE - 1, REG_PAGE, id}, seen = 0;
+    TREG_EACH(i) if (g_treg[i].t.serial) assert(seen < 4 && i == expected[seen++]);
+    assert(seen == 4);
+    TREG_EACH(i) if (g_treg[i].t.serial) { seen--; break; }
+    assert(seen == 3);
+    if (!no_reservation) {
+        mtl_reg_tex(TEX_IDS - 1, &t, NULL);
+        assert(g_ntreg == TEX_IDS && direct_texture(TEX_IDS - 1)->t.serial == 5);
+        assert(direct_texture(TEX_IDS + 7)->t.serial == 2);
+    }
 }
 """
-        run_fixture(code, DM / "runtime/vulkan/vka_bind.c")
+        run_fixture(code, DM / "runtime/vulkan/vka_bind.c", args=((), ("fragmented",)))
 
 
     def test_keep_windows_follow_out_of_ram(self):

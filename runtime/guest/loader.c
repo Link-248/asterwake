@@ -2,7 +2,7 @@
 // The code area (original text and patch area) is set to read-only+execute as soon as it is copied in, and from then on the loader only writes data.
 #include <pthread.h>
 #include "base/dm.h"
-#include <fcntl.h>
+#include "module_file.h"
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -896,15 +896,6 @@ static void fiber_pac_apply(module_t *m) {
 #endif
 }
 
-static uint8_t *slurp(const char *path, size_t *n) {
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) die("open %s", path);
-    struct stat st; fstat(fd, &st);
-    uint8_t *p = malloc(st.st_size);
-    if (read(fd, p, st.st_size) != st.st_size) die("read %s", path);
-    close(fd); *n = st.st_size; return p;
-}
-
 // Pointer authentication, host side. Switch 2 modules return through RETAA/RETAB
 // in every function that has a PAC prologue. On a CPU without FEAT_PAuth
 // (Armv8.2: Cortex-A78/X1 and older, so Snapdragon 888) the HINT forms
@@ -976,25 +967,29 @@ static uint8_t *module_mmap(const char *name, size_t len, int nro) {   // the ne
     return p;
 }
 
-// Seal the code area immediately after copying into anonymous pages: [0, text_end) and the patch area are read-only+execute, and from then on any write to the code area crashes on the spot;
+// Seal the code area immediately after reading into anonymous pages: [0, text_end) and the patch area are read-only+execute, and from then on any write to the code area crashes on the spot;
 // what lies between (ro and data on the same page can only go together) is writable
 static void map_image(module_t *m, const char *dir) {
     if (m->is_arm32) { arm32_map_image(m, dir); return; }
-    char path[1024]; snprintf(path, sizeof path, "%s/%s.patched.bin", dir, m->name);
-    size_t sz; uint8_t *raw = slurp(path, &sz);
+    size_t sz;
+    int fd = module_file_open(dir, m->name, ".patched.bin", &sz);
     size_t extra = dm_timing_space(m, 1);
     if (m->patch_off < 0) {
         // Patch area before the base: file = the first part of the image (text + ro + data) + patch area; bss and the key page are anonymous zero pages. The gap from the patch area's end to the base is left inaccessible (PROT_NONE)
         // With a back patch area (patch_nso.py TWO) the file ends with it, BACK_LEN bytes, copied to BACK_OFF in the image
         uint64_t pre = (uint64_t)-m->patch_off, fl = m->file_image_len, bl = m->back_len;
-        if (sz < fl + bl) die("%s is shorter than FILE_IMAGE_LEN %#llx + BACK_LEN %#llx", path, (unsigned long long)fl, (unsigned long long)bl);
+        if (fl > sz || bl > sz - fl) die("%s is shorter than FILE_IMAGE_LEN %#llx + BACK_LEN %#llx", m->name, (unsigned long long)fl, (unsigned long long)bl);
+        if (fl > m->image_size || (bl && (m->back_off > m->image_size || bl > m->image_size - m->back_off))) die("%s: file data outside image", m->name);
         m->size = m->image_size; m->patch_len = (sz - bl - fl + 0x3FFF) & ~0x3FFFull;
-        if (m->patch_len > pre) die("%s patch area of %#llx bytes does not fit in the %#llx before the base", path, (unsigned long long)m->patch_len, (unsigned long long)pre);
+        if (m->patch_len > pre) die("%s patch area of %#llx bytes does not fit in the %#llx before the base", m->name, (unsigned long long)m->patch_len, (unsigned long long)pre);
         uint8_t *a = module_mmap(m->name, pre + m->size + extra, m->nro);   // the module arena (see above)
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre;
-        memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - bl - fl); if (bl) memcpy(m->base + m->back_off, raw + sz - bl, bl);
-        free(raw); install_key_page(m); window_apply(m); variant_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m); dm_timing_install(m);
+        module_file_read(fd, m->base, fl, m->name);
+        module_file_read(fd, a, sz - bl - fl, m->name);
+        if (bl) module_file_read(fd, m->base + m->back_off, bl, m->name);
+        close(fd);
+        install_key_page(m); window_apply(m); variant_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m); dm_timing_install(m);
         if (bl && mprotect(m->base + m->back_off, bl, PROT_READ | PROT_EXEC)) die("%s mprotect back patch", m->name);
         if (mprotect(m->base, m->text_rx_end, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
         if (mprotect(a, m->patch_len, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
@@ -1004,7 +999,9 @@ static void map_image(module_t *m, const char *dir) {
     m->size = (sz + 0x3FFF) & ~0x3FFFull;
     m->base = module_mmap(m->name, m->size + extra, m->nro);   // the module arena (see above)
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
-    memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); variant_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m); dm_timing_install(m);
+    module_file_read(fd, m->base, sz, m->name);
+    close(fd);
+    install_key_page(m); window_apply(m); variant_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m); dm_timing_install(m);
     if (mprotect(m->base, m->text_rx_end, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
     uint64_t po = m->patch_off & ~0x3FFFull;
     if (mprotect(m->base + po, m->size - po, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
@@ -1074,7 +1071,7 @@ void load_modules(const char *dir, const char **names, int n) {
     preload_nros(dir, nros);   // mapped now, relocated when the game loads them (hle_ro.c)
     { void hlecount_seal(void); hlecount_seal(); }   // DM_HLECOUNT: relocation done, seal the counting stub pages as read-only executable
     if (getenv("DM_SYMCHECK")) LOG("DM_SYMCHECK: %lu symbol lookups at load time, hash and linear disagree %lu", g_symchk_n, g_symchk_bad);
-    if (g_flag.bootprof) LOG("① breakdown: mapping (read + copy + seal pages) %.1f ms, dynamic section parsing %.1f ms, gate registration %.1f ms, relocation + forced takeover %.1f ms, total %.1f ms",
+    if (g_flag.bootprof) LOG("① breakdown: mapping (read + seal pages) %.1f ms, dynamic section parsing %.1f ms, gate registration %.1f ms, relocation + forced takeover %.1f ms, total %.1f ms",
                              tm / 1e6, tp / 1e6, tg / 1e6, tr / 1e6, (now_ns() - t0) / 1e6);
 }
 
