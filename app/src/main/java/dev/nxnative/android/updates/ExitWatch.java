@@ -108,6 +108,9 @@ public final class ExitWatch {
     /** Keep the run's choice even when env.txt is gone by the time Android reports the exit. */
     public static void softTextures() { if (owned) append(recordFile, "soft_textures=1\n"); }
 
+    /** The run plays the game's first version, without an update (ExitNotice.updateTip) */
+    public static void baseOnly() { if (owned) append(recordFile, "base_only=1\n"); }
+
     /** The player stopped the game (Stop, Back at a start that cannot go on, the game's screen gone for good): no notice. Written once per process */
     private static boolean stoppedOnce;
     public static synchronized void stopped() {
@@ -365,7 +368,7 @@ public final class ExitWatch {
                 String url = v == null ? null : v.docUrl();
                 String likely = LogDigest.likely(v, end.why);
                 FixFinder.Fix fix = offer ? FixOffer.find(a, v, rec) : null;
-                AlertDialog.Builder b = new PadFocus.Builder(a).setTitle(ExitNotice.TITLE()).setMessage(ExitNotice.message(rec.get("name"), end.why, likely, log != null) + tip)
+                AlertDialog.Builder b = new PadFocus.Builder(a).setTitle(ExitNotice.TITLE()).setMessage(ExitNotice.message(rec.get("name"), end.why, likely, log != null) + tip + ExitNotice.updateTip(rec, end.why))
                         .setPositiveButton(android.R.string.ok, null);
                 android.widget.LinearLayout actions = FixOffer.add(a, b, fix, rec);
                 ReportUi.of(a).crash(b, actions, log, rec, end);

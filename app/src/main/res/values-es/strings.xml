@@ -1009,6 +1009,7 @@
     <string name="err_the_game_reached_something_the">El juego llegó a algo que la app aún no puede manejar, así que se detuvo.</string>
     <string name="err_the_game_ran_into_an">El juego encontró un error y se bloqueó.</string>
     <string name="err_the_game_files_are_damaged">El juego se bloqueó después de que no se pudieran leer algunos de sus archivos. Es probable que el archivo del juego esté dañado: cópialo de nuevo y vuelve a preparar el juego.</string>
+    <string name="err_try_the_update">Este juego se ejecuta sin actualización. Si existe una, añádela: algunos juegos solo arrancan con su actualización.</string>
     <string name="err_the_app_ran_into_an">La app encontró un error y tuvo que cerrar el juego.</string>
     <string name="err_the_game_stopped_unexpectedly">El juego se detuvo inesperadamente</string>
     <string name="ready_missing_degraded">"falta (degradado): "</string>

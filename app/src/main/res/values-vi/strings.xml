@@ -1034,6 +1034,7 @@
     <string name="err_the_game_reached_something_the">Trò chơi gặp một thao tác ứng dụng chưa xử lý được nên đã bị dừng.</string>
     <string name="err_the_game_ran_into_an">Trò chơi gặp lỗi và bị thoát đột ngột.</string>
     <string name="err_the_game_files_are_damaged">Trò chơi bị thoát đột ngột sau khi không đọc được một số tệp. Tệp trò chơi có thể đã bị hỏng: hãy sao chép lại rồi chuẩn bị lại trò chơi.</string>
+    <string name="err_try_the_update">Trò chơi này đang chạy mà không có bản cập nhật. Nếu có, hãy thêm vào: một số trò chơi chỉ khởi động được khi có bản cập nhật.</string>
     <string name="err_the_app_ran_into_an">Ứng dụng gặp lỗi và phải đóng trò chơi.</string>
     <string name="err_the_game_stopped_unexpectedly">Trò chơi dừng đột ngột</string>
     <string name="ready_missing_degraded">"thiếu (giảm chức năng): "</string>

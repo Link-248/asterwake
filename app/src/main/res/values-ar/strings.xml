@@ -1024,6 +1024,7 @@
     <string name="err_the_game_reached_something_the">وصلت اللعبة إلى شيء لا يستطيع التطبيق التعامل معه بعد، فتوقفت.</string>
     <string name="err_the_game_ran_into_an">واجهت اللعبة خطأً وتعطلت.</string>
     <string name="err_the_game_files_are_damaged">تعطلت اللعبة بعد تعذر قراءة بعض ملفاتها. ملف اللعبة تالف على الأرجح: انسخه مرة أخرى ثم حضّر اللعبة من جديد.</string>
+    <string name="err_try_the_update">تعمل هذه اللعبة بلا تحديث. إن كان لها تحديث فأضِفه: بعض الألعاب لا تبدأ إلا مع تحديثها.</string>
     <string name="err_the_app_ran_into_an">واجه التطبيق خطأً واضطر إلى إغلاق اللعبة.</string>
     <string name="err_the_game_stopped_unexpectedly">توقفت اللعبة بشكل غير متوقع</string>
     <string name="ready_missing_degraded">"مفقود (أداء منخفض): "</string>
