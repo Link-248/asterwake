@@ -191,6 +191,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Verify both region sizes, the control permutation and complete non-overlapping code ranges before reading in descriptor order.
 - **Check:** `test_split_nxsd` covers different permutations, damaged offsets, a matching prefix, compute dimensions and the boundary between separate arrays.
 
+### Phyre object arrays can assign code to the following control
+
+- **Symptom:** Two programs of the same stage give one unfamiliar key. Other stages with padding disappear.
+- **Cause:** The original effect layout has code first. An NVN cluster can store a control blob before each code area, with separate object sizes.
+- **Fix:** Read the instance lists by class and stride, check the stage, and advance by the two aligned sizes. Keep earlier effects within their own arrays.
+- **Check:** `test_split_phyre` checks multiple lists, both section orders, repeated stage types, invalid extents and headerless compute with a declared local size.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

@@ -36,6 +36,7 @@ from shader_nxsd import nxsd
 from shader_objects import phyre_shaders
 from shader_octane import OCTANE
 from shader_parc import parc
+from shader_phyre import clusters
 from shader_pools import prefixed_frames, shader_pools
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, uniq_keys, var_pairs
 from shader_rdhs import rdhs
@@ -344,6 +345,9 @@ def scan_buffer(d, path, rel, head, found, trees):
     if d[:4] in (b'HCPS', b'xbc1', b'DRSM') or d[:8] == b'cmp\0zlib':
         scan_blob(d, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if split_config.GENERIC and d[:4] == b'RYHP' and d[12:16] == b' NVN':
+        extra = clusters((d,), '/' + rel, found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
     if d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC:
         found += phyre_shaders(d, '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
