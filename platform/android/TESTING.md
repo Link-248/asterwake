@@ -164,7 +164,7 @@ On an Apple Silicon Mac, `make -C runtime/tests GAME=010015100B514000 stall-dump
 
 ## A game without its profile
 
-A profile and its own host library hold for the game versions its `game.tsv` lists. The app chooses the generic host by itself (`Profile.general`, kept as the file below) for any other version, for a Switch 2 Edition's program (the phone can't prepare one with a profile), for a game this device prepared before the app had its profile, and for the titles in `Profile.GENERAL`. A game with a pack made by its own host keeps that host, so an app update never takes a prepared game away.
+A profile and its own host library hold for the game versions its `game.tsv` lists. The app chooses the generic host by itself (`Profile.general`, kept as the file below) for any other version, for a Switch 2 Edition's program (the phone can't prepare one with a profile), for a game this device prepared before the app had its profile, and for the titles in `Profile.GENERAL`. A game with a pack made by its own host keeps that host, so an app update never takes a prepared game away. Once that pack is removed, the game is prepared for the generic host.
 
 An empty file `<title ID>.no-profile` in the app's `no_backup/generated-profiles` leaves the game's hand-written profile out: the app then prepares and plays it as any new game. In a debuggable build:
 
