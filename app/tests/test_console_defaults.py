@@ -38,6 +38,7 @@ static int plain, aligned, refuse; static size_t last_align;
 static void *sdk_plain(void *h, size_t n) { (void)h; (void)n; plain++; return (void *)0x1000; }
 static void *sdk_aligned(void *h, size_t n, size_t a) { (void)h; (void)n; aligned++; last_align = a; return refuse ? NULL : (void *)0x10000; }
 static void *module_sym(module_t *m, const char *n) { (void)m; return strstr(n, "Emm") ? (void *)sdk_aligned : (void *)sdk_plain; }
+static void *guest_sym(const char *n) { (void)n; return NULL; }
 #define die(...) abort()
 #define LOGQ(...) ((void)0)
 #define HLE_FORCE(sym, note, ret, name, ...) static ret name(__VA_ARGS__)
