@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.InputDevice;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,34 +24,56 @@ import java.util.Map;
  */
 public final class PadMotion {
     private static final int PERIOD_US = 5000;
-    private final Map<Integer, Pad> pads = new HashMap<>();   // main thread only
-    private volatile HandlerThread thread;
-    private volatile Handler handler;   // read by the sensor thread too
-    private boolean on;
+    private final Map<Integer, Pad> pads = new HashMap<>();   // sensor thread only
+    private final ArrayDeque<Runnable> pending = new ArrayDeque<>();
+    private HandlerThread thread;
+    private Handler handler;
+    private volatile boolean on;
     private final JoyCons joys;
 
     public PadMotion(JoyCons joys) { this.joys = joys; }
+
+    // Do not wait for HandlerThread.getLooper() on the UI. Queue discovery, registration and removal on
+    // the same looper as the samples, including requests that arrive while the thread starts.
+    private void post(Runnable job) {
+        synchronized (pending) {
+            if (handler != null) { handler.post(job); return; }
+            pending.add(job);
+            if (thread != null) return;
+            thread = new HandlerThread("pad motion") {
+                @Override protected void onLooperPrepared() {
+                    synchronized (pending) {
+                        handler = new Handler(getLooper());
+                        while (!pending.isEmpty()) handler.post(pending.remove());
+                    }
+                }
+            };
+            thread.start();
+        }
+    }
 
     /** One pad: its sensors, and the last accelerometer sample (the gyroscope sample is sent with it) */
     private final class Pad implements SensorEventListener {
         final int id, vendor, product; final String name; final SensorManager sm; final Sensor acc, gyro;
         private float[] a; private boolean dead;   // handler thread
-        private volatile boolean registered;
+        private boolean registered;
         Pad(InputDevice d, SensorManager sm, Sensor acc, Sensor gyro) { id = d.getId(); vendor = d.getVendorId(); product = d.getProductId(); name = d.getName(); this.sm = sm; this.acc = acc; this.gyro = gyro; }
         @Override public void onSensorChanged(SensorEvent e) {
-            if (dead) return;
+            if (dead || !registered || !on) return;
             if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) { a = PadAxes.toHost(vendor, product, joys.paired(id), e.values); return; }
             if (e.sensor.getType() != Sensor.TYPE_GYROSCOPE || a == null) return;
             float[] w = PadAxes.toHost(vendor, product, joys.paired(id), e.values);
             if (Native.padMotion(joys.host(id), joys.paired(id) && joys.side(id) == JoyCons.RIGHT ? 1 : 0, a[0], a[1], a[2], w[0], w[1], w[2])) return;
             dead = true;   // the host takes no controller motion: stop asking
-            if (handler != null) handler.post(() -> unregister(this));
+            handler.post(() -> unregister(this));
         }
         @Override public void onAccuracyChanged(Sensor s, int accuracy) {}
     }
 
     /** A gamepad with a player (GameActivity.padConnected) */
-    public void attach(int deviceId) {
+    public void attach(int deviceId) { post(() -> connect(deviceId)); }
+
+    private void connect(int deviceId) {
         if (pads.containsKey(deviceId)) return;
         InputDevice d = InputDevice.getDevice(deviceId);
         if (d == null) return;
@@ -70,44 +93,48 @@ public final class PadMotion {
 
     /** A gamepad changed (GameActivity.onInputDeviceChanged): one that had no sensors is asked again, as Android can list a Nintendo pad's motion sensors after its buttons */
     public void changed(int deviceId) {
-        if (pads.containsKey(deviceId) && pads.get(deviceId) == null) { pads.remove(deviceId); attach(deviceId); }
+        if (thread != null) post(() -> {
+            if (pads.containsKey(deviceId) && pads.get(deviceId) == null) { pads.remove(deviceId); connect(deviceId); }
+        });
     }
 
     /** A gamepad is gone (GameActivity.onInputDeviceRemoved) */
     public void detach(int deviceId) {
-        Pad p = pads.remove(deviceId);
-        if (p != null) unregister(p);
+        if (thread != null) post(() -> {
+            Pad p = pads.remove(deviceId);
+            if (p != null) unregister(p);
+        });
     }
 
     /** The screen is resumed and the game runs: the sensors on */
     public void resume() {
         if (on) return;
         on = true;
-        for (Pad p : pads.values()) if (p != null) register(p);
+        if (thread != null) post(() -> { for (Pad p : pads.values()) if (p != null) register(p); });
     }
 
     /** The screen pauses or the game is paused: the sensors off */
     public void pause() {
         if (!on) return;
         on = false;
-        for (Pad p : pads.values()) if (p != null) unregister(p);
+        if (thread != null) post(() -> { for (Pad p : pads.values()) if (p != null) unregister(p); });
     }
 
     /** The screen goes */
     public void release() {
-        pause(); pads.clear();
-        if (thread != null) { thread.quitSafely(); thread = null; handler = null; }
+        pause();
+        if (thread != null) post(() -> { pads.clear(); thread.quitSafely(); });
     }
 
     private void register(Pad p) {
-        if (p.registered) return;
-        if (thread == null) { thread = new HandlerThread("pad motion"); thread.start(); handler = new Handler(thread.getLooper()); }
+        if (p.registered || p.dead || !on) return;
         boolean a = p.sm.registerListener(p, p.acc, PERIOD_US, 0, handler), g = p.sm.registerListener(p, p.gyro, PERIOD_US, 0, handler);
         p.registered = a || g;
         if (!a || !g) Native.note("padmotion: " + p.name + ": the sensors did not register (accelerometer " + a + ", gyroscope " + g + ")");
     }
 
     private void unregister(Pad p) {
+        if (!p.registered) return;
         p.sm.unregisterListener(p);
         p.registered = false;
     }

@@ -4,6 +4,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 ## Android callbacks
 
+### Pause waits for phone or controller sensors to disconnect
+
+- **Symptom:** the game screen stalls when a controller leaves, the display goes dark or a game quickly pauses and resumes.
+- **Cause:** phone motion joined the sensor thread from the activity. Its 200 ms poll timeout put no limit on sensor service calls during registration and shutdown. A gamepad sent its samples on a handler thread but discovered and registered its sensors on the main thread.
+- **Fix:** `input_android.c` gives the phone looper a single owner for the process. Stop cancels polling and clears shake input. A new start waits on that thread for the previous event queue to close. `PadMotion` posts discovery, listener changes and release to its own sensor looper, including requests made before the looper is ready.
+- **Check:** `t_android_joypair` delays shutdown and fails if two queues overlap. `test_android_padsensors.py` holds controller teardown while the activity requests motion again and checks the registration order and thread.
+
 ### Home, Pause or an audio change waits for the game or driver
 
 - **Symptom:** the game screen stops answering during a call, a headset change, Home or a quick return.

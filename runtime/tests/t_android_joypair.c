@@ -66,7 +66,45 @@ static void wait_lifecycle(void) {
     pthread_mutex_unlock(&g_lc_mu);
 }
 
+// Model a sensor service that has not finished disconnecting when Android resumes the activity.
+static _Atomic int sessions, disables, gone, polls;
+static const ASensor *fake_acc(void) { return (const ASensor *)1; }
+ALooper *ALooper_prepare(int mode) { return (ALooper *)1; }
+int ALooper_pollOnce(int ms, int *f, int *events, void **data) { polls++; usleep(1000); return 0; }
+void ALooper_wake(ALooper *lp) {}
+ASensorManager *ASensorManager_getInstanceForPackage(const char *package) { return (ASensorManager *)1; }
+const ASensor *ASensorManager_getDefaultSensor(ASensorManager *m, int type) { return type == ASENSOR_TYPE_ACCELEROMETER ? fake_acc() : NULL; }
+ASensorEventQueue *ASensorManager_createEventQueue(ASensorManager *m, ALooper *lp, int id, void *fn, void *ctx) {
+    if (sessions != gone) abort();   // old listener must have gone before a new one starts
+    sessions++;
+    return (ASensorEventQueue *)1;
+}
+int ASensorEventQueue_registerSensor(ASensorEventQueue *q, const ASensor *s, int p, long long lag) { return 0; }
+int ASensorEventQueue_disableSensor(ASensorEventQueue *q, const ASensor *s) { if (!disables++) usleep(600000); return 0; }
+int ASensorManager_destroyEventQueue(ASensorManager *m, ASensorEventQueue *q) { gone++; return 0; }
+ssize_t ASensorEventQueue_getEvents(ASensorEventQueue *q, ASensorEvent *e, size_t n) { return 0; }
+void dm_motion_set_switch_at(int player, const float a[3], const float r[3], uint64_t t) {}
+static int reached(_Atomic int *p, int want) {
+    for (int i = 0; i < 400; i++) { if (atomic_load(p) >= want) return 1; usleep(5000); }
+    return 0;
+}
+static void slow_sensor(void) {
+    CHECK(nxhost_motion_start() && reached(&polls, 1), "sensor starts");
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    nxhost_motion_stop();
+    CHECK(reached(&disables, 1), "sensor shutdown started");
+    CHECK(nxhost_motion_start(), "resume accepted during shutdown");
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    long ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+    CHECK(ms < 400, "pause and resume do not join the sensor thread");
+    CHECK(reached(&sessions, 2), "motion resumed after teardown");
+    nxhost_motion_stop(); nxhost_motion_stop();
+    CHECK(reached(&gone, 2) && disables == 2, "no extra teardown or live listener");
+}
+
 int main(void) {
+    slow_sensor();
     enum { LEAD = 7, OTHER = 9 };
     // The first Joy-Con is player 1, another controller player 2; the second Joy-Con joins the first
     CHECK(nxhost_input_device_added(LEAD, "Joy-Con (L/R)", 0) == 0 && nxhost_input_device_added(OTHER, "Pad", 0) == 1, "two players");
