@@ -20,7 +20,9 @@ public final class ShaderFailures {
     private ShaderFailures() {}
 
     static final int GROUPS = 12, REASON = 160;
-    private static final Pattern PATH = Pattern.compile("(?:[A-Za-z]:)?[/\\\\][^\\s'\":,;)]+"), NUMBER = Pattern.compile("0x[0-9a-fA-F]+|\\b[0-9a-f]{16}\\b|%?\\b\\d+\\b");
+    private static final Pattern PATH = Pattern.compile("(?:[A-Za-z]:)?[/\\\\][^\\s'\":,;)]+");
+    // Keep the opcode before the address, even when all three hex digits are decimal. Drop the full instruction word along with keys.
+    private static final Pattern NUMBER = Pattern.compile("(\\bAmpere (?:instruction )?[0-9a-f]{3} at )?0x[0-9a-fA-F]+|\\b(?:[0-9a-f]{16}){1,2}\\b|%?\\b\\d+\\b");
 
     private static final class Group {
         final String example;
@@ -30,7 +32,7 @@ public final class ShaderFailures {
 
     /** A reason without what differs from shader to shader */
     static String reason(String text) {
-        String s = NUMBER.matcher(PATH.matcher(text).replaceAll("<path>")).replaceAll("#").trim();
+        String s = NUMBER.matcher(PATH.matcher(text).replaceAll("<path>")).replaceAll("$1#").trim();
         return s.length() > REASON ? s.substring(0, REASON) + "…" : s;
     }
 

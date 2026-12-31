@@ -173,6 +173,21 @@ class Launcher(unittest.TestCase):
                          ['3 cs, translation failed: Unknown opcode # at # (<path>) (e.g. 00000000000000a0)', '1 ps, spirv-val failed: line #: # is no pointer (e.g. 00000000000000b0)'])
         self.assertEqual(self.java('failures', self.tmp / 'none.tsv'), '')
 
+    def test_failures_keep_the_refused_opcode(self):
+        from vk_publish import failure_reason
+        rows = []
+        for i, op in enumerate(('instruction 777', 'instruction 777', 'instruction 776', '593', 'f9b')):
+            why = f'Ampere {op} at 0x{i}0 ({i + 10:032x})'
+            self.assertEqual(failure_reason(why), f'Ampere {op} at # (#)')
+            rows.append(f'{i:016x}\tcs\ttranslation failed\t{why}\n')
+        path = self.tmp / 'opcodes.tsv'
+        path.write_text(''.join(rows))
+        self.assertEqual(self.java('failures', path).splitlines(), [
+            '2 cs, translation failed: Ampere instruction 777 at # (#) (e.g. 0000000000000000)',
+            '1 cs, translation failed: Ampere instruction 776 at # (#) (e.g. 0000000000000002)',
+            '1 cs, translation failed: Ampere 593 at # (#) (e.g. 0000000000000003)',
+            '1 cs, translation failed: Ampere f9b at # (#) (e.g. 0000000000000004)'])
+
     def test_card_updating_text(self):
         # the game card's state while the background shader update runs (MainActivity.updateTick)
         self.assertEqual(self.java('updating', 1234, 22852, 'about 12 min left', 0), 'You can play now \u00b7 Converting graphics 1,234 / 22,852 \u00b7 about 12 min left')

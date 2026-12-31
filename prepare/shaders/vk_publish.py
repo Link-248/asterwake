@@ -20,6 +20,11 @@ GAP = re.compile(r'translator: (?!Attribute offset 0x5C )(.*(?:not implemented|[
 def gaps_of(notes): return {re.sub(r' at 0x[0-9A-F]+| \(0x([0-9A-F]{4})[0-9A-F]{12}\)', lambda a: f' ({a[1]}...)' if a[1] else '', m[1]) for m in map(GAP.match, notes) if m}   # one a shader and kind
 
 
+def failure_reason(text):
+    """Keep the instruction in the build summary just as in the startup summary."""
+    return re.sub(r'(\bAmpere (?:instruction )?[0-9a-f]{3} at )?0x[0-9a-fA-F]+|\b(?:[0-9a-f]{16}){1,2}\b|%?\b\d+\b', r'\1#', text)
+
+
 def reflection_counts(results):
     # The reflections made here (a kept entry's is in the older library), counted one at a time: as a list, a large game's (StoredRefl) would all be in memory again
     S, fl, var, caps, exts, kinds, dr, hm, bad_nr, bad_uk = collections.Counter(), *(collections.Counter() for _ in range(9))
@@ -136,7 +141,7 @@ def publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release
         print('  by stage: ' + ', '.join(f'{s} {n}/{m}' for s, m in sorted(collections.Counter(STAGE_OF[r[0]] for r in results).items())
                                           for n in [sum(1 for r in results if r[1] == 'ok' and STAGE_OF[r[0]] == s)]))
         for lvl in [k for k in st if k != 'ok']:
-            for e, n in collections.Counter(re.sub(r'\b[0-9a-f]{16}\b|%\d+|\d+', '#', r[2]) for r in results if r[1] == lvl).most_common(10): print(f'  [{lvl}] {n:5d}  {e}')
+            for e, n in collections.Counter(failure_reason(r[2]) for r in results if r[1] == lvl).most_common(10): print(f'  [{lvl}] {n:5d}  {e}')
         mods = sum(len(r[3][1]) for r in results if r[1] == 'ok'); raw = sum(m[1] for r in results if r[1] == 'ok' for m in r[3][1])
         print(f'modules {mods}, every one valid for spirv-val --target-env vulkan1.3 ({S["gl_depth"]} with the GL depth constant); library {lib}: {size / 1e6:.1f} MB ({raw / 1e6:.1f} MB of SPIR-V before compression)')
         print('flags: ' + ', '.join(f'{n[2:].lower()} {fl[n]}' for n in sorted(fl)))

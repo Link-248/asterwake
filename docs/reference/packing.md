@@ -254,6 +254,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Read ordered batches with a bounded number in flight. Return just the key and hash from a check, and release the mapping even when a check fails.
 - **Check:** `test_prepare_split_space.LibraryCheck` checks peak allocation in both passes, hash order and cleanup on a damaged entry.
 
+### Conversion failures split by operands and lose the opcode
+
+- **Symptom:** The build or startup summary lists several single failures for one instruction and prints a number sign in the opcode.
+- **Cause:** The builder removed every digit and the launcher removed numeric opcodes. Both kept parts of the 128-bit instruction that vary with the operands.
+- **Fix:** Keep the opcode in both forms of the instruction diagnostic. Remove the address and full instruction word when grouping failures by stage and reason.
+- **Check:** `test_failures_keep_the_refused_opcode` varies the operands of one instruction and keeps a different opcode in a separate group.
+
 ### A vertex shader has no result even though its second translation gave a reason
 
 - **Symptom:** Translation reaches its last count and a vertex shader is missing when the builder reads the results.
