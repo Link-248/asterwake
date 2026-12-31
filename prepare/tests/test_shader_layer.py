@@ -479,6 +479,18 @@ class Layer(unittest.TestCase):
         (root / 'built.tsv').write_text(f'{a}\tok\tz\n{b}\tok\tw\n')
         self.assertEqual(L.read_built(root, 'z'), {a: ('ok', 'z')}); self.assertEqual(L.read_built(root, 'x'), {a: ('ok', 'x'), b: ('ok', 'x')})
 
+    def test_failed_shaders_keep_their_reasons(self):
+        a = self.put(5, 1); b = self.put(5, 3)
+        root = self.d / 'layer'; lib = root / 'lib' / 'v-x'; lib.mkdir(parents=True); (root / 'req').mkdir()
+        for k in (a, b): (root / 'req' / f'{k}.ctl').write_bytes(b'x')
+        def run(key, st, err=''):
+            (lib / '_vk_build.json').write_text(json.dumps([{'key': key, 'st': st, 'err': err}]))
+            L.write_built(root, [key], 'x', stages={key: 'cs'})
+        run(a, 'translation failed', 'no such\n opcode'); run(b, 'ok')
+        self.assertEqual((lib / 'failed.tsv').read_text(), f'{a}\tcs\ttranslation failed\tno such opcode\n')   # b's run keeps a's reason
+        run(a, 'ok')
+        self.assertFalse((lib / 'failed.tsv').exists())
+
     def test_order_and_bad_pairs(self):
         a = self.put(5, 1); b = self.put(5, 2); c = self.put(5, 3)
         now = 1_000_000

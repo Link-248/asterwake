@@ -26,6 +26,9 @@ public final class LayerPending {
     /** Where a version's build list is: lib/v-&lt;version&gt;/built.tsv (shader_layer.py write_built), one per version, so two apps of other versions sharing a pack folder keep theirs */
     static File builtFile(File root, String version) { return new File(new File(new File(root, "lib"), "v-" + version), "built.tsv"); }
 
+    /** Why this version's builds could not convert shaders (shader_layer.py write_failed): {@link ShaderFailures}' lines */
+    static java.util.List<String> failures(File root, String version) { return ShaderFailures.lines(new File(builtFile(root, version).getParentFile(), "failed.tsv")); }
+
     /**
      * The requested keys that this version's built.tsv does not settle (sorted); empty when there is no request folder. A row settles its key when the shader was built (ok), or
      * when it failed with this version of the tools (version: this APK's DMSH_VK_CHAIN). Each version has its own list ({@link #builtFile}), so a new version builds every

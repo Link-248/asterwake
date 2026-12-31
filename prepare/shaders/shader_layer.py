@@ -582,7 +582,7 @@ def main(argv=None):
     try: rc = run_build(str(pkg), str(lib), env, keys)
     finally: sys.stdout = out0
     shutil.rmtree(work, ignore_errors=True)
-    if rc == 0: write_built(root, keys, version, stamps, pair_bytes, repairs)
+    if rc == 0: write_built(root, keys, version, stamps, pair_bytes, repairs, {k: r[2] for k, r in reqs.items()})
     if rc == 0 and kept_lib is not None:
         try:
             import shader_sample
@@ -618,14 +618,15 @@ def run_build(pkg, lib, env, order=None):
             else: os.environ[k] = v
 
 
-def write_built(root, keys, version='', stamps=None, pair_bytes=None, repairs=None):
+def write_built(root, keys, version='', stamps=None, pair_bytes=None, repairs=None, stages=None):
     """lib/v-<version>/built.tsv: each key of this run with what the build did (ok, or fail) and the tools' version (DM_SHADERS_VERSION), so the app knows which requests are
     settled (LayerPending: the pending ones are the requests it does not settle; a failure settles only for its own version, and each version has its own file). The rows of
     requests this run left out are kept; rows of keys no longer requested go. The status is this version's (lib/v-<version>/_vk_build.json). A fourth field records the compute layout or pairing
     when needed. The launcher reads the first three fields. Published together by rename."""
     root = Path(root); keys = list(keys); version = version or ''
-    status = {}
-    try: status.update({r['key']: r['st'] for r in json.loads((root / 'lib' / f'v-{version}' / '_vk_build.json').read_text())})
+    status, why = {}, {}
+    try:
+        for r in json.loads((root / 'lib' / f'v-{version}' / '_vk_build.json').read_text()): status[r['key']] = r['st']; why[r['key']] = r.get('err')
     except (OSError, ValueError, KeyError, TypeError): pass
     rows = {k: v for k, v in read_built(root, version).items() if (root / 'req' / f'{k}.ctl').is_file()}
     failed = {k for k in keys if k in repairs and status.get(k) != 'ok'} if repairs else set()
@@ -638,6 +639,22 @@ def write_built(root, keys, version='', stamps=None, pair_bytes=None, repairs=No
             stamp = ','.join(p for p in stamp.split(',') if p not in failed)
         if stamp: rows[k] += (stamp,)
     publish_built(root, version, rows, pair_bytes)
+    write_failed(root, version, rows, {k: (stages or {}).get(k, '?') + '\t' + (status.get(k) or 'no result') + '\t' + ' '.join((why.get(k) or '').split())[:400] for k in keys})
+
+
+def write_failed(root, version, rows, reasons):
+    """lib/v-<version>/failed.tsv: key, stage, status and the translator's reason of every shader built.tsv has as failed, as vk_publish.py writes it for a whole library. The
+    launcher puts them into the log (ShaderFailures). reasons: this run's; an earlier run's rows stay while their shaders are still failed"""
+    out = built_path(root, version).with_name('failed.tsv')
+    known = {}
+    try: known.update(l.split('\t', 1) for l in out.read_text(encoding='utf-8').splitlines() if '\t' in l)
+    except OSError: pass
+    known.update(reasons)
+    failed = [k for k, row in sorted(rows.items()) if row[0] == 'fail' and k in known]
+    if not failed: out.unlink(missing_ok=True); return
+    tmp = out.with_name('failed.tsv.tmp')
+    tmp.write_text(''.join(f'{k}\t{known[k]}\n' for k in failed), encoding='utf-8')
+    os.replace(tmp, out)
 
 
 def publish_built(root, version, rows, pair_bytes, settled_only=False):

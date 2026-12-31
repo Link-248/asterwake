@@ -730,7 +730,7 @@ public final class BuildConfig {
         t = Path(tempfile.mkdtemp(prefix='nupjvm_'))
         try:
             (t / 'BuildConfig.java').write_text(self.STUB)
-            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Npdm', 'Nsp', 'Pace', 'NspCrypto', 'NcaSections', 'Nacp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Frontend', 'Profile', 'VersionExtras', 'Streams', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Words')]
+            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Npdm', 'Nsp', 'Pace', 'NspCrypto', 'NcaSections', 'Nacp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Frontend', 'Profile', 'VersionExtras', 'Streams', 'ShaderLibs', 'ShaderFailures', 'PickedPath', 'CopyPlan', 'Words')]
                            + [str(launcher_src.APP / 'jvmtest/java/dev/nxnative/android/NupJvmTest.java'), str(t / 'BuildConfig.java')], check=True, capture_output=True, text=True)
             (t / 'run').mkdir()
             two_bases(t / 'run/pair', reverse=True)

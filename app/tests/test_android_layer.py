@@ -13,7 +13,7 @@ import launcher_src
 
 WORDS = launcher_src.APP / 'main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 J = launcher_src.APP
-SRC = [J / f'main/java/dev/nxnative/android/{n}.java' for n in ('LayerPending', 'LayerDir', 'LayerGuard', 'LayerStatus', 'LayerLabel', 'ShaderLibs', 'LayerKept', 'Pace')] + [J / 'ondevice/java/dev/nxnative/android/PackLock.java']
+SRC = [J / f'main/java/dev/nxnative/android/{n}.java' for n in ('LayerPending', 'LayerDir', 'LayerGuard', 'LayerStatus', 'LayerLabel', 'ShaderLibs', 'LayerKept', 'Pace', 'ShaderFailures')] + [J / 'ondevice/java/dev/nxnative/android/PackLock.java']
 TEST = J / 'jvmtest/java/dev/nxnative/android/LayerPendingJvmTest.java'
 
 

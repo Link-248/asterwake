@@ -337,8 +337,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         hud.skipStart();
         String lacks = Pack.incomplete(packDir, id);
         if (lacks != null) { settings.addLaunchNote("[nxlaunch] " + lacks); hud.notice(lacks); }
-        hud.prepareStart();   // the compiling-shaders screen (PrepareScreen)
-        hud.layerStart();
+        for (String why : Pack.notConverted(packDir, id)) settings.addLaunchNote("[nxlaunch] not converted: " + why);
+        hud.prepareStart(); hud.layerStart();   // the compiling-shaders screen (PrepareScreen)
     }
 
     public void showStartupWarning(String line) {

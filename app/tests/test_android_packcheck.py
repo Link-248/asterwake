@@ -57,7 +57,7 @@ class Jvm(unittest.TestCase):
         cls.td = tempfile.TemporaryDirectory(prefix='packcheck_')
         cls.t = Path(cls.td.name).resolve()
         (cls.t / 'BuildConfig.java').write_text(test_nup.Launcher.STUB)
-        mods = ('Nup', 'Npdm', 'Nsp', 'Pace', 'NspCrypto', 'Nacp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'VersionExtras', 'Streams', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Verdict', 'GameList', 'Frontend')
+        mods = ('Nup', 'Npdm', 'Nsp', 'Pace', 'NspCrypto', 'Nacp', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'VersionExtras', 'Streams', 'ShaderLibs', 'ShaderFailures', 'PickedPath', 'CopyPlan', 'Verdict', 'GameList', 'Frontend')
         subprocess.run(['javac', '-Xlint:all', '-Xlint:-deprecation', '-d', str(cls.t / 'classes')] + [str(SRC / f'{c}.java') for c in mods] + [str(SRC / 'Words.java'), str(TEST), str(cls.t / 'BuildConfig.java')],
                        check=True, capture_output=True, text=True)
 

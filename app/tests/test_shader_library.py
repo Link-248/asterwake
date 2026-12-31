@@ -153,7 +153,7 @@ class Launcher(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix='shlibs_'))
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(cls.tmp / 'classes'), str(SRC), str(SRC.with_name('Pace.java')), str(WORDS), str(TEST)], check=True, capture_output=True, text=True)
+        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(cls.tmp / 'classes'), str(SRC), str(SRC.with_name('Pace.java')), str(SRC.with_name('ShaderFailures.java')), str(WORDS), str(TEST)], check=True, capture_output=True, text=True)
 
     @classmethod
     def tearDownClass(cls): shutil.rmtree(cls.tmp, ignore_errors=True)
@@ -163,6 +163,15 @@ class Launcher(unittest.TestCase):
                            capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.rstrip('\n').split(' ', 1)[1]
+
+    def test_failures_are_grouped_by_reason_without_paths(self):
+        """What a report says about shaders that were not converted: one line a reason, the most frequent first, nothing of the phone's files in it"""
+        rows = [('00000000000000a%d' % i, 'cs', 'translation failed', f'Unknown opcode 0x{i}f at 0x{i}00 (/data/user/0/app/cache/b_{i}/job.json)') for i in range(3)]
+        rows.append(('00000000000000b0', 'ps', 'spirv-val failed', 'line 12: %45 is no pointer'))
+        path = self.tmp / 'failed.tsv'; path.write_text(''.join('\t'.join(r) + '\n' for r in rows))
+        self.assertEqual(self.java('failures', path).split('\n'),
+                         ['3 cs, translation failed: Unknown opcode # at # (<path>) (e.g. 00000000000000a0)', '1 ps, spirv-val failed: line #: # is no pointer (e.g. 00000000000000b0)'])
+        self.assertEqual(self.java('failures', self.tmp / 'none.tsv'), '')
 
     def test_card_updating_text(self):
         # the game card's state while the background shader update runs (MainActivity.updateTick)

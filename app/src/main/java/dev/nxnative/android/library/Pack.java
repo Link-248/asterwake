@@ -344,6 +344,12 @@ public final class Pack {
         return Words.s("prepare_32bit", "This is a 32-bit game. Support for these is new and experimental: it may not start, look wrong or stop.") + (missing == null ? "" : " " + missing);
     }
 
+    /** Why the shaders {@link #incomplete} counts were not converted, for the log ({@link ShaderFailures}) */
+    public static List<String> notConverted(File dir, String titleId) {
+        File lib = libraryOf(dir) != null ? libraryOf(dir) : playableLibrary(dir, titleId);
+        return lib == null ? new ArrayList<>() : ShaderFailures.lines(new File(lib.getParentFile(), "failed.tsv"));
+    }
+
     /** Whether the search left files of this game out: it plays, but is not called ready */
     public static boolean filesMissing(File dir, String titleId) {
         Profile p = profileFor(dir, titleId);

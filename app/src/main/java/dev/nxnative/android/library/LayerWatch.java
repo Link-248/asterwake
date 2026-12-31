@@ -206,6 +206,7 @@ public final class LayerWatch {
         }
         boolean gaveUp = emptyRuns >= MAX_EMPTY_RUNS || killedRuns >= MAX_KILLED_RUNS;   // (a watcher that gave up, e.g. the packer was killed by battery or RAM-saver limits, no longer claims shaders are being built)
         boolean busy = LayerPending.building(root, System.currentTimeMillis());   // the packer is still on the last run: no new start, and no empty run counted
+        if (scan.failed > Math.max(0, nFailed)) for (String why : LayerPending.failures(root, version)) Native.note("shader layer, not converted: " + why);
         nPending = n; nBuilt = scan.built; nFailure = scan.firstFailure; nFailed = scan.failed;
         nGaveUp = gaveUp; nPaused = n == 0 ? null : full ? LayerStatus.STORAGE : paused;
         long wait = LayerStatus.retryWait(emptyRuns, killedRuns, RETRY_MS, RETRY_SLOW_MS);

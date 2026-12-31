@@ -6,6 +6,7 @@ import java.util.List;
 /**
  * ShaderLibs on the JVM, driven by app/tests/test_shader_library.py (which writes the libraries with the tools' own header layout). Commands, one per run:
  * <pre>
+ * failures &lt;failed.tsv&gt;                               → its groups, a line each (ShaderFailures)
  * header &lt;dmsh_vk.lib&gt;                                → "header version game inputs abi" (fields tab-separated; "null" when not a library)
  * playable &lt;pack&gt; &lt;title ID&gt; &lt;current&gt; &lt;abi&gt;            → "playable &lt;the v-V folder's name&gt;" or "playable none"
  * optional &lt;pack&gt; &lt;title ID&gt; &lt;current&gt; &lt;abi&gt; &lt;inputs&gt; [env]  → "optional &lt;the v-V folder's name&gt;" or "optional none" (ShaderLibs.optionalUpdate)
@@ -30,6 +31,9 @@ public final class ShaderLibsJvmTest {
                 System.out.println(h == null ? "header null" : "header " + String.join("\t", h.vkChain, h.game, h.inputs, h.abi));
                 break;
             }
+            case "failures":
+                System.out.println("failures " + String.join("\n", ShaderFailures.lines(new File(a[1]))));
+                break;
             case "scan": {
                 File f = ShaderLibs.playableScan(new File(a[1]), a[2], a[3], a[4], a[5], Integer.parseInt(a[6]));
                 System.out.println("scan " + (f == null ? "none" : f.getParentFile().getName()));
