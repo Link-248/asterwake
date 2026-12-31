@@ -53,14 +53,14 @@ app/src/main/java/dev/nxnative/android/ui/Ui.java 1244
 app/src/main/java/dev/nxnative/android/updates/ReleaseNotes.java inline 64
 app/src/main/java/dev/nxnative/android/updates/ReportLog.java compact 65
 app/src/ondevice/java/dev/nxnative/android/NxConvertService.java run 86
-app/src/ondevice/java/dev/nxnative/android/PackService.java 2418  # its size on 2026-12-30, when the limits became exact
+app/src/ondevice/java/dev/nxnative/android/PackService.java 2421  # failed shaders are tried again with a newer converter
 app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
 app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
 app/src/ondevice/java/dev/nxnative/android/PackService.java step 400  # its size on 2026-12-30, when the limits became exact
-app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
+app/src/ondevice/java/dev/nxnative/android/PackService.java work 176  # failed shaders are tried again with a newer converter
 app/src/ondevice/java/dev/nxnative/android/library/Job.java 1384  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
-app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2217
+app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2232  # failed shaders are tried again with a newer converter
 platform/android/ondevice/spv_words.c drop 61
 platform/android/ondevice/spv_words.c promote 145
 platform/android/tools/thor-turnip/universal/patches/android/aimapper/u_gralloc_aimapper.c aimapper_get_buffer_basic_info 212
@@ -127,7 +127,7 @@ prepare/shaders/spv_locals.py _promote_function 74
 prepare/shaders/spv_reduce.py warp_reduces 87
 prepare/shaders/vk_finish.py finish 89
 prepare/shaders/vk_publish.py publish 107  # its size on 2026-12-30, when the limits became exact
-prepare/shaders/vk_resume.py resume 61
+prepare/shaders/vk_resume.py resume 62  # failed shaders are tried again with a newer converter
 prepare/shaders/vk_workers.py run_worker 62
 prepare/survey/game.py header 347
 runtime/base/generic_profile.c parse 75

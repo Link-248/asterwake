@@ -279,6 +279,53 @@ public final class LayerGuard {
         return null;
     }
 
+    /** Beside a library Prepare made: the converter that last tried every shader of it (BuildConfig.NX_CONVERTER) */
+    static final String CONVERTER_FILE = "converter.txt";
+
+    /**
+     * Whose good shaders this app recognises by their hashes: a library with this in its inputs.tsv (dmsh_chain.py write_stamp), or one in a pack 2.0.0 to 2.0.5 made
+     * (prepare_shaders.py RELEASED). The hashes of any other older one cover that app's own tool files
+     */
+    private static final String MATCHABLE = "(prepare/shaders/dmsh_chain.py inputs)", RELEASED = "app 2\\.0\\.[0-5]";
+
+    /**
+     * Whether the library lacks shaders, or holds some with an image that has no place, that another converter than this app's made of them: this one may do better. Not for a
+     * library whose good shaders this app could not recognise: it would make them all again
+     */
+    public static boolean retry(File lib, String converter, String madeBy) {
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(new File(lib.getParentFile(), CONVERTER_FILE).toPath());
+            if (converter.equals(new String(b, java.nio.charset.StandardCharsets.US_ASCII).trim())) return false;
+        } catch (IOException e) { /* made before the file was written: not tried */ }
+        try {
+            byte[] b = java.nio.file.Files.readAllBytes(new File(lib.getParentFile(), "inputs.tsv").toPath());
+            if (!new String(b, java.nio.charset.StandardCharsets.UTF_8).contains(MATCHABLE) && !madeBy.matches(RELEASED)) return false;
+        } catch (IOException e) { return false; }
+        return ShaderLibs.failed(lib) > 0 || anyUnplaced(lib);
+    }
+
+    /** This app's converter tried every shader of the library */
+    public static void tried(File lib, String converter) throws IOException {
+        java.nio.file.Files.write(new File(lib.getParentFile(), CONVERTER_FILE).toPath(), converter.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
+
+    /** Whether the library has a compute shader with an image that has no place ({@link #unplacedImage}); false when it cannot be read */
+    private static boolean anyUnplaced(File lib) {
+        try (RandomAccessFile f = new RandomAccessFile(lib, "r")) {
+            long[] t = entries(f, null);
+            if (t == null) return false;
+            byte[] some = new byte[ENTRY_SIZE * 4096];
+            for (long i = 0; i < t[0]; i += 4096) {
+                int n = (int) Math.min(4096, t[0] - i);
+                f.seek(t[1] + i * ENTRY_SIZE);
+                f.readFully(some, 0, n * ENTRY_SIZE);
+                for (int k = 0; k < n; k++) if (some[k * ENTRY_SIZE + 16] == STAGE_CS
+                        && unplacedImage(f, t[2], java.util.Arrays.copyOfRange(some, k * ENTRY_SIZE, (k + 1) * ENTRY_SIZE))) return true;
+            }
+        } catch (IOException e) { /* the library's own checks say what is wrong with it */ }
+        return false;
+    }
+
     /** Whether the entry is a compute shader with an image the translator tied to no slot: the host takes the library to lack it (vka_shlib.h vka_shlib_unplaced_image) */
     static boolean unplacedImage(RandomAccessFile f, long bindOff, byte[] entry) throws IOException {
         if (entry[16] != STAGE_CS) return false;

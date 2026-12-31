@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 import javatext
 import launcher_src
+import prepare  # noqa: F401 (its folders)
+import dmsh_chain
 
 WORDS = launcher_src.APP / 'main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 J = launcher_src.APP
@@ -434,6 +436,28 @@ class Details extends Panel {
             self.library(lib, game, (image, other)); self.without_image_slot(lib, [image])
             self.assertEqual(self.java('drop', layer, lib, game), '1')
             self.assertEqual([p.stem for p in (layer / 'req').glob('*.ctl')], [image])
+
+    def test_another_converter_goes_over_a_library_that_lacks_shaders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp) / 'v-a/dmsh_vk.lib'; lost = lib.with_name('failed.tsv')
+            keys = [f'{i:016x}' for i in range(1, 5001)]   # (more than one read of the table)
+            self.library(lib, '0000000000000001', keys)
+            dmsh_chain.write_stamp(str(lib.parent), '0000000000000001', 'abcdef012345')
+            self.assertEqual(self.java('again', lib, 'new'), 'false')   # a whole library
+            lost.write_text('00000000000000aa\tcs\ttranslation failed\twhy\n')
+            self.assertEqual(self.java('again', lib, 'new'), 'true')
+            stamp = lib.with_name('inputs.tsv'); now = stamp.read_text()
+            stamp.write_text(now.replace('prepare/shaders/', 'dm/gfx/tools/'))   # as every version up to 2.0.5: the hashes of a build that is none of the releases match nothing here, all shaders would be made again
+            self.assertEqual([self.java('again', lib, 'new', by) for by in ('app 1.3.4-dev', 'app 2.0.5', 'app 2.0.0', 'app 2.0.6', '')],
+                             ['false', 'true', 'true', 'false', 'false'])   # prepare_shaders.py knows what 2.0.0 to 2.0.5 wrote
+            stamp.unlink(); self.assertEqual(self.java('again', lib, 'new'), 'false')
+            stamp.write_text(now)
+            self.java('tried', lib, 'new')
+            self.assertEqual([self.java('again', lib, c) for c in ('new', 'newer')], ['false', 'true'])   # once for each converter
+            lost.unlink()
+            self.assertEqual(self.java('again', lib, 'newer'), 'false')
+            self.without_image_slot(lib, keys[-1:])
+            self.assertEqual([self.java('again', lib, c) for c in ('new', 'newer')], ['false', 'true'])
 
     def test_another_app_version_builds_again_what_a_failure_shaped(self):
         # The vertex shader drawn with a failed pixel shader was built without its inputs; a compute shader built without its image did not fail

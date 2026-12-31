@@ -15,6 +15,7 @@ import dev.nxnative.android.library.Edition;
 import dev.nxnative.android.library.GameList;
 import dev.nxnative.android.library.GpuCacheLease;
 import dev.nxnative.android.library.Job;
+import dev.nxnative.android.library.LayerGuard;
 import dev.nxnative.android.library.Outputs;
 import dev.nxnative.android.library.PackLock;
 import dev.nxnative.android.library.PackPolicy;
@@ -1074,6 +1075,8 @@ public final class PackService extends Service {
                 if (s.equals("rewrite")) j.codeModules(Outputs.codeModules(j.pack()));   // what the pack step and a later check of this step look for
                 save(j, true);
                 if (s.equals("split")) dropScan(j);   // recorded done
+                File made = s.equals("pack") && !j.keepsShaders() && !j.codeOnly() && !engine.simulated() ? Pack.libraryOf(j.pack()) : null;
+                if (made != null) LayerGuard.tried(made, BuildConfig.NX_CONVERTER);   // what failed is not tried again before the converter changes
             }
             if (j.next() < 0) {
                 if (j.preparesGpu() && !j.gpuCompleteFor(this)) {

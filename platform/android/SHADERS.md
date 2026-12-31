@@ -50,6 +50,10 @@ Prepare can reuse individual entries. `prepare_shaders.py` looks up hashes saved
 
 `shader_library.py` hashes the entry with file positions zeroed, its bindings, c1 bytes and each variant's uncompressed SPIR-V. Compression and file layout do not affect the comparison. The builder copies only a matching entry. If it has no expected hash or finds no match, it translates the shader unless it already has a valid result.
 
+### Failed shaders and a newer converter
+
+`failed.tsv` beside a library lists the shaders it was made without. A fix in the translator does not raise `DM_SHADERS_VERSION` when it only converts what failed before, so nothing else would be made again. `converter.txt` beside the library names the converter that last tried them (`BuildConfig.NX_CONVERTER`: the translator's source digest and the SPIR-V passes). When this app has another one and the library lacks shaders, or holds a compute shader with an image tied to no slot, the game's automatic update runs the shader steps again (`LayerGuard.retry`, `Ondevice.failedOld`). The good entries are kept by their hashes, so only the rest is translated. A game whose hashes are gone, or were written before 2.0.6 by an app other than 2.0.0 to 2.0.5 (they covered that app's own tool files, so none would match and every shader would be made again), is left alone: the shader layer converts what it asks for in play.
+
 ### Sampled keep
 
 `ShaderLibs.sampleCandidate` looks for an optional update when the current file is absent and there is no verdict for this pair of versions. `DM_SHADER_SAMPLE=0` turns the check off.

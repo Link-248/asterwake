@@ -25,6 +25,7 @@ import dev.nxnative.android.library.GameMeta;
 import dev.nxnative.android.library.HomeScreen;
 import dev.nxnative.android.library.Job;
 import dev.nxnative.android.library.LayerDir;
+import dev.nxnative.android.library.LayerGuard;
 import dev.nxnative.android.library.LayerKept;
 import dev.nxnative.android.library.LayerPending;
 import dev.nxnative.android.library.LayerStatus;
@@ -649,6 +650,20 @@ public final class Ondevice {
     }
 
     /**
+     * Whether shaders of this pack failed in an older app version, or came out with an image that has no place, and this app's converter has not tried them (LayerGuard.retry): the
+     * shader steps run again. The good ones are taken from the pack's library by their hashes, so only where Prepare kept those (PackService shader-index); without them every
+     * shader would be made again, and the run-time layer converts what the game asks for instead. Reads files: off the main thread
+     */
+    static boolean failedOld(Context c, File dump, File packDir, String titleId) {
+        File lib = Pack.libraryOf(packDir);
+        String[] index = lib == null ? null : new File(c.getNoBackupFilesDir(), "shader-index/" + titleId).list();
+        try {
+            return index != null && index.length > 0 && LayerGuard.retry(lib, BuildConfig.NX_CONVERTER, Pack.read(packDir).madeBy)
+                    && DumpLayout.Split.from(dump) == null && ownPack(dump, packDir, titleId);
+        } catch (IOException e) { return false; }
+    }
+
+    /**
      * Whether the pack lists its shader pairs by an older rule than this app's search, or not at all: its files are searched again (split, pack), its code and shaders
      * stay. Only where the list is used: parts made before play. (A dump in two archives redoes everything for it: left out.) Reads files: off the main thread
      */
@@ -685,7 +700,7 @@ public final class Ondevice {
 
         Refresh(Context c, File dump, File pack, String id, boolean code, boolean wanted) {
             this.code = code;
-            shaders = wanted || unreadOld(c, dump, pack, id);
+            shaders = wanted || unreadOld(c, dump, pack, id) || failedOld(c, dump, pack, id);
             pairs = !shaders && pairsOld(c, dump, pack, id);
         }
 

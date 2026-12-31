@@ -1620,6 +1620,7 @@ class DumpLayout { static class Split { static Split from(File f) { return null;
 class PackCheck { static Boolean code(Context c, Pack p, File dump) { return true; } }
 class Ondevice {
     static boolean ownPack(File d, File p, String id) { return true; }
+    static boolean failedOld(Context c, File d, File p, String id) { return false; }
     static boolean pairsOld(Context c, File d, File p, String id) { return false; }
 """ + home + """
     }
