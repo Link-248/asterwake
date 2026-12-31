@@ -42,6 +42,8 @@
 #define VKA_MEMU_R_WANT 27        // out: mesh workgroups asked for, before the arena's room cut them
 #define VKA_MEMU_R_MESH_XA 28     // out: the mesh dispatch {x, y, z} again (words 28-30), at a 16-byte boundary of the record: an indirect dispatch whose arguments are not at one costs Turnip two waits for an idle GPU each (DM_VK_MEMU_ARG_ALIGN)
 
+#define VKA_MEMU_R_SHADER 31      // in: the low half of the key of the draw's task or mesh shader (the log)
+
 #define VKA_MEMU_F_TASK 1         // a task program runs first (its mesh workgroups found by the distribution pass)
 #define VKA_MEMU_F_INDEXED 2      // indexed triangles: the vertex and index regions apart, the indices the arena's vertex numbers (VBASE / VW + workgroup x MAXV + v)
 #define VKA_MEMU_F_INTERLEAVED 4  // one slot of VSTRIDE words per mesh workgroup (vertices, then primitives), its base a multiple of the slot: the vertex shader finds it from VertexIndex
@@ -68,7 +70,11 @@
 #define VKA_MEMU_CTL_ASKED 1      // the most the counter would have reached in this submission (the room asked for: its largest batch's)
 #define VKA_MEMU_CTL_MESH_WG 2    // mesh workgroups that ran in this submission (each draw's first workgroup adds the draw's; the statistics)
 #define VKA_MEMU_CTL_TASK_WG 3    // task workgroups that ran
-#define VKA_MEMU_CTL_SINGLE 4     // largest single draw cut to the arena size, in words before the cut (saturating)
+#define VKA_MEMU_CTL_SINGLE 4     // largest single draw cut to the arena size, in words before the cut
+#define VKA_MEMU_CTL_WILD 5       // counts no game may ask for, taken as 0 in this submission: a task's mesh workgroups past VKA_MEMU_MESH_MOST, a draw's whose tasks or output no arena can hold
+#define VKA_MEMU_CTL_WILD_KEY 6   // one of them: its record's VKA_MEMU_R_SHADER
+#define VKA_MEMU_CTL_WILD_COUNT 7 // and the count
+#define VKA_MEMU_MESH_MOST 65534  // the most mesh workgroups of one task: the library's task modules cut a count to 65535, so one that is not a count arrives as that
 
 // Set 0 bindings of the converted modules and of the generated vertex shaders: past every stage range the library uses (compute takes range 0, task 1, mesh 0)
 #define VKA_MEMU_CTL_BINDING 381  // the converted modules only: the arena's control words (the workgroup counts)

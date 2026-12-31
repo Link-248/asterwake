@@ -25,6 +25,10 @@ static inline int vka_auto_adreno(const char *device) { int m = 0; return device
 // Turnip on an Adreno 845 or 850 hangs in the first scene whose render conditions the GPU decides (Ocarina of Time; games without such conditions run)
 enum { VKA_ADRENO_NO_PREDICATE = 845 };
 static inline int vka_auto_rc_gpu(int adreno) { return adreno < VKA_ADRENO_NO_PREDICATE; }
+// Mesh draws through compute on an Adreno 850 read impossible workgroup counts and lose their geometry (Ocarina of Time, Qualcomm's driver). Until it is known which of the
+// faster forms does it, that generation runs a task or mesh workgroup alone, to its end, one dispatch a draw: DM_VK_MEMU_PAIR, DM_VK_EARLY_OUT and DM_VK_MEMU_MANY
+enum { VKA_ADRENO_PLAIN_MESH = 845 };
+static inline int vka_auto_mesh_forms(int adreno) { return adreno < VKA_ADRENO_PLAIN_MESH; }
 
 typedef struct {
     int driver_id;          // VkPhysicalDeviceDriverProperties.driverID
@@ -69,6 +73,10 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(t, "DM_VK_UNPLACE_ASYNC", 1, NULL);                                                         // vka_dev.c, vka_mem.c
     VKA_AUTO_ADD(t && in->a8xx, "DM_VK_KGSL_PRIO", 1, "Adreno 8xx");                                        // vka_dev.c vka_kgsl_before
     VKA_AUTO_ADD(q && in->prof_one_lane, "DM_VK_ONE_LANE", 1, "the profile's subgroup_one_lane");            // vka_shader.c one_lane_env
+    const int plain = in->memu && !vka_auto_mesh_forms(in->adreno);
+    VKA_AUTO_ADD((q || t) && plain, "DM_VK_MEMU_PAIR", 0, "Adreno 845 and later");                           // vka_memu.c memu_make_cs
+    VKA_AUTO_ADD((q || t) && plain, "DM_VK_EARLY_OUT", 0, "Adreno 845 and later");                           // vka_memu.c memu_make_cs
+    VKA_AUTO_ADD((q || t) && plain, "DM_VK_MEMU_MANY", 0, "Adreno 845 and later");                           // vka_memu.c vka_memu_many_now
     VKA_AUTO_ADD(q, "DM_VK_GS_FILL", 1, NULL);                                                               // vka_shader.c gs_fill
     VKA_AUTO_ADD(q && !in->memu && in->prof_prepass_cut, "DM_VK_MESH_PREPASS_SKIP", 1, "the profile's mesh_prepass_cut, mesh shaders on");   // vka_draw.c mesh_cut
     VKA_AUTO_ADD(q && in->prof_oq_split, "DM_VK_OQ_SPLIT_PASS", 1, "the profile's occlusion_split_pass");   // vka_exec.c oq_report

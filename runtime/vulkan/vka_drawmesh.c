@@ -389,7 +389,7 @@ static int memu_helper(int dist) {
     for (int first = 0; first < MB.o.n;) {
         int n = dist && MB.guard && MB.pending ? memu_dist_range(MB.missing, MB.o.n, &first) : MB.o.n;
         if (!n) break;
-        uint32_t pc[4] = {(uint32_t)first, (uint32_t)n, MB.cap, 0};
+        uint32_t pc[4] = {(uint32_t)first, (uint32_t)n, MB.cap, MB.plan.maxw};
         vk.vkCmdPushConstants(g_draw_cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc);
         vk.vkCmdDispatch(g_draw_cb, dist ? (uint32_t)n : ((uint32_t)n + 63) / 64, 1, 1);
         crash_dispatch(dist ? "mesh distribution" : "mesh setup", 0);
@@ -487,7 +487,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         if (ts) { c5[5] = E->tcs; if (!vka_layout_of(c5, 1, &E->tl) || !(E->tp = vka_cs_pipeline(E->tcs, &E->tl))) return 1; }
         vka_memu_rec_mesh(&mi->L, r);
         r[VKA_MEMU_R_FLAGS] |= (ts ? VKA_MEMU_F_TASK : 0) | (MB.search ? 0 : VKA_MEMU_F_SEARCH_FULL) | (E->mcs->memu_pair ? VKA_MEMU_F_PAIR_MESH : 0) | (ts && E->tcs->memu_pair ? VKA_MEMU_F_PAIR_TASK : 0); r[VKA_MEMU_R_WT] = ts ? ti->L.payload_words : 0;
-        r[VKA_MEMU_R_MAXG] = V.cs_groups < 65535 ? V.cs_groups : 65535;
+        r[VKA_MEMU_R_MAXG] = V.cs_groups < 65535 ? V.cs_groups : 65535; r[VKA_MEMU_R_SHADER] = (uint32_t)(ts ? ts : ms)->key;
         if (dw->ind) {   // {count, first}, as the GPU holds it now
             VkDeviceSize dst = MB.rec.off + ((VkDeviceSize)E->rec * VKA_MEMU_REC_WORDS + VKA_MEMU_R_COUNT) * 4;
             int d3 = dw->instances == NVN_MESH_3D_IND, copied;

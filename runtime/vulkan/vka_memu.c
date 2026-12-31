@@ -12,6 +12,7 @@
 #include "vka_memu.h"
 #include "vka_memu_abi.h"
 #include "vka_memu_size.h"
+#include "vka_auto.h"
 #include "vka_memu_helpers_spv.h"
 #include "vka_spvpatch.h"
 #include "vka_pwlist.h"
@@ -98,15 +99,15 @@ static int many_fits(const vka_shader *s) {
     return ub * most <= l->maxPerStageDescriptorUniformBuffers && ub * most <= l->maxDescriptorSetUniformBuffers &&
            sb * most + 4 <= l->maxPerStageDescriptorStorageBuffers && sb * most + 4 <= l->maxDescriptorSetStorageBuffers && (ub + sb) * most + 4 <= l->maxPerStageResources;
 }
-int vka_memu_many_now(void) { return V.memu_many_can ? VKA_ENV("DM_VK_MEMU_MANY", 1) : 0; }
+int vka_memu_many_now(void) { return V.memu_many_can ? VKA_ENV("DM_VK_MEMU_MANY", vka_auto_mesh_forms(V.adreno)) : 0; }
 static vka_shader *memu_make_cs(vka_shader *s, int gl, int soa, int many, int trial) {
     if (many && !many_fits(s)) return NULL;
     char err[256] = ""; size_t nb = 0, fn = 0, on = 0;
     uint32_t *w = vka_shader_memu_words(s, &nb, err, sizeof err);
-    size_t en = 0; uint32_t *ew = w && VKA_ENV("DM_VK_EARLY_OUT", 1) && !vka_shader_cs_short() && (V.subgroup_ops & VK_SUBGROUP_FEATURE_VOTE_BIT) ? vka_spv_early(w, nb / 4, &en) : NULL;   // before the conversion: after it nothing says where the shader gives up (not with vka_spv_lanes32: half a workgroup must not leave before its barriers)
+    size_t en = 0; uint32_t *ew = w && VKA_ENV("DM_VK_EARLY_OUT", vka_auto_mesh_forms(V.adreno)) && !vka_shader_cs_short() && (V.subgroup_ops & VK_SUBGROUP_FEATURE_VOTE_BIT) ? vka_spv_early(w, nb / 4, &en) : NULL;   // before the conversion: after it nothing says where the shader gives up (not with vka_spv_lanes32: half a workgroup must not leave before its barriers)
     size_t vn = 0; uint32_t *vw = w && VKA_ENV("DM_VK_MEMU_VSTORE", 1) ? vka_spv_vstore(ew ? ew : w, ew ? en : nb / 4, &vn) : NULL;
     const struct { const uint32_t *w; size_t n; } form[3] = { { vw, vn }, { ew, en }, { w, nb / 4 } };
-    int may_pair = VKA_ENV("DM_VK_MEMU_PAIR", 1) && vka_shader_cs_64() && V.props.limits.maxComputeWorkGroupInvocations >= 64, paired = 0;
+    int may_pair = VKA_ENV("DM_VK_MEMU_PAIR", vka_auto_mesh_forms(V.adreno)) && vka_shader_cs_64() && V.props.limits.maxComputeWorkGroupInvocations >= 64, paired = 0;
     uint32_t *fz = NULL, *o = NULL;
     for (int i = 0; i < 3 && !o; i++) {   // (a rewrite that does not convert: the form before it)
         const uint32_t *x = form[i].w; size_t xn = form[i].n; if (!x) continue;
@@ -316,13 +317,20 @@ static void hint_load(void) {
     fclose(f);
     VLOGQ(draw, "mesh draws through compute: arena sizes of earlier runs from %s (at most %.1f MiB asked), used for the first %d frames", g_hint_path, mb, HINT_FRAMES);
 }
+// Counts that cannot be a game's (memu_common.glsl wild), taken as 0 so that the submission's other draws keep their room: named, as the driver or a shader before them is at fault
+static void wild_note(const arena *a) {
+    static uint64_t subs; uint32_t n = a->cp[VKA_MEMU_CTL_WILD]; if (!n) return;
+    subs++; if (subs > 4 && (subs & (subs - 1))) return;
+    VRED("mesh draws through compute: frame %llu had %u workgroup counts no game asks for (shader ........%08x: %u), taken as 0: their meshes are left out; submissions with such counts: %llu",
+         (unsigned long long)a->frame, n, a->cp[VKA_MEMU_CTL_WILD_KEY], a->cp[VKA_MEMU_CTL_WILD_COUNT], (unsigned long long)subs);
+}
 // The finished submissions' arenas: what each asked for, once
 static void harvest(uint64_t done, uint32_t start, uint32_t maxw, int predict, const char *lim) {   // lim: what set maxw (the log)
     int keep = 0;
     for (int i = 0; i < NARENA; i++) {
         arena *a = &g_ar[i];
         if (!a->cp || a->used || a->seen || a->fence > done) continue;
-        a->seen = 1;
+        a->seen = 1; wild_note(a);
         uint32_t batch = a->cp[VKA_MEMU_CTL_ASKED]; int s = a->slot;
         uint64_t asked = vka_memu_size_request(batch, a->cp[VKA_MEMU_CTL_SINGLE], maxw);
         g_wg_mesh += a->cp[VKA_MEMU_CTL_MESH_WG]; g_wg_task += a->cp[VKA_MEMU_CTL_TASK_WG]; g_words += batch;   // (every word handed out is written: whole vertex slots, every index)
