@@ -63,6 +63,27 @@ class Npdm(unittest.TestCase):
         self.assertTrue(pg.aarch64(Path(self.tmp.name) / 'missing.npdm'))
 
 
+class HeapImports(unittest.TestCase):
+    def test_heap_request_from_a_loaded_module(self):
+        def capacity(*, main=(), nro=()):
+            facts = {
+                'mods': {
+                    'main': {'imports': set(main), 'bss': 0, 'far': False},
+                    'subsdk0': {'kind': 'engine', 'imports': {pg.HEAP_API}, 'exports': {'engine_start'}, 'bss': 0, 'far': False},
+                },
+                'romfs': {'root': set(), 'exts': {}},
+                'sysres': 0,
+            }
+            keys = pg.guess(facts, hooks=set(), nro_imports=set(nro))
+            return int(keys['mem_reserve'][0], 0) - 0x10000000 - int(keys['mem_alias'][0], 0) - int(keys['mem_stack'][0], 0)
+
+        direct = capacity(main=[pg.HEAP_API])
+        self.assertGreaterEqual(direct, 512 * pg.MiB)
+        self.assertEqual(capacity(), 256 * pg.MiB)   # the engine library stays out
+        with self.subTest('required library'): self.assertEqual(capacity(main=['engine_start']), direct)
+        with self.subTest('NRO'): self.assertEqual(capacity(nro=[pg.HEAP_API]), direct)
+
+
 class UnrealMemory(unittest.TestCase):
     def test_initial_heap_fits_beside_the_engine_region(self):
         facts = {

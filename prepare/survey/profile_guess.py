@@ -89,9 +89,20 @@ def aarch64(path):   # main.npdm's flags (META +0xc) bit 0, Is64BitInstruction; 
     return d[:4] != b'META' or bool(d[0xc] & 1)
 
 
+def startup_sdk(modules, stamps):
+    """The SDK image first, then the module supplying the OS entry point (guest/module_sdk.h)."""
+    sdk = stamps.get('sdk', (0, False))
+    if any(sdk): return sdk
+    for name in sorted(stamps, key=load_order):
+        m = modules[name]
+        if name != 'rtld' and m['kind'] not in GPU_DRIVERS and 'nnosInitialize' in m['exports']: return stamps[name]
+    return sdk
+
+
 def facts_of(exefs, romfs, npdm_info=None):
     """What the profile rules (and the survey report) need from a game's code modules and RomFS"""
     exefs = Path(exefs)
+    stamps = {}
     F = {'mods': {}, 'ounce': False, 'markers': {}, 'sdkver': set(), 'comps': set(), 'unity': set(), 'glslc': 0, 'glsl_src': 0, 'gl_names': 0, 'gl_src': 0, 'sysres': 0, 'program': None}
     for p in sorted(exefs.iterdir()):
         if not p.is_file(): continue
@@ -103,8 +114,12 @@ def facts_of(exefs, romfs, npdm_info=None):
         m = F['mods'][p.name] = {'bid': bid, 'sizes': szs, 'bss': bss, 'far': end > 0x7000000,   # far: the patch area goes before the base (patch_nso.py FAR), the bss counts as used memory (hle_svc.c big_bss_bytes)
                                  'imports': {s for s, defined, _ in syms if not defined}, 'exports': {s for s, defined, bind in syms if defined and bind in (1, 2)},
                                  'comps': {c.decode().rsplit('-', 1)[0] for c in re.findall(rb'NintendoSDK_(?!nnSdk)\w+-[0-9_]+', img)}}
-        F['sdkver'] |= {v.decode() for v in re.findall(rb'(?i)NintendoSDK_nnSdk-(?:[A-Za-z]+_)?([0-9][0-9_]*)', img)}   # SDK 12 spells it NintendoSdk_, SDK 16 NintendoSDK_; Switch 2 SDKs name a variant first (nnSdk-Generic_19_3_3, as loader.c dm_sdk_major)
-        if p.name == 'sdk': F['ounce'] = b'spec: Ounce' in img   # built for the Switch 2 (loader.c dm_sdk_ounce)
+        versions = re.findall(rb'(?i)NintendoSDK_nnSdk-(?:[A-Za-z]+_)?([0-9][0-9_]*)', img)
+        F['sdkver'].update(v.decode() for v in versions)
+        if p.name == 'sdk' or 'nnosInitialize' in m['exports']:
+            # SDK 0.12 uses the old ABI. Keep zero for a missing tag.
+            major = max(1, int(versions[0].split(b'_')[0])) if versions else 0
+            stamps[p.name] = (major, b'spec: Ounce' in img)
         F['comps'] |= {c.decode() for c in re.findall(rb'SDK MW\+Nintendo\+([\w]+-[0-9_]+)', img)}
         for pat, name in MARKERS:
             if pat in img: F['markers'].setdefault(name, []).append(p.name)
@@ -116,8 +131,7 @@ def facts_of(exefs, romfs, npdm_info=None):
         m['kind'] = {'main': 'the game', 'sdk': 'nnSdk', 'rtld': 'rtld'}.get(p.name) or kind(m)
         del img, syms   # release this module before decompressing the next
     F['sysres'], F['program'] = npdm_info if npdm_info else npdm(exefs / 'main.npdm')
-    major = {v.split('_')[0] for v in F['sdkver']}
-    F['sdk'] = min((int(v) for v in major if v.isdigit()), default=0)
+    F['sdk'], F['ounce'] = startup_sdk(F['mods'], stamps)
 
     # RomFS: counts by top level (two levels: Unity keeps everything under Data/), extension and header magic
     R = F['romfs'] = {'n': 0, 'bytes': 0, 'tops': collections.Counter(), 'topb': collections.Counter(), 'exts': collections.Counter(), 'extb': collections.Counter(), 'extc': collections.Counter(),
@@ -193,13 +207,13 @@ def host_hooks():   # the host's own functions for imports, leaving out the HLE_
     return nso_syms.host_hooks(str(Path(__file__).resolve().parents[2] / 'runtime'), forced=False)
 
 
-def guess(F, hooks=None, nro_imports=()):
-    """{key: (value, reason)} for the keys the files decide, in profile order; keys left out keep game.py's defaults"""
-    G, mods, R = {}, F['mods'], F['romfs']
-    imp = mods['main']['imports']
-    hooks = host_hooks() if hooks is None else hooks
-    preset = engine(F)
+# runtime/shell/main.c calls these exports by name, outside the import graph.
+STARTUP_EXPORTS = {'_init_libc0', 'nnosInitialize', '_init_libc1', 'nninitInitializeSdkModule', '_ZN2nn2os11SetHostArgcEi',
+                   '_ZN2nn2os11SetHostArgvEPPc', 'nninitStartup', '_init_libc2', 'nnMain'}
 
+
+def needed_modules(mods, hooks, nro_imports):
+    imp = mods['main']['imports']
     # Code modules: a subsdk main takes nothing from (nothing the host does not supply itself) is not loaded: NVIDIA's OpenGL / Vulkan drivers and the Vulkan loader under a Vulkan game
     # (the host's Vulkan layer answers main's vk* calls, and a loaded driver would take them first), GLSLC and nn::pcm under Super Mario Galaxy. The movie modules stay.
     # NVIDIA's OpenGL and Vulkan drivers are never loaded: they program the GPU through NvRm, which the host does not have. Absolum (FNA3D on NVN) imports EGL for SDL3's GL support, never used
@@ -211,8 +225,27 @@ def guess(F, hooks=None, nro_imports=()):
         supplied = hooks.union(*(mods[n].get('exports', ()) for n in keep))
         add = {n for n in mods if n not in keep and n != 'rtld' and mods[n]['kind'] not in GPU_DRIVERS
                and (want - supplied) & mods[n]['exports']}
-        if not add: break
+        if not add:
+            # A module already needed by the game may supply a startup symbol. Only
+            # after following those dependencies, add the first missing provider.
+            missing = STARTUP_EXPORTS.difference(*(mods[n].get('exports', ()) for n in keep))
+            if not missing: break
+            provider = next((n for n in sorted(mods, key=load_order) if n not in keep and n != 'rtld'
+                             and mods[n]['kind'] not in GPU_DRIVERS and missing & mods[n]['exports']), None)
+            if not provider: break
+            add = {provider}
         keep.update(add)
+    return keep
+
+
+def guess(F, hooks=None, nro_imports=()):
+    """{key: (value, reason)} for the keys the files decide, in profile order; keys left out keep game.py's defaults"""
+    G, mods, R = {}, F['mods'], F['romfs']
+    imp = mods['main']['imports']
+    hooks = host_hooks() if hooks is None else hooks
+    preset = engine(F)
+
+    keep = needed_modules(mods, hooks, nro_imports)
     order = sorted(keep, key=load_order)
     drop = [f'{n} ({mods[n]["kind"]})' for n in mods if n not in keep and n != 'rtld']
     G['modules'] = (' '.join(order), 'loaded module dependencies; omitted: ' + ', '.join(drop) if drop else 'loaded module dependencies')
@@ -229,9 +262,13 @@ def guess(F, hooks=None, nro_imports=()):
                ('sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for' if heap_api else
                 'never sets a heap: a 5 GB block with a 4.375 GB alias region, where the game maps its memory itself'))
     else:
+        # The kernel heap is process-wide. A launcher can leave the request to a library or NRO.
+        caller = 'main' if heap_api else 'a game module'
+        if not heap_api:
+            heap_api = HEAP_API in nro_imports or any(HEAP_API in mods[n].get('imports', ()) for n in keep)
         heap = max(0x10000000, -(-(pool - 64 * MiB - giant) // 0x10000000) * 0x10000000) if heap_api else 0x10000000
         mem = (0x30000000 + heap, 0x10000000, pool,
-               ('main sets a heap of at most the pool − 64 MB' + (f' − {giant // MiB} MB of bss (counted as used memory)' if giant else '') + f': a {heap // MiB} MB heap region')
+               (f'{caller} sets a heap of at most the pool − 64 MB' + (f' − {giant // MiB} MB of bss (counted as used memory)' if giant else '') + f': a {heap // MiB} MB heap region')
                if heap_api else 'main never sets a heap (its memory is its own bss): a 256 MB heap region')
     G['mem_reserve'] = (f'{mem[0]:#x}', mem[3]); G['mem_alias'] = (f'{mem[1]:#x}', ''); G['mem_stack'] = ('0x10000000', ''); G['app_pool'] = (f'{mem[2]:#X}'.replace('0X', '0x'), 'Switch 2 application pool estimate (9 GB)' if ounce else '')
     G['sys_resource'] = (f'{F["sysres"]:#x}', f'the NPDM declares {F["sysres"] // MiB} MB of system resource' + ('' if F['sysres'] else

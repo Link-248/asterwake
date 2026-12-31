@@ -5,6 +5,7 @@
 #define ARM32_WEAK __attribute__((weak))
 ARM32_WEAK int g_is_arm32;
 ARM32_WEAK uint8_t *g_guest32_base;
+ARM32_WEAK uint32_t g_arm32_main_stack;
 // loader.c: a module whose table says ARCH 32. Without the loader the first of them stops the program, so the others are never reached
 ARM32_WEAK void arm32_check_layout(const module_t *m, const char *path) { die("%s: %s is a 32-bit module, this program has no loader for it", path, m->name); }
 ARM32_WEAK void arm32_map_image(module_t *m, const char *dir) { (void)m; (void)dir; }

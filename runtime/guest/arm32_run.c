@@ -10,6 +10,7 @@
 
 int g_is_arm32;
 uint8_t *g_guest32_base;
+uint32_t g_arm32_main_stack = ARM32_MAIN_STACK;
 arm32_mod_desc_t *g_arm32_mod_dir[65536];
 
 static _Atomic uint32_t g_aux32_next = ARM32_AUX_START;
@@ -27,8 +28,11 @@ void arm32_runtime_init(void) {
         die("arm32: mprotect TLS pool failed (errno %d)", errno);
     if (mprotect(g_guest32_base + ARM32_AUX_START, ARM32_AUX_SIZE, PROT_READ | PROT_WRITE))
         die("arm32: mprotect aux pool failed (errno %d)", errno);
-    // Commit 4 MiB for the main thread's guest stack at the start of ARM32_STACK_START
-    if (mprotect(g_guest32_base + ARM32_STACK_START, ARM32_MAIN_STACK, PROT_READ | PROT_WRITE))
+    // The translated SP moves in the guest window. A larger host pthread stack cannot extend it.
+    const char *env = getenv("DM_NPDM_STACK");
+    uint64_t requested = env ? strtoull(env, NULL, 0) : 0;
+    if (requested > ARM32_MAIN_STACK && requested <= ARM32_STACK_SIZE) g_arm32_main_stack = ((uint32_t)requested + 0xfff) & ~0xfffu;
+    if (mprotect(g_guest32_base + ARM32_STACK_START, g_arm32_main_stack, PROT_READ | PROT_WRITE))
         die("arm32: mprotect main stack failed (errno %d)", errno);
     LOG("arm32: reserved 4 GiB guest window at %p", g_guest32_base);
 }

@@ -197,6 +197,7 @@ $(B)/t_server_environment: t_server_environment.c ../services/hle_offline.c ../s
 .PHONY: server-environment
 server-environment: $(B)/t_server_environment
 	$(B)/t_server_environment
+$(addprefix $(B)/,t_symbols t_jit t_module_pages t_nro t_version_extras t_arm32_load t_arm32_draw): ../guest/module_sdk.h
 $(B)/t_symbols: t_symbols.c ../guest/hle.c ../guest/loader.c ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-deprecated-declarations $(GINC) -o $@ t_symbols.c
 .PHONY: symbols
@@ -1054,7 +1055,7 @@ arm32-program: $(B)/t_arm32_load $(B)/arm32_xlate
 	for m in main sdk thumb/main thumb/sdk; do $(B)/arm32_xlate $(B)/arm32_program/$$m.nso $(B)/arm32_program/$$m || exit 1; done
 	for m in plugin thumb/plugin; do $(B)/arm32_xlate $(B)/arm32_program/$$m.nro $(B)/arm32_program/$$m || exit 1; done
 	$(B)/t_arm32_load $(B)/arm32_program
-	$(B)/t_arm32_load $(B)/arm32_program/thumb
+	DM_NPDM_STACK=6291456 $(B)/t_arm32_load $(B)/arm32_program/thumb
 $(B)/arm32_program/kinds.c: arm32_program/kinds.py ../../prepare/rewrite/arm32_thunks.py ../../prepare/rewrite/arm32_exceptions.py ../../prepare/rewrite/arm32_types.py $(wildcard ../*.c ../*.c ../nvn/*.c) | $(B)
 	python3 arm32_program/kinds.py $(B)/arm32_program
 ARM32_SRC = ../guest/hle_guestthread.c ../services/hle_swkbd.c ../guest/arm32_load.c ../guest/arm32_run.c ../guest/arm32_svc.c ../guest/arm32_bridge.c ../guest/arm32_custom.c ../guest/arm32_entry.S

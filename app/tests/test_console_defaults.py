@@ -38,7 +38,7 @@ static int plain, aligned, refuse; static size_t last_align;
 static void *sdk_plain(void *h, size_t n) { (void)h; (void)n; plain++; return (void *)0x1000; }
 static void *sdk_aligned(void *h, size_t n, size_t a) { (void)h; (void)n; aligned++; last_align = a; return refuse ? NULL : (void *)0x10000; }
 static void *module_sym(module_t *m, const char *n) { (void)m; return strstr(n, "Emm") ? (void *)sdk_aligned : (void *)sdk_plain; }
-static void *guest_sym(const char *n) { (void)n; return NULL; }
+static void *guest_sym(const char *n) { return strstr(n, "Emm") ? NULL : (void *)sdk_plain; }
 #define die(...) abort()
 #define LOGQ(...) ((void)0)
 #define HLE_FORCE(sym, note, ret, name, ...) static ret name(__VA_ARGS__)
@@ -81,6 +81,17 @@ int main(void) {
         for android, key, switch, on in ((1, 0, "", 1), (0, 0, "", 0), (0, 1, "", 1), (1, 1, "0", 0), (0, 0, "1", 1)):
             with self.subTest(android=android, key=key, switch=switch):
                 run(ALLOC_FIXTURE + main, f"-DDM_GAME_ALLOC_BIG_ALIGN={key}", f'-DSWITCH="{switch}"', f"-DON={on}", *(["-D__ANDROID__"] if android else []))
+
+    def test_only_the_plain_allocator_is_exported(self):
+        run(ALLOC_FIXTURE + r"""
+int main(void) {
+    strcpy(mods[0].name, "main");
+    setenv("DM_ALLOC_BIG_ALIGN", "1", 1);
+    assert(h_mem_SAAllocate(NULL, 32) == (void *)0x1000);
+    assert(h_mem_SAAllocate(NULL, 0x20000) == (void *)0x1000);
+    assert(plain == 2 && !aligned);
+}
+""", "-D__ANDROID__")
 
     def test_report_times_bracket_gpu_work_and_never_go_back(self):
         run(TIME_FIXTURE)

@@ -5,7 +5,7 @@ import hashlib, pathlib, struct, subprocess, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 CFLAGS = ['-target', 'armv8-none-eabihf', '-march=armv8-a', '-mfpu=neon-fp-armv8', '-mfloat-abi=hard', '-fPIC', '-fsemantic-interposition', '-O2', '-ffast-math', '-nostdinc', '-ffreestanding', '-fno-builtin', '-Wall', '-Werror']
-NVN = HERE.parents[2] / 'runtime/nvn'
+RUNTIME = HERE.parents[1]
 PT_LOAD = 1
 PHONE_ID = 0x0100A32A32A32000
 
@@ -41,7 +41,7 @@ def dump(lld, clang, out):
     own = subprocess.run([clang, '-print-resource-dir'], check=True, capture_output=True, text=True).stdout.strip()
     subprocess.run([clang, '-target', 'armv8-none-eabihf', '-c', '-o', out / 'start.o', HERE / 'start.S'], check=True)
     for name, mode, parts in (('main', '-mthumb', ('main', 'threads', 'phone')), ('sdk', '-marm', ('sdk', 'phone_sdk'))):
-        for p in parts: subprocess.run([clang, *CFLAGS, mode, '-isystem', f'{own}/include', '-I', pathlib.Path(__file__).resolve().parents[3] / 'runtime/gpu', '-I', NVN, '-c', '-o', out / f'{p}.o', HERE / f'{p}.c'], check=True)
+        for p in parts: subprocess.run([clang, *CFLAGS, mode, '-isystem', f'{own}/include', '-I', RUNTIME, '-c', '-o', out / f'{p}.o', HERE / f'{p}.c'], check=True)
         subprocess.run([lld, '-shared', '--hash-style=sysv', '-init', '_init', '-z', 'notext', '-T', HERE / 'link.ld', '-o', out / f'{name}.elf', out / 'start.o', *(out / f'{p}.o' for p in parts)], check=True)
         module = bytearray(nso((out / f'{name}.elf').read_bytes())); module[0x40:0x50] = hashlib.sha256(module).digest()[:16]; (exefs / name).write_bytes(module)
     b = bytearray(0x400); b[:4] = b'META'; b[0xC] = 0; b[0x20:0x30] = b'Arm32Test'.ljust(16, b'\0')   # flags 0: 32-bit instructions
@@ -55,7 +55,7 @@ def main():
     if thumb: out /= 'thumb'
     out.mkdir(parents=True, exist_ok=True)
     own = subprocess.run([clang, '-print-resource-dir'], check=True, capture_output=True, text=True).stdout.strip()
-    flags = [*CFLAGS, '-mthumb' if thumb else '-marm', '-isystem', f'{own}/include', '-I', pathlib.Path(__file__).resolve().parents[3] / 'runtime/gpu', '-I', NVN]
+    flags = [*CFLAGS, '-mthumb' if thumb else '-marm', '-isystem', f'{own}/include', '-I', RUNTIME]
     subprocess.run([clang, '-target', 'armv8-none-eabihf', '-c', '-o', out / 'start.o', HERE / 'start.S'], check=True)
     subprocess.run([clang, '-target', 'armv8-none-eabihf', '-DNRO', '-c', '-o', out / 'start_nro.o', HERE / 'start.S'], check=True)
     for name, parts in {'main': ('main', 'threads', 'kinds', 'draw'), 'sdk': ('sdk', 'movie'), 'plugin': ('plugin',)}.items():

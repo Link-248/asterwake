@@ -811,6 +811,20 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** hook each `Show…` overload the game imports: list `main`'s undefined symbols containing `Show` / `Applet` and grep the host sources for each mangled name; one overload missing is enough to crash. The shop calls return `void` and act as if the player closed the shop (`hle_misc.c`); the friends and web ones return failure (`hle_friends.c`, `hle_offline.c`). `web::ShowOfflineHtmlPage` is cut, as `ShowWebPage`. `err::ShowNetworkServiceError` is logged; the other `err` calls are shown ([below](#error-messages-and-failed-saves-were-only-in-the-log)). Also hooked, found in the imports before they were met: the `ShowShopAddOnContentList(UserHandle)` overload, and the `ec::ShowShop…` overloads without an `ApplicationId` (they show the calling application's own pages). `ec::ShowShopSubscriptionDetails` is under [Shop service accessors](#shop-service-accessors).
 - **Found on:** [Fire Emblem Engage](../../titles/0100A6301214E000/README.md) (the shop calls); [Octopath Traveler 0](../../titles/01005270232F2000/README.md) (`web::ShowOfflineHtmlPage`); [Pokémon Sword](../../titles/0100ABF008968000/README.md) (SDK 7, `err::ShowNetworkServiceError`); [Pokémon Legends: Z-A](../../titles/0100F43008C44000/README.md) (19.3.11: `ShowShopAddOnContentList(UserHandle)`, `err::ShowApplicationError`); [The Great Ace Attorney Chronicles](../../titles/010036E00FB20000/README.md) (SDK 10.4.1: the overloads without an `ApplicationId`).
 
+### A 32-bit method wrote an output at its offset argument
+
+- **Symptom:** getting a shop request's byte count can store through a file offset. Registering a certificate can overwrite the word after its identifier.
+- **Cause:** the host methods take only the object and output pointer. The 32-bit generator inferred the object from the number of arguments. With unused trailing arguments left off, it applied the first explicit type in the name to the object in r0. In `AsyncData::Get` that put the output at the 64-bit offset in r2 and r3. In `ssl::Context` the identifier at r1 still had the host width even for an unsigned int.
+- **Fix:** `arm32_thunks.py` keeps the declared self parameter before the types in the name. It gets the pointer from r1 and writes the width the SDK named.
+- **Check:** `test_arm32_thunks` checks both widths for all five methods. The ARM and Thumb programs check the generated calls with a word after each narrow output.
+
+### A 32-bit service object still called the SDK's methods
+
+- **Symptom:** a 32-bit game can enter the SDK with a null session when it submits a network request or asks for its event, even though the host created the request.
+- **Cause:** the 32-bit call table missed the second use of a macro on one line and macros inside other macros. It took over the constructors of both network classes but only the methods of `NetworkConnection`. The constructor in `hle_nifm.c` clears the session pointer and keeps the request and its event in the host. The SDK's `Request` methods cannot use that pointer.
+- **Fix:** `arm32_thunks.py` follows the macros that declare host functions through their wrappers and at each use. The 32-bit loader binds those methods to the same host objects as the constructors.
+- **Check:** `test_arm32_thunks` checks the names, argument layouts and forced bindings of network requests, shop requests and SSL calls. `t_nifm` checks both classes offline and online.
+
 ### Calls through a session nobody opened
 
 - **Symptom:** the game ends in `nn::diag::detail::AbortImpl`, or jumps to address 0 from inside `sdk`, on the first call of a service whose `Initialize` succeeded.

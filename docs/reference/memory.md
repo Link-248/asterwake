@@ -12,6 +12,20 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md).
 - **Check:** measure before sizing (`DM_SVC=1`: the `SetHeapSize` request and the highest `MapPhysicalMemory` address).
 
+### A library requests the process heap
+
+- **Symptom:** SetHeapSize returns 0x10801 for a request above 256 MiB that fits the application pool. The NPDM declares no system resource and main has no SetMemoryHeapSize import.
+- **Cause:** the survey sized the heap from main's imports alone. A required subsdk or an NRO can make the same request for the whole process. The host rejected it at the address limit before checking the available pool.
+- **Fix:** count SetMemoryHeapSize imports of the modules the game keeps and its registered NROs. Reserve the same address space as for a direct import. The physical memory limit stays the same.
+- **Check:** `test_profile_guess.py` compares the heap capacity of a direct caller, a required library and an NRO. A library left out of the load list leaves the small heap alone.
+
+### The first thread of a 32-bit program needs more than 4 MiB
+
+- **Symptom:** the first thread faults below the stack region even though MainThreadStackSize in main.npdm covers its stack use. QueryMemory reports only 4 MiB of stack.
+- **Cause:** the launcher compared every stack request with the 8 MiB native stack. A translated thread uses a separate stack inside the 32-bit guest window. That mapping, the initial guest SP and the kernel's range table always used 4 MiB, even for a larger request that reached the host.
+- **Fix:** use the META instruction flag to compare with the right initial size. Reserve the requested guest pages once and use that size for all three operations.
+- **Check:** `NupJvmTest` checks a 6 MiB request for both instruction sets. `arm32-program` runs with the default and a larger guest stack, queries the last word, writes it and checks the stack pointer after the guest returns.
+
 ### Thread stacks placed at random in the stack region
 
 - **Symptom:** an `nn::diag` abort with Result 0 under `nn::os::detail::ThreadManager::CreateThread` → `ThreadManagerImplByHorizon::MapAliasStack`, on some boots and not on others, with no `MapMemory refused` line.
@@ -343,6 +357,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Cause:** the engine hands its region out with a page allocator of its own (`main+0x13ef0`), a bump pointer plus free lists per size class, so the address space it has used only grows, and past the region's end it calls `OnOutOfMemory` (`main+0x13c74`).
 - **Fix:** the profile gives the region 4064 MB in Engage's 5 GB block, as DRAGON QUEST XI S's (profile key `game_args`). This SDK build aligns regions of 2 MB and more to 2 MB only (`VammManager::AllocateAddressRegion`, `sdk+0x145e00`), so it needs no alignment cut.
 - **Found on:** [FINAL FANTASY RESONANCE](../../titles/0100606026F12000/README.md) (Unreal Engine 5.6.1, SDK 20.5.17). Probed where each new block comes back (`DM_PROBE=main:13fcc`: x0 the block, x21 its size, x8 the region's end): a 1 GB block at boot from a static constructor, +1.5 GB 15 s in, +2.0 GB in the battle, level at +2.03 GB over seven minutes.
+
+### A single StandardAllocator overload
+
+- **Symptom:** the first allocation stops with `StandardAllocator::Allocate not found in the SDK` even though a loaded module exports `Allocate(size)`.
+- **Cause:** the host also required `Allocate(size, alignment)` for every call, even a small block. Only the host's optional 64 KiB alignment uses that overload.
+- **Fix:** `guest/hle_os.c` checks once which overloads exist. When the aligned one is absent the original one-argument call goes straight to its definition for every size. A missing one-argument definition is still fatal.
+- **Check:** `test_console_defaults.py` provides only the ordinary export in main and exercises both small and large requests with alignment enabled. The two-export cases check the alignment and a heap's refusal.
 
 ### Ring heaps cut from a pool at 64 KB alignment
 

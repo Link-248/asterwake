@@ -171,6 +171,10 @@ public final class NupJvmTest {
         check(Npdm.coreMask(good) == 7 && Npdm.prioMask(good) == 0x0FFFFFFFF0000000L, "threads: a whole file");
         byte[] deep = good.clone(); deep[0x1c] = deep[0x1d] = 0; deep[0x1e] = 0; deep[0x1f] = 1;
         check(Npdm.env(deep).contains("DM_NPDM_STACK=16777216") && !Npdm.env(good).toString().contains("STACK"), "threads: a first thread that needs 16 MiB of stack");
+        byte[] six = good.clone(); six[0x1e] = 0x60;
+        check(Npdm.env(six).contains("DM_NPDM_STACK=6291456"), "threads: the translated guest needs more than 4 MiB");
+        six[0xc] = 1;
+        check(!Npdm.env(six).toString().contains("STACK"), "threads: 6 MiB already fits on the native stack");
         for (int n = 0; n < 0xc8; n++) check(Npdm.env(Arrays.copyOf(good, n)).isEmpty(), "threads: cut at " + n);
         int[][] damage = {{0, 'X'}, {0x70, 0x10}, {0x77, 0x7f}, {0xb0, 0x3c}, {0xb7, 0x7f}, {0xc4, 0x3f}, {0xc6, 3}, {0xc7, 8}};   // magic, ACI0 place and size, list place and size, no ThreadInfo, first core after the last, core 8
         for (int[] x : damage) {

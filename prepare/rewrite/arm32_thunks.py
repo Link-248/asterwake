@@ -156,7 +156,10 @@ def variants(name, params, kinds):
     types = parse_mangled_params(tail) if tail else []
     if ''.join(types) != tail: raise SystemExit(f'arm32_thunks: cannot read the parameters of {name}: {types}')
     types = [] if types == ['v'] else types; result = head.endswith('EE')   # a template: its result type comes first
-    first = -1 if result else max(0, len(params) - len(types))   # more parameters than types: the object
+    # A method can omit unused trailing arguments in the host. Its explicit self still precedes every type in the name.
+    if result: first = -1
+    elif params and re.fullmatch(r'(?:const )?void \*\s*self', params[0]): first = 1
+    else: first = max(0, len(params) - len(types))   # more parameters than types: the object
     starts = [len(head) + sum(map(len, types[:i])) for i in range(len(types))]
     out = []
     for choice in itertools.product('jy', repeat=len(wide)):
@@ -175,16 +178,34 @@ def variants(name, params, kinds):
 
 
 def macro_uses(text):
-    """Host functions declared through a macro of their file, such as SK_NO_HOST: each use, with the macro's body put in its place."""
+    """The file's function-like macros that produce takeovers, including wrappers of other macros."""
+    if 'HLE_FORCE' not in text or '#define' not in text: return
     flat = text.replace('\\\n', ' ')
-    for m in re.finditer(r'(?m)^#define (\w+)\(([^)]*)\)([^\n]*\bHLE_FORCE(?:_BIG)?\([^\n]*)$', flat):
-        names = [n.strip() for n in m[2].split(',')]
-        for use in re.finditer(rf'(?m)^{m[1]}\(', flat):
-            given = split_args(balanced(flat, use.end() - 1)); fixed = len(names) - 1 if names[-1] == '...' else len(names)
-            values = {**dict(zip(names[:fixed], given)), '__VA_ARGS__': ', '.join(given[fixed:])}
-            body = re.sub(r'(?<!#)#\s*(\w+)', lambda w: f'"{values.get(w[1], w[1])}"', m[3])   # noqa: B023   (re.sub calls it now)
-            body = re.sub(r'\s*##\s*', '', re.sub(r'(?<![\w"])\w+(?![\w"])|(?<=##)\w+', lambda w: values.get(w[0], w[0]), body))   # noqa: B023   (re.sub calls it now)
+    quoted = r'"(?:\\.|[^"\\\n])*"'
+    flat = re.sub(quoted + r'|//[^\n]*|/\*.*?\*/', lambda m: m[0] if m[0].startswith('"') else ' ', flat, flags=re.S)
+    define = re.compile(r'(?m)^#define (\w+)\(([^)]*)\)(.*)$')
+    defs = {m[1]: ([n.strip() for n in m[2].split(',')], m[3]) for m in define.finditer(flat)}
+    calls = {'HLE_FORCE', 'HLE_FORCE_BIG'}
+    while more := {n for n, (_, body) in defs.items() if n not in calls and calls.intersection(re.findall(r'\b(\w+)\(', body))}:
+        calls.update(more)
+    names = calls.intersection(defs)
+    if not names: return
+    use = re.compile(quoted + r'|\b(' + '|'.join(sorted(names)) + r')\(')
+
+    def expand(source, active):
+        for m in use.finditer(source):
+            if not m[1] or m[1] in active: continue
+            args, template = defs[m[1]]
+            given = split_args(balanced(source, m.end() - 1))
+            fixed = len(args) - 1 if args[-1] == '...' else len(args)
+            values = {**dict(zip(args[:fixed], given)), '__VA_ARGS__': ', '.join(given[fixed:])}
+            body = re.sub(r'(?<!#)#\s*(\w+)', lambda w, v=values: f'"{v.get(w[1], w[1])}"', template)
+            body = re.sub(quoted + r'|\b\w+\b', lambda w, v=values: v.get(w[0], w[0]), body)
+            body = re.sub(r'\s*##\s*', '', body)
             yield re.sub(r'\bHLE_FORCE', '\nHLE_FORCE', body)
+            yield from expand(body, active | {m[1]})
+
+    yield from expand(define.sub('', flat), set())
 
 
 def problem(name, params, kinds):
