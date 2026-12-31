@@ -30,6 +30,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Follow sizes to the end first, remember failed suffixes and inspect block headers only for complete chains. A stream can seek to each next header and return to the prefix. The optional native filter checks lengths and stream signatures in bulk. Ambiguous results take the portable path.
 - **Check:** Compare mapped and streaming scans over dense lengths, valid chains beyond the prefix, split literals and truncated tails. They must agree on stages and pairs, and an incomplete chain alone must leave the file on the streaming path.
 
+### An unversioned control lies next to its program
+
+- **Symptom:** A scan finds no stages in a file that stores the control and code together.
+- **Cause:** Some controls have a zero version word but declare both section lengths.
+- **Fix:** Keep the usual readers and explicit tables first. For an otherwise unclaimed layout, accept an unversioned control only with an exact, unique neighbour whose header, constants and stage agree. Leave arrays without an index unpaired.
+- **Check:** `test_split_legacy.py` checks both orders, damaged headers, collisions and the priority of existing readers.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

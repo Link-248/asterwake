@@ -105,7 +105,6 @@ prepare/shaders/prepare_shaders.py retained_results 64
 prepare/shaders/scan_files.py scan_open 80
 prepare/shaders/scan_pool.py pooled 72
 prepare/shaders/shader_blob.py scan_blob 65  # its size on 2026-12-30, when the limits became exact
-prepare/shaders/shader_generic.py gen_loose 91
 prepare/shaders/shader_layer.py main 138
 prepare/shaders/shader_objects.py mgfx_effect 67
 prepare/shaders/shader_program.py mesh_facts 65
