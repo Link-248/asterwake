@@ -249,7 +249,7 @@ def deflate_start(d, at, size=None):
         if 48 <= code < 192 or code >= 200:
             bits >>= 8 + (code >= 200)
             continue
-        if code < 2: return not d[at] & 1   # end of a very short first block
+        if code < 2: return bool(literals) or not d[at] & 1   # a short literal frame may start a split program
         if code in (198, 199) or not literals: return False
         length = code >> 1 if code < 48 else code - 192 + 24
         bits >>= (7 if code < 48 else 8) + (0 if length == 29 else max(0, (length - 5) // 4))

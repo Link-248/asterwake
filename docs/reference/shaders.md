@@ -2,6 +2,13 @@
 
 Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `shader_job.py`, `dmsh_xlate`, `Program.cs`) and their pipelines. Each entry: symptom, cause, fix, the games it was found on. The [symptom index](../agents/symptoms.md) lists every symptom.
 
+### A program crosses a compressed block boundary
+
+- **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
+- **Cause:** A block can end inside the compiler header, control section or code. A directory can also place the first header beyond the first 64 KiB of a block.
+- **Fix:** `shader_pieces.py` keeps the unfinished program until its declared end. The next frame must be adjacent or follow its exact size words. `chunk_tables.py` checks complete size tables and FZLC end offsets before scanning stored and compressed blocks. `raw_pieces.py` checks length-delimited raw deflate and LZ4 blocks within the existing trial allowance.
+- **Check:** `prepare/tests/test_split_pieces.py` compares the control and code bytes, keys, order and pairs across cuts and rejects gaps and invalid ends.
+
 ## Containers by engine
 
 ### One scrambled archive indexed by the NRO
