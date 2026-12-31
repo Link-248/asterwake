@@ -367,6 +367,16 @@ class Prepare(unittest.TestCase):
         path.write_bytes(path.read_bytes()[:-2])
         self.assertEqual(shaders.indexed_hashes(self.root, proofs), {vs: vs, ps: ps})
 
+    def test_shaders_of_the_released_versions_are_kept(self):
+        # An index a release wrote stays valid until DM_SHADERS_VERSION changes, also when producer() is rewritten.
+        if shaders.versions.SHADERS != '70d74679d1a9': self.skipTest('the shaders of 2.0.x are converted again')
+        released = shaders.RELEASED[shaders.producer()]
+        keys = ['%016x' % i for i in range(len(released) + 2)]
+        def certify(tool): return {k: shaders.signature([tool, k]) for k in keys}
+        for key, tool in zip(keys, (*released, shaders.producer(), 'another build')):
+            shaders.save_index(self.root / f'{key}.tsv', certify(tool), {}, {key: key})
+        self.assertEqual(shaders.known_hashes(self.root, certify(shaders.producer()), certify), {k: k for k in keys[:-1]})
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -50,6 +50,13 @@ def producer():
     return signature([versions.SHADERS, dmsh_chain.options(), os.environ.get('DMSH_VK_RAW')])
 
 
+# What 2.0.0 to 2.0.4 and 2.0.5 wrote for the translator behind today's producer(). Their shaders are the same,
+# so they are kept. A new DM_SHADERS_VERSION gives another producer() and ends this by itself.
+RELEASED = {'9e398f589008cc960592c45d343240f760c412088a821ae684d7d02c94de836f': (
+    '4747669bc28b05b92be155f294e3d8f11b8a886c21cfd3bf96f8e2592eb76562',
+    'a4f445ca8eba83fc5673ef81bac9b3ef74ee37adeb8ca20a9f851c1be386dff1')}
+
+
 def record_hashes(pkg, rows):
     # Certify the exact record, including control bytes masked out of the lookup key.
     # If a package is numbered differently, leave location discovery to the normal builder.
@@ -241,6 +248,15 @@ def indexed_hashes(folder, proofs):
     return expected
 
 
+def known_hashes(folder, proofs, certify):
+    """The receipts for these proofs, and those the released versions wrote for the same inputs"""
+    expected = indexed_hashes(folder, proofs)
+    for released in RELEASED.get(producer(), ()):
+        if len(expected) < len(proofs) and any(folder.glob('*.tsv')):
+            expected = indexed_hashes(folder, certify(released)) | expected
+    return expected
+
+
 def save_index(path, proofs, pairs, hashes):
     # A vertex padded without a failed pixel shader is not evidence for the next Retry.
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -400,13 +416,13 @@ def main():
     pkg = Path(sys.argv[3])
     certify, pairs = dependencies(pkg)
     proofs = certify(producer())
+    index = Path(os.environ.get('DMSH_VK_PREPARE_INDEX') or folder / 'entries.tsv')
+    expected = known_hashes(index.parent, proofs, certify)
     del certify   # release the per-record hashes and facts before starting workers
     inputs = dmsh_chain.inputs(split_config.GAME)
     n = retained_results(folder, proofs, pairs, inputs)
     print(f'Prepare: {n} translation results with matching inputs', flush=True)
     os.environ['DMSH_VK_RESULTS'] = str(folder)
-    index = Path(os.environ.get('DMSH_VK_PREPARE_INDEX') or folder / 'entries.tsv')
-    expected = indexed_hashes(index.parent, proofs)
     built = runpy.run_path(str(BUILD), run_name='__main__', init_globals={'PREPARE_HASHES': expected})
     if not built['RAW']:
         save_index(index, proofs, pairs, built['_hashes'])
