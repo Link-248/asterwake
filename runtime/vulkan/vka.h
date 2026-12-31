@@ -1087,7 +1087,7 @@ void vka_oq_pass_end(void);      // the open pass ends, or a clear is recorded i
 vka_span vka_rcg_draw(int single, vka_span *args);  // predicate for one indirect draw, or begin conditional rendering
 void vka_visibility_setup(unsigned mode);   // register the crash snapshot when the device is selected
 void vka_rcg_pass_end(void);     // the open pass ends: conditional rendering begun in it ends
-int vka_rcg_default(void);       // DM_VK_RC_GPU's value when unset: on with Turnip, but not where it hangs the GPU
+int vka_rcg_enabled(void);       // DM_VK_RC_GPU with the current reset state
 void vka_rcg_gpu_fault(void);    // the kernel reset the GPU under the game (any thread)
 void vka_rcg_results(void);    // vka_exec.c: a pass has ended: the results of its occlusion queries for render conditions later in the submission
 int vka_is_ndve_key(uint64_t k);

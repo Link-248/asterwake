@@ -907,7 +907,7 @@ void vka_present_picture_size(int cw, int ch, int *pw, int *ph) {
     *pw = fr[2]; *ph = fr[3];
 }
 // The longest a present waits until no gate is pending (present_one; 30 on Turnip, 150 there with render conditions on the GPU, else 0: below)
-static double present_gate_wait_ms(void) { return VKA_ENVF("DM_VK_PRESENT_GATE_WAIT", V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? (VKA_ENV("DM_VK_RC_GPU", vka_rcg_default()) ? 150.0 : 30.0) : 0.0); }
+static double present_gate_wait_ms(void) { double ms = VKA_ENVF("DM_VK_PRESENT_GATE_WAIT", NAN); return !isnan(ms) ? ms : V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? (vka_rcg_enabled() ? 150.0 : 30.0) : 0.0; }
 static _Atomic uint64_t g_last_game_present;
 uint64_t nxhost_game_present(void) { return atomic_load_explicit(&g_last_game_present, memory_order_relaxed); }
 // A frame whose submissions are all on the queue already, with DM_VK_PRESENT_ORDER on (the default): its copy (and frame generation's work) need no wait for it (see present_one)

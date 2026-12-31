@@ -1233,6 +1233,13 @@ Each is logged once when a game uses it, and `runtime/vulkan/tests/t_vk_nvn.c` c
 - **Cost:** the largest textures leave out their finest levels (`DM_VK_SPARSE_DENSE_MB`), as on the Adreno 740, and images of zeros take their memory: up to about 0.8 GiB in Mario Kart World, 64 MiB in Ocarina of Time.
 - **Open:** half an hour of Mario Kart World on an Adreno 830 or 840 with Turnip. Hangs without any sparse bind have another cause.
 
+### GPU render conditions stay on after a reset
+
+- **Symptom:** (Android, Turnip on Adreno 8xx) the game keeps playing after a reset. The log says GPU render conditions were turned off, yet later frames still use predicates and the device can be lost.
+- **Cause:** The switch cache kept the automatic value from the first render condition. A reset changed the decision in `vka_rcg_gpu_fault` without changing the switch generation. Replay kept copying query results and using them for conditional draws. Present also kept the longer wait for this path.
+- **Fix:** `vka_query.c` (`vka_rcg_enabled`) and `vka_present.c` (`present_gate_wait_ms`) cache the explicit settings only. After a reset the next automatic decision uses the current state. Already recorded work can still run.
+- **Check:** `runtime/tests/test_vk_kgsl_fault.py` warms both caches before the fault and checks the next query copy, the present wait and a live override. The cause of the first reset remains open.
+
 ### Conditional rendering hangs Turnip on an Adreno 845 and 850
 
 - **Symptom:** (Android, Turnip, Adreno 845 / 850) a game runs through its menus and films, then the GPU is reset in every frame from its first scene with render conditions on: `GPU fault 1` to `4` within two seconds, `the kernel gave the context up`, and `GPU hang visibility ... predicate=1`.

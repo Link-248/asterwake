@@ -247,7 +247,12 @@ void ps_done(const pop *o, uint64_t ticks) {   // post_run, after the fence of t
 // fourth in 2 s (Ocarina of Time on the 830)
 _Atomic uint64_t g_rcg_fence;   // the last submission with a predicated draw
 static _Atomic int g_rcg_fault;
-int vka_rcg_default(void) { return V.driver_id == VK_DRIVER_ID_MESA_TURNIP && vka_auto_rc_gpu(V.adreno) && !atomic_load_explicit(&g_rcg_fault, memory_order_relaxed); }
+int vka_rcg_enabled(void) {
+    // Only the override is stable until a switch changes. A reset can change the default between submissions.
+    double setting = VKA_ENVF("DM_VK_RC_GPU", NAN);
+    if (!isnan(setting)) return (int)setting != 0;
+    return V.driver_id == VK_DRIVER_ID_MESA_TURNIP && vka_auto_rc_gpu(V.adreno) && !atomic_load_explicit(&g_rcg_fault, memory_order_relaxed);
+}
 void vka_rcg_gpu_fault(void) {
     enum { RECENT = 32 };   // submissions, about five frames
     uint64_t last = atomic_load(&g_rcg_fence);
@@ -317,7 +322,7 @@ typedef struct { VkCommandBuffer cb; uint32_t first, n; } rcg_cp;
 static void rcg_copy_cmd(const void *a) { rcg_cp w; memcpy(&w, a, sizeof w); if (!vka_hung()) G.copy(w.cb, OQ.pool, w.first, w.n, G.buf, 4ull * w.first, 4, VK_QUERY_RESULT_WAIT_BIT); }
 void rcg_flush(void) {   // sub_commit, outside any pass: the queries this submission began (each ended in its pass), copied to their slots
     if (!g_cb || vka_hung() || g_oq != 1 || g_oq_head == g_rcg_copied || !rcg_init()) return;
-    if (!VKA_ENV("DM_VK_RC_GPU", vka_rcg_default())) { g_rcg_lo = g_rcg_copied = g_oq_head; return; }   // (none copied: no condition may use them)
+    if (!vka_rcg_enabled()) { g_rcg_lo = g_rcg_copied = g_oq_head; return; }   // (none copied: no condition may use them)
     for (uint64_t s = g_rcg_copied; s < g_oq_head;) {
         uint32_t i = (uint32_t)(s % OQ_N), k = (uint32_t)(g_oq_head - s < OQ_N - i ? g_oq_head - s : OQ_N - i);
         rcg_cp w = {g_cb, i, k}; if (!vka_enc_call(rcg_copy_cmd, &w, sizeof w)) rcg_copy_cmd(&w);
@@ -327,7 +332,7 @@ void rcg_flush(void) {   // sub_commit, outside any pass: the queries this submi
 }
 // vka_rp_end: a game may ask what is visible and use the answer in one submission (Pokémon Legends: Z-A, 300 to 500 draws a frame), so each pass's results are copied when
 // it has ended, not only at the commit. Nothing is recorded for a pass without queries
-void vka_rcg_results(void) { if (VKA_ENV("DM_VK_RC_GPU", vka_rcg_default())) rcg_flush(); }
+void vka_rcg_results(void) { if (vka_rcg_enabled()) rcg_flush(); }
 void rcg_resolve(void) {   // sub_begin: the predicated blocks of finished submissions, from the predicate buffer (what the GPU decided)
     while (g_rcgr_t < g_rcgr_h) {
         const rcg_ent *r = &g_rcgr[g_rcgr_t % RCG_RING];
