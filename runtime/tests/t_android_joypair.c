@@ -9,7 +9,7 @@
 static int checks, fails;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, msg); } } while (0)
 
-static uint64_t pad_b[DM_PLAYERS]; static uint32_t players, pairs; static int left_n[DM_PLAYERS], right_n[DM_PLAYERS], cleared[DM_PLAYERS]; static uint64_t t_now = 1000000000ull;
+static uint64_t pad_b[DM_PLAYERS]; static uint32_t players, pairs; static int left_n[DM_PLAYERS], right_n[DM_PLAYERS], cleared[DM_PLAYERS]; static _Atomic uint64_t t_now = 1000000000ull;
 static float left_rate[DM_PLAYERS], right_rate[DM_PLAYERS];
 uint64_t now_ns(void) { return t_now += 5000000; }
 void dm_pad_set_player(int p, uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { (void)lx; (void)ly; (void)rx; (void)ry; pad_b[p] = b; }
@@ -37,20 +37,34 @@ static void motors(int p, float left, float right) {
 }
 
 // The host's side of nxhost_lifecycle: what is suspended, and a game that answers the exit request
-static _Atomic int guest_susp, audio_susp;   // set on the host's own thread
+static _Atomic int guest_susp, audio_susp, routes, slow_audio;   // set on the host's own thread
 static int exit_section, exit_asked, ran_in_exit, silent_in_exit;
 void dm_guest_suspend(int on) { guest_susp = on; }
-void dm_audio_suspend(int on) { audio_susp = on; }
+void dm_audio_suspend(int on) {
+    if (atomic_load(&slow_audio)) usleep(500000);
+    audio_susp = on;
+}
+void dm_audio_reset(void) {
+    if (atomic_load(&slow_audio)) usleep(500000);
+    routes++;
+}
 static _Atomic int gpu_ms;   // how long the graphics take to drain
 void dm_gfx_suspend(int on) { if (on) usleep(1000 * atomic_load(&gpu_ms)); }
 void crash_watch_hold(int on) { (void)on; }
-void dm_focus_set(int f) { (void)f; }
+static int focus[64], nfocus;
+void dm_focus_set(int f) { if (nfocus < 64) focus[nfocus++] = f; }
 void guest_clock_freeze_for(int why, int on) { (void)why; (void)on; }
 void vka_pso_clean_exit(void) {} void vka_sup_report(void) {} void vka_atlas_report(void) {}
 void dm_input_set(uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { (void)b; (void)lx; (void)ly; (void)rx; (void)ry; }
 void dm_touch_set(const dm_touch *t, int n) { (void)t; (void)n; }
 int dm_exit_section(void) { return exit_section; }
 int dm_exit_request(int ms) { (void)ms; exit_asked++; ran_in_exit = !guest_susp; silent_in_exit = audio_susp; exit_section = 0; return 1; }
+
+static void wait_lifecycle(void) {
+    pthread_mutex_lock(&g_lc_mu);
+    while (g_lc_done != g_lc_sent) pthread_cond_wait(&g_lc_cv, &g_lc_mu);
+    pthread_mutex_unlock(&g_lc_mu);
+}
 
 int main(void) {
     enum { LEAD = 7, OTHER = 9 };
@@ -100,19 +114,39 @@ int main(void) {
     nxhost_input_device_removed(OTHER);
     CHECK(nxhost_input_device_player(10) == 0, "recent reconnect takes its player back after a swap");
     // Swiped out of Recents: a game in an exit request section runs until it has finished, without sound, and is then suspended again; any other stays suspended
-    nxhost_lifecycle(1); CHECK(guest_susp && audio_susp, "in the background");
+    nxhost_lifecycle(1); wait_lifecycle(); CHECK(guest_susp && audio_susp, "in the background");
     exit_asked = 0; exit_section = 0; nxhost_lifecycle(7); CHECK(!exit_asked && guest_susp, "outside a section: not run again");
     exit_section = 1; nxhost_lifecycle(7); CHECK(exit_asked == 1 && ran_in_exit && silent_in_exit, "inside: the game runs, silent, while it is asked");
     CHECK(guest_susp && audio_susp, "and is suspended afterwards");
-    nxhost_lifecycle(2); exit_section = 1; nxhost_lifecycle(7); CHECK(exit_asked == 2 && ran_in_exit && !silent_in_exit && !guest_susp, "Stop with the screen there: with sound, as before");
-    // Graphics that take long to drain do not hold the UI thread, and a return before they have ends with the game running
-    g_lc_ui_ms = 50; atomic_store(&gpu_ms, 600); struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a);
-    nxhost_lifecycle(0); nxhost_lifecycle(1); int asleep = guest_susp; nxhost_audio_interrupt(true); nxhost_audio_interrupt(false); int paused = nxhost_paused(); nxhost_lifecycle(2); nxhost_lifecycle(3);
-    clock_gettime(CLOCK_MONOTONIC, &b); long ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
-    CHECK(ms < 400 && !asleep && !paused, "the UI thread goes on while the graphics drain");
-    usleep(900000); CHECK(!guest_susp && !audio_susp, "back before the drain was through: the game runs");
-    g_lc_ui_ms = 5000; nxhost_lifecycle(1); CHECK(guest_susp && audio_susp, "the next time in the background it is suspended");
-    atomic_store(&gpu_ms, 0); nxhost_lifecycle(2); CHECK(!guest_susp, "and runs on the return");
+    nxhost_lifecycle(2); wait_lifecycle(); exit_section = 1; nxhost_lifecycle(7); CHECK(exit_asked == 2 && ran_in_exit && !silent_in_exit && !guest_susp, "Stop with the screen there: with sound, as before");
+    // Block graphics and audio in turn. The main thread must be able to submit a new event, check the requested
+    // pause and release input while the previous one is in either driver.
+    struct timespec a, b;
+    atomic_store(&slow_audio, 1); clock_gettime(CLOCK_MONOTONIC, &a);
+    nxhost_audio_route_changed();
+    nxhost_audio_interrupt(true);
+    nxhost_lifecycle(4);
+    int paused = nxhost_paused();
+    nxhost_lifecycle(5);
+    nxhost_audio_interrupt(false);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    long ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+    CHECK(ms < 400 && paused && !nxhost_paused(), "the UI posts audio and pause without a driver wait");
+    atomic_store(&slow_audio, 0);
+    wait_lifecycle();
+    CHECK(routes == 1 && !guest_susp && !audio_susp, "the route change and both focus changes ran in order");
+    nfocus = 0; atomic_store(&gpu_ms, 600);
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    nxhost_lifecycle(0); nxhost_lifecycle(1); int asleep = guest_susp;
+    nxhost_audio_interrupt(true); nxhost_audio_interrupt(false); nxhost_lifecycle(2); nxhost_lifecycle(3);
+    clock_gettime(CLOCK_MONOTONIC, &b); ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+    CHECK(ms < 400 && !asleep, "the UI thread goes on while the graphics drain");
+    wait_lifecycle();
+    CHECK(!guest_susp && !audio_susp, "back before the drain was through: the game runs");
+    CHECK(nfocus == 5 && !memcmp(focus, (int[]){2, 2, 3, 2, 1}, 5 * sizeof(int)), "Home and a fast return still publish background and resume in order");
+    atomic_store(&gpu_ms, 0);
+    nxhost_lifecycle(1); wait_lifecycle(); CHECK(guest_susp && audio_susp, "the next time in the background it is suspended");
+    nxhost_lifecycle(2); wait_lifecycle(); CHECK(!guest_susp, "and runs on the return");
     printf("t_android_joypair: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

@@ -4,6 +4,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 ## Android callbacks
 
+### Home, Pause or an audio change waits for the game or driver
+
+- **Symptom:** the game screen stops answering during a call, a headset change, Home or a quick return.
+- **Cause:** suspension had a two-second UI wait per event. The deadline excluded acquisition of the lifecycle mutex. Resume kept it through a thread scan, guest and graphics calls and audio restart. Focus and route callbacks could wait for audio streams to close and open on the main thread. These waits had no common bound.
+- **Fix:** `runtime/shell/launcher.c` sends lifecycle, interruption and route changes in order to the lifecycle thread. Its queue lock covers bookkeeping only. Releasing buttons stays ahead of the next press and a new screen reads the requested Pause immediately. A final save or game exit on a worker still waits for its change. During an exit section the lifecycle thread remains free to silence background audio.
+- **Check:** `t_android_joypair` models slow audio and graphics, a quick return, Pause and Continue, and an exit section with and without the screen. The UI can deliver the next event while the drivers are busy. Focus still passes through Background before Resume.
+
 ### Stop holds the game window open during a pipeline cache save
 
 - **Symptom:** leaving a game keeps the last window unresponsive, especially with a large cache.
