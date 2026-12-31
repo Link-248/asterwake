@@ -1921,6 +1921,12 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Fix:** the profile, not the host: such a key leaves `skip_layers`. Before a key goes in, check it in more than the places it was found (a live A/B: `nxctl.sh env DM_VK_SKIP_FS=` and back, screenshots of the same view; one key at a time).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game): `5684f5e658eda176` (2026-11-16).
 
+### A DLSS history used after switching networks or upscalers
+
+- **Symptom:** part of an older scene trails the first reconstructed frame after a switch of upscaler or a new DLSS network at the same resolution.
+- **Cause:** motion vectors refer to the preceding evaluation. GSR2 retained its last mode across a bilinear or disabled evaluation. Two networks of the same size could also reuse the same history, even when one had just replaced the other at the same address.
+- **Fix:** give each network initialization a fresh identity. `vka_exec.c` starts a new history unless the same temporal backend completed the preceding evaluation of the same network and the game kept its history. A failed choice counts only the fallback that actually finished.
+
 ### The DLSS network resized
 
 - **Symptom:** `[RED] NVN unimplemented function called: nvnDlssNetworkResize (x0=… x1=0x300 x2=0x1b0)` at the title.
