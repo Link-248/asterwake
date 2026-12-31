@@ -765,12 +765,13 @@ public final class Job {
      * issue #3), the shaders step when its library is not in the folder the pack step copies from. Finished shader results (xlate/) stay: the shaders step rebuilds
      * the library from them. → the steps set pending, empty when every output is there
      */
-    public synchronized java.util.List<String> dropMissing() {
+    public synchronized java.util.List<String> dropMissing(boolean verifyLibrary) {
         int n = STEPS.length;
         boolean[] done = new boolean[n], present = new boolean[n];
         for (int i = 0; i < n; i++) { done[i] = "done".equals(stepState(STEPS[i])); present[i] = true; }
         present[REWRITE] = Outputs.codeComplete(pack(), codeModules());
-        present[SHADERS] = codeOnly() || Outputs.libraryComplete(shaderCache(), BuildConfig.NX_DMSH_VK_CHAIN) || noShaders();   // a code-only job has no library to lose
+        if (done[SHADERS] && !done[PACK] && !codeOnly())
+            present[SHADERS] = Outputs.libraryComplete(shaderCache(), BuildConfig.NX_DMSH_VK_CHAIN, titleId(), BuildConfig.NX_DMSH_VK_ABI, verifyLibrary) || noShaders();
         boolean[] r = Outputs.redo(done, present, USES);
         java.util.List<String> out = new java.util.ArrayList<>();
         try {
@@ -781,9 +782,7 @@ public final class Job {
                 if (i == SHADERS) o.remove("shader_cache");
                 out.add(STEPS[i]);
             }
-        } catch (JSONException e) {
-            throw new IllegalStateException(e);
-        }
+        } catch (JSONException e) { throw new IllegalStateException(e); }
         return out;
     }
 

@@ -73,15 +73,33 @@ public final class OutputsJvmTest {
         check(marker.delete() && Outputs.codeComplete(pack, mods), "after the swap the same modules can be kept");
         new File(pack, "sdk" + Outputs.CODE_KEY).delete();
         check(!Outputs.codeComplete(pack, mods) && Outputs.codeModules(pack).equals(java.util.Collections.singletonList("main")), "a module without its key is not complete (a rewrite cut short)");
-        write(new File(lib, "v-abc/dmsh_vk.lib"), "lib");
-        check(Outputs.libraryComplete(lib, "abc") && !Outputs.libraryComplete(lib, "def"), "libraryComplete looks for this chain's library");
+        String chain = "a".repeat(12), abi = "b".repeat(12);
+        File library = new File(lib, "v-" + chain + "/dmsh_vk.lib");
+        write(new File(library.getParentFile(), "inputs.tsv"), "game\tfixture\n");
+        byte[] bytes = new byte[212];
+        java.nio.ByteBuffer h = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        h.putInt(ShaderLibs.MAGIC).putInt(ShaderLibs.VERSION);
+        h.position(24).put(chain.getBytes(StandardCharsets.US_ASCII));
+        h.position(40).put("fixture".getBytes(StandardCharsets.US_ASCII));
+        h.position(72).putInt(1).putInt(128).putInt(0).putInt(192).putInt(1).putInt(192).putLong(208).putLong(4);
+        h.position(116).put(abi.getBytes(StandardCharsets.US_ASCII));
+        Files.write(library.toPath(), java.util.Arrays.copyOf(bytes, bytes.length - 1));
+        check(!Outputs.libraryComplete(lib, chain, "fixture", abi, true), "a truncated blob with its stamp must not reach the pack step");
+        h.putLong(104, -1L);
+        Files.write(library.toPath(), bytes);
+        check(!Outputs.libraryComplete(lib, chain, "fixture", abi, true), "an unsigned length past the end cannot wrap below zero");
+        h.putLong(104, 4L);
+        Files.write(library.toPath(), bytes);
+        check(!Outputs.libraryComplete(lib, chain, "other", abi, true), "wrong game in the library header");
+        check(!Outputs.libraryComplete(lib, chain, "fixture", "c".repeat(12), true), "incompatible library from an earlier app");
+        check(Outputs.libraryComplete(lib, chain, "fixture", abi, true) && !Outputs.libraryComplete(lib, "def", "fixture", abi, true), "libraryComplete looks for this chain's library");
 
         // the issue: identify, rewrite, split and shaders done (shaders finished later, after the reinstall), the pack folder gone
         Outputs.deleteTree(pack);
         boolean[] done = flags(0, REWRITE, 2, SHADERS);
         boolean[] present = flags(0, 2, PACK);
         present[REWRITE] = Outputs.codeComplete(pack, mods);
-        present[SHADERS] = Outputs.libraryComplete(lib, "abc");
+        present[SHADERS] = Outputs.libraryComplete(lib, chain, "fixture", abi, true);
         check(!present[REWRITE] && present[SHADERS], "the pack folder went, the library is there");
         check(names(Outputs.redo(done, present, USES)).equals("rewrite"), "rewrite recorded done, its code gone: the rewrite runs again, the shaders are kept");
 

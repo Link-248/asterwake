@@ -121,8 +121,13 @@ public final class Outputs {
         return true;
     }
 
-    /** Whether a folder of shader libraries (the shaders step's ondevice/lib, or a pack's shaders/) holds the library of chain version v (v-&lt;V&gt;/dmsh_vk.lib) */
-    static boolean libraryComplete(File cache, String v) { return new File(new File(cache, "v-" + v), "dmsh_vk.lib").isFile(); }
+    /** A stamp can outlive the tail of a library. On resume check the header against the file before replacing the pack's copy. */
+    static boolean libraryComplete(File cache, String v, String title, String abi, boolean verify) {
+        File lib = new File(new File(cache, "v-" + v), "dmsh_vk.lib");
+        if (!verify) return lib.isFile();   // just verified by the builder, or simulated
+        ShaderLibs.Header h = ShaderLibs.header(lib);
+        return h != null && v.equals(h.vkChain) && ShaderLibs.importProblem(h, lib.length(), title, v, abi, null) == null;
+    }
 
     /**
      * The steps to run again because outputs went: step i is when it is recorded done, its outputs are not there (present[i] false), and a step that uses

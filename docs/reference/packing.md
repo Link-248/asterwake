@@ -276,6 +276,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** For those unsupported operations, map an unlinked file with space reserved in the app's private temporary directory. Publish through the existing bounded copy and atomic rename. A busy writer keeps its staging file. Full storage still stops the job. The ordinary file-backed path stays in place.
 - **Check:** `test_android_cache_snapshot` refuses the lock, reservation and mapping independently and tests a competing writer and full volumes. `test_android_cache_loss` checks the old and new cache bytes across interrupted saves.
 
+### A resumed pack keeps copying a truncated shader library
+
+- **Symptom:** The shaders step says it finished. Packing fails on the same damaged library after every restart, or replaces an earlier library with a shorter file.
+- **Cause:** The job checked only the file name. Its input stamp can survive a truncated blob. A length with the high bit set also looked negative to Java and passed the end check.
+- **Fix:** Before resuming a pending pack, check the library header, game, version, compatibility and file bounds. Reject offsets and lengths outside the signed file range. The existing missing-output transition rebuilds the library from saved results. A library just verified by the builder needs no second header read.
+- **Check:** `test_android_outputs` cuts the last byte with the stamp still present, checks an impossible length and a different game or library version, then restores the complete file.
+
 ### An interrupted copy loses its place when the source is offline
 
 - **Symptom:** After an interruption, opening Home without the original file or folder available makes Copy into the app start over on the next pick. The partial copy still takes space.
