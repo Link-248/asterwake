@@ -1,7 +1,7 @@
 app/src/main/cpp/nxlaunch.c 914
-app/src/main/java/dev/nxnative/android/GameActivity.java 966  # its size on 2026-12-30, when the limits became exact
+app/src/main/java/dev/nxnative/android/GameActivity.java 967  # one line: the run's record says that the game has no update
 app/src/main/java/dev/nxnative/android/GameActivity.java onCreate 120
-app/src/main/java/dev/nxnative/android/GameActivity.java start 72
+app/src/main/java/dev/nxnative/android/GameActivity.java start 73  # one line: the run's record says that the game has no update
 app/src/main/java/dev/nxnative/android/MainActivity.java 834
 app/src/main/java/dev/nxnative/android/MainActivity.java manage 88
 app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 64
@@ -61,7 +61,7 @@ app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
 app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
 app/src/ondevice/java/dev/nxnative/android/PackService.java step 405  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
-app/src/ondevice/java/dev/nxnative/android/library/Job.java 1386  # its size on 2026-12-30, when the limits became exact
+app/src/ondevice/java/dev/nxnative/android/library/Job.java 1385  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
 app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2217
 platform/android/ondevice/spv_words.c drop 61
@@ -159,18 +159,18 @@ runtime/files/hle_fs.c mount_ex 101
 runtime/files/nsp_toc.h nsp_toc_build 75
 runtime/files/nup_image.h nup_image_open 176
 runtime/files/nx_image.cpp Java_dev_nxnative_android_NxPlayback_validate 61
-runtime/gpu/nvn.h 1769  # six formats of newer SDKs
+runtime/gpu/nvn.h 1762
 runtime/gpu/nvn_capture.c cap_rec_fields 130
 runtime/gpu/nvn_dirty.c nvn_dirty_add_range 61
 runtime/gpu/nvn_dirty.c nvn_dirty_protect 65
 runtime/guest/arm32_svc.c dispatch 213
-runtime/guest/crash.c on_crash 126
+runtime/guest/crash.c on_crash 112
 runtime/guest/hle_svc.c 1335  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_svc.c svc_dispatch 383  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_thread.c 1980
-runtime/guest/hle_thread.c svc_thread_dump 106
+runtime/guest/hle_thread.c svc_thread_dump 91
 runtime/guest/hle_thread.c svc_thread_impl 305
-runtime/guest/loader.c 1112  # its size on 2026-12-30, when the limits became exact
+runtime/guest/loader.c 1109  # its size on 2026-12-30, when the limits became exact
 runtime/guest/loader.c read_layout 73
 runtime/input/hle_hid.c 1653
 runtime/media/hle_audio.c 980
@@ -180,7 +180,7 @@ runtime/media/hle_audren.c render_main 61
 runtime/media/hle_audren_svc.c 845
 runtime/media/hle_audren_svc.c stage_update 70
 runtime/media/hle_codec_video.c 1167
-runtime/media/hle_movie.c 1149  # a field for films with a luma-only buffer
+runtime/media/hle_movie.c 1148  # its size on 2026-12-30, when the limits became exact
 runtime/media/hle_movie.c md_rgba 80
 runtime/nvn/hle_nvncmd.c 1211  # its size on 2026-12-30, when the limits became exact
 runtime/nvn/hle_nvncmd.c write_texels 65
@@ -196,7 +196,7 @@ runtime/services/hle_sf.c sf_send_locked 72
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1114  # the calls for buffer textures read through the pool
+runtime/vulkan/vka.h 1112  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -206,20 +206,20 @@ runtime/vulkan/vka_copy.c copy_t2t 187
 runtime/vulkan/vka_crumbs.c crumb_sources 85
 runtime/vulkan/vka_crumbs.c prefix_history 82
 runtime/vulkan/vka_crumbs.c prefix_report 67
-runtime/vulkan/vka_dev.c 2218  # its size on 2026-12-30, when the limits became exact
-runtime/vulkan/vka_dev.c init_once 573
-runtime/vulkan/vka_dispatch.c vka_dispatch 261  # buffer textures read through the pool are copied again before a dispatch or pass that reads them
+runtime/vulkan/vka_dev.c 2219  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_dev.c init_once 574
+runtime/vulkan/vka_dispatch.c vka_dispatch 260
 runtime/vulkan/vka_dlss.c vka_dlss_run 96
 runtime/vulkan/vka_draw.c 2552
 runtime/vulkan/vka_draw.c draw_body 884
 runtime/vulkan/vka_draw.c vin_bind 69
 runtime/vulkan/vka_draw.c vka_state_op 162
-runtime/vulkan/vka_drawbind.c 1803  # buffer textures read through the pool are copied again before a dispatch or pass that reads them
+runtime/vulkan/vka_drawbind.c 1802
 runtime/vulkan/vka_drawbind.c __attribute__ 161
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 134
 runtime/vulkan/vka_enc.c run 70
-runtime/vulkan/vka_exec.c 1470
+runtime/vulkan/vka_exec.c 1469
 runtime/vulkan/vka_exec.c dlss_eval 138
 runtime/vulkan/vka_exec.c exec 216
 runtime/vulkan/vka_exec.c sub_commit 101  # its size on 2026-12-30, when the limits became exact
@@ -263,7 +263,7 @@ runtime/vulkan/vka_pso.c gfx_build 64
 runtime/vulkan/vka_pso.c gfx_obtain 75
 runtime/vulkan/vka_pso.c layout_make 86
 runtime/vulkan/vka_pso.c pstate_fill_parts 182
-runtime/vulkan/vka_psocache.c pc_open_once 91
+runtime/vulkan/vka_psocache.c pc_open_once 90
 runtime/vulkan/vka_psocache.c save_now 77
 runtime/vulkan/vka_psohold.c pw_main 159
 runtime/vulkan/vka_psolib.c 994
@@ -271,6 +271,7 @@ runtime/vulkan/vka_psolib.c lib_make 72
 runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
+runtime/vulkan/vka_readiness.c placed_memory_probe 62
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
 runtime/vulkan/vka_shader.c 2678
 runtime/vulkan/vka_shader.c lib_load 76
@@ -299,7 +300,7 @@ runtime/vulkan/vka_spvpatch.c vka_spv_subgroup_single 77
 runtime/vulkan/vka_tess_default.h vka_default_control 96
 runtime/vulkan/vka_tess_default.h vt_reflect 100
 runtime/vulkan/vka_tex.c 2676  # its size on 2026-12-30, when the limits became exact
-runtime/vulkan/vka_tex.c img_create_ 155
+runtime/vulkan/vka_tex.c img_create_ 156
 runtime/vulkan/vka_tex.c mtl_tex_write_region 90
 runtime/vulkan/vka_tex.c vka_tex_get 160
 runtime/vulkan/vka_texdraw.c id_view_ex 89
@@ -309,7 +310,7 @@ runtime/vulkan/vka_texmem.c 1254
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1312  # buffer textures read through the pool
+runtime/vulkan/vka_texpool.c 1311
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74
