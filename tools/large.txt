@@ -51,7 +51,7 @@ app/src/main/java/dev/nxnative/android/play/TouchControls.java onToggle 65
 app/src/main/java/dev/nxnative/android/play/WebPage.java open 103
 app/src/main/java/dev/nxnative/android/saves/UsersUi.java players 86
 app/src/main/java/dev/nxnative/android/settings/AdvancedTable.java AdvancedTable 83
-app/src/main/java/dev/nxnative/android/settings/Profile.java 953
+app/src/main/java/dev/nxnative/android/settings/Profile.java 956  # a game taken off its own host by mistake gets it back; the file stays under its size on main
 app/src/main/java/dev/nxnative/android/ui/Ui.java 1244
 app/src/main/java/dev/nxnative/android/updates/ReleaseNotes.java inline 64
 app/src/main/java/dev/nxnative/android/updates/ReportLog.java compact 65

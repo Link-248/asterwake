@@ -539,6 +539,16 @@ public final class GameListJvmTest {
         for (String g : Profile.GENERAL) check(Profile.curated(g) == null, g + " starts without its profile");
         // on Home with nothing registered: the pack its own host made was removed, or the list came from another phone
         for (String g : List.of(oot, "0100000000990000")) check(Profile.missing(g, null) == null && Profile.of(g).generated && Profile.shownName(g, "Its name").equals("Its name"), g + " can be prepared again");
+        Profile.owned = id -> id.equals(oot);
+        Profile.chooseHosts();
+        check(Profile.curated(oot) != null, "its own host's pack was only out of sight at that start: the game has its host again");
+        Profile.owned = id -> false;
+        Profile.chooseHosts();
+        write(new File(Profile.registry, oot + "/title"), "Its name");
+        Profile.owned = id -> id.equals(oot);
+        Profile.chooseHosts();
+        check(Profile.curated(oot) == null, "once prepared for the generic host it stays there");
+        Profile.owned = id -> false;
         check(Profile.curated(p1) == null && Profile.otherPrograms("0100000000CA0000").isEmpty(), "an Edition's program runs without its profile");
         check(Profile.curated(FIX3) == null && Profile.of(FIX3).generated, "a game prepared without a profile stays so when an app brings one");
         check(Profile.curated(FIX_TID) != null && Profile.curated("040074A01BF12000") != null, "every other game keeps its profile");

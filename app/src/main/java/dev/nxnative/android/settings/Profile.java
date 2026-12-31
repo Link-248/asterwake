@@ -666,11 +666,14 @@ public final class Profile {
 
     /**
      * At the start of each process: the generic host for the games of GENERAL, for a Switch 2 Edition's program (the phone cannot prepare it with a profile, DumpLayout.find), and for a game this
-     * device prepared without a profile before the app had one
+     * device prepared without a profile before the app had one. A game taken off its own host whose pack is there after all gets it back, unless it was prepared for the generic one
      */
     public static void chooseHosts() {
-        for (Profile p : all())
-            if (curated(p.titleId) != null && (GENERAL.contains(p.titleId) || program(p.titleId) > 0 || new File(new File(registry, p.titleId), "title").isFile())) general(p.titleId);
+        for (Profile p : all()) {
+            boolean registered = new File(new File(registry, p.titleId), "title").isFile();
+            if (curated(p.titleId) == null) { if (!registered && owned.test(p.titleId)) back(p.titleId); }
+            else if (registered || GENERAL.contains(p.titleId) || program(p.titleId) > 0) general(p.titleId);
+        }
     }
 
     /** The profile a game runs with here. A title the generic host takes has one without builds until a preparation registers it (register), so a card without its pack offers Prepare */
