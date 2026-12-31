@@ -44,6 +44,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Select the header location from the control generation and check the NVN2 type, version, slot and declared length.
 - **Check:** `test_split_nndx_stages` checks both generations, misplaced headers, mismatched slots and compute programs.
 
+### PCK shader cache stages arrive in different orders
+
+- **Symptom:** The search finds the stages of a variant but misses the matching vertex and fragment pairs.
+- **Cause:** The compression frames alone do not identify which specialization a stage belongs to.
+- **Fix:** Read the cache directory and associate complete frames by variant and specialization during the existing scan. Retain independent stages when pairing is ambiguous.
+- **Check:** `test_split_godot` reorders stages, repeats a specialization in another variant and damages a cache range.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

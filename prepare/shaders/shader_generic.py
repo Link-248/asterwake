@@ -47,6 +47,7 @@ class GenState:
         self.left, self.short, self.lost, self.ray, self.whole = GEN_SPACE * size + GEN_FLOOR, [], 0, 0, whole
         self.probes, self.invalid, self.ordinary = None, 0, False
         self.discovery = split_config.GENERIC
+        self.frame = None
 
     def finish(self, label):
         if self.ray: print(f'[RED] {label}: {self.ray} NVN2 ray tracing shader(s) (stage byte 8) left out: the host has no ray tracing', flush=True)
@@ -477,7 +478,10 @@ def gen_streams(d, label, state, depth):
         if tail.pending and not adjacent(d, last, i, n, len(p)):
             for part, where in tail.finish(state.short): out += gen_buffer(part, where, state, depth + 1)
         if sign and p:
-            for part, where in tail.feed(p, f'{label}@{i:#x}'): out += gen_buffer(part, where, state, depth + 1)
+            for part, where in tail.feed(p, f'{label}@{i:#x}'):
+                records = gen_buffer(part, where, state, depth + 1)
+                if state.frame and not depth and part is p: state.frame(i, n, p, records)
+                out += records
         elif state.probes and n is not None and not i and past == len(d) and not state.ordinary:
             # A file that is one complete stream may hold raw deflate, with no visible shader or compression marker.
             # Only use bytes already decoded by the ordinary reader. Never expand a larger frame on a guess.
@@ -641,11 +645,12 @@ def gen_table(d, label, state, pieces):
     for part, origin in tail.finish(state.short): out += gen_buffer(part, origin, state, 1)
     return out
 
-def generic_programs(d, label, readers=True, loose=True, known=(), whole=False, *, part=False, pieces=None):
+def generic_programs(d, label, readers=True, loose=True, known=(), whole=False, *, part=False, pieces=None, frame=None):
     """The generic finder over one file's bytes (or a part a reader gives it) → (programs, why it did not finish or None). A program of the other NVN generation than the
     game's SDK (DM_SPLIT_NVN, set by split from the ExeFS sdk module) is left out: Metroid Prime 4: Beyond's MaterialArchive.arc holds each of its 1,740 programs twice, as
     NVN2 and as the Switch 1's NVN, and the game, built for the Switch 2, asks only for the first; translating both would double what Prepare builds"""
     state = GenState(len(d), whole)
+    state.frame = frame   # A directory can identify a complete outer stream without decoding it again.
     state.discovery = True
     if loose and not known:
         state.probes, state.extra = unmarked.current(), Held()

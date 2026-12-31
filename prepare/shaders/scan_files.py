@@ -20,6 +20,7 @@ from shader_capcom import kpka_shaders, mtarc_file
 from shader_containers import chunked, read_container
 from shader_generic import GEN_STREAMS, gen_add, gen_more, generic_file
 from shader_glslc import glslc_shaders
+from shader_godot import godot
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
 from shader_objects import phyre_shaders
@@ -262,6 +263,10 @@ def scan_partition(path, rel, head, found, trees):
         scan_buffer(part, path, f'{rel}#STORED@{a:#x}', part[:16], found, trees)
     return rel, uniq_keys(found), var_pairs(found), trees
 
+INDEXED = {
+    b'GDPC': godot,
+}
+
 CONTAINERS = (
     rdhs,
     tgp,
@@ -302,7 +307,8 @@ def scan_buffer(d, path, rel, head, found, trees):
     elif whole_texture(d, len(d)):   # one whole texture file: 19 of Ocarina of Time's 25 GB, 70 % of the search's time
         return rel, {}, set(), {}
     if split_config.GENERIC:
-        extra = read_container(d, '/' + rel, found, CONTAINERS)
+        reader = INDEXED.get(d[:4])
+        extra = read_container(d, '/' + rel, found, (reader, *CONTAINERS) if reader else CONTAINERS)
         if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
     if not may_hold_shaders(d):
         if not split_config.GENERIC: return rel, {}, set(), {}
