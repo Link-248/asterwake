@@ -2,6 +2,13 @@
 
 Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `shader_job.py`, `dmsh_xlate`, `Program.cs`) and their pipelines. Each entry: symptom, cause, fix, the games it was found on. The [symptom index](../agents/symptoms.md) lists every symptom.
 
+### Compute records followed by metadata
+
+- **Symptom:** The search reports a control section without code in an RDHS cache and skips compute work needed on the first frame.
+- **Cause:** Extra bytes after the control section leave a loose compute program without a proven start.
+- **Fix:** `shader_rdhs.py` checks the record boundaries, both lengths and the number of three-byte metadata entries in versions 5, 8 and 10. Compressed records must end with the zlib stream. Loose programs keep their usual checks.
+- **Check:** `prepare/tests/test_split_rdhs.py` verifies stage order, exact bytes and keys, generation filtering and rejection of inconsistent records.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

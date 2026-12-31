@@ -24,6 +24,7 @@ from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
 from shader_objects import phyre_shaders
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, uniq_keys, var_pairs
+from shader_rdhs import rdhs
 from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_shaders, heaps_file, idrk_shaders, iga_shaders,
                               kt_file, linkdata_shaders, nlg_shaders, pdat_shaders, snowdrop_file, vbf_shaders, vfs3_shaders)
 from shader_retro import retro_file
@@ -261,6 +262,7 @@ def scan_partition(path, rel, head, found, trees):
     return rel, uniq_keys(found), var_pairs(found), trees
 
 CONTAINERS = (
+    rdhs,
     chunked,
 )
 
