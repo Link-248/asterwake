@@ -25,6 +25,7 @@ public final class ExitNotice {
 
     static String JAVA() { return Words.s("err_the_app_ran_into_an", "The app ran into an error and had to close the game."); }
     static String NATIVE() { return Words.s("err_the_game_ran_into_an", "The game ran into an error and crashed."); }
+    static String DAMAGED() { return Words.s("err_the_game_files_are_damaged", "The game crashed after some of its files could not be read. The game file is probably damaged: copy it again and prepare the game again."); }
     static String FATAL() { return Words.s("err_the_game_reached_something_the", "The game reached something the app cannot handle yet, so it was stopped."); }
     static String GPU() { return Words.s("err_the_gpu_driver_stopped_responding", "The graphics driver stopped responding, so the game had to close."); }
     static String MEMORY() { return Words.s("err_android_closed_it_the_phone", "Android closed it: the phone ran out of memory. Closing other apps before playing can help."); }
@@ -116,6 +117,19 @@ public final class ExitNotice {
     public static final Pattern OUT_OF_MEMORY = Pattern.compile(
             "(?i:out of memory)|scudo::reportMapError|terminating due to uncaught exception .{0,256}bad_alloc");
 
+    /** How much of a log's end holds a crash and what led to it: the crash dump alone is 30 to 110 KB */
+    public static final int LOG_TAIL = 512 * 1024;
+    private static final int BEFORE_END = 32 * 1024;
+
+    /** The log from shortly before the run's end: before its last crash when there is one, whose dump would push the cause out */
+    public static String lastWords(String tail) {
+        int crash = tail.lastIndexOf("CRASH sig=");
+        return tail.substring(Math.max(0, (crash < 0 ? tail.length() : crash) - BEFORE_END));
+    }
+
+    // The host's lines for a game file it could not serve as it should be (runtime/files/hle_fs.c); a game often crashes on the missing one
+    private static final Pattern DAMAGED_FILE = Pattern.compile("\\[RED\\] fs .*(?:; damaged\\): answered|: cannot decompress |is marked damaged in its image)");
+
     /**
      * The sentence for a run's end, or null when there is nothing to tell (the player stopped it, swiped it away, the app was updated, the game ended by itself).
      * reason / status / desc: the process's ApplicationExitInfo (reason NONE without one); background: Android's importance for it was below visible; logTail: the
@@ -123,7 +137,7 @@ public final class ExitNotice {
      */
     public static String cause(Map<String, String> rec, int reason, int status, String desc, boolean background, String logTail) {
         if (!pending(rec)) return null;
-        String st = rec.get("state"), log = logTail == null ? "" : logTail;
+        String st = rec.get("state"), log = logTail == null ? "" : lastWords(logTail);
         boolean gpu = GPU_LOSS.matcher(log).find();
         boolean crashLine = log.contains("CRASH sig="), fatal = log.contains("FATAL ");
         boolean oomLine = OUT_OF_MEMORY.matcher(log).find();
@@ -133,6 +147,7 @@ public final class ExitNotice {
         if ("java".equals(st) || reason == CRASH) return JAVA();
         if ("native".equals(st) || reason == CRASH_NATIVE || crashLine) {
             if (oomLine) return MEMORY();
+            if (!fatal && DAMAGED_FILE.matcher(log).find()) return DAMAGED();
             return fatal ? FATAL() : NATIVE();   // die(): a FATAL() line, then abort
         }
         if ("host_exit".equals(st)) {

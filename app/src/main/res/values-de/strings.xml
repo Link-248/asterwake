@@ -1003,6 +1003,7 @@
     <string name="err_the_gpu_driver_stopped_responding">Der GPU-Treiber hat nicht mehr reagiert, daher musste das Spiel geschlossen werden.</string>
     <string name="err_the_game_reached_something_the">Das Spiel hat etwas erreicht, das die App noch nicht verarbeiten kann, daher wurde es gestoppt.</string>
     <string name="err_the_game_ran_into_an">Im Spiel ist ein Fehler aufgetreten und es ist abgestürzt.</string>
+    <string name="err_the_game_files_are_damaged">Das Spiel ist abgestürzt, nachdem einige seiner Dateien nicht gelesen werden konnten. Die Spieldatei ist wahrscheinlich beschädigt: Kopiere sie erneut und bereite das Spiel noch einmal vor.</string>
     <string name="err_the_app_ran_into_an">In der App ist ein Fehler aufgetreten und sie musste das Spiel schließen.</string>
     <string name="err_the_game_stopped_unexpectedly">Das Spiel wurde unerwartet beendet</string>
     <string name="ready_missing_degraded">"fehlt (eingeschränkt): "</string>

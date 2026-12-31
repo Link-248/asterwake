@@ -1008,6 +1008,7 @@
     <string name="err_the_gpu_driver_stopped_responding">Le pilote GPU a cessé de répondre, le jeu a donc dû se fermer.</string>
     <string name="err_the_game_reached_something_the">Le jeu a atteint quelque chose que l\'app ne sait pas encore gérer, il a donc été arrêté.</string>
     <string name="err_the_game_ran_into_an">Le jeu a rencontré une erreur et a planté.</string>
+    <string name="err_the_game_files_are_damaged">Le jeu a planté après l’échec de lecture de certains de ses fichiers. Le fichier du jeu est probablement endommagé : copiez-le à nouveau et préparez de nouveau le jeu.</string>
     <string name="err_the_app_ran_into_an">L\'app a rencontré une erreur et a dû fermer le jeu.</string>
     <string name="err_the_game_stopped_unexpectedly">Le jeu s\'est arrêté de manière inattendue</string>
     <string name="ready_missing_degraded">"manquant (dégradé) : "</string>

@@ -996,6 +996,7 @@
     <string name="err_the_gpu_driver_stopped_responding">GPU 驅動停止回應，遊戲不得不關閉。</string>
     <string name="err_the_game_reached_something_the">遊戲執行到了應用程式目前無法處理的內容，因此被停止。</string>
     <string name="err_the_game_ran_into_an">遊戲遇到錯誤並當機。</string>
+    <string name="err_the_game_files_are_damaged">部分遊戲檔案無法讀取，隨後遊戲當機。遊戲檔案可能已損毀：請重新複製，然後重新準備遊戲。</string>
     <string name="err_the_app_ran_into_an">應用程式遇到錯誤，不得不關閉遊戲。</string>
     <string name="err_the_game_stopped_unexpectedly">遊戲意外停止</string>
     <string name="ready_missing_degraded">缺失（降級）：</string>

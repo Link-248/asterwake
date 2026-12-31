@@ -96,6 +96,17 @@ class ExitNotice(unittest.TestCase):
                          'The game reached something the app cannot handle yet, so it was stopped.')
         self.assertEqual(self.cause(RUN + 'state=host_exit\nrc=3\n', EXIT_SELF, 3), 'The game ended with an error.')
 
+    def test_damaged_files_and_a_long_dump(self):
+        native, damaged = 'The game ran into an error and crashed.', 'The game crashed after some of its files could not be read. The game file is probably damaged: copy it again and prepare the game again.'
+        crash, dump = '[dm] CRASH sig=11\n', '[dm] thread 0x101d waits\n' * 4000   # ~100 KB
+        def end(line, after=''): return self.cause(RUN + 'state=native\nsig=11\n', CRASH_NATIVE, 11, log=line + after + crash + dump)
+        bad = 'is not a zstd stream (begins 00 00 00 00; damaged)'
+        self.assertEqual(end('[dm] [RED] fs content:/a.zs ' + bad + ': answered "not found"\n'), damaged)
+        self.assertEqual(end('[dm] [RED] fs content:/a.zs: cannot decompress it from x.nsp: zstd: short frame\n'), damaged)
+        self.assertEqual(end('[dm] [RED] fs content:/a.zs ' + bad + ': served as b.zs (romfs_substitute)\n'), native)
+        self.assertEqual(end('[dm] [RED] fs content:/a.zs: cannot decompress it from x.nsp: y\n', dump), native)   # long before the crash
+        self.assertEqual(end('vkQueueSubmit: VK_ERROR_DEVICE_LOST\n'), 'The graphics driver stopped responding, so the game had to close.')
+
     def test_gpu(self):
         gpu = 'The graphics driver stopped responding, so the game had to close.'
         self.assertEqual(self.cause(RUN, EXIT_SELF, 0, log='[dm] [RED] vk: wait failed (-4: the device is lost)\n[dm] graceful exit done\n'), gpu)

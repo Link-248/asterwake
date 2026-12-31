@@ -1013,6 +1013,7 @@
     <string name="err_the_gpu_driver_stopped_responding">Sterownik GPU przestał odpowiadać, więc gra musiała się zamknąć.</string>
     <string name="err_the_game_reached_something_the">Gra dotarła do czegoś, czego aplikacja jeszcze nie obsługuje, więc ją zatrzymano.</string>
     <string name="err_the_game_ran_into_an">Gra napotkała błąd i uległa awarii.</string>
+    <string name="err_the_game_files_are_damaged">Gra uległa awarii, ponieważ nie udało się odczytać części jej plików. Plik gry jest prawdopodobnie uszkodzony: skopiuj go ponownie i jeszcze raz przygotuj grę.</string>
     <string name="err_the_app_ran_into_an">Aplikacja napotkała błąd i musiała zamknąć grę.</string>
     <string name="err_the_game_stopped_unexpectedly">Gra nieoczekiwanie się zatrzymała</string>
     <string name="ready_missing_degraded">"brak (ograniczone): "</string>

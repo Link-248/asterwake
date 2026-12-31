@@ -1033,6 +1033,7 @@
     <string name="err_the_gpu_driver_stopped_responding">Driver GPU berhenti merespons sehingga game harus ditutup.</string>
     <string name="err_the_game_reached_something_the">Game dihentikan karena menjalankan sesuatu yang belum bisa ditangani aplikasi.</string>
     <string name="err_the_game_ran_into_an">Game mengalami error dan berhenti mendadak.</string>
+    <string name="err_the_game_files_are_damaged">Game berhenti mendadak setelah beberapa filenya tidak dapat dibaca. File game mungkin rusak: salin lagi, lalu siapkan game kembali.</string>
     <string name="err_the_app_ran_into_an">Aplikasi mengalami error dan harus menutup game.</string>
     <string name="err_the_game_stopped_unexpectedly">Game berhenti secara tidak terduga</string>
     <string name="ready_missing_degraded">"tidak tersedia (terbatas): "</string>

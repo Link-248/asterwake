@@ -1013,6 +1013,7 @@
     <string name="err_the_gpu_driver_stopped_responding">Драйвер GPU перестав відповідати, тому гру довелося закрити.</string>
     <string name="err_the_game_reached_something_the">Гра дійшла до інструкції або виклику, які додаток ще не вміє обробляти, тому її було зупинено.</string>
     <string name="err_the_game_ran_into_an">У грі сталася помилка, і вона аварійно завершилася.</string>
+    <string name="err_the_game_files_are_damaged">Гра аварійно завершилася, бо не вдалося прочитати деякі її файли. Імовірно, файл гри пошкоджено: скопіюйте його ще раз і підготуйте гру знову.</string>
     <string name="err_the_app_ran_into_an">У додатку сталася помилка, і йому довелося закрити гру.</string>
     <string name="err_the_game_stopped_unexpectedly">Гра несподівано зупинилася</string>
     <string name="ready_missing_degraded">"відсутнє (спрощений режим): "</string>

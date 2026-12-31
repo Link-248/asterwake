@@ -1033,6 +1033,7 @@
     <string name="err_the_gpu_driver_stopped_responding">GPUドライバが応答しなくなったため、ゲームを終了しました。</string>
     <string name="err_the_game_reached_something_the">アプリがまだ対応していない処理に達したため、ゲームを停止しました。</string>
     <string name="err_the_game_ran_into_an">エラーが発生し、ゲームがクラッシュしました。</string>
+    <string name="err_the_game_files_are_damaged">ゲームの一部のファイルを読み込めず、クラッシュしました。ゲームファイルが破損している可能性があります。もう一度コピーして、ゲームを準備し直してください。</string>
     <string name="err_the_app_ran_into_an">アプリでエラーが発生したため、ゲームを終了しました。</string>
     <string name="err_the_game_stopped_unexpectedly">ゲームが予期せず停止しました</string>
     <string name="ready_missing_degraded">"不足（機能制限あり）： "</string>

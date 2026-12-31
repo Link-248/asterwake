@@ -1091,6 +1091,7 @@
     <string name="err_the_gpu_driver_stopped_responding">The graphics driver stopped responding, so the game had to close.</string>
     <string name="err_the_game_reached_something_the">The game reached something the app cannot handle yet, so it was stopped.</string>
     <string name="err_the_game_ran_into_an">The game ran into an error and crashed.</string>
+    <string name="err_the_game_files_are_damaged">The game crashed after some of its files could not be read. The game file is probably damaged: copy it again and prepare the game again.</string>
     <string name="err_the_app_ran_into_an">The app ran into an error and had to close the game.</string>
     <string name="err_the_game_stopped_unexpectedly">The game stopped unexpectedly</string>
     <string name="ready_missing_degraded">"missing (degraded): "</string>

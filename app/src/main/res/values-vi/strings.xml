@@ -1033,6 +1033,7 @@
     <string name="err_the_gpu_driver_stopped_responding">Trình điều khiển GPU ngừng phản hồi nên trò chơi phải đóng.</string>
     <string name="err_the_game_reached_something_the">Trò chơi gặp một thao tác ứng dụng chưa xử lý được nên đã bị dừng.</string>
     <string name="err_the_game_ran_into_an">Trò chơi gặp lỗi và bị thoát đột ngột.</string>
+    <string name="err_the_game_files_are_damaged">Trò chơi bị thoát đột ngột sau khi không đọc được một số tệp. Tệp trò chơi có thể đã bị hỏng: hãy sao chép lại rồi chuẩn bị lại trò chơi.</string>
     <string name="err_the_app_ran_into_an">Ứng dụng gặp lỗi và phải đóng trò chơi.</string>
     <string name="err_the_game_stopped_unexpectedly">Trò chơi dừng đột ngột</string>
     <string name="ready_missing_degraded">"thiếu (giảm chức năng): "</string>

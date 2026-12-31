@@ -1003,6 +1003,7 @@
     <string name="err_the_gpu_driver_stopped_responding">GPU sürücüsü yanıt vermeyi bıraktı, bu yüzden oyun kapanmak zorunda kaldı.</string>
     <string name="err_the_game_reached_something_the">Oyun, uygulamanın henüz işleyemediği bir noktaya geldi, bu yüzden durduruldu.</string>
     <string name="err_the_game_ran_into_an">Oyun bir hatayla karşılaştı ve çöktü.</string>
+    <string name="err_the_game_files_are_damaged">Oyunun bazı dosyaları okunamadı ve oyun çöktü. Oyun dosyası büyük olasılıkla hasarlı: dosyayı yeniden kopyala ve oyunu yeniden hazırla.</string>
     <string name="err_the_app_ran_into_an">Uygulama bir hatayla karşılaştı ve oyunu kapatmak zorunda kaldı.</string>
     <string name="err_the_game_stopped_unexpectedly">Oyun beklenmedik şekilde durdu</string>
     <string name="ready_missing_degraded">"eksik (düşük): "</string>

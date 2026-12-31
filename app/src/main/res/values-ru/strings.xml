@@ -1048,6 +1048,7 @@
     <string name="err_the_gpu_driver_stopped_responding">Драйвер GPU перестал отвечать, поэтому игру пришлось закрыть.</string>
     <string name="err_the_game_reached_something_the">Игра запросила функцию, которую приложение пока не поддерживает, и была остановлена.</string>
     <string name="err_the_game_ran_into_an">Из-за ошибки игра аварийно завершилась.</string>
+    <string name="err_the_game_files_are_damaged">Игра аварийно завершилась: не удалось прочитать некоторые её файлы. Вероятно, файл игры повреждён: скопируйте его ещё раз и заново подготовьте игру.</string>
     <string name="err_the_app_ran_into_an">Из-за ошибки в приложении пришлось закрыть игру.</string>
     <string name="err_the_game_stopped_unexpectedly">Игра неожиданно завершилась</string>
     <string name="ready_missing_degraded">"нет поддержки (с ограничениями): "</string>

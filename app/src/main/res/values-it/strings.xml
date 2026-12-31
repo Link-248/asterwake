@@ -1008,6 +1008,7 @@
     <string name="err_the_gpu_driver_stopped_responding">Il driver GPU ha smesso di rispondere, quindi il gioco ha dovuto chiudersi.</string>
     <string name="err_the_game_reached_something_the">Il gioco ha raggiunto qualcosa che l\'app non sa ancora gestire, quindi è stato fermato.</string>
     <string name="err_the_game_ran_into_an">Il gioco ha incontrato un errore ed è andato in crash.</string>
+    <string name="err_the_game_files_are_damaged">Il gioco è andato in crash dopo che alcuni suoi file non sono stati letti. Il file del gioco è probabilmente danneggiato: copialo di nuovo e prepara di nuovo il gioco.</string>
     <string name="err_the_app_ran_into_an">L\'app ha incontrato un errore e ha dovuto chiudere il gioco.</string>
     <string name="err_the_game_stopped_unexpectedly">Il gioco si è fermato inaspettatamente</string>
     <string name="ready_missing_degraded">"mancante (ridotto): "</string>
