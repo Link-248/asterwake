@@ -657,6 +657,10 @@ def generic_programs(d, label, readers=True, loose=True, known=(), whole=False, 
         state.probes.left = min(state.probes.left, state.left)
         state.probes.stream = min(state.probes.stream, GEN_STREAM)
     progs = gen_table(d, label, state, pieces) if pieces is not None else gen_buffer(d, label, state, 0, readers, loose, known)
+    return gen_results(state, progs, label, part)
+
+def gen_results(state, progs, label, part=False):
+    """Apply the same generation, validation and reporting rules to indexed and ordinary scans."""
     added = state.probes and not progs
     if state.probes:
         if added: progs = state.extra

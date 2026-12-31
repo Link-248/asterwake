@@ -13,6 +13,7 @@ from retro_pak import RFRM
 from romfs import mapped_part, open, os
 from scan_errors import Lost
 from scan_windows import holds, map_file
+from shader_apf import apf
 from shader_archives import (CPK, CRA, DRP, SMASH_ARC, TTDAT, bea_shaders, cpk_shaders, cra_shaders, drp_shaders, gfpak_shaders,
                              mvgl_shaders, pkz_shaders, smash_arc_shaders, trinity_shaders, ttdat_shaders)
 from shader_blob import may_hold_shaders, scan_blob
@@ -21,6 +22,7 @@ from shader_containers import chunked, read_container
 from shader_generic import GEN_STREAMS, gen_add, gen_more, generic_file
 from shader_glslc import glslc_shaders
 from shader_godot import godot
+from shader_lspk import lspk
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
 from shader_objects import phyre_shaders
@@ -29,6 +31,7 @@ from shader_rdhs import rdhs
 from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_shaders, heaps_file, idrk_shaders, iga_shaders,
                               kt_file, linkdata_shaders, nlg_shaders, pdat_shaders, snowdrop_file, vbf_shaders, vfs3_shaders)
 from shader_retro import retro_file
+from shader_rpkg import rpkg
 from shader_tgp import tgp
 from shader_unity import unity_shaders
 from shader_unreal import UE_IO, UE_LEGACY, _PAKS, close_paks, ue3_file, ue_io_shaders, ue_legacy_shaders
@@ -39,6 +42,15 @@ from ue3 import ue3_package
 
 # Independent files. A reader adds stages to found and may return a loss report.
 # NotImplemented lets a tentative match (Heaps) continue as an ordinary file.
+INDEXED_STREAMS = {
+    b'FPUV': apf,
+    b'2KPR': rpkg,
+}
+
+INDEXED_SUFFIXES = {
+    '.pak': lspk,
+}
+
 ARCHIVES = {
     VFS3: vfs3_shaders,
     DRP: drp_shaders,
@@ -181,6 +193,16 @@ def scan_open(args, ext, stream):
     if len(args) > 2:   # a range of LINKDATA entries (linkdata_jobs)
         linkdata_shaders(path, rel, args[2], found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    return scan_independent(stream, path, rel, head, found, trees, ext)
+
+
+def scan_independent(stream, path, rel, head, found, trees, ext):
+    indexed = None
+    if split_config.GENERIC:
+        indexed = INDEXED_STREAMS.get(head[:4]) or INDEXED_SUFFIXES.get(ext.lower())
+    if indexed:
+        extra = indexed(stream, os.path.getsize(path), '/' + rel, found)
+        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
     for magic, reader in ARCHIVES.items():
         if head.startswith(magic): break
     else:
