@@ -1006,6 +1006,20 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 
 ## Conditional rendering and queries
 
+### Conditions keep drawing after a measured counter completes
+
+- **Symptom:** a block guarded by the result of transform feedback or a pipeline statistic still runs when two completed counts should make it skip.
+- **Cause:** the completion callback wrote the measurement, but the render condition table classified every count other than samples passed as a constant. A constant remains unknown even when its submission completes.
+- **Fix:** `OP_REPORT_COUNTER` in `vka_exec.c` records the measured kind when feedback counting or a pipeline statistics query supplies the value. Its condition uses memory after completion. In-flight measurements and unavailable counters keep the unknown result. Only occlusion queries use the GPU predicate path.
+- **Check:** `test_completed_counter_results_control_the_next_block` compares equal and different counts before and after completion, then disables each counter.
+
+### Counter records in virtual memory pools
+
+- **Symptom:** a counter report faults on completion, or a conditional command runs even though the two counters were equal in a virtual pool.
+- **Cause:** `ReportCounter` records a 16-byte destination by guest address. Only one conditional rendering mode translated the reservation at replay. Other modes passed its inaccessible virtual address to the completion store. A comparison could look up a different address than the writer.
+- **Fix:** translate reports and condition inputs at replay regardless of the render condition policy. Keep the physical address in the pending report. An unbacked range cannot receive a store. Ordinary addresses outside the reservation bounds bypass the page table.
+- **Check:** `test_vka_sparse_events` records counters to a protected reservation, a hole and ordinary storage in all three policies.
+
 ### Conditional rendering evaluated at replay
 
 - **Symptom:** the 3D scene black (targets cleared again before they are read); `[RED] SetRenderEnableConditional: the host draws anyway`; with a game that skips clears under render conditions, scenes black behind the HUD (Mario vs. Donkey Kong's levels, 1.0.1).
