@@ -1,5 +1,5 @@
 """File dispatch, streaming probes and whole-file fallback."""
-import scan_windows, split_config, struct, unmarked
+import scan_windows, split_config, struct, uepak, unmarked
 from archive_fields import red, unreadable_why
 from bundle_members import BND2, MTARC, SCNE
 from decomp import LZ4_FRAME_MAGIC, ZSTD_MAGIC, gust_gz, ungzip, unsized, unzs, xnb_decompress, yaz0
@@ -10,7 +10,7 @@ from kt_archive import IDRK, PDRK, SPKG
 from mvgl import MVGL
 from nlg import NLG_DICT
 from retro_pak import RFRM
-from romfs import open, os
+from romfs import mapped_part, open, os
 from scan_windows import holds, map_file
 from shader_archives import (CPK, CRA, DRP, SMASH_ARC, TTDAT, bea_shaders, cpk_shaders, cra_shaders, drp_shaders, gfpak_shaders,
                              mvgl_shaders, pkz_shaders, smash_arc_shaders, trinity_shaders, ttdat_shaders)
@@ -121,8 +121,7 @@ def scan_open(args, ext, stream):
     if len(args) > 2: stream.close()   # archive ranges have their own readers
     found = Shaders(); trees = {}
     if head and ext.lower() == '.ucas' and len(args) == 2:
-        # A physical partition may start with a block from any member. Keep its offsets and map its bytes.
-        return scan_buffer(map_file(path, split_limit=split_config.WORKER_FILE), path, rel, head, found, trees)
+        return scan_partition(path, rel, head, found, trees)
     if len(args) > 2 and args[2][0] == b'ARH':   # ARH1 and ARH2 share archive jobs
         arh_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
@@ -243,6 +242,19 @@ def scan_whole(path, rel, head, found, trees, stream):   # scan_file_in for a fi
     if head[:4] == ZSTD_MAGIC: d = unzs(path, d)
     if split_config.PREPARE_SCAN is not None: return split_config.PREPARE_SCAN.buffer(d, path, rel, head, found, trees)
     return scan_buffer(d, path, rel, head, found, trees)
+
+def scan_partition(path, rel, head, found, trees):
+    """An IoStore partition, which may start with a block from any member. Only the blocks its container index calls stored can show a shader: the compressed ones, nearly all of
+    a file of 20 GB and more, went through every search, and the file cache they filled had Android end the preparation (reports of FINAL FANTASY VII REBIRTH and Stellar Blade)"""
+    d = map_file(path, split_limit=split_config.WORKER_FILE)
+    ranges = uepak.stored_ranges(path)
+    if ranges is None: return scan_buffer(d, path, rel, head, found, trees)
+    for a, b in ranges:
+        b = min(b, len(d))
+        if b - a < 0x100: continue   # no program and its control section fit
+        part = d[a:b] if b - a < split_config.WORKER_FILE else mapped_part(d, a, b)
+        scan_buffer(part, path, f'{rel}#STORED@{a:#x}', part[:16], found, trees)
+    return rel, uniq_keys(found), var_pairs(found), trees
 
 def scan_buffer(d, path, rel, head, found, trees):
     if d[:4] == b'SHN!':

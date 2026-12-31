@@ -74,6 +74,33 @@ def container(root, name, chunks, encrypted=False, compressed=False, version=8, 
     return path
 
 
+class StoredBlocks(unittest.TestCase):
+    """The search of a .ucas reads only what its index calls stored; without an index it reads the whole file."""
+    def test_only_stored_blocks_are_searched(self):
+        from unittest import mock
+        with mock.patch.dict('os.environ', DM_GAME='01007BB017812000'):
+            import scan_files, shader_program, split_config
+            from prepare.tests.test_split_generic import nvn2, record
+        pair = [nvn2('vs', 1), nvn2('ps', 2)]
+        want, program = {shader_program.skey(*p) for p in pair}, record(pair)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(split_config, 'GENERIC', True):
+            root = Path(tmp)
+            for name, compressed, encrypted, found in ('plain', False, False, want), ('packed', True, False, set()), ('locked', False, True, set()):
+                with self.subTest(name):
+                    ucas = container(root, name + '.utoc', [(OTHER, program)], encrypted=encrypted, compressed=compressed).with_suffix('.ucas')
+                    if compressed: ucas.write_bytes(program)   # the index alone decides
+                    self.assertEqual(set(scan_files.scan_file((str(ucas), ucas.name))[1]), found)
+                    ucas.with_suffix('.utoc').unlink()
+                    if name != 'locked': self.assertEqual(set(scan_files.scan_file((str(ucas), ucas.name))[1]), want)
+
+    def test_ranges_join_neighbours_and_follow_partitions(self):
+        toc = uepak.Toc.__new__(uepak.Toc)
+        rows = [(0, 100, 100, 0), (112, 50, 50, 0), (176, 40, 90, 1), (224, 64, 64, 0), (4096, 80, 80, 0)]
+        toc.blocks = uepak._IoBlocks(b''.join(a.to_bytes(5, 'little') + s.to_bytes(3, 'little') + r.to_bytes(3, 'little') + bytes([m]) for a, s, r, m in rows))
+        toc.encrypted, toc.part_size = 0, 4096
+        self.assertEqual((toc.stored(0), toc.stored(1)), ([[0, 162], [224, 288]], [[0, 80]]))
+
+
 class IoStore(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)

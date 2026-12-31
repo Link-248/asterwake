@@ -1,6 +1,6 @@
 """Search mapped data in bounded windows."""
 import contextlib, re, split_config
-from romfs import open, os
+from romfs import open, os, uncache
 
 
 SCAN_WINDOW = 64 << 20   # bytes of a mapped file a search leaves in the process at a time (search_windows)
@@ -16,11 +16,33 @@ def search_windows(d, start=0, end=None):
         b = min(a + SCAN_WINDOW, end)
         yield a, b
         page = (delta + a) // mmap.PAGESIZE * mmap.PAGESIZE
-        with contextlib.suppress(OSError): m.madvise(mmap.MADV_DONTNEED, page, delta + b - page)   # only a hint: the search goes on without it
+        with contextlib.suppress(OSError):   # only hints: the search goes on without them
+            m.madvise(mmap.MADV_DONTNEED, page, delta + b - page)
+            uncache(d, a, b)
+
+def is_large_map(d): return len(d) >= split_config.LARGE_FILE and hasattr(getattr(d, 'mapping', d), 'madvise')
+
+MOST_PLACES = 1 << 20   # of one marker: more are searched for as if nothing were known
+
+def locate(d, markers):
+    """Where each marker lies in a large mapped file, all found in one pass and kept with it for finditer and holds. A file of a GB and more holds every marker of four bytes by chance,
+    and each reader's own search then read the whole file from storage again, ten times in all"""
+    if not is_large_map(d) or hasattr(d, 'places'): return
+    found = {m: [] for m in markers}
+    for a, b in search_windows(d):
+        for m, at in found.items():
+            pos = max(a, at[-1] + len(m)) if at else a
+            while len(at) <= MOST_PLACES and (pos := d.find(m, pos, min(b + len(m) - 1, len(d)))) >= 0:
+                at.append(pos); pos += len(m)
+    with contextlib.suppress(AttributeError):   # a plain mmap takes no attributes
+        d.places = {key: at for m, at in found.items() if len(at) <= MOST_PLACES for key in (m, re.escape(m))}
 
 def finditer(rx, d, start=0):
     """re.finditer(rx, d) by search_windows. Patterns can read at most 64 bytes beyond their start."""
     if not isinstance(rx, re.Pattern): rx = re.compile(rx)
+    if (at := getattr(d, 'places', {}).get(rx.pattern)) is not None and not rx.flags:
+        yield from (rx.match(d, i) for i in at if i >= start)
+        return
     if len(d) < split_config.LARGE_FILE:
         yield from rx.finditer(d, start)
         return
@@ -40,7 +62,8 @@ def find_magic(d, magic, start, end):
 
 def holds(d, magic):
     """magic in d by search_windows"""
-    if len(d) < split_config.LARGE_FILE or not hasattr(getattr(d, 'mapping', d), 'madvise'): return magic in d
+    if not is_large_map(d): return magic in d
+    if (at := getattr(d, 'places', {}).get(magic)) is not None: return bool(at)
     return find_magic(d, magic, 0, len(d)) >= 0
 
 def map_file(path, *, split_limit=0):

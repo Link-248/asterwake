@@ -34,6 +34,20 @@ class Windows(unittest.TestCase):
             self.assertTrue(scan_windows.holds(d, b'BNSH\0\0\0\0')); self.assertFalse(scan_windows.holds(d, b'nowhere'))
             self.assertTrue(scan_windows.holds(d, self.data[self.window - 3:self.window + 20]))   # over a window's end
 
+    def test_places_found_in_one_pass_answer_the_searches(self):
+        marker, other = b'BNSH\0\0\0\0', b'aaaa'
+        for d in self.maps():
+            scan_windows.locate(d, (marker, other, b'nowhere'))
+            with mock.patch.object(scan_windows, 'search_windows', side_effect=AssertionError('read again')):
+                for m in marker, other, b'nowhere':
+                    self.assertEqual([x.span() for x in scan_windows.finditer(re.escape(m), d)], [x.span() for x in re.finditer(re.escape(m), self.data)])
+                    self.assertEqual(scan_windows.holds(d, m), m in self.data)
+
+    def test_part_of_a_mapping(self):
+        for d in self.maps():
+            part = romfs.mapped_part(d, 5000, 90000)
+            self.assertEqual((len(part), part[:]), (85000, self.data[5000:90000]))
+
     def test_shared_windows_release_each_range_once(self):
         class Data(bytes):
             def madvise(self, how, start, n): released.append((start, start + n))

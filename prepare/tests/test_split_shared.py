@@ -829,7 +829,7 @@ class PrepareShared(unittest.TestCase):
         with patch.object(shader_shared, 'open', bounded), patch.object(uepak, 'open', bounded):
             rows = self.publish()
         self.assertEqual(len(rows), 3)
-        self.assertEqual(sum(r[4] == f'/Game.ucas#BNSH@{offset:#x}#var0' for r in rows), 2)
+        self.assertEqual(sum(r[4] == f'/Game.ucas#STORED@0x0#BNSH@{offset:#x}#var0' for r in rows), 2)
         self.decode.assert_not_called()
 
     def test_incomplete_directory_blocks_base(self):

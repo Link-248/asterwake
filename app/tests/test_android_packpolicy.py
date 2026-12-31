@@ -67,7 +67,7 @@ class Job {
     static long installed(Job j) { return j.updated ? 400L : 100L; }
     static class ApplicationExitInfo {
         static final int REASON_CRASH_NATIVE = 5, REASON_CRASH = 4, REASON_LOW_MEMORY = 3;
-        int getPid() { return 1; } int getStatus() { return 0; } String getDescription() { return ""; }
+        int getPid() { return 1; } int getStatus() { return 0; } String getDescription() { return ""; } long getRss() { return 0; } long getPss() { return 0; }
         int getReason() { return REASON_CRASH_NATIVE; }
     }
     ApplicationExitInfo packExit(Job j, long saved) { return missing ? null : new ApplicationExitInfo(); }

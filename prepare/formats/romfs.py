@@ -22,6 +22,7 @@ import stat as _stat
 import struct
 import sys
 import tempfile
+import weakref
 from types import SimpleNamespace
 import nup as _nup
 from typing import TYPE_CHECKING
@@ -367,6 +368,7 @@ class _Map:
         self.delta = start % _mmap.ALLOCATIONGRANULARITY
         self.mapping = _mmap.mmap(fd, length + self.delta, access=_mmap.ACCESS_READ, offset=start - self.delta)
         self.view = memoryview(self.mapping)[self.delta:self.delta + length]
+        _keep_file(self, fd, start)
     def __buffer__(self, flags): return self.view
     def __len__(self): return self.length
     def __getitem__(self, key):
@@ -445,7 +447,24 @@ def mapped_bytes(f, *, split_limit=0):
             raise
     fd = f.fileno()
     if fd in _fd_ranges: return mmap.mmap(fd, 0, access=_mmap.ACCESS_READ)
-    return _BytesMap(fd, 0, access=_mmap.ACCESS_READ)
+    return _keep_file(_BytesMap(fd, 0, access=_mmap.ACCESS_READ), fd, 0)
+
+
+def _keep_file(m, fd, start):
+    m.file, m.start = _os.dup(fd), start   # mmap keeps a descriptor too, but does not show it
+    weakref.finalize(m, _os.close, m.file)
+    return m
+
+
+def mapped_part(m, a, b):
+    """[a:b] of a mapping mapped_bytes made, as a mapping of its own"""
+    return _Map(m.file, m.start + a, b - a)
+
+
+def uncache(m, a, b):
+    """Take [a:b] of such a mapping out of the system's file cache. A preparation that reads a file of many GB filled the phone's memory with it, and Android ended apps rather than wait
+    for the cache to shrink. Pages the process still has mapped stay"""
+    if hasattr(m, 'file') and hasattr(_os, 'posix_fadvise'): _os.posix_fadvise(m.file, m.start + a, b - a, _os.POSIX_FADV_DONTNEED)
 
 
 def byte_ranges(f):

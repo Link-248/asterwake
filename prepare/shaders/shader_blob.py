@@ -1,11 +1,11 @@
 """Nested containers and embedded program dispatch."""
-import split_config, struct
+import struct
 from archive_fields import red
 from bundle_members import NVNSH, PACX4, SUMO_MUX, SUMO_NX, pacx4_parts, pgdat_members, sumo_members
 from decomp import NEST, yaz0
 from game_archives import PGDAT
 from sarc import sarc_members
-from scan_windows import finditer, holds, search_windows
+from scan_windows import finditer, holds, locate
 from shader_key import CTL_MAGIC
 from shader_monolith import monolith_shaders, slct_shaders
 from shader_nintendo import bahs_shaders, bnsh_shaders, ndsr_shaders, ndve_shaders, rouleau_shaders, sead_prim_shaders, shn_shaders
@@ -30,6 +30,7 @@ def scan_blob(d, label, out, depth=0, left=None):
         if left is None: left = [NEST * max(len(d), sum(len(p) for _, p in parts))] * 2
         for nm, p in parts: scan_blob(p, f'{label}/{nm}', out, depth + 1, left)
         return
+    locate(d, PLACED)
     for m in finditer(b'SLCT\x03\x10\0\0', d): out.extend(slct_shaders(d, m.start(), label))
     stored = len(d)   # what the member takes up in its archive
     if d[:4] == b'Yaz0':
@@ -78,6 +79,9 @@ def scan_blob(d, label, out, depth=0, left=None):
     if holds(d, NEEDLE): out.extend(needle_shaders(d, label))
     if holds(d, SUMO_NX) or holds(d, NVNSH): out.extend(sumo_shaders(d, label))
 
+MARKERS = (CTL_MAGIC, b'BNSH\0\0\0\0', b'BAHS', b'\x91\x68\x86\x19', MGFX, NEEDLE, SUMO_NX, NVNSH)
+PLACED = (*MARKERS, b'SLCT\x03\x10\0\0', b'Yaz0')   # what scan_blob searches a file for
+
 def may_hold_shaders(d):
     """Whether scan_blob can find a shader in a loose file's bytes, so that the others are not searched at all. Every shader has a control section, so the file holds its
     magic, unless it is a container whose members are packed (a SARC's Yaz0 members, a NARC's (cra.undo), PACX4's LZ4 chunks, MuxFDMR's zlib streams). The test was a
@@ -85,10 +89,5 @@ def may_hold_shaders(d):
     and Star Fox's VIPR containers were read inside an archive and left out as files of their own, with no line saying so. A file with one of those magics and no
     control section is still passed on, so that its reader says what is wrong with it (an XNB effect without NVN shaders, mgfx_shaders)"""
     if d[:4] in (b'NARC', b'MSHD', b'NDSR', b'NDVE', b'ROUL') or d[:8] in (PACX4, SUMO_MUX): return True
-    markers = (CTL_MAGIC, b'BNSH\0\0\0\0', b'BAHS', b'\x91\x68\x86\x19', MGFX, NEEDLE, SUMO_NX, NVNSH)
-    if d[:4] == b'SARC': markers += (b'Yaz0',)
-    if len(d) < split_config.LARGE_FILE or not hasattr(getattr(d, 'mapping', d), 'madvise'): return any(m in d for m in markers)
-    # Check all the markers before giving a window back. A file with none used to walk the mapping eight times.
-    for a, b in search_windows(d):
-        if any(d.find(m, a, min(b + len(m) - 1, len(d))) >= 0 for m in markers): return True
-    return False
+    locate(d, PLACED)
+    return any(holds(d, m) for m in MARKERS + ((b'Yaz0',) if d[:4] == b'SARC' else ()))

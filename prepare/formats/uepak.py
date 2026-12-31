@@ -727,6 +727,16 @@ class Toc:
         return [i for i, c in enumerate(self.ids) if c[11] == t]
     def ucas_paths(self):
         return [self.path[:-5] + ('.ucas' if not k else f'_s{k}.ucas') for k in range(max(self.parts, 1))]
+    def stored(self, part):
+        """[(start, end)] of a partition file's blocks that are neither compressed nor encrypted, neighbours joined: the only bytes of it a search can read as they lie"""
+        if self.encrypted: return []
+        out = []
+        for at, size, _, method in sorted(self.blocks[k] for k in range(len(self.blocks))):
+            if method or at // self.part_size != part: continue
+            at %= self.part_size
+            if out and at - out[-1][1] < 16: out[-1][1] = at + size   # blocks start at multiples of 16
+            else: out.append([at, at + size])
+        return out
     def names(self):
         """{chunk index: file path} from the directory index (FIoDirectoryIndexResource: mount point, directories {name, first child, next sibling, first file}, files {name, next file,
         chunk index}, string table; 0xffffffff ends a list), joined to the mount point with its leading ../ removed, as shader_split.py labels a pak's files (DRAGON BALL Sparking! ZERO's
@@ -938,6 +948,14 @@ def mount_order(path):
     change with that container's chunk IDs"""
     m = re.search(r'(?:_(\d+))?_P\.(?:utoc|pak)$', os.path.basename(path), re.IGNORECASE)
     return (1, int(m.group(1) or 0), path) if m else (0, 0, path)
+
+def stored_ranges(path):
+    """Toc.stored for a .ucas file, or None without a container index that can be read beside it"""
+    m = re.fullmatch(r'(.*?)(?:_s(\d+))?\.ucas', path, re.IGNORECASE | re.DOTALL)
+    for stem, part in ((path[:-5], 0), (m[1], int(m[2]))) if m[2] else ((m[1], 0),):   # a container's own name can end in _s1 too
+        if os.path.isfile(stem + '.utoc'):
+            try: return Toc(stem + '.utoc').stored(part)
+            except (OSError, ValueError, struct.error): return None
 
 def read_tocs(paths, *, strict, bad=None):
     """Mount the listed containers, distinguishing an unrelated file from an unreadable container. bad(path, error) records an unreadable one, and the others are still mounted"""

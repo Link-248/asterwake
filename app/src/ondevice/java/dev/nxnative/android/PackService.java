@@ -724,7 +724,8 @@ public final class PackService extends Service {
         }
         String description = exit.getDescription();
         String ended = "pack process " + exit.getPid() + " ended (" + reason + ", status " + exit.getStatus()
-                + (description == null || description.isEmpty() ? "" : ", " + description) + ")";
+                + (description == null || description.isEmpty() ? "" : ", " + description)
+                + ", last seen with " + (exit.getRss() >> 10) + " MiB resident, " + (exit.getPss() >> 10) + " MiB its own share)";
         stepLog(j, ended);
         boolean own = exit.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE || exit.getReason() == ApplicationExitInfo.REASON_CRASH;
         if (j.next() >= 0) j.crash(Job.STEPS[j.next()], own ? ended : "");
