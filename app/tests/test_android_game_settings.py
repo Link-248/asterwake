@@ -35,10 +35,10 @@ class GameSettingsPage(unittest.TestCase):
         refresh = source.split('private void refresh()', 1)[1].split('int cap = Integer.parseInt(f[0])', 1)[1]
         branch = panel.split('if (', 1)[1].split(') {', 1)[0]
         self.assertIn('if (' + branch + ') {', refresh)
-        body = panel.split('int v = list[id - 3000];', 1)[1].split('refresh();', 1)[0]
+        body = panel.split('int v = list[id - 3000];', 1)[1].split('\n' + ' ' * 16 + 'refresh();', 1)[0] + '\n'
         code = '''class Panel {
     static class GameEnv { static boolean measuredRun, hostPacedRun; }
-    static class Native { static int limit; static void fpsLimitSet(int v) { limit = v; } }
+    static class Native { static int limit; static void fpsLimitSet(int v) { limit = v; } static String fpsCapStatus() { return ""; } }
     static class Prefs {
         static boolean own, paced;
         static boolean ownRateCaps(Object a, String id) { return own; }
@@ -52,7 +52,7 @@ class GameSettingsPage(unittest.TestCase):
     }
     static Object act;
     static String game() { return "game"; }
-    static void note(String message) {}
+    static void refresh() {}
     static boolean usesLimit() { return @branch@; }
     static void pick(int cur, int v) { @body@ }
     public static void main(String[] args) {
@@ -93,6 +93,115 @@ class GameSettingsPage(unittest.TestCase):
         launch = activity.split('else if (measuredRun) {', 1)[1].split('}', 1)[0]
         self.assertIn('DM_SEAD_STEP=rate', launch)
         self.assertIn('DM_FPS_LIMIT=" + cap', launch)
+
+    @unittest.skipUnless(shutil.which('java'), 'no JDK')
+    def test_timing_plan_caps(self):
+        p = (SRC / 'Prefs.java').read_text()
+        panel = (SRC / 'SidePanel.java').read_text()
+        picker = self.gs.split('private static void cap(')[1].split('int[] caps = Prefs.fpsCaps')[0]
+        self.assertIn('Prefs.limited(g.titleId)', picker)
+        self.assertIn('Prefs.limited(game())', panel.split('caps = new RadioGroup(act);')[1].split('int cur =')[0])
+        code = '''class Prefs {
+    static class Profile {
+        boolean decoupled;
+        int fpsLimit;
+        int[] fpsProfileCaps = {30, 60};
+        static Profile of(String id) { return profile; }
+    }
+    static Profile profile = new Profile();
+    static class Context {
+        Integer saved;
+        int getInt(String k, int d) { return saved == null ? d : saved; }
+    }
+    static Context act = new Context();
+    static Context of(Context c) { return c; }
+    static String gameKey(String k, String id) { return k + id; }
+    static String game() { return "g"; }
+    static void fpsCap(Context c, String id, Integer v) { c.saved = v; }
+    static class Setting {
+        static final Setting FPS_CAP = new Setting();
+        boolean own(Context c, String id) { return c.saved != null; }
+        Integer chosen(Context c, String id) { return c.saved; }
+        int get(Context c) { return 0; }
+    }
+    static Integer recCap(Context c, String id) { return null; }
+    static int ownCap(Context c, String id, int d) { return c.saved == null ? d : c.saved; }
+    static boolean paced(String id) { return profile.decoupled; }
+    static class Tx { static String s(String fmt, Object... args) { return String.format(fmt, args); } }
+    static class Native {
+        static String status = "0 0 30 0";
+        static String fpsCapStatus() { return status; }
+        static int live;
+        static void fpsLimitSet(int v) { live = v; }
+    }
+    static final int VISIBLE = 0, GONE = 8;
+    static class Label {
+        boolean visible;
+        void setVisibility(int v) { visible = v == VISIBLE; }
+        void setText(String s) {}
+    }
+    static Label note(String text) { return new Label(); }
+    static Label fpsNow = note("");
+    static void refresh() {
+        String[] f = Native.fpsCapStatus().split(" ");
+        int now = Integer.parseInt(f[2]);
+        @refresh@
+    }
+    @limited@
+    @pace@
+    static void settings(int w) {
+        boolean timing = fpsProfile(game());
+        int[] list = profile.fpsProfileCaps;
+        String[] labels = new String[list.length + 2];
+        act.saved = @choice@;
+    }
+    static void panel(int v) {
+        int cur = paceCap(act, game());
+        if (v == cur) throw new AssertionError("test needs a different radio button");
+        @panel@
+    }
+    public static void main(String[] args) {
+        String id = game();
+        if (!limited(id)) throw new AssertionError("plan without a default needs the frame limiter");
+        settings(3);
+        if (paceCap(act, id) != 0 || !paceLabel(id, 0).equals("The game's own")) throw new AssertionError("clear");
+        panel(60);
+        if (!fpsNow.visible || Native.live != 0 || act.saved != 60) throw new AssertionError("inactive plan");
+        fpsNow = note("");
+        refresh();
+        if (!fpsNow.visible) throw new AssertionError("reopened before restart");
+        panel(30);
+        if (!fpsNow.visible || Native.live != 0 || act.saved != 30) throw new AssertionError("changed pending rate");
+        Native.status = "-1 0 0";
+        panel(60);
+        if (!fpsNow.visible || Native.live != 0) throw new AssertionError("host without limit status");
+        settings(1);
+        Native.status = "0 0 30 30";
+        panel(60);
+        if (fpsNow.visible || Native.live != 60 || paceCap(act, id) != 60) throw new AssertionError("live raise");
+        panel(30);
+        if (fpsNow.visible || Native.live != 30 || paceCap(act, id) != 30) throw new AssertionError("live lower");
+        profile.fpsLimit = 30;
+        act.saved = 0;
+        if (paceCap(act, id) != 60) throw new AssertionError("legacy preference");
+        settings(0);
+        if (act.saved != null || paceCap(act, id) != 30) throw new AssertionError("profile default");
+        profile.fpsProfileCaps = new int[0];
+        if (!limited(id) || !paceLabel(id, 0).equals("Uncapped")) throw new AssertionError("regular limiter");
+        profile.fpsLimit = 0;
+        if (limited(id)) throw new AssertionError("ordinary cap");
+        profile.decoupled = true;
+        if (!limited(id) || !paceLabel(id, 0).equals("60 fps")) throw new AssertionError("paced");
+    }
+}'''
+        code = code.replace('@limited@', p[p.index('static boolean limited('):p.index('/** A game the host found no limiter')])
+        code = code.replace('@pace@', p[p.index('static boolean fpsProfile('):p.index('static Integer recCap(')])
+        code = code.replace('@choice@', picker.split('Prefs.fpsCap(a, g.titleId, ')[1].split(');')[0])
+        code = code.replace('@panel@', panel[panel.index('if (Prefs.fpsProfile(game())) {'):panel.index('Prefs.fpsCap(act, game(), v == 0')])
+        code = code.replace('@refresh@', panel[panel.index('int chosen = Prefs.paceCap('):].split('} else {')[0])
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'Prefs.java').write_text(code)
+            subprocess.run(['java', 'Prefs.java'], cwd=d, check=True)
 
     def test_reset_clears_every_choice(self):   # the settings of a game reset themselves (Setting.reset); a key beside the list is in RESET_TOO, or here because it is no choice in the game's settings
         prefs, setting = (SRC / 'Prefs.java').read_text(encoding='utf-8'), (SRC / 'Setting.java').read_text(encoding='utf-8')

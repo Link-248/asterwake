@@ -158,7 +158,8 @@ public final class Prefs {
     public static boolean gameOption(Context c, String titleId, String env) { return of(c).getBoolean(gameKey("opt_" + env, titleId), Recommend.bool(rec(c, titleId, Recommend.OPTION + env), false)); }
     public static void gameOption(Context c, String titleId, String env, boolean on) { of(c).edit().putBoolean(gameKey("opt_" + env, titleId), on).commit(); }
     static String HOLD60_TEXT() { return Tx.s(R.string.game_hold60_text); }
-    public static boolean limited(String titleId) { Profile p = Profile.of(titleId); return p != null && (p.decoupled || p.fpsLimit > 0); }
+    /** Timing plans use the frame limit even when a generated profile carries only the supported rates. */
+    public static boolean limited(String titleId) { Profile p = Profile.of(titleId); return p != null && (p.decoupled || p.fpsLimit > 0 || p.fpsProfileCaps.length > 0); }
     /** A game the host found no limiter for (ownRate): the cap screens offer the host's own frame limit (PACE_CAPS), experimental (PRESENT_ONLY_NOTE) */
     public static boolean ownRateCaps(Context c, String titleId) { return !limited(titleId) && !has60(titleId) && ownRate(c, titleId); }
     /**
@@ -188,9 +189,10 @@ public final class Prefs {
     /** A saved cap as one of PACE_CAPS: the highest at or below it, 20 below that (the main screen's 15 for the other games). Since 20 was added a saved 20 or 15 (only the main
      *  screen's default can be one) is 20 fps here, where it was 30 */
     public static int paceOf(int v) { return v <= 0 ? 0 : v >= 120 ? 120 : v >= 90 ? 90 : v >= 60 ? 0 : v >= 45 ? 45 : v >= 40 ? 40 : v >= 30 ? 30 : 20; }   // 90, 120: paceCaps' own-rate games only
-    /** 0 is the game's fastest rate: 60 for a paced game (the decoupling's measured rate is clamped there); Uncapped for another limited game, where it is no frame limit */
+    /** A timing plan's 0 leaves the game in charge. Other limits use 0 for the fastest rate. */
     public static String paceLabel(String titleId, int v) {
-        if (v <= 0 && limited(titleId) && !paced(titleId) && !fpsProfile(titleId)) return Tx.s(R.string.game_uncapped);   // (a profile-cap game's 0 is Game owned)
+        if (v <= 0 && fpsProfile(titleId)) return Tx.s(R.string.game_the_game_s_own);
+        if (v <= 0 && limited(titleId) && !paced(titleId)) return Tx.s(R.string.game_uncapped);
         return Tx.s(R.string.game_n_fps, v <= 0 ? 60 : v);
     }
     /** A limited game's cap as saved, without capOf (which turns 45 and 40 into 30 for the other games): its own, else its profile's fps_limit, else the main screen's default, as one of PACE_CAPS */
@@ -313,7 +315,7 @@ public final class Prefs {
                       dlss ? Setting.DLSS_MODE.own(c, titleId) : Setting.UPSCALER.own(c, titleId), r));
         if (steps(titleId)) out.add(state(Recommend.HOLD60, Recommend.onOff(Setting.HOLD_60.get(c, titleId)), Setting.HOLD_60.own(c, titleId), r));
         boolean lim = limited(titleId);
-        out.add(state(Recommend.FPS_CAP, Recommend.capName(lim ? paceCap(c, titleId) : fpsCap(c, titleId), lim), Setting.FPS_CAP.own(c, titleId), r));
+        out.add(state(Recommend.FPS_CAP, Recommend.capName(lim ? paceCap(c, titleId) : fpsCap(c, titleId), lim && !fpsProfile(titleId)), Setting.FPS_CAP.own(c, titleId), r));
         if (p.ramSaver) out.add(Recommend.ramSaver(ramSaverLevel(c, titleId), ownRamSaver(c, titleId), ramSaverDefault(c, titleId)));
         if (drsGame(titleId)) out.add(state(Recommend.DRS, Recommend.DRS_VALUES[Setting.DRS.get(c, titleId)], Setting.DRS.own(c, titleId), r));
         if (p.vegetationDetail) out.add(state(Recommend.VEGETATION, Recommend.onOff(Setting.VEGETATION.get(c, titleId)), Setting.VEGETATION.own(c, titleId), r));
@@ -365,7 +367,7 @@ public final class Prefs {
             return n.contains(" (") ? n.substring(0, n.indexOf(" (")) : n;
         }
         if (setting.equals(Recommend.DRS)) { int i = Recommend.index(Recommend.DRS_VALUES, v); return i < 0 ? v : DRS_NAMES[i]; }
-        if (setting.equals(Recommend.FPS_CAP) && limited(titleId)) return paceLabel(titleId, Recommend.cap(v, true));
+        if (setting.equals(Recommend.FPS_CAP) && limited(titleId) && !fpsProfile(titleId)) return paceLabel(titleId, Recommend.cap(v, true));
         if (setting.equals(Recommend.FPS_CAP)) return v.equals("own") ? "the game's own" : v + " fps";
         return v;
     }

@@ -747,8 +747,10 @@ public final class SidePanel extends FrameLayout {
                 if (GameEnv.measuredRun && v == 0) v = 60;   // PACE_CAPS labels 0 as 60. Saving 0 here would restore the game's own rate on restart.
                 if (Prefs.fpsProfile(game())) {
                     Prefs.fpsCap(act, game(), v);
-                    if (cur != 0) Native.fpsLimitSet(v);
-                    else note(Tx.s(R.string.game_applies_at_the_next_start_3));
+                    // A choice saved since launch may be waiting for a restart. Only an installed plan holds a limit.
+                    String[] status = Native.fpsCapStatus().split(" ");
+                    if (status.length > 3 && Integer.parseInt(status[3]) > 0) Native.fpsLimitSet(v);
+                    refresh();
                     return;
                 }
                 Prefs.fpsCap(act, game(), v == 0 && Prefs.ownRateCaps(act, game()) ? null : v);   // 60 on a game that picks its own rate: back to its own (Game settings' 60 fps raises a game's own 30)
@@ -1326,8 +1328,10 @@ public final class SidePanel extends FrameLayout {
             // vsyncs (hle_fpslock.c dm_fps_limit_step) runs 45 and 40 at 30, at full speed
             int chosen = Prefs.paceCap(act, game()), held = f.length > 3 ? Integer.parseInt(f[3]) : 0;
             boolean other = now > 0 && chosen > 0 && held > 0 && 60 % chosen != 0 && held < chosen;
-            fpsNow.setVisibility(other ? VISIBLE : GONE);
-            if (other) fpsNow.setText(Tx.s(R.string.game_whole_frames, chosen, held));
+            boolean pending = chosen > 0 && held == 0 && Prefs.fpsProfile(game()) && Setting.FPS_CAP.own(act, game());
+            fpsNow.setVisibility(pending || other ? VISIBLE : GONE);
+            if (pending) fpsNow.setText(Tx.s(R.string.game_applies_at_the_next_start_3));
+            else if (other) fpsNow.setText(Tx.s(R.string.game_whole_frames, chosen, held));
         } else {
             boolean fixed = Prefs.fixed60(game());   // its two rates are two starts
             for (int i = 0; i < Prefs.FPS_CAPS.length; i++) {
