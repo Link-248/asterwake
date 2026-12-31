@@ -64,6 +64,7 @@ static void unref_locked(vka_img *im) { assert(im->pdead); }
 static struct { int replay_hot, descriptor_join, cube_views, image_cube_array; } V;
 static smap_ent mapped[4];
 static smap_ent *map_get(uint64_t serial) { return &mapped[serial]; }
+#define TREG_EACH(id) for (int id = 1; id < g_ntreg; id++)
 static treg_ent g_treg[4]; static int g_ntreg=4, *g_tdirty, g_ntd, g_tdcap; static uint8_t *g_tdflag;
 static _Atomic uint32_t versions[4], *g_tver=versions, g_tgen;
 static void memo_flush(void) { atomic_fetch_add(&g_tgen, 1); }
