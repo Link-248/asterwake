@@ -87,6 +87,35 @@ int main(void) {
     touch_range(1, 1920, 1080);
     rd(9 * S); dm_touch_set(two, 2); rd(9 * S + 16 * MS);
     check("in 1920x1080: the point and both fingers", g[0].x == 960 && g[0].y == 540 && g[0].npt == 2 && g[0].pt[0][0] == 480 && g[0].pt[1][0] == 1440 && g[0].pt[0][1] == 540);
+    up(); rd(9 * S + 32 * MS); rd(9 * S + 48 * MS);
+    // Two taps in the same slot before the next read. The second must also survive the first Tap's forced Complete.
+    one(0.25f, 0.5f); up(); one(0.75f, 0.5f); up();
+    rd(10 * S); check("burst: first Touch", g[0].type == TOUCH && g[0].x == 480);
+    rd(10 * S + 16 * MS); check("burst: first Tap", g[0].type == TAP && g[0].x == 480);
+    rd(10 * S + 32 * MS); check("burst: Complete", g[0].type == COMPLETE);
+    rd(10 * S + 48 * MS); check("burst: second Touch", g[0].type == TOUCH && g[0].x == 1440 && g[0].attr == NEW);
+    rd(10 * S + 64 * MS); check("burst: second Tap", g[0].type == TAP && g[0].x == 1440 && g[0].attr == DOUBLE);
+    rd(10 * S + 80 * MS); rd(10 * S + 96 * MS); check("burst: back to idle", g[0].type == IDLE);
+    // The next finger arrives just before the old release is read. It must not look like a drag.
+    one(0.25f, 0.5f); rd(11 * S); up(); one(0.5f, 0.5f);
+    rd(11 * S + 16 * MS); check("repress: old Tap", g[0].type == TAP && g[0].x == 480);
+    rd(11 * S + 32 * MS); one(0.75f, 0.5f); rd(11 * S + 48 * MS);
+    check("repress: new Touch follows the held finger", g[0].type == TOUCH && g[0].x == 1440);
+    up(); rd(11 * S + 64 * MS); check("repress: lift", g[0].type == TAP && g[0].x == 1440);
+    // A full queue keeps the oldest fifteen and the newest, then wraps and can be reused.
+    rd(11 * S + 80 * MS);
+    for (int i = 0; i < 18; i++) { one(i / 32.f, 0.5f); up(); }
+    uint64_t t = 12 * S;
+    int ordered = 1;
+    for (int i = 0; i < 16; i++) {
+        int x = 60 * (i == 15 ? 17 : i);
+        rd(t += 16 * MS); ordered &= g[0].type == TOUCH && g[0].x == x;
+        rd(t += 16 * MS); ordered &= g[0].type == TAP && g[0].x == x;
+        rd(t += 16 * MS); ordered &= g[0].type == COMPLETE;
+    }
+    rd(t += 16 * MS); check("overflow: ordered taps and no extra presses", ordered && g[0].type == IDLE);
+    one(0.5f, 0.5f); up(); rd(t += 16 * MS); rd(t += 16 * MS);
+    check("after wrap: one tap", g[0].type == TAP && g[0].x == 960);
     printf("== %d checks, %d failed ==\n", cases, fails);
     return fails != 0;
 }

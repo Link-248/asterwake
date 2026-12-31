@@ -737,6 +737,9 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** the host now recognizes gestures from the same touch points, by yuzu's rules plus an 8 px slop before a touch counts as moving (`hle_touch.c` `gesture_sample`, unit test `t_gesture`; where the game gets touches): Touch, Press after 0.5 s, Pan, Pinch / Rotate with two fingers, Cancel on a change in the finger count, then Tap (IsDoubleTap within 0.35 s), Swipe above 400 px/s or Complete, and Idle. For every game.
 - **Check:** every menu, the cards, the map's drag and flick worked by touch with it. `DM_TOUCH_LOG=1` logs each gesture entry, and a `DM_CTL` line `drag <x0> <y0> <x1> <y1> [seconds]` moves a finger for testing pans and swipes.
 - **Found on:** [Taiko Risshiden V DX](../../titles/0100346017304000/README.md) (SDK 12.3.3, Koei Tecmo's KTGL).
+- **Quick taps:** the gesture reader used to keep just one pending press per finger. Two taps between reads could become one, or lifting and pressing again at a different position could look like a drag. The reader now keeps up to 16 successive groups of overlapping fingers independently of the touch screen reader. It finishes the previous gesture before taking the next group. When full, the newest group replaces the last unseen one. The host test checks both sequences, overflow and reuse at 1920×1080.
+- **Check:** every menu, the cards, the map's drag and flick worked by touch with it. `DM_TOUCH_LOG=1` logs each gesture entry, and a `DM_CTL` line `drag <x0> <y0> <x1> <y1> [seconds]` moves a finger for testing pans and swipes on the Mac.
+- **Found on:** [Taiko Risshiden V DX](../../dm/games/0100346017304000/README.md) (SDK 12.3.3, Koei Tecmo's KTGL).
 
 ### Touch does nothing in console mode
 

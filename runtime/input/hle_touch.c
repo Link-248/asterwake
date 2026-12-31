@@ -16,7 +16,12 @@
 typedef struct { float x, y; } touch_pos;
 static struct { int head, n, reported; } g_f[16];
 static touch_pos g_presses[16][TOUCH_HISTORY];
-static struct { int down, pend; float x, y; } g_gf[16];   // the gesture recognizer's own view of the fingers; pend: pressed since its last sample (a press and lift between two samples still counts once)
+static unsigned g_down;
+// Gestures have their own reader. Keep fingers that overlap in one group until all lift.
+// A new group must wait for the previous release, even if the same slot is already down again.
+typedef struct { unsigned pending; touch_pos pos[16]; } gesture_group;
+static gesture_group g_groups[TOUCH_HISTORY];
+static int g_group_head, g_group_count;
 static pthread_mutex_t g_tl = PTHREAD_MUTEX_INITIALIZER;
 static int64_t g_tsamp; static uint64_t g_tlast_ns;
 // The ranges the game gets its coordinates in: what it asked for as it started the touch screen or the gestures (hle_hid.c), else its console's own size
@@ -30,20 +35,27 @@ void touch_range(int gestures, int w, int h) {
 
 static void touch_apply(const dm_touch *t, int n) {
     pthread_mutex_lock(&g_tl);
-    int seen[16] = {0};
+    unsigned seen = 0;
+    gesture_group *group = NULL;
     for (int i = 0; i < n; i++) {
         uint32_t id = t[i].id; if (id >= 16) continue;
-        seen[id] = 1;
-        if (!g_gf[id].down) {
-            g_gf[id].pend = 1;
+        if (!group) {
+            if (!g_down && g_group_count < TOUCH_HISTORY) g_group_count++;
+            group = &g_groups[(g_group_head + g_group_count - 1) % TOUCH_HISTORY];
+            if (!g_down) group->pending = 0;
+        }
+        unsigned bit = 1u << id;
+        group->pos[id] = (touch_pos){t[i].x, t[i].y};
+        if (!((g_down | seen) & bit)) {
+            group->pending |= bit;
             // If the game stops reading, coalesce overflow into the last unseen press, never the one it has seen start.
             if (g_f[id].n < TOUCH_HISTORY) g_f[id].n++;
         }
-        g_gf[id].down = 1; g_gf[id].x = t[i].x; g_gf[id].y = t[i].y;
+        seen |= bit;
         int tail = (g_f[id].head + g_f[id].n - 1) % TOUCH_HISTORY;
         g_presses[id][tail] = (touch_pos){t[i].x, t[i].y};
     }
-    for (int id = 0; id < 16; id++) if (!seen[id]) g_gf[id].down = 0;
+    g_down = seen;
     pthread_mutex_unlock(&g_tl);
 }
 // The front ends' touches go through dm_touch_set, which DM_REC sees (hle_hid.c sets the observer); DM_KEYS and DM_CTL touch through
@@ -78,7 +90,7 @@ static void touch_take(uint64_t now_ns, int on) {   // one complete sample; the 
         touch_pos pos = g_presses[id][g_f[id].head];
         uint32_t attr = 0;
         if (!g_f[id].reported) { attr = 1; g_f[id].reported = 1; }
-        else if (g_f[id].n > 1 || !g_gf[id].down) {
+        else if (g_f[id].n > 1 || !(g_down & (1u << id))) {
             attr = 2; g_f[id].reported = 0; g_f[id].n--;
             g_f[id].head = (g_f[id].head + 1) % TOUCH_HISTORY;
         }
@@ -137,19 +149,30 @@ static int64_t g_gctx; static int g_gforce, g_gtap_ok, g_gslop;
 static uint64_t g_gupd_ns, g_gtap_ns; static float g_gpan_dt;
 
 static void gesture_read(gesture_props *g) {   // the fingers down now (or pressed since the last sample), in finger id order, at most 4
-    memset(g, 0, sizeof *g);
-    for (int id = 0; id < 16; id++) {
-        if ((g_gf[id].down || g_gf[id].pend) && g->n < 4) { g->pt[g->n][0] = clampi(g_gf[id].x, 1279); g->pt[g->n][1] = clampi(g_gf[id].y, 719); g->n++; }
-        g_gf[id].pend = 0;
+    if (!g_group_count) return;
+    gesture_group *group = &g_groups[g_group_head];
+    unsigned points = group->pending | (g_group_count == 1 ? g_down : 0);
+    if (!points) {
+        g_group_head = (g_group_head + 1) % TOUCH_HISTORY;
+        g_group_count--;
+        return;
+    }
+    group->pending = 0;
+    for (int id = 0; id < 16 && g->n < 4; id++) if (points & (1u << id)) {
+        g->pt[g->n][0] = clampi(group->pos[id].x, 1279);
+        g->pt[g->n][1] = clampi(group->pos[id].y, 719);
+        g->n++;
     }
     for (int i = 0; i < g->n; i++) { g->mx += g->pt[i][0] / g->n; g->my += g->pt[i][1] / g->n; }
     for (int i = 0; i < g->n; i++) g->dist += hypotf((float)(g->mx - g->pt[i][0]), (float)(g->my - g->pt[i][1])) / (float)g->n;
     if (g->n) g->angle = atan2f((float)(g->my - g->pt[0][1]), (float)(g->mx - g->pt[0][0]));
 }
 static void gesture_sample(uint64_t now) {
-    gesture_props g; gesture_read(&g);
     const gesture_state *le = g_gw ? &g_gr[(g_gw - 1) % 16] : NULL;
     int ltype = le ? le->type : GT_IDLE;
+    // Tap and Swipe retain the old points until Complete. Don't consume a new press as a move.
+    gesture_props g = {0};
+    if (ltype != GT_TAP && ltype != GT_SWIPE) gesture_read(&g);
     float dt = g_gupd_ns ? (float)(now - g_gupd_ns) / 1e9f : 0;
     if (g.n && g.n == g_glast.n && !g_gslop) {   // within the slop the fingers stay where they went down
         int out = 0;
