@@ -285,6 +285,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Fix:** `hle_audio.c` gained the 4-argument hook, which opens through the same `out_open_at` and leaves the release event NULL (`out_open_at(g, NULL, name, param, __builtin_return_address(0))`), so the output polls its released buffers. The log then reads `OpenAudioOut … , no release event (the game polls)`.
 - **Found on:** [Well Dweller](../../titles/0100217023F6C000/README.md) (SDK 22.2.0); the game's first `AudioOut` is the "DeviceOut" form, the second its 48 kHz music output.
 
+### Two opens for the last AudioOut slot
+
+- **Symptom:** opening an output ends the process with `more than 8 AudioOuts open at once`.
+- **Cause:** two opens could see the same free slot, both start their workers and both publish a guest object. The second then had no slot to put its output in.
+- **Fix:** reserve the slot under the registry lock before setup. Keep the unfinished output private until the helper returns. An overlapping open with no room gets ResultOutOfResource.
+- **Check:** `t_audio.c` starts a second open during the last output's event binding, checks the result and object map, then closes and reuses the slot.
+
 ### Output channel counts beyond the device capacity
 
 - **Symptom:** a wide output can corrupt the silent sink's stack as playback starts or the device disconnects.

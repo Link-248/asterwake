@@ -62,6 +62,7 @@ typedef struct {
 // started a silent sink, then Start started a second one over the same single-consumer queues (or the stream beside it); a Stop racing a suspend joined a sink that never existed
 #define AOMAX 8
 static aout *g_aos[AOMAX];
+static bool g_opening[AOMAX];   // slots reserved while setup runs outside the lock
 static pthread_mutex_t g_aos_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_suspended;
 // The app's volume (DM_AUDIO_VOLUME, 0 to 100 % at the start; nxhost_audio_volume live from the in-game panel): a gain on every output, the audio renderer's too, after the
@@ -488,9 +489,10 @@ static Result out_open_at(void *g, void *ev, const char *name, const uint8_t *pa
     if (rate < RATE_MIN || rate > RATE_MAX) { LOG("[RED] AudioOut sample rate %d not supported (%d to %d Hz): the open fails", rate, RATE_MIN, RATE_MAX); return AUD_BAD_RATE; }
     if (dm_sdk_ounce() && objmap_get(g)) { LOG("[RED] AudioOut %p is already open: the open fails", g); return AUD_ALREADY_OPEN; }   // as the SDK does before it asks the service (22, OpenAudioOut)
     pthread_mutex_lock(&g_aos_lock);
-    int room = 0; for (int i = 0; i < AOMAX; i++) room |= !g_aos[i];
+    int slot = -1;
+    for (int i = 0; i < AOMAX; i++) if (!g_aos[i] && !g_opening[i]) { slot = i; g_opening[i] = true; break; }
     pthread_mutex_unlock(&g_aos_lock);
-    if (!room) { LOG("[RED] more than %d AudioOuts open at once: the open fails", AOMAX); return AUD_OUT_OF_RESOURCE; }   // the SDK's answer when its own list is full (2 long in 22)
+    if (slot < 0) { LOG("[RED] more than %d AudioOuts open at once: the open fails", AOMAX); return AUD_OUT_OF_RESOURCE; }   // the SDK's answer when its own list is full (2 long in 22)
     aout *a = calloc(1, sizeof *a); a->rate = rate;
     pthread_mutex_init(&a->m, NULL); a->event = ev; a->ch = ch;
     a->host_out = !lr && name && !strcmp(name, "AudioRenderer");   // aa_open's feeder ring default
@@ -510,9 +512,7 @@ static Result out_open_at(void *g, void *ev, const char *name, const uint8_t *pa
     if (use_stream) out_open(a);
     objmap_put(g, a);
     pthread_mutex_lock(&g_aos_lock);
-    int slot = -1; for (int i = 0; i < AOMAX; i++) if (!g_aos[i]) { slot = i; break; }
-    if (slot < 0) die("more than %d AudioOuts open at once", AOMAX);
-    g_aos[slot] = a;
+    g_aos[slot] = a; g_opening[slot] = false;
     pthread_mutex_unlock(&g_aos_lock);
     if (use_stream) { static pthread_once_t wd = PTHREAD_ONCE_INIT; pthread_once(&wd, out_watchdog_start); }
     out_info(g, rate, ch, STATE_STOPPED);

@@ -13,7 +13,16 @@ void objmap_put(const void *k, void *v) { for (int i = 0; i < 8; i++) if (!om[i]
 void *objmap_del(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) { om[i].k = 0; return om[i].v; } return NULL; }
 static _Atomic int g_sig;
 void hle_signal_system_event(void *g) { (void)g; atomic_fetch_add_explicit(&g_sig, 1, memory_order_seq_cst); }
-void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; }   // the real implementation needs a guest thread + SDK kernel event; the unit test only counts triggers
+// Schedule another open between the last AudioOut's capacity check and publication.
+static void *competing_out;
+static Result competing_result;
+void hle_bind_system_event(void *g, int autoclear) {
+    (void)g; (void)autoclear;
+    if (competing_out) {
+        uint8_t param[8] = {0};
+        competing_result = h_au_OpenDef0(competing_out, param);
+    }
+}
 module_t *module_of(const void *p) { (void)p; return NULL; }   // call sites in the log: no guest modules in the unit test
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }   // hle_svc.c: no guest address space in the unit test, so the big-stack take-overs (Start / Stop / CloseAudioOut, hle_bigstack.c) run on the calling host stack
 void dm_host_helper_qos(qos_class_t q) { (void)q; }   // hle_thread.c: the helper threads keep the default class in the unit test
@@ -192,11 +201,17 @@ static int open_errors(void) {
     h_au_Close(a);
     *(uint16_t *)(p + 4) = 0;
     *(int32_t *)p = 0;
-    for (int i = 0; i < 8; i++) bad |= h_au_OpenDef0(b[i], p) != 0;
+    for (int i = 0; i < 7; i++) bad |= h_au_OpenDef0(b[i], p) != 0;
+    competing_out = b[8];
+    bad |= h_au_OpenDef(b[7], a, p) != 0;
+    competing_out = NULL;
+    bad |= competing_result != AUD_OUT_OF_RESOURCE || objmap_get(b[8]) != NULL;
     bad |= h_au_OpenDef0(b[8], p) != 0xa99;                                // one more than there is room for: ResultOutOfResource
     for (int i = 1; i < 8; i++) h_au_Close(b[i]);
     ounce = 1; bad |= h_au_OpenDef0(b[0], p) != 0x1299; ounce = 0;         // open already: ResultAlreadyOpen
     h_au_Close(b[0]);
+    bad |= h_au_OpenDef0(b[8], p) != 0;
+    h_au_Close(b[8]);
     bad |= h_ai_OpenDef(a, NULL, p) != 0xc99 || h_ai_Open(a, NULL, "BuiltInHeadset", p) != 0x299;   // no microphone: no default one, none of that name
     printf("open errors: %s\n", bad ? "FAIL" : "PASS");
     return bad;
