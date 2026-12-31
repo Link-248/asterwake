@@ -842,9 +842,8 @@ VkResult vka_submit_gate(VkCommandBuffer cb, uint64_t *tick, uint64_t gate) {
     return vka_submit(cb, tick, gs ? 1 : 0, &gs, &gate, &st, VK_NULL_HANDLE);
 }
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
-// Only fresh buffers are bound. Chain their timeline values so waiting for
-// the newest one covers all geometry views, even if sparse binds reorder.
-// The replay's queue submission waits before any command can read a view.
+// Only fresh buffers are bound. Chain the binds so the replay's wait for
+// the newest value covers all geometry views, even if sparse binds reorder.
 static VkSemaphore geo_order;
 static uint64_t geo_value;
 int vka_geometry_capable(void) {
@@ -852,7 +851,7 @@ int vka_geometry_capable(void) {
 }
 int vka_geometry_queue(VkBuffer buf, const VkSparseMemoryBind *binds, unsigned count) {
     pthread_mutex_lock(&V.qmu);
-    int ok = 0;
+    int ok = 0; VkResult r = VK_SUCCESS;
     if (!vka_hung() && !geo_order) {
         VkSemaphoreTypeCreateInfo type = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
         VkSemaphoreCreateInfo info = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &type};
@@ -866,7 +865,7 @@ int vka_geometry_queue(VkBuffer buf, const VkSparseMemoryBind *binds, unsigned c
             .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &idle};
         VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .waitSemaphoreCount = !!geo_value, .pWaitSemaphores = &geo_order, .pWaitDstStageMask = &at,
             .signalSemaphoreCount = 1, .pSignalSemaphores = &geo_order};
-        VkResult r = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE);
+        r = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE);
         if (r == VK_SUCCESS) geo_value = idle;
         else { VRED_ONCE("geometry sparse bind: the submission before it %d", r); count = 0; }   // (no view then: the caller's fallback)
     }
@@ -879,11 +878,12 @@ int vka_geometry_queue(VkBuffer buf, const VkSparseMemoryBind *binds, unsigned c
         VkBindSparseInfo info = {VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .pNext = &order,
             .waitSemaphoreCount = !!geo_value, .pWaitSemaphores = &geo_order,
             .bufferBindCount = 1, .pBufferBinds = &bind, .signalSemaphoreCount = 1, .pSignalSemaphores = &geo_order};
-        VkResult r = vk.vkQueueBindSparse(V.q, 1, &info, VK_NULL_HANDLE);
+        r = vk.vkQueueBindSparse(V.q, 1, &info, VK_NULL_HANDLE);
         if (r == VK_SUCCESS) { geo_value = next; ok = 1; }
         else VRED_ONCE("geometry sparse bind rejected %d", r);
     }
     pthread_mutex_unlock(&V.qmu);
+    if (r == VK_ERROR_DEVICE_LOST) vka_device_lost(count ? "a sparse buffer bind" : "the submission before a sparse buffer bind");
     return ok;
 }
 #endif
@@ -1402,22 +1402,22 @@ void vka_replay_failed(const char *what, VkResult r) {
     char w[96]; snprintf(w, sizeof w, "%s returned %d", what, r);
     uint64_t d = vka_done(); hang_declare(d + 1, d, 0, w);
 }
-static _Atomic int g_fault_reported;
-static void *hang_exit_main(void *arg) { (void)arg; pthread_setname_np(pthread_self(), "vk-hang"); dm_host_shutdown("GPU hang"); return NULL; }
+static void *hang_exit_main(void *arg) { pthread_setname_np(pthread_self(), "vk-hang"); dm_host_shutdown("GPU hang", arg != NULL); return NULL; }
 void vka_exec_hang_report(uint64_t fence);   // vka_exec.c: what the stuck submission held
 void vka_exec_hang_parts(void);   // vka_exec.c: which part of each submission in flight the GPU is in (not on a lost device)
 static void hang_declare(uint64_t want, uint64_t at, double s, const char *what) {
+    int lost = vka_is_lost();   // Before publishing the hang. Rejected submissions can return -4 afterwards without calling the driver.
     if (atomic_exchange(&vka_hang_declared, 1)) return;
     pthread_mutex_lock(&g_tlsmu); pthread_cond_broadcast(&g_tlsfcv); pthread_cond_broadcast(&g_tlscv); pthread_mutex_unlock(&g_tlsmu);
     VRED("GPU hang: %s; fence %llu not reached in %.1f s (done up to %llu, %llu handed to the queue, %llu reserved): nothing more is submitted, every fence reads as done",
          what, (unsigned long long)want, s, (unsigned long long)at, (unsigned long long)vka_fence_queued(), (unsigned long long)vka_fence_last());
     vka_exec_hang_report(at + 1);
     vka_gate_hang_report();   // (the gates' state: whether one held the GPU)
-    if (!strstr(what, "-4")) vka_exec_hang_parts();   // (the device still answers: which parts the GPU started and finished)
-    if (strstr(what, "-4") && !atomic_exchange(&g_fault_reported, 1)) fault_report();   // (a lost device: the driver may know where the GPU faulted)
+    if (lost) fault_report();
+    else vka_exec_hang_parts();
     if (!VKA_ENV("DM_VK_HANG_EXIT", 1)) { VRED("GPU hang: DM_VK_HANG_EXIT=0, the game runs on without the GPU"); return; }
     VRED("GPU hang: the host exits (DM_VK_HANG_EXIT=0 runs on without the GPU)");
-    pthread_t th; if (!pthread_create(&th, NULL, hang_exit_main, NULL)) pthread_detach(th);
+    pthread_t th; if (!pthread_create(&th, NULL, hang_exit_main, (void *)(uintptr_t)lost)) pthread_detach(th);
 }
 
 // A failed recording or submit can follow parts of this submission that are on the queue already.
@@ -2010,10 +2010,8 @@ extern int dl_iterate_phdr(int (*)(struct kg_info *, size_t, void *), void *);
 struct kgsl_dcc { unsigned int flags, id; };
 #define KGSL_IOCTL_DRAWCTXT_CREATE _IOWR(0x09, 0x13, struct kgsl_dcc)
 enum { KGSL_CONTEXT_PWR_CONSTRAINT = 0x800, KGSL_CONTEXT_PRIORITY = 0xf000, KG_MARK = 1024 };
-// The kernel context's priority (1 the highest, 15 the lowest; 0: the kernel picks 8). Turnip names none, so Android's own drawing (the notification shade, a screenshot, a
-// recording) preempts the game's work half way, and on an Adreno 8xx Turnip does not always survive that: the device is lost, first seen by the app's own RenderThread (Ocarina
-// of Time on Adreno 825 and 830; issue 89). There the queue's context asks for 1. A kernel that refuses it gets the driver's own flags again.
-// DM_VK_KGSL_PRIO (restart): 1-15, 0 leaves it to the kernel
+// DM_VK_KGSL_PRIO (restart) requests priority 1 (highest) for Turnip on Adreno 8xx to limit preemption by Android drawing.
+// 15 is lowest, 0 leaves the kernel default (8). A refused request keeps the driver's original flags.
 static int g_kg_prio; static _Atomic int64_t g_kg_prio_got;   // priority requested; last result: context ID + 1, -errno if refused, 0 no request
 static _Atomic int g_floor_cur;   // (defined below)
 static int (*g_kf_ioctl)(int, int, ...);
@@ -2039,8 +2037,10 @@ static int kg_call(int fd, unsigned req, void *arg, int game) {
         VRED("GPU fault %u: %s reported a GPU reset on %s (kernel context %u, thread %s); %s. GPU done to %llu, %llu handed to the queue; %s (DM_VK_KGSL_RECOVER)",
              n, game ? "game driver" : "Android driver", op, ev.ctx, th, ev.went_on ? "the context lives, the game goes on" : ev.err == EDEADLK ? "the kernel gave the context up" : "the driver is told",
              (unsigned long long)vka_done(), (unsigned long long)vka_fence_queued(), age);
-        struct kgf_page p[KGF_PAGES]; int k = ev.err == EDEADLK ? kgf_pages(g_kf_ioctl, fd, ev.ctx, p) : 0;
-        for (int i = 0; i < k; i++) VRED("GPU fault %u: %s of address %#llx (type %#x)", n, p[i].type & 2 ? "write" : "read", (unsigned long long)p[i].addr, p[i].type);
+        char where[144]; struct kgf_page p[KGF_PAGES]; int k = ev.err == EDEADLK ? kgf_pages(g_kf_ioctl, fd, ev.ctx, p) : 0;
+        for (int i = 0; i < k; i++)
+            VRED("GPU fault %u: %s of address %#llx (type %#x)%s", n, p[i].type & 2 ? "write" : "read", (unsigned long long)p[i].addr,
+                 p[i].type, game && p[i].addr ? vka_mem_gpu_range(p[i].addr, where, sizeof where) : "");
     }
     errno = e;
     return r;

@@ -740,6 +740,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** a device without working placed maps still has no views (`feature` in the log).
 - **Found on:** PRAGMATA, at New Game.
 
+### A lost device first reported by a sparse buffer bind
+
+- **Symptom:** a sparse buffer bind returns a lost device. The replay keeps trying to bind views or uses only the first piece of a storage buffer until a later upload reports the loss.
+- **Cause:** `vka_geometry_queue` treated every queue error as a refusal of one view. Once the device is lost, no later submission can signal the view's fence.
+- **Fix:** `vka_dev.c` declares the loss as soon as the bind or its preceding submission returns `VK_ERROR_DEVICE_LOST`. Other errors still leave the view unavailable and the queue usable.
+- **Check:** `test_vka_completion` rejects one mapping, binds another and loses the device. The failed bind leaves the timeline unchanged and no further bind reaches the driver.
+- **Open:** the bind can be the first call to notice a fault in earlier work. It does not identify the operation that caused the loss.
+
 ### A storage buffer lost all but its first piece while a game loaded (Android)
 
 - **Symptom:** (Android) something built once by a compute job while loading is missing for the whole session, in some starts only. PRAGMATA's girl was bald in one start and had her hair in the others. The log has `storage buffer cut to its first piece`, after `retry-changing` or `pool-change`.

@@ -118,7 +118,7 @@ void gpu_tag_begin(uint64_t f);
 void gpu_slot_done(unsigned slot);
 // What each recent submission held, by fence, for the [RED] lines of a GPU hang (vka_dev.c hang_declare): every submission from the first one not done (fence) on, with
 // how long before the hang it was handed to the queue (a device loss leaves the timeline unreadable: fence is then the first after the last one published done)
-enum { NHREC = 16 };
+enum { NHREC = NSLOT };   // A full queue must still describe its oldest consecutive fence.
 extern struct hrec_state { uint64_t fence, frame, queue, draws, ops, skipped, t_ns, sub_ns; } g_hrec[NHREC];
 void record_visibility(uint64_t fence, uint64_t queries, unsigned paths);
 // Record only in detailed diagnostics. The CPU can be hundreds of markers

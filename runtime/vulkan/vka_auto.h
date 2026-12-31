@@ -57,7 +57,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(t, "DM_VK_CS_PARALLEL", 1, NULL);                                                           // vka_pso.c vka_pso_prep_slots
     VKA_AUTO_ADD(t, "DM_VK_PRE_LAYOUT", 1, NULL);                                                            // vka_pso.c
     VKA_AUTO_ADD(t, "DM_VK_PRESENT_GATE_WAIT", 150, NULL);                                                   // vka_present.c (ponytail: 30 there with DM_VK_RC_GPU=0, which this line does not show)
-    VKA_AUTO_ADD(t, "DM_VK_RC_GPU", vka_auto_rc_gpu(in->adreno), vka_auto_rc_gpu(in->adreno) ? NULL : "Adreno 845 and later"); // vka_query.c vka_rcg_default
+    VKA_AUTO_ADD(t, "DM_VK_RC_GPU", vka_auto_rc_gpu(in->adreno), vka_auto_rc_gpu(in->adreno) ? NULL : "Adreno 845 and later"); // vka_query.c vka_rcg_enabled
     VKA_AUTO_ADD(t, "DM_VK_RAWGROUP", 1, NULL);                                                              // vka_shader.c csm_rl
     VKA_AUTO_ADD(t, "DM_VK_RAWLOAD", 1, NULL);                                                               // vka_shader.c csm_rl
     VKA_AUTO_ADD(t, "DM_VK_ZSHARE_MAX_MB", 0, NULL);                                                         // vka_tex.c, vka_zshare.h vkz_max

@@ -170,18 +170,18 @@ void dm_focus_set(int st) {
     if (was == 3 && g_ntf_resume) mq_push(MSG_RESUME);
     focus_sync(0);
 }
-// The exit request section (Enter / LeaveExitRequestHandlingSection; am LockExit / UnlockExit, a flag and not a count): a game inside one is not ended at once when the player closes it.
-// It gets message 4, finishes (a save, usually) and leaves the section or calls ExitApplication; the console waits up to 15 s for that. Outside a section the console ends it at once,
-// and so does this. dm_exit_request: 1 = the game may be ended now, 0 = it did not answer within max_ms. The caller keeps the game running and ends the process afterwards
-static _Atomic int g_exit_section, g_exit_asked;
+// am LockExit / UnlockExit set a flag. Inside a section the game gets message 4 and up to 15 s to finish a save and leave or call ExitApplication.
+// The caller keeps it running until dm_exit_request returns 1 (can end now) or 0 (timed out). Outside a section it ends immediately.
+static _Atomic int g_exit_section, g_exit_asked, g_exit_waiters;
 HLE_FORCE("_ZN2nn2oe31EnterExitRequestHandlingSectionEv", "exit request section: a Stop waits until the game leaves it (dm_exit_request)", void, h_oe_EnterExit, void) { g_exit_section = 1; }
 HLE_FORCE("_ZN2nn2oe31LeaveExitRequestHandlingSectionEv", "exit request section: left, a Stop may end the game", void, h_oe_LeaveExit, void) { g_exit_section = 0; }
 int dm_exit_section(void) { return g_exit_section; }
 int dm_exit_request(int max_ms) {
     if (!g_exit_section) return 1;
-    uint64_t t0 = now_ns(); g_exit_asked = 1; mq_push(MSG_EXIT);
+    uint64_t t0 = now_ns(); g_exit_asked = 1;
+    if (!atomic_fetch_add(&g_exit_waiters, 1)) mq_push(MSG_EXIT);   // Stop and device loss may overlap after the game took message 4
     for (int ms = 0; g_exit_section && ms < max_ms; ms += 10) usleep(10000);
-    int done = !g_exit_section;
+    int done = !g_exit_section; atomic_fetch_sub(&g_exit_waiters, 1);
     LOG("%soe: exit request (message 4): the game %s after %.2f s", done ? "" : "[RED] ", done ? "finished" : "did not leave its exit section", (now_ns() - t0) / 1e9);
     return done;
 }

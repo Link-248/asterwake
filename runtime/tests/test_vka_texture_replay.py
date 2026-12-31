@@ -594,8 +594,8 @@ int main(void) {
 #define DM_GENERIC_HOST 1
 #define DM_GAME_RENDER_COND 2
 static int gpu;
-#define VKA_ENV(k,d) (!strcmp(k, "DM_VK_RC_GPU") ? gpu : (d))
-static int vka_rcg_default(void) { return 1; }
+#define VKA_ENV(k,d) (d)
+static int vka_rcg_enabled(void) { return gpu; }
 #define VRED_ONCE(...) ((void)0)
 #define vka_static(...) 0
 #define vka_scratch(n,align,s) (*(s) = (vka_span){.ptr=scratch}, allow_scratch)

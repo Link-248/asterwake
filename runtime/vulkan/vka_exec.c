@@ -631,11 +631,11 @@ static void chunk(void) {
     // The part's bottom and the next part's top timestamps (the slot's queries were reset at the submission's start, in its first part)
     uint32_t part = g_slot_parts[k]; int ts = g_slot_ts[k] && part < NCHUNK + 1;
     part_arg pe = {g_cb, ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX, part_moves_take(), gate_take()}, pb = {next, ts ? k * QPS + 2 * part : UINT32_MAX, 0, 0};
-    if (ts) { g_part_draws[k][part - 1] = (uint32_t)(g_stat_draws - g_chunk_d0); g_slot_parts[k] = part + 1; }
     if (VKA_ENV("DM_VK_PARTLOG", 0)) { char zb[400]; vka_rp_zstats(zb, sizeof zb);
-        VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)g_frame, now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
+        VLOG("part %u of the submission of frame %llu ended at %.3f s: %llu draws%s", part, (unsigned long long)vka_rp_frame(), now_ns() / 1e9, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_gbar_settle(g_cb);   // a game barrier left pending (vka_gbar.c), in this part: it covers the parts after it
     vka_crumb(g_cb, CR_PART_END, 0);
+    if (ts) { g_part_draws[k][part - 1] = (uint32_t)(g_stat_draws - g_chunk_d0); g_slot_parts[k] = part + 1; }
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
     vka_ind_check();   // DM_VK_IND_PEEK=4 (vka_draw.c): this part's indirect arguments, as the GPU will read them, after the parts before it are done
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
@@ -719,7 +719,7 @@ static uint64_t sub_commit(uint64_t reserved, int final) {
         return fence;
     }
     vka_rp_end();
-    if (VKA_ENV("DM_VK_PARTLOG", 0) && g_nx) { char zb[400]; vka_rp_zstats(zb, sizeof zb); VLOG("last part of the submission of frame %llu: %llu draws%s", (unsigned long long)g_frame, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
+    if (VKA_ENV("DM_VK_PARTLOG", 0) && g_nx) { char zb[400]; vka_rp_zstats(zb, sizeof zb); VLOG("last part of the submission of frame %llu: %llu draws%s", (unsigned long long)vka_rp_frame(), (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")
     rcg_flush();   // its occlusion queries' results into the predicate buffer (Render conditions on the GPU), the passes ended
     vka_rw_point(g_cb, 'e', 0, 0, 0); vka_rw_commit(fence);   // DM_VK_RANGE_WATCH: the bytes at the submission's end, logged once it is done
@@ -741,7 +741,7 @@ static uint64_t sub_commit(uint64_t reserved, int final) {
     if (r && (moves || r == VK_ERROR_DEVICE_LOST)) vka_replay_failed("ending a replay command buffer", r);
     if (vka_hung()) goto cpu_effects;
     g_rec_ns += now_ns() - g_sub_t0;
-    g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
+    g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, vka_rp_frame(), S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
     record_visibility(fence, g_oq_head - g_sub_queries0, g_rc_paths);
     if (g_rc_paths & RC_PRED) atomic_store(&g_rcg_fence, fence);
     vka_tex_gw_commit(fence);
@@ -1090,7 +1090,7 @@ volatile uint32_t *vka_event_word(volatile uint32_t *w) {
     return (volatile uint32_t *)(uintptr_t)rc_address((uintptr_t)w, sizeof *w);
 }
 static int rc_cond(const p_render_cond *rc, const uint8_t *next) {
-    int on = next && VKA_ENV("DM_VK_RC_GPU", vka_rcg_default()) != 0, why, which, inv;   // (next: the record after the condition; none for a condition the GPU does not take)
+    int on = next && vka_rcg_enabled(), why, which, inv;   // (next: the record after the condition; none for a condition the GPU does not take)
     uint64_t q[2]; rcg_side s[2];
     const rc_ent *a = rcm_find(rc->addr), *b = rcm_find(rc->addr + 16);
     int untracked = rcg_untracked(DM_GAME_RENDER_COND, a != NULL, b != NULL);

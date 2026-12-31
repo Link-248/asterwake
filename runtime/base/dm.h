@@ -313,4 +313,4 @@ void dm_cheats_exit(void);            // the game ends (hle_lifecycle.c, atexit)
 void dm_gfx_suspend(int on);
 void dm_gfx_shot_at(long k, const char *path);
 void dm_shot_written(const char *path, int ok);   // The graphics side finished writing a screenshot to disk
-void dm_host_shutdown(const char *why);   // Graceful exit (hle_lifecycle.c): stop background threads and audio, drain graphics, then _exit(0); used by SIGTERM
+void dm_host_shutdown(const char *why, int request_exit);   // hle_lifecycle.c: optionally ask the game to finish before suspending audio and graphics and exiting

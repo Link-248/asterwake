@@ -693,6 +693,14 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Fix:** with Turnip on an Adreno 8xx the queue's kernel context asks for priority 1 (`vka_dev.c` `kg_ioctl`, `DM_VK_KGSL_PRIO`; 0 leaves it to the kernel). A kernel that refuses gets the driver's own flags again. At startup `GPU priority:` gives the last request and its context ID if accepted, the error if refused, or says there was no override. Only the kernel knows the effective priority. Other chips and drivers are unchanged.
 - **Open:** no Adreno 8xx here. The check is Ocarina of Time for 15 minutes with the notification shade pulled down and a screenshot taken now and then.
 
+### A GPU page fault address resembles a guest pointer
+
+- **Symptom:** (Android, Adreno) a kernel reset reports a read or write at an address that could fall in a game memory pool.
+- **Cause:** The kernel reports a GPU virtual address. Looking up the same number in the guest address table can name an unrelated buffer.
+- **Diagnostic:** On a game context fault with a nonzero address, the page line includes the matching live placed GPU range and guest byte, or the nearest range if outside. A separate guest match means only that the number falls in a guest range. The lookup in `vka_memswap.c` uses the first visible device byte and never waits for the placement lock.
+- **Limits:** This is a snapshot when the driver reports the reset. Sparse buffer views have their own addresses. Detached buffers, images and descriptors are outside the table. A miss alone cannot prove a bad access or an early free.
+- **Check:** `runtime/tests/test_vk_kgsl_fault.py` uses buffers ordered differently in the two address spaces and checks the last byte, the first byte past the end, a busy table and Android drawing.
+
 ### A GPU fault the kernel recovered from closes the game
 
 - **Symptom:** (Android, Adreno, most Turnip builds) `GPU hang: ... returned -4 (the device is lost)` with every earlier submission done, and the last of them often far longer than the ones before (issue 45, Adreno 725: 366 ms after a steady 36 ms; issue 72, Adreno 830: at once).
@@ -1233,6 +1241,13 @@ Each is logged once when a game uses it, and `runtime/vulkan/tests/t_vk_nvn.c` c
 - **Cost:** the largest textures leave out their finest levels (`DM_VK_SPARSE_DENSE_MB`), as on the Adreno 740, and images of zeros take their memory: up to about 0.8 GiB in Mario Kart World, 64 MiB in Ocarina of Time.
 - **Open:** half an hour of Mario Kart World on an Adreno 830 or 840 with Turnip. Hangs without any sparse bind have another cause.
 
+### GPU render conditions stay on after a reset
+
+- **Symptom:** (Android, Turnip on Adreno 8xx) the game keeps playing after a reset. The log says GPU render conditions were turned off, yet later frames still use predicates and the device can be lost.
+- **Cause:** The switch cache kept the automatic value from the first render condition. A reset changed the decision in `vka_rcg_gpu_fault` without changing the switch generation. Replay kept copying query results and using them for conditional draws. Present also kept the longer wait for this path.
+- **Fix:** `vka_query.c` (`vka_rcg_enabled`) and `vka_present.c` (`present_gate_wait_ms`) cache the explicit settings only. After a reset the next automatic decision uses the current state. Already recorded work can still run.
+- **Check:** `runtime/tests/test_vk_kgsl_fault.py` warms both caches before the fault and checks the next query copy, the present wait and a live override. The cause of the first reset remains open.
+
 ### Conditional rendering hangs Turnip on an Adreno 845 and 850
 
 - **Symptom:** (Android, Turnip, Adreno 845 / 850) a game runs through its menus and films, then the GPU is reset in every frame from its first scene with render conditions on: `GPU fault 1` to `4` within two seconds, `the kernel gave the context up`, and `GPU hang visibility ... predicate=1`.
@@ -1429,6 +1444,22 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Fix (a workaround for the driver):** a depth / stencil image's first content (its zero clear at its first use, `img_first_use`, and the clear of the memory of its own a zero-shared image gets, `img_own`) is recorded into the submission being recorded whenever no pass is open there, instead of the upload batch (`vka_tex.c` `ds_here`; `DM_VK_DS_FIRST_HERE=0`, live, as before). It holds for every driver: a clear has no staging for the batch to retire, and uploads stay in the batch. Doing this only at the pass's begin was not enough (the device was still lost in 3 of 3 cold runs): Ocarina of Time's 6391 is first touched by the game's depth clear (`clear_ds`), which makes the image before its pass. Diagnostics added: `DM_VK_PARTLOG` gives each part's depth state (compare ops, direction flips, writes with ALWAYS / NOT_EQUAL, stencil, bias, clears, kept barriers and timestamps inside a pass), `DM_VK_ZLOG` each draw of the large depth passes, `DM_VK_XP_TS` / `DM_VK_XP_TS_SEL` the timestamp experiment; the GPU hang lines list every submission not yet done with how long before the hang it went to the queue, and how many parts of the submission being recorded went to the queue and were seen finished; parts that ran 200 ms or more are logged as they finish (`GPU time: part …`), every part and every split inside a pass with `DM_VK_PARTLOG=1`.
 - **Open:** the driver-side mechanism, and a reduced case for Mesa (two depth-only passes over different D16 targets in one command buffer, the second's image cleared with `vkCmdClearDepthStencilImage` in an earlier submission and begun with loadOp CLEAR).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md) on the Honor PNM-N49 (Adreno 840, Mainline Turnip v32), every cold run at frames 1,884-1,932 (libraries v-c3a177c4698f and v-72c5210a46e5: 6 of 6 and 9 of 9 cold runs with LRZ on, the clear through the upload batch and no wait for idle between the passes). With the fix, 2 of 2 cold runs on v-72c5210a46e5 with LRZ on finished the frame (every part read) and went on to frames 1,996-2,023 at 110 s; `DM_VK_DS_FIRST_HERE=0` lost the device again (1 of 1); a warm Turnip run reached frame 2,827 and the system driver 4,832, no loss.
+
+### A GPU hang report names the wrong submission or misses the oldest one
+
+- **Symptom:** the first marker of a part has the preceding queue's fence, a part ends with the next part's number, or the hang report lacks even the oldest submission when all replay slots are busy.
+- **Cause:** the first marker ran before the first command supplied the current fence. It used the last commit. A split advanced the part count before recording its end. The summary used the host's later frame and kept only half as many records as replay slots.
+- **Fix:** `vka_crumbs.c` takes the worker's reserved fence at part start. Inline recording leaves it unknown until commit. `vka_exec.c` advances the part after its marker, records the job's frame and keeps one history entry per slot for consecutive fences. `vka_gputime.c` excludes a submitted slot waiting for reuse from the recording line. It and the queue trace report splits because the encoder may still have the work when the device is lost.
+- **Check:** `test_vka_completion` changes queues, splits a submission and fills every slot. The markers and the oldest summary must agree. Until the GPU runs a slot's query reset the previous timestamps can still be available. If the values match, the hang report marks progress uncertain.
+- **Open:** a marker the host recorded might never have reached the queue. A marker alone cannot identify the command that lost the device.
+
+### A protected save is cut short on device loss
+
+- **Symptom:** (Android) after a lost device the host logs a graceful exit, but a game in an exit request section never gets its chance to finish a save.
+- **Cause:** the GPU shutdown thread suspended graphics and ended the process without the exit request that Stop sends to a game holding the exit lock.
+- **Fix:** on confirmed device loss, `hang_exit_main` asks `dm_host_shutdown` to run the launcher's Stop request before the drain. The guest can finish its own commit and leave the section or exit. Overlapping requests share message 4. The existing 1.5 s shutdown watchdog still bounds the whole exit. A game outside a section, a stall with the device still live, SIGTERM and the game's own exit keep their previous paths.
+- **Check:** `test_vka_completion` runs the shutdown thread through the launcher and the notification service, including a Stop during the request. A submission refused after a timeout can return −4 without talking to the driver. The test checks that the exit uses the loss state from before the declaration. `t_oe` covers answers and timeouts.
+- **Open:** the game decides what to save. A game that needs GPU output to reach the exit handler may never answer. The host cannot publish unfinished work as a save.
 
 ### A crash in the driver after the device is lost on the Vulkan replay
 

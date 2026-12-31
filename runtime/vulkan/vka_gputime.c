@@ -186,6 +186,7 @@ void vka_exec_hang_parts(void) {
     if (g_ts_ok != 1) { VLOG("GPU hang: no part timestamps on this queue, so the stuck part cannot be named"); return; }
     for (unsigned k = 0; k < NSLOT; k++) {
         if (!g_slot_ts[k]) continue;
+        unsigned prior = 0;
         vkhp_in in; memset(&in, 0, sizeof in);
         in.np = g_slot_parts[k]; if (in.np > VKHP_MAX) in.np = VKHP_MAX;
         for (uint32_t i = 0; i < in.np; i++) {
@@ -196,11 +197,15 @@ void vka_exec_hang_parts(void) {
                 VkResult result = qf.get(V.dev, g_qp, k * QPS + 2 * i + e, 1, sizeof r, r, sizeof r, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
                 if (result == VK_ERROR_DEVICE_LOST) { vka_device_lost("a hang report query"); return; }
                 if (result != VK_SUCCESS && result != VK_NOT_READY) continue;
+                // Until this submission's reset runs, the previous slot use can still have available timestamps.
+                if (r[1] && r[0] && r[0] == g_cal_prev[k][2 * i + e]) prior++;
                 if (r[1]) { if (e) in.bottom[i] = 1; else in.top[i] = 1; }
             }
             in.draws[i] = g_part_draws[k][i];
         }
-        char b[220]; vkhp_describe(&in, b, sizeof b);
+        char b[220];
+        if (prior) snprintf(b, sizeof b, "progress uncertain, timestamp matches with the previous use of this slot = %u", prior);
+        else vkhp_describe(&in, b, sizeof b);
         VRED("GPU hang: slot %u (frame %llu, fence %llu): %s", k, (unsigned long long)g_slot_frame[k], (unsigned long long)g_slot[k].fence, b);
     }
 }
@@ -269,8 +274,9 @@ void vka_exec_hang_report(uint64_t fence) {
                  (unsigned long long)f, queries, !!(paths & RC_DIRECT), !!(paths & RC_MESH), !!(paths & RC_PRED));
     }
     unsigned k = (g_slot_i - 1) % NSLOT;
-    if (g_slot_ts[k]) VRED("GPU hang: the submission being recorded (frame %llu) had handed %u parts to the queue, %u of them seen finished", (unsigned long long)g_slot_frame[k],
-                           g_slot_parts[k] - 1, g_part_seen);
+    // The worker may be waiting to reuse a submitted slot. A split can also still be on the encoder thread.
+    if (g_slot_ts[k] && !g_slot_started[k]) VRED("GPU hang: recording slot %u (frame %llu), splits recorded %u, parts seen finished %u",
+                                                 k, (unsigned long long)g_slot_frame[k], g_slot_parts[k] - 1, g_part_seen);
     vka_qtrace_dump();   // the scheduler's and the submissions' last events (vka_worker.c, DM_VK_QS_TRACE)
     void vka_crumbs_dump(void); vka_crumbs_dump();   // how far the GPU got (DM_VK_CRUMBS)
 }

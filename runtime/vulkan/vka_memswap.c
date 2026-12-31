@@ -58,6 +58,28 @@ void swap_end(void) {
     atomic_store(&g_sw_hi, 0); atomic_store(&g_sw_lo, 0); atomic_store(&g_sw_owner, 0);
     pthread_mutex_unlock(&g_swmu);
 }
+// A kernel page report gives a GPU address. The table is sorted by guest address and bda includes the segment's head.
+// Only a snapshot at reset. The driver may hold a queue lock here, so never wait for a writer.
+const char *vka_mem_gpu_range(uint64_t addr, char *out, size_t n) {
+    if (pthread_rwlock_tryrdlock(&g_rw)) return ", placed ranges busy";
+    uint64_t gap = UINT64_MAX, base = 0, bytes = 0, guest = 0;
+    int known = 0, raw = 0;
+    for (int i = 0; i < g_nsg; i++) {
+        const seg_t *s = &g_sg[i];
+        if (s->lo <= addr && addr < s->hi) raw = 1;
+        if (!s->bda) continue;
+        known++;
+        uint64_t size = s->hi - s->lo, off = addr - s->bda;
+        uint64_t distance = addr < s->bda ? s->bda - addr : off < size ? 0 : off - size + 1;
+        if (distance < gap) { gap = distance; base = s->bda; bytes = size; guest = s->lo; }
+        if (!gap) break;
+    }
+    pthread_rwlock_unlock(&g_rw);
+    if (!known) return ", no live placed GPU addresses";
+    if (!gap) snprintf(out, n, ", in live placed GPU range %#llx+%#llx, guest %#llx", (unsigned long long)base, (unsigned long long)bytes, (unsigned long long)(guest + (addr - base)));
+    else snprintf(out, n, ", outside %d live placed GPU ranges, nearest %#llx+%#llx%s", known, (unsigned long long)base, (unsigned long long)bytes, raw ? ", matches a guest range" : "");
+    return out;
+}
 // For the crash report: the placed segment holding the address, and the recorded swaps over it (newest first), each with the function that ran it as an offset in this
 // library (llvm-addr2line on libnxhost.so names it). Read without locks: the process is ending
 static void fault_explain(void *addr) {
