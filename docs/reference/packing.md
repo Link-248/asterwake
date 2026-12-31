@@ -303,6 +303,20 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** At each step subtract Android’s low-memory threshold from available RAM. Leave 2 GiB for the serial search or 1 GiB before budgeting 512 MiB per translation worker. Limit a read window to one thirty-second of the room, from 8 to 64 MiB. Use it for package streaming, mapping and search, with four windows of IoStore read-ahead. Limit batch size to the worker’s share and bound the pending small batches. A confirmed low-memory end marks just that step in the job until it succeeds, even across Retry. Run it with one worker, a 4 MiB window and four shaders per translator call. The decoder keeps its required history. A file spanning ZIP volumes keeps its separate 64 MiB disk allowance so that large stored ranges can still be mapped in the smaller windows. The interruption limit still applies without progress.
 - **Check:** The launcher test `test_android_packpolicy.Policy.test_reopening_home_keeps_interrupted_attempts` covers both Android memory exit forms, a returned Python exception, automatic continuation, manual Retry and completion. Compare the `memory` line at the start of each tool log, then the resulting shader keys and library stamp. A normal update or user stop alone does not set the memory flag.
 
+### The on-device launcher fails to build at GLSLC capture
+
+- **Symptom:** Compiling `GpuPrepareService.startCapture` reports that `Native.start` takes no arguments.
+- **Cause:** Host startup moved file setup to `Native.prepareStart`. The capture service still passed the game arguments, environment, log and scratch folder to `start`.
+- **Fix:** Prepare the host on the capture worker, propagate any setup error and only then start its thread.
+- **Check:** `test_android_glslc_capture.py` checks the capture environment and verifies that a setup failure leaves the thread stopped.
+
+### Memory rises again while checking a finished shader library
+
+- **Symptom:** All shaders have results, but memory grows with the library size during verification. An interrupted build can reach the same check again.
+- **Cause:** `Library` touched the entire mapped blob to check every module. It also built a key-to-entry index for a pass that reads entries in order. A library can span several GiB.
+- **Fix:** Map the tables and share one budgeted window of module and constant data between the readers. Keep four parts of the window for repeated offsets and read a crossing record directly. Build the lookup index on demand. Check every entry and keep its hash in file order.
+- **Check:** `test_prepare_split_space.Space.test_check_reads_a_large_blob_in_windows` compares every hash with the directly mapped reader and looks up an earlier entry. The two readers must also agree on shared modules and offsets above 4 GiB.
+
 ### GPU preparation finishes and then starts again with the same driver
 
 - **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.

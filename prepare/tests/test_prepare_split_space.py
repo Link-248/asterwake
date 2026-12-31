@@ -177,6 +177,26 @@ class Space(unittest.TestCase):
         self.assertEqual(self.build(False), self.build(True))
         self.assertLess(self.peaks[1], self.peaks[0])
 
+    def test_check_reads_a_large_blob_in_windows(self):
+        out, res = self.root / 'out', self.root / 'res'
+        out.mkdir(); res.mkdir()
+        with patch.dict(os.environ, dict(DMSH_VK_RESULTS=str(res)), clear=True), contextlib.redirect_stdout(io.StringIO()):
+            expected = self.fixture(out, False)['_hashes']
+            path = out / 'dmsh_vk.lib'
+            self.assertGreater(path.stat().st_size, 2 << 20)
+            original = delta.mmap.mmap
+            def bounded(fd, size, **kw):
+                self.assertTrue(0 < size <= 1 << 20, f'unbounded library mapping ({size})')
+                return original(fd, size, **kw)
+            with patch.dict(os.environ, DM_PREPARE_WINDOW_MIB='1'), patch.object(delta.mmap, 'mmap', bounded):
+                lib, hashes = delta.library_hashes(path, None, nj=2)
+                try:
+                    self.assertEqual(hashes, expected)
+                    first = next(iter(expected))
+                    self.assertEqual(lib.hash_of(lib.index[first], None)[1], expected[first])
+                finally:
+                    lib.close()
+
     def test_equal_modules_stored_once(self):
         out, res = self.root / 'out', self.root / 'res'
         out.mkdir(); res.mkdir()

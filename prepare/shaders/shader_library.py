@@ -2,7 +2,8 @@
 
 An entry's hash covers the 64-byte entry with its places in the file zeroed, its binding records, its c1 bytes and each module's variant, size and SPIR-V words. It leaves out the
 header, the codec and the stored bytes, so two libraries give the same hash for a shader that is the same in both, whatever versions and zstd made them."""
-import collections, concurrent.futures as cf, hashlib, mmap, os, re, struct
+import collections, concurrent.futures as cf, functools, hashlib, mmap, os, re, struct
+from archive_fields import read_window
 
 HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.join(HERE, '../../runtime')
 ABI_VK = os.path.join(GFX, 'gpu/dmsh_abi_vk.h')
@@ -63,6 +64,33 @@ def spirv(stored, codec, zstd):
     return bytes(stored)
 
 
+class _Blob:
+    """Four parts of one read window. Neighbouring entries and shared modules can be in different parts."""
+    def __init__(self, f, size, window):
+        self.file = os.fdopen(os.dup(f.fileno()), 'rb', buffering=0)
+        self.chunk = chunk = window // 4
+        fd = self.file.fileno()
+
+        @functools.lru_cache(4)
+        def load(base):
+            return mmap.mmap(fd, min(chunk, size - base), access=mmap.ACCESS_READ, offset=base)
+        self.load = load
+
+    def __getitem__(self, span):
+        a, b = span.start, span.stop
+        if a == b: return b''
+        base = a - a % self.chunk
+        if b <= base + self.chunk: return self.load(base)[a - base:b - base]
+        # A crossing module is needed whole. Read it once without pinning adjacent mappings.
+        data = os.pread(self.file.fileno(), b - a, a)
+        if len(data) != b - a: raise ValueError('short shader library read')
+        return data
+
+    def close(self):
+        self.load.cache_clear()
+        self.file.close()
+
+
 class Library:
     """A dmsh_vk.lib read as the replay reads it (mapped; every range checked when an entry is taken). .version, .game, .inputs, .abi from the header; .index
     {key: entry number}; entry(i) → (key, entry bytes, binding records, c1 bytes, [(variant, size, stored bytes, codec)])"""
@@ -71,45 +99,59 @@ class Library:
         with open(path, 'rb') as f:
             self.size = os.fstat(f.fileno()).st_size
             if self.size < HEAD.size: raise ValueError(f'{path}: shorter than the header')
-            self.m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-        (magic, version, _, shaders, game, inputs, self.ne, self.eo, self.nb, self.bo, self.nm, self.mo, self.blob_off, self.blob_size, self.sg, self.sa,
-         abi) = HEAD.unpack_from(self.m, 0)
-        if magic != VK['LIB_MAGIC'] or version != VK['LIB_VERSION']: raise ValueError(f'{path}: magic {magic:#x} version {version}, not a library this tool reads')
-        if self.eo + self.ne * ENTRY.size > self.size or self.bo + self.nb * VK['BIND_SIZE'] > self.size or self.mo + self.nm * MOD.size > self.size \
-                or self.blob_off + self.blob_size > self.size: raise ValueError(f'{path}: a table out of the file')
+            (magic, version, _, shaders, game, inputs, self.ne, self.eo, self.nb, self.bo, self.nm, self.mo, self.blob_off, self.blob_size, self.sg, self.sa,
+             abi) = HEAD.unpack(f.read(HEAD.size))
+            if magic != VK['LIB_MAGIC'] or version != VK['LIB_VERSION']: raise ValueError(f'{path}: magic {magic:#x} version {version}, not a library this tool reads')
+            tables = max(HEAD.size, self.eo + self.ne * ENTRY.size, self.bo + self.nb * VK['BIND_SIZE'], self.mo + self.nm * MOD.size)
+            if tables > self.size or self.blob_off + self.blob_size > self.size: raise ValueError(f'{path}: a table out of the file')
+            window = read_window(default_mib=0)   # outside preparation the library stays directly mapped
+            limited = 0 < window < self.blob_size
+            self.m = mmap.mmap(f.fileno(), tables if limited else self.size, access=mmap.ACCESS_READ)
+            self.blob = _Blob(f, self.size, window) if limited else self.m
         self.version, self.game, self.inputs = field(shaders), field(game), field(inputs)
         self.abi = field(abi) if abi.strip(b'\0') and all(48 <= c < 58 or 97 <= c < 103 for c in abi) else ''
-        self.index = {f'{struct.unpack_from("<Q", self.m, self.eo + ENTRY.size * i)[0]:016x}': i for i in range(self.ne)}
+
+    @functools.cached_property
+    def index(self):
+        # Only lookup needs a second table of all the keys. Verification reads in file order.
+        return {f'{struct.unpack_from("<Q", self.m, self.eo + ENTRY.size * i)[0]:016x}': i for i in range(self.ne)}
 
     def entry(self, i):
         o = self.eo + ENTRY.size * i
-        e = bytes(self.m[o:o + ENTRY.size])
+        e = self.m[o:o + ENTRY.size]
         key, _, _, mc, _, m0, b0, bc = struct.unpack_from('<QQBBHIIH', e)
         c1o, c1_len = c1_off(e), struct.unpack_from('<I', e, 48)[0]
         if m0 + mc > self.nm or b0 + bc > self.nb or c1o + c1_len > self.blob_size: raise ValueError(f'{self.path}: entry {key:016x} out of range')
-        binds = bytes(self.m[self.bo + VK['BIND_SIZE'] * b0:self.bo + VK['BIND_SIZE'] * (b0 + bc)])
-        c1 = bytes(self.m[self.blob_off + c1o:self.blob_off + c1o + c1_len])
+        binds = self.m[self.bo + VK['BIND_SIZE'] * b0:self.bo + VK['BIND_SIZE'] * (b0 + bc)] if bc else b''
+        c1 = self.blob[self.blob_off + c1o:self.blob_off + c1o + c1_len] if c1_len else b''
         mods = []
         for j in range(m0, m0 + mc):
             off, size, stored, variant, codec, off_hi = MOD.unpack_from(self.m, self.mo + MOD.size * j)
             off = mod_off(off, off_hi)
             if off + stored > self.blob_size: raise ValueError(f'{self.path}: entry {key:016x}: a module out of the blob')
-            mods.append((variant, size, self.m[self.blob_off + off:self.blob_off + off + stored], codec))
+            mods.append((variant, size, self.blob[self.blob_off + off:self.blob_off + off + stored], codec))
         return f'{key:016x}', e, binds, c1, mods
 
     def hash_of(self, i, zstd):
         """(key, entry hash, the entry as entry() gives it)"""
         k, e, b, c1, mods = self.entry(i)
-        sp = [(v, spirv(st, codec, zstd)) for v, size, st, codec in mods]
-        for (v, size, _, _), (_, s) in zip(mods, sp):
+        sp = []
+        for v, size, st, codec in mods:
+            s = spirv(st, codec, zstd)
             if len(s) != size: raise ValueError(f'{self.path}: entry {k}: module {v} is {len(s)} bytes, its record says {size}')
+            sp.append((v, s))
         return k, entry_hash(e, b, c1, sp), (k, e, b, c1, mods)
 
-    def close(self): self.m.close()
+    def close(self):
+        if self.blob is not self.m: self.blob.close()
+        self.m.close()
 
 
 def map_entries(fn, items, nj):
     """In file order. Keep workers fed without a future per shader or a whole library of results waiting on the first entry."""
+    if nj == 1:
+        yield from map(fn, items)
+        return
     with cf.ThreadPoolExecutor(nj) as ex:
         width = max(1, min(32, len(items) // (16 * nj)))
         pending = collections.deque()
