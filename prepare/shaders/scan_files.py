@@ -30,6 +30,7 @@ from shader_lspk import lspk
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
 from shader_objects import phyre_shaders
+from shader_parc import parc
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, uniq_keys, var_pairs
 from shader_rdhs import rdhs
 from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_shaders, heaps_file, idrk_shaders, iga_shaders,
@@ -53,6 +54,7 @@ INDEXED_STREAMS = {
     b'b000': lnk,
     b'2KPR': rpkg,
     b'RAHS': sharc,
+    b'PARC': parc,
 }
 
 INDEXED_SUFFIXES = {

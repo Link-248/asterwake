@@ -114,6 +114,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** At a matching serialized header, decode one bounded string and cross-check the embedded control and code lengths. Ignore reflection bytes after the code.
 - **Check:** `test_split_haxe` covers both executable entry points, damaged sizes and an intact neighbour.
 
+### SLLZ shader members disappear from PARC archives
+
+- **Symptom:** A compressed effect can be missing while an adjacent stored effect is found.
+- **Cause:** Version 2 PARC uses a directory and a separate back-reference stream. Its next flag byte precedes the previous group's last token.
+- **Fix:** Validate both tables and decode each selected effect within its advertised size, including overlapping references.
+- **Check:** `test_split_parc` checks both byte orders, damaged streams, directory bounds and exact variations.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
