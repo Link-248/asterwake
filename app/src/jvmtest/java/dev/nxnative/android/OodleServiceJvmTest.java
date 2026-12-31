@@ -37,6 +37,9 @@ public class OodleServiceJvmTest {
         IBinder getBinder() { return binder; }
         void send(Message m) throws RemoteException { pending.add(() -> handler.callback.handle(m)); }
     }
+    static class ComponentName {}
+    interface ServiceConnection { void onServiceConnected(ComponentName n, IBinder b); void onServiceDisconnected(ComponentName n); }
+    static class Log { static void w(String tag, String text) {} }
     static class RemoteException extends Exception {}
     static class Intent {
         Messenger owner;
@@ -48,7 +51,10 @@ public class OodleServiceJvmTest {
         final BlockingQueue<Intent> starts = new LinkedBlockingQueue<>();
         int stops;
         Object startService(Intent intent) { starts.add(intent); return this; }
-        void stopService(Intent intent) { stops++; }
+        int binds;
+        void stopService(Intent intent) { check(binds == 0); stops++; }
+        boolean bindService(Intent intent, ServiceConnection c, int flags) { check(flags == 0); binds++; return true; }
+        void unbindService(ServiceConnection c) { binds--; }
     }
     static class Service extends Context {
         static final int START_NOT_STICKY = 2;
@@ -63,10 +69,11 @@ public class OodleServiceJvmTest {
         static boolean helperDead;
         static int myUid() { return 0; }
         static int myPid() { return 1; }
-        static void killProcess(int pid) {}
+        static Runnable onKill = () -> {};
+        static void killProcess(int pid) { check(pid == myPid()); onKill.run(); }
     }
     static class Message {
-        int what, sendingUid;
+        int what, arg1, sendingUid;
         Messenger replyTo;
         Bundle data;
         static Message obtain(Object h, int w) { Message m = new Message(); m.what = w; return m; }
@@ -132,10 +139,11 @@ public class OodleServiceJvmTest {
         check(pack.starts.isEmpty());
         next.owner.send(Message.obtain(null, OodleService.READY));
         drain();
-        fresh.endpoint.binder.die();   // host exits while :pack is alive
-
+        check(pack.binds == 1);   // the running decoder has the priority of :pack
+        if (retryFirst) fresh.endpoint.binder.die();   // host exits while :pack is alive
+        else Process.onKill = () -> { if (!fresh.endpoint.binder.dead) fresh.endpoint.binder.die(); };   // hung host: only the kill ends it
         drain();
-        b.finish();
+        check(b.finish() && fresh.endpoint.binder.dead && pack.binds == 0);
         check(pack.starts.isEmpty());
 
         OodleService.owner = null;

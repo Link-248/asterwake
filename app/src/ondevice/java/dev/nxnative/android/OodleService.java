@@ -3,8 +3,10 @@ package dev.nxnative.android;
 import dev.nxnative.android.library.GameHost;
 
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.net.Credentials;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
@@ -71,6 +73,7 @@ public final class OodleService extends Service {
     private void replyTo(Messenger client, int what) throws RemoteException {
         Message msg = Message.obtain(null, what);
         msg.replyTo = endpoint;
+        msg.arg1 = Process.myPid();
         client.send(msg);
     }
 
@@ -134,7 +137,14 @@ public final class OodleService extends Service {
         private final Bundle request = new Bundle();
         private final CountDownLatch ready = new CountDownLatch(1), exited = new CountDownLatch(1);
         private final Messenger reply = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
-        private boolean requested, closed;
+        // Android stops counting a started service after 30 minutes and may then freeze or kill its process in the middle
+        // of a long scan. This binding gives it the priority of :pack. It never starts the service or keeps it alive.
+        private final ServiceConnection priority = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName name, IBinder service) { }
+            @Override public void onServiceDisconnected(ComponentName name) { }
+        };
+        private boolean requested, closed, bound;
+        private int pid;   // the process behind remote
         private IBinder remote, retiring;
         private int logFd;
         private String failure;
@@ -186,6 +196,7 @@ public final class OodleService extends Service {
             IBinder binder = msg.replyTo.getBinder();
             if (msg.what == RETIRING) {
                 if (binder.equals(retiring) || remote != null) return true;
+                pid = msg.arg1;
                 retiring = remote = binder;   // keep the death recipient reachable until the fence opens
                 // The previous split was cancelled before its first callback. This
                 // process accepts no work. Start ours only after its Binder dies.
@@ -202,10 +213,13 @@ public final class OodleService extends Service {
                 return true;
             }
             if (msg.what != HELLO || binder.equals(retiring) || remote != null && !remote.equals(retiring)) return true;
+            pid = msg.arg1;
             remote = binder;
             try { binder.linkToDeath(this::died, 0); }
             catch (RemoteException dead) { died(); return true; }
             if (closed) return true;
+            bound = true;   // also after a refusal: Android wants the unbind either way
+            if (!context.bindService(intent, priority, 0)) Log.w("nxpack", "the archive decoder runs without the priority of Prepare");
             try (ParcelFileDescriptor diagnostics = ParcelFileDescriptor.fromFd(logFd)) {
                 request.putParcelable("log", diagnostics);
                 Message run = Message.obtain(null, RUN);
@@ -225,17 +239,24 @@ public final class OodleService extends Service {
             if (closed) return;
             closed = true;
             failure = reason;
+            if (bound) context.unbindService(priority);
             if (requested) context.stopService(intent);   // cancels even an undelivered start
             ready.countDown();
         }
 
-        void finish() throws IOException {
+        /** False when the process is still there. Its replies are checked before this, so only a new decoder has to care. */
+        boolean finish() throws IOException {
+            int stuck;
             synchronized (this) {
                 stop("split ended");
-                if (remote == null) return;   // any late HELLO is refused; RETIRING fences the next start
+                if (remote == null) return true;   // any late HELLO is refused; RETIRING fences the next start
+                stuck = pid;
             }
             try {
-                if (!exited.await(10, TimeUnit.SECONDS)) throw new IOException("archive decoder process did not exit");
+                if (exited.await(10, TimeUnit.SECONDS)) return true;
+                Log.w("nxpack", "the archive decoder did not stop by itself");   // hung or frozen: it cannot run its own onDestroy
+                Process.killProcess(stuck);
+                return exited.await(10, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted waiting for the archive decoder to exit", e);

@@ -1700,6 +1700,12 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Cause:** every stream went through the guest decoder.
 - **Fix:** general (`ooz_split.py`, `android_oodle.py`, `shader_split.py`, `OodleService.serveNative`, `third_party/ooz`). The phone's split first decodes with `libunoodle.so` (`DM_OODLE_OOZ_LIB`), a native decoder built from ooz. Its result is published only when the split's tables match the profile's; a refused stream, a decoder that stops, or a table mismatch runs the split once more with the game's own decoder (so a late mismatch can add a whole split). A damaged stream therefore still reaches the game's decoder.
 
+### The archive decoder keeps the priority of Prepare
+
+- **Symptom:** after a long scan the split stops with `decoder request … timed out`, and a retry in the same run with `archive decoder process did not exit`.
+- **Cause:** `:oodle` was only a started service. Android stops counting one 30 minutes after its last start (`MAX_SERVICE_INACTIVITY` in `OomAdjuster`), even while it works. Its process then counts as cached, and Android may freeze or kill it. A frozen process cannot run its own `onDestroy`, so the next decoder never started.
+- **Fix:** general (`OodleService.Session`). `:pack` binds to the running decoder, without the flag that would start it or keep it alive. A decoder that does not end within 10 seconds is killed. One that is still there after the last reply was checked no longer fails the split.
+
 ### Leviathan backward matches on arm64
 
 - **Symptom:** after a native Leviathan decode, `shader 0 is neither an LSLG record nor an NVN2 one`; the decoded bytes have the right length but their control bytes repeat every eight bytes.
