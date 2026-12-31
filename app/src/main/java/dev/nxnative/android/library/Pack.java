@@ -211,14 +211,13 @@ public final class Pack {
             if (scan == null) return null;
             File lib = libraryOf(dir);
             ShaderLibs.Header header = lib == null ? null : ShaderLibs.header(lib);
-            if (header != null && header.inputs.equals(scan.shaderInputs) && header.entryCount + ShaderLibs.failed(lib) >= scan.shaderTotal) return null;
-            // The pack folder is this build's alone and only a finished Prepare puts a library there, so the game plays on it until the next one is done, also when a later
-            // search found more shaders or that Prepare stops or fails (Mario Kart World could not start any more, 2026-12-22)
-            File own = lib;
+            if (header != null && header.inputs.equals(scan.shaderInputs)) return null;
+            // A Prepare drops this build's scan record before it scans again. The pack folder is this build's alone and only a finished Prepare puts a library there, so the
+            // game plays on it until the next one is done, also when that Prepare stops or fails (Mario Kart World could not start any more, 2026-12-22)
             lib = ShaderLibs.hostLibrary(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI);
             header = lib == null ? null : ShaderLibs.header(lib);
             if (header == null || header.abi.isEmpty()) return null;   // no ABI: hostLibrary's last resort, never offered here
-            if (!header.inputs.equals(scan.shaderInputs) || lib.equals(own)) return lib;
+            if (!header.inputs.equals(scan.shaderInputs)) return lib;
             return ShaderLibs.playableScan(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN,
                     BuildConfig.NX_DMSH_VK_ABI, scan.shaderInputs, scan.shaderTotal);
         }
