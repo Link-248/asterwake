@@ -489,6 +489,13 @@ Where no padding lies within reach of both ends, `reach_via` takes two hops (202
 - **Check:** on Sunshine 1.1.4, 24 of 30 synthetic resampler cases differed from the original with the old rewrite. All 30 match the original PCM and final state with the new rewrite, and all returns restore `sp`. `test_x18_select.py` checks both source positions and widths with an unmapped guest stack, and checks that live registers are rejected.
 - **Found on:** Super Mario Sunshine (upstream nxnative; no profile in this repository) ([issue #2623](https://github.com/seedds/nxnative/issues/2623#issuecomment-6949393946)).
 
+### Stack writeback while loading or storing x18
+
+- **Symptom:** after a large stack pop that loads x18, two unrelated registers contain stack data. A large push can stop preparation at an `sp delta` assertion.
+- **Cause:** the stub saved its temporary pair at sp−112 and restored it relative to the new sp. A pop of 416 bytes requires a displacement of −528. The pair load encodes multiples of eight from −512 through 504, so the offset wrapped to +496. A four-byte pop also lost four bytes of the displacement.
+- **Fix:** `rewrite_x18.py` changes sp outside the save and restore. The stub can omit the old slot read on a load or the slot write on a store. Authenticated loads keep their writeback and use a temporary base for the restore.
+- **Check:** `test_x18_stack.py` checks the effective addresses, stack change and instruction count for both target layouts and the base adjustment on authenticated loads.
+
 ### Stack pointer writes through x18
 
 - **Symptom:** `jump table <addr>` assertion in `patch_nso.py`, in a Unity / IL2CPP `main`, at an `alloca` (`mov sp, x18`).

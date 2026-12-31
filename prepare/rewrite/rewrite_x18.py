@@ -60,23 +60,67 @@ def subst(rw, ins, S):
 
 def sp_delta(ins):
     """The amount an instruction writes back to sp (pre-index [sp, #i]! / post-index [sp], #i); returns 0 if sp is not written back."""
-    m = re.search(r'\[sp, #(-?(?:0x)?[0-9a-f]+)\]!', ins.op_str)
-    if m: return int(m.group(1), 0)
-    m = re.search(r'\[sp\], #(-?(?:0x)?[0-9a-f]+)$', ins.op_str)
-    if m: return int(m.group(1), 0)
+    # Capstone can print a negative post-index as an unsigned hex word. The operand is signed.
+    if '[sp, #' in ins.op_str and ins.op_str.endswith('!'): return ins.operands[-1].mem.disp
+    if '[sp], #' in ins.op_str: return ins.operands[-1].imm
     assert not re.match(r'(sp|wsp),', ins.op_str), f'writes sp: {ins.address:x} {ins.op_str}'
     return 0
+
+
+def site_auth_stack(rw, ins, S, T, dlt):
+    """LDRAA/B authenticates its base on writeback. Keep the whole load, then address the saved pair through T."""
+    start = rw.here()
+    save = -32 if dlt in (-8, -16) else -16
+    rw.emit(STP(S, T, 31, save)); rw.emit_tp(T); rw.emit_slot_addr(T, S, 'K18')
+    rw.emit(subst(rw, ins, S)); rw.emit(STRX(S, T))
+    # The signed, scaled displacement ranges from -4096 to +4088.
+    if dlt == -4096: rw.emit(ADDI(T, 31, 1, 1))
+    else: rw.emit((SUBI if dlt > 0 else ADDI)(T, 31, abs(dlt)))
+    rw.emit(LDP(S, T, T, save)); rw.emit(rw.bx(rw.here(), ins.address + 4))
+    return start
+
+
+def site_stack(rw, ins, S, T, dlt):
+    """Keep sp fixed between the scratch save and restore. A pop can put the save beyond LDP's signed, scaled offset.
+    A pre-indexed push reserves its frame first. Otherwise keep the access relative to the old sp and apply writeback last.
+    Here sp is the base and x18 is data only, so a load needs no old K18 and a store needs no K18 update."""
+    w = subst(rw, ins, S)
+    pre = ins.op_str.endswith('!')
+    push = pre and dlt < 0 and dlt % 16 == 0
+    disp = dlt if pre and not push else 0
+    if ins.mnemonic in ('stp', 'ldp', 'ldpsw'):
+        w = (w & ~(3 << 23)) | (2 << 23)   # offset pair
+        if not disp: w &= ~(127 << 15)
+    else:
+        assert w & 0x3F200400 == 0x38000400, f'sp writeback {ins.address:x} {ins.mnemonic} {ins.op_str}'
+        w &= ~(3 << 10)                     # unscaled single
+        if not disp: w &= ~(511 << 12)
+    save = (disp - 16) & ~7 if -32 < disp < 0 else -16
+    load = ins.mnemonic.startswith('ld')
+    adjust = (ADDI if dlt > 0 else SUBI)(31, 31, abs(dlt))
+    start = rw.here()
+    if push: rw.emit(adjust)
+    rw.emit(STP(S, T, 31, save)); rw.emit_tp(T); rw.emit_slot_addr(T, S, 'K18')
+    if not load: rw.emit(LDRX(S, T))
+    rw.emit(w)
+    if load: rw.emit(STRX(S, T))
+    rw.emit(LDP(S, T, 31, save))
+    if not push: rw.emit(adjust)
+    rw.emit(rw.bx(rw.here(), ins.address + 4))
+    return start
+
 
 def site_plain(rw, ins):
     S, T = pick(regs_in(ins))
     dlt = sp_delta(ins)
-    save = -16 if dlt == 0 else -112          # Instructions that modify sp write below sp, so the scratch save is placed deep in the reserved area
-    assert dlt == 0 or dlt >= -96, f'sp delta {dlt} at {ins.address:x}'
+    if dlt:
+        if ins.mnemonic in ('ldraa', 'ldrab'): return site_auth_stack(rw, ins, S, T, dlt)
+        return site_stack(rw, ins, S, T, dlt)
     start = rw.here()
-    rw.emit(STP(S, T, 31, save)); rw.emit_tp(T); rw.emit_slot_addr(T, S, 'K18'); rw.emit(LDRX(S, T))
+    rw.emit(STP(S, T, 31, -16)); rw.emit_tp(T); rw.emit_slot_addr(T, S, 'K18'); rw.emit(LDRX(S, T))
     rw.emit(subst(rw, ins, S))
     rw.emit(STRX(S, T))                 # Always write back: capstone can miss reporting a write (the adds w18 instance)
-    rw.emit(LDP(S, T, 31, save - dlt)); rw.emit(rw.bx(rw.here(), ins.address + 4))
+    rw.emit(LDP(S, T, 31, -16)); rw.emit(rw.bx(rw.here(), ins.address + 4))
     return start
 
 def select_x18(ins):
