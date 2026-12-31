@@ -128,12 +128,13 @@ static pthread_cond_t g_tlsfcv = PTHREAD_COND_INITIALIZER, g_tlscv = PTHREAD_CON
 #define pthread_create(th, attr, fn, arg) (fn(arg), 0)
 #define pthread_detach(th) ((void)0)
 static void plat_after_ns(uint64_t ns, void (*f)(void *), void *p) { watchdog = ns == 1500000000; }
-static void hlecount_flush(void) {
-    assert(watchdog && !running && message == (lost && protected ? 4 : 0));
-}
+static int written;
+static void hlecount_flush(void) {}
 void dm_rec_finish(void) {}
-void dm_cheats_exit(void) {}
-void dm_audio_suspend(int on) {}
+void dm_cheats_exit(void) { assert(watchdog && !running && !message); written = 1; }   // on disk before the game may use up the watchdog
+void dm_audio_suspend(int on) {
+    assert(written && !running && message == (lost && protected ? 4 : 0));
+}
 void dm_gfx_suspend(int on) { assert(!running); }
 void vka_pso_clean_exit(void) {}
 void vka_sup_report(void) {}
