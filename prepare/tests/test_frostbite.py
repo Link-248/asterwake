@@ -91,6 +91,13 @@ class FrostbiteTests(unittest.TestCase):
         self.assertTrue(cas.endswith('installpackage_00/cas_01.cas'))
         self.assertEqual((off, stored), (len(self.man), len(self.items[0])))
 
+    def test_a_cas_file_the_game_does_not_bring(self):   # an update's or another region's: its bundles are left out, the others are read
+        toc = (Path(self.root) / 'Data/NX/test.toc').read_bytes(); cid = bytes([0, 0]) + struct.pack('>IH', CHUNK, 1)
+        (Path(self.root) / 'Data/NX/other.toc').write_bytes(toc.replace(cid, bytes([0, 1]) + struct.pack('>IH', CHUNK, 9)))
+        self.assertEqual(list(fb.resources(self.root, fb.COMPILED_BYTECODE).values()), [(len(self.shader), 'shaders/bytecode/0001')])
+        (Path(self.root) / 'Data/NX/test.toc').unlink()
+        with self.assertRaisesRegex(ValueError, 'Patch.*cas_09'): fb.resources(self.root, fb.COMPILED_BYTECODE)
+
     def test_read_and_nvn_shader(self):
         (cas, off, stored), (size, _) = next(iter(fb.resources(self.root, fb.COMPILED_BYTECODE).items()))
         d = Path(cas).read_bytes()

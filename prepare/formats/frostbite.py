@@ -140,8 +140,13 @@ def manifest(d, off):
 
 def resources(romfs, rtype):
     """Every res of type rtype (a name_hash) the bundles of every superbundle hold → {(cas path, offset, stored size): (size, name)}, each stored copy once. Data/ and Patch/ are read
-    alike: a shader's key is its content, so a base copy the update replaced only adds a shader the game no longer uses"""
-    chunks, maps, out = install_chunks(romfs), {}, {}
+    alike: a shader's key is its content, so a base copy the update replaced only adds a shader the game no longer uses.
+    The tables can name cas files the game does not bring: what those hold is left out, and a line says so"""
+    chunks, maps, out, missing = install_chunks(romfs), {}, {}, set()
+    def there(cid):
+        p = cas_path(romfs, cid, chunks)
+        if p not in maps and not os.path.exists(p): missing.add(os.path.relpath(p, romfs)); return None
+        return p
     def view(p):
         if p not in maps:
             with open(p, 'rb') as f: maps[p] = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
@@ -150,13 +155,18 @@ def resources(romfs, rtype):
         for t in tocs(romfs):
             for ents in toc_bundles(_read(t), t):
                 cid, off, size = ents[0]
-                mlen, ebx, res, ch = manifest(view(cas_path(romfs, cid, chunks)), off)
+                if not (cas := there(cid)): continue
+                mlen, ebx, res, ch = manifest(view(cas), off)
                 if mlen != size: raise ValueError(f'{t}: a bundle manifest of {mlen:#x} bytes, the toc says {size:#x}')
                 if len(ebx) + len(res) + len(ch) != len(ents) - 1: raise ValueError(f'{t}: a bundle of {len(ebx) + len(res) + len(ch)} items with {len(ents) - 1} entries')
                 for (nm, sz, ty), (c, o, s) in zip(res, ents[1 + len(ebx):]):
-                    if ty == rtype: out[(cas_path(romfs, c, chunks), o, s)] = (sz, nm)
+                    if ty == rtype and (cas := there(c)): out[(cas, o, s)] = (sz, nm)
     finally:
         for m in maps.values(): m.close()
+    if missing:
+        what = f'{len(missing)} cas file(s) the superbundle tables name are not in the game (first: {min(missing)})'
+        if not out: raise ValueError(f'{what}, and the others hold no shader')
+        print(f'[RED] {what}: their bundles are left out', flush=True)
     return out
 
 

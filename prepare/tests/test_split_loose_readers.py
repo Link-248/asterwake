@@ -40,6 +40,12 @@ class LooseFiles(unittest.TestCase):
         _, keys, _, extra = scan(struct.pack('<4I', *offs) + vc + pc + vk + pk, 'Lib/sead/primitive_renderer/primitive_drawer_nvn2_shader.bin')
         self.assertEqual(sorted(v[1] for v in keys.values()), ['ps', 'vs']); self.assertEqual(extra, {})
 
+    def test_monogame_effect_of_a_switch_2_game(self):   # its code areas have no NVN header
+        ctl, code = nvn2_stage(0x1462)
+        shader = struct.pack('<I', len(ctl)) + ctl + struct.pack('<I', len(code)) + code
+        effect = shader_objects.MGFX + bytes([8, 0]) + bytes(4) + bytes([0, 1, 0]) + struct.pack('<I', len(shader)) + shader + bytes(3) + bytes(2)
+        self.assertEqual([(st, c, k) for _, st, c, k in shader_objects.mgfx_shaders(effect, 'main')], [('ps', ctl, code)])
+
     def test_platinum_shader_object(self):   # 'VSO\0', the lengths and offsets, the control section, the code area
         ctl, code = fz.VS
         _, keys, _, _ = scan(b'VSO\0' + bytes(4) + struct.pack('<4I', len(ctl), 0x18, len(code), 0x18 + len(ctl)) + ctl + code, 'shader/a.vso')
