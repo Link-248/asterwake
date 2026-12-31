@@ -701,6 +701,17 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Limits:** This is a snapshot when the driver reports the reset. Sparse buffer views have their own addresses. Detached buffers, images and descriptors are outside the table. A miss alone cannot prove a bad access or an early free.
 - **Check:** `runtime/tests/test_vk_kgsl_fault.py` uses buffers ordered differently in the two address spaces and checks the last byte, the first byte past the end, a busy table and Android drawing.
 
+### The GPU hangs right after another program used it (Adreno 7xx, Turnip)
+
+- **Symptom:** (Android, bundled Turnip) the picture stands still for about a second, sometimes with one or two broken frames, and the kernel log has `kgsl ... status 00E59027` (also 00E59007, 00E50027) for the game. It comes while the screen is recorded; other programs drawing on the GPU can do the same.
+- **Cause:** the stuck job is always the game's first after another program's, in every kernel record looked at. The driver clears the chip's caches and waits before it writes its fixed settings at the start of a command buffer, but not after. Between two jobs of the game those writes change nothing; after Android's composer, which runs on Qualcomm's driver with other values, they do. Qualcomm's driver clears and waits after its settings too. Which of the settings matters is not known.
+- **Fix:** Turnip does the same (`platform/android/tools/thor-turnip/universal/patches/init-sync.patch`), on every Adreno 7xx. `TU_INIT_SYNC=0` turns it off, `TU_INIT_SYNC=1` (a line in the game's extra environment) turns it on for an Adreno 8xx, where it is off because nobody has tried it; with it on, the log's driver line has `[init-sync]`.
+- **Check:** Mario Kart World filmed at a held 1920x1080 on the AYN Thor (Adreno 740), 2026-12-31: 2 hangs in 102 s with it off, none in 204 s with it on; 36.3 fps off, 37.0 to 37.8 on. Not filmed, there was none in 206 s without it either. The driver in the app, filmed the same way: none in 102 s, and the game's 2185 prepared pipelines all came from the cache the driver before it had written.
+- **Not this:** hangs with other codes and no other program before them (PRAGMATA's 00E7xxxx). `TU_BR_REGS=0` changed nothing (3 hangs in 102 filmed seconds).
+- **In a player's log:** apps can't read the kernel's status code. `window focus` and `screen recording` lines (`GameActivity.java`) say whether something else drew on the screen just before a `GPU fault` line.
+- **Open:** no other Adreno 7xx tried. Most players' reports of a lost GPU come from an 8xx, which has the same order of commands: a player there who sees it can try the switch; see [the section above](#the-device-lost-in-androids-own-drawing-on-an-adreno-8xx-with-turnip).
+- **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md).
+
 ### A GPU fault the kernel recovered from closes the game
 
 - **Symptom:** (Android, Adreno, most Turnip builds) `GPU hang: ... returned -4 (the device is lost)` with every earlier submission done, and the last of them often far longer than the ones before (issue 45, Adreno 725: 366 ms after a steady 36 ms; issue 72, Adreno 830: at once).

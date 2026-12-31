@@ -52,6 +52,7 @@ pa compiler-initialize "$base/compiler-initialize.patch"   # Initialize allocato
 pa compiler-index "$base/compiler-index.patch"   # Look up register ranges directly. Keep the same choice order.
 pa paired "$base/paired.patch"   # Only marked fragment libraries can omit an unused alternate.
 pa twins "$base/twins.patch"   # A marked fragment library also writes its whole-number texture forms, the same bytes as compiled ones: not in the build id
+pa init-sync "$base/init-sync.patch"   # caches cleared and idle after a command buffer's fixed registers too: commands only, not in the build id (TU_INIT_SYNC=0 turns it off)
 # Every patch in these folders is applied above or named here with its reason (sparse.patch was left behind unnoticed at aw404). The zip's meta.json then lists what went in
 python3 - "$here/.." "$here/meta-universal.json" "$work/zip/meta.json" "${used[@]}" <<'PY'
 import hashlib, json, os, sys

@@ -1,0 +1,64 @@
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 10b170dd..284a886e 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -2585,6 +2585,21 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    emit_vpc_attr_buf<CHIP>(cs, cmd->device, false);
+    cmd->state.ccu_state = TU_CMD_CCU_SYSMEM;
+ 
++   /* Another process' work, such as the compositor's on Qualcomm's driver, may
++    * have run just before with other values in the registers above. The caches
++    * are cleared and idle before those writes only; the first draws then hung
++    * the Adreno 740 now and then. Qualcomm's driver clears and waits after them
++    * too, and brings BR and BV together.
++    */
++   if (CHIP >= A7XX && phys_dev->init_sync) {
++      tu_emit_event_write<CHIP>(cmd, cs, FD_LRZ_INVALIDATE);
++      tu_emit_event_write<CHIP>(cmd, cs, FD_CACHE_INVALIDATE);
++      tu_cs_emit_wfi(cs);
++      tu_cs_emit_pkt7(cs, CP_THREAD_CONTROL, 1);
++      tu_cs_emit(cs, CP_THREAD_CONTROL_0_THREAD(CP_SET_THREAD_BOTH) |
++                     CP_THREAD_CONTROL_0_SYNC_THREADS);
++   }
++
+    tu_disable_draw_states(cmd, cs);
+ 
+    if (FD_QUIRK(phys_dev->info, QCTDD09112208_cmdbuf_start_cs)) {
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index d7d60fcf..48422b8c 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -1082,11 +1082,12 @@ tu_get_physical_device_properties_1_2(struct tu_physical_device *pdevice,
+             "turnip Mesa driver");
+    memset(p->driverInfo, 0, sizeof(p->driverInfo));
+    snprintf(p->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
+-            "Mesa " PACKAGE_VERSION MESA_GIT_SHA1 "%s%s%s%s%s [tu-twin-v1]",
++            "Mesa " PACKAGE_VERSION MESA_GIT_SHA1 "%s%s%s%s%s%s [tu-twin-v1]",
+             TU_DEBUG_START(SYSMEM) ? " [tu-sysmem-v1]" : "",
+             tu_supports_oq_wfi(pdevice->info) ? " [tu-oq-wfi]" : "",
+             pdevice->br_regs ? " [br-regs]" : "",
+             pdevice->spill_wfi ? " [spill-wfi]" : "",
++            pdevice->init_sync ? " [init-sync]" : "",
+             (uint32_t) pdevice->dev_id.chip_id == 0x43050a01 ? " [tu-pair-v1]" : "");
+    p->conformanceVersion = (VkConformanceVersion) {
+       .major = 1,
+@@ -1863,6 +1864,7 @@ tu_physical_device_init(struct tu_physical_device *device,
+        */
+       const bool a740 = (uint32_t) device->dev_id.chip_id == 0x43050a01;
+       device->br_regs = info.chip == 7 && debug_get_bool_option("TU_BR_REGS", a740);
++      device->init_sync = info.chip >= 7 && debug_get_bool_option("TU_INIT_SYNC", info.chip == 7);
+       device->spill_wfi = a740 && debug_get_bool_option("TU_SPILL_WFI", true);
+ 
+       /* MSM has PC_CHICKEN_BITS_3 b20 set and firmware with the fix. */
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index 791798e9..41494c90 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -186,6 +186,7 @@ struct tu_physical_device
+    struct fd_dev_info dev_info;
+    const struct fd_dev_info *info;
+    uint8_t oq_wfi; /* 0 per query, 1 per primary sysmem pass, 2 per primary pass with predicate ordering */
++   bool init_sync; /* TU_INIT_SYNC: caches cleared and idle after a command buffer's fixed registers too (A7XX; A8XX only when asked for, untested) */
+    bool br_regs; /* TU_BR_REGS: RB registers at 0x8e00-0x8eff are written by BR alone (A7XX) */
+    bool spill_wfi; /* TU_SPILL_WFI: wait for idle between draws whose VS spills and draws whose VS does not (Adreno 740) */
+ 
