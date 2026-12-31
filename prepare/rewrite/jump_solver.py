@@ -34,6 +34,7 @@ LOW = 0xfff                 # roots track their low 12 bits as a set
 FULL = (1 << 4096) - 1
 MAXC = 8                    # constants a register may hold before it is unknown
 MAXN = 1 << 16              # the most entries a table may have
+UNBOUNDED, REACHES = 'the index is not bounded', 'the index reaches'   # why a table has no size: no guard says it
 ENUM = 1 << 12              # a root range this small is enumerated exactly
 WIDEN = 6                   # visits of an entry point before growing ranges and constant sets widen to unknown
 OUTER = 16                  # rounds of table edges before giving up
@@ -298,8 +299,8 @@ class Ins:
         return self._control
 
 class Function:
-    def __init__(self, insl, img, code_ok, consts):
-        self.insl, self.img, self.code_ok, self.consts = insl, img, code_ok, consts
+    def __init__(self, insl, img, code_ok, consts, to_end=False):
+        self.insl, self.img, self.code_ok, self.consts, self.to_end = insl, img, code_ok, consts, to_end
         self.at = {p.address: k for k, p in enumerate(insl)}
         self.leaders = set(); self.calls = None; self.landing = {}
 
@@ -656,18 +657,28 @@ class Function:
                 c = next(iter(cs)); spread[a] = [c + 4 * e for e in range(min(1 << 8 * size, (self.insl[-1].address + 4 - c) // 4 + 1)) if c + 4 * e in self.at]
         return found, failed, spread
 
+    def whole_table(self, size, signed, recs, cs, sh):
+        """The entries from the table's start to the first word that is no instruction of the function (to_end), or None. The words after the last entry can add targets
+        no index reaches, which costs nothing: site_br_tab compares, it does not index"""
+        bases = {b for bs, _ in recs if bs is not None for b in bs if 0 <= b < len(self.img)}
+        if any(bs is None for bs, _ in recs) or len(bases) != 1 or len(cs) != 1 or size != 4 or not signed: return None
+        at, c, out = next(iter(bases)), next(iter(cs)), []
+        while at + 4 <= len(self.img) and len(out) < MAXN and (t := c + (struct.unpack_from('<i', self.img, at)[0] << sh)) in self.at: out.append(t); at += 4
+        return out if len(out) > 1 else None
+
     def table(self, kl, cs, sh, recs):
         if not recs: return None, 'the table load is not reached'
         size, signed = TABLE_LOADS[self.insl[kl].mnemonic]
         bases, idx = set(), None
+        if self.to_end and any(a is None or a.hi >= MAXN for _, a in recs) and (whole := self.whole_table(size, signed, recs, cs, sh)): return whole, None
         for b, a in recs:
             if b is None: return None, 'the table base is not a constant'
-            if a is None: return None, 'the index is not bounded'
+            if a is None: return None, UNBOUNDED
             bases |= b; idx = a if idx is None else idx.union(a)
         if idx is None: return None, 'the table load is not reached'
         n = idx.hi + 1
         if idx.empty(): return None, 'no index reaches the load'
-        if n > MAXN: return None, f'the index reaches {idx.hi:#x}'
+        if n > MAXN: return None, f'{REACHES} {idx.hi:#x}'
         bases = {b for b in bases if 0 <= b and b + size * n <= len(self.img)}
         if len(bases) != 1 or len(cs) != 1: return None, f'{len(bases)} table bases and {len(cs)} target bases'
         tb, c = next(iter(bases)), next(iter(cs))
@@ -680,7 +691,7 @@ class Function:
             if not all(ok(t) for t in targets): return None, 'a target is not an instruction of the function'
         return targets, None
 
-def solve(insl, img, code_ok, entries=(), outside=(), landing=None, unwound=True):
+def solve(insl, img, code_ok, entries=(), outside=(), landing=None, unwound=True, to_end=False):
     """{br address: targets} and {br address: reason} for the function insl (decoded with details). entries: direct branches into it from elsewhere;
     outside: targets in it of tables elsewhere. code_ok(address): whether an address is code of the module. landing: {landing pad: [(start, end) of the calls it catches]}
     (nso_code.landing_pads). Code no path, table or landing pad reaches is dead to the analysis, as it is to the rewriter's own sites, except in text without unwind
@@ -689,17 +700,18 @@ def solve(insl, img, code_ok, entries=(), outside=(), landing=None, unwound=True
     register (Manual Samuel's x17 tables, a byte table whose index is a csel of constants). The second reads the rewriter's br x18 tables again on that control
     flow with those numbers unknown, so that each table's size is what its guards allow, however control reaches it: a path the analysis cannot see then still
     finds its entry (Manual Samuel main+0x2e8174: cmp w18,#6 allows 7 entries where the constants on the known paths reach 2). Only a br x18 that no guard bounds
-    keeps the first reading's table (a base that is the constant 1 on another path, Cuphead)"""
+    keeps the first reading's table (a base that is the constant 1 on another path, Cuphead).
+    to_end: a table whose index no guard bounds (a switch the compiler knew to cover every value has none) is read as far as its words are instructions of the function"""
     if not insl: return {}, {}
     insl = [Ins(p) for p in insl]
     x18 = {p.address for p in insl if p.mnemonic == 'br' and p.op_str == 'x18'}
     edges: dict = {}
     for _ in range(OUTER):   # each reading starts from every edge either has found: the guards' tables reach case blocks the constants rule out, and back
         try:
-            full = Function(insl, img, code_ok, True); found, failed = full.solve(entries, outside, edges, landing, unwound)
+            full = Function(insl, img, code_ok, True, to_end); found, failed = full.solve(entries, outside, edges, landing, unwound)
             used = dict(edges)
             for a, ts in full.edges.items(): used[a] = sorted(set(used.get(a, ())) | set(ts))
-            guard = Function(insl, img, code_ok, False); guarded, _ = guard.solve(entries, outside, used, landing, unwound)
+            guard = Function(insl, img, code_ok, False, to_end); guarded, _ = guard.solve(entries, outside, used, landing, unwound)
         except Unsupported as e: return {}, {p.address: str(e) for p in insl if p.mnemonic == 'br'}
         new = dict(used)
         for a, ts in guarded.items(): new[a] = sorted(set(new.get(a, ())) | set(ts))   # the guards add the tables they prove, at the size the guards allow
@@ -707,4 +719,14 @@ def solve(insl, img, code_ok, entries=(), outside=(), landing=None, unwound=True
         edges = new
     for a in x18:
         if a in guarded: found[a] = guarded[a]; failed.pop(a, None)
+    return found, failed
+
+def solve_all(insl, *args):
+    """solve, and once more with to_end when a br x18 is left whose table has no size: a table read too far still lands every index the game has, a refused one stops the whole game"""
+    found, failed = solve(insl, *args)
+    left = [p.address for p in insl if p.mnemonic == 'br' and p.op_str == 'x18' and failed.get(p.address, '').startswith((UNBOUNDED, REACHES))]
+    if not left: return found, failed
+    found, failed = solve(insl, *args, to_end=True)
+    for a in left:
+        if a in found: print(f'jump table {a:#x}: no guard says its size, {len(found[a])} entries read up to the first word that is none')
     return found, failed

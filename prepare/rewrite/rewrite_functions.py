@@ -259,7 +259,7 @@ def analyze_functions(rw):
         i, j = bisect.bisect_left(pad_starts, fa), bisect.bisect_left(pad_starts, fb)
         landing = {a: pads_at[a] for a in pad_starts[i:j]}
         unwound = (fa, fb) == func_of(fa) and fa in fde_starts   # a function its FDE describes, not a piece of text without unwind entries
-        solved[(fa, fb)] = jump_solver.solve(insl, IMG, code_ok, entries_in.get((fa, fb), ()), outside, landing, unwound)
+        solved[(fa, fb)] = jump_solver.solve_all(insl, IMG, code_ok, entries_in.get((fa, fb), ()), outside, landing, unwound)
         return solved[(fa, fb)]
     def table_at(fa, fb, insl, at):
         """(targets, None) for the table the br at at reads, or (None, why)"""

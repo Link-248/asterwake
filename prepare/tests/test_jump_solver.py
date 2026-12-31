@@ -297,6 +297,17 @@ class Refusals(Solver):
                 self.assertIsNone(self.site(w, outside=[entry]))   # a table in another function
         self.assertEqual(self.site(w, entries=[0]), self.T)
 
+    def test_a_switch_without_a_guard_is_read_to_its_end(self):
+        w = [NOP if i in (3, 4) else x for i, x in enumerate(self.words())]   # no cmp, no b.hi; the word after the table leads out of the function
+        self.assertIsNone(self.site(w))
+        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
+        ins = [p for i, x in enumerate(w) for p in md.disasm(struct.pack('<I', x), 4 * i)]
+        at = 4 * w.index(BR(18))
+        self.assertEqual(jump_solver.solve_all(ins, self.img, lambda t: 0 <= t < 0x4000)[0].get(at), self.T)
+        w[1] = mov_w(4, 0)   # the base is not known: still refused
+        ins = [p for i, x in enumerate(w) for p in md.disasm(struct.pack('<I', x), 4 * i)]
+        self.assertNotIn(at, jump_solver.solve_all(ins, self.img, lambda t: 0 <= t < 0x4000)[0])
+
     def test_a_branch_back_from_the_tables_own_targets(self):
         # code at a target returns into the run with its index still checked: provable, where a syntactic check refused any branch past the guard
         self.table(self.T)
