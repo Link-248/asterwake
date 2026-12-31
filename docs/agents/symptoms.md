@@ -1062,6 +1062,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - The search misses a compressed program after the asset directory. → [Amended APF archives lose shader assets](../reference/shaders.md#amended-apf-archives-lose-shader-assets)
 - A package contains both programs but the search misses a stage or its partner. → [LSPK materials lose matched graphics stages](../reference/shaders.md#lspk-materials-lose-matched-graphics-stages)
 - The search misses indexed graphics programs in base packages. → [RPKG materials store control data after the code](../reference/shaders.md#rpkg-materials-store-control-data-after-the-code)
+- A shader inside a compressed RSC0 resource is missed. → [Compressed resources hide an inner stream](../reference/shaders.md#compressed-resources-hide-an-inner-stream)
 - The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect. → [A program crosses a compressed block boundary](../reference/shaders.md#a-program-crosses-a-compressed-block-boundary)
 - A fresh scan finds shaders that a resumed scan misses. → [A resumed search skips a file the new reader can open](../reference/shaders.md#a-resumed-search-skips-a-file-the-new-reader-can-open)
 - the split finds no shaders, and the RomFS is one huge file with a short name (`42`) whose bytes look random past a table at its start (magic `CRA.`). → [One scrambled archive indexed by the NRO](../reference/shaders.md#one-scrambled-archive-indexed-by-the-nro)

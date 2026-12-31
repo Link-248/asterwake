@@ -364,6 +364,11 @@ def gen_sign(p):
     larger than the sniff shows only its code at first"""
     if CTL_MAGIC in p or may_hold_shaders(p) or p[:4] in GEN_HEADS or p[:8] in (PACX4, SUMO_MUX) or p[:4] in (GFX_MAGIC, CS_MAGIC) or any(r.match(p) for r in GEN_STREAMS): return True
     if len(p) < 4: return False
+    if p[:4] == b'RSC0' and len(p) >= 34:
+        # A resource can have its own zlib stream behind the fixed header.
+        stored, raw, method = struct.unpack_from('<3I', p, 4)
+        return (method == 1 and 6 <= stored <= GEN_STREAM and 0 < raw <= GEN_STREAM
+                and p[32] == 0x78 and not (0x7800 + p[33]) % 31)
     w = struct.unpack_from('<I', p)[0]; t, s = w & 0x1f, w >> 10 & 0xf
     return t in (1, 2) and w >> 5 & 0x1f in (3, 4) and 1 <= s <= 5 and (t == 2) == (s == 5)
 

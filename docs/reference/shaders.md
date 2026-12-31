@@ -72,6 +72,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Check both tables and the program's relative control offset, size and stage. Read each resource within the shared file budget.
 - **Check:** `test_split_rpkg` checks stored and LZ4 resources, invalid index sizes and incorrect program lengths.
 
+### Compressed resources hide an inner stream
+
+- **Symptom:** A shader inside a compressed RSC0 resource is missed.
+- **Cause:** The inner zlib stream begins after the fixed resource header, outside the stream signature check.
+- **Fix:** Recognize the resource compression method, bounded sizes and zlib header before letting the normal search inspect the nested stream.
+- **Check:** `test_split_resource` checks stored and compressed programs, exact pairs and false prefixes.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
