@@ -138,4 +138,6 @@ GVKB(vkDestroyPipeline, void, VkDevice d, VkPipeline p, const VkAllocationCallba
     (void)a; late_t *l = late_of(p); if (!l) { DRV(vkDestroyPipeline)(d, p, NULL); return; }
     pthread_mutex_lock(&g_late_mu); int busy = !atomic_load(&l->state); l->dead = 1; pthread_mutex_unlock(&g_late_mu); if (!busy) late_free(l);
 }
+// A worker may destroy the layout after the game has retired its callbacks.
+GVKB(vkCreatePipelineLayout, VkResult, VkDevice d, const VkPipelineLayoutCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineLayout *out) { (void)a; return DRV(vkCreatePipelineLayout)(d, ci, NULL, out); }
 GVK(vkDestroyPipelineLayout, void, VkDevice d, VkPipelineLayout l, const VkAllocationCallbacks *a) { (void)a; if (l && !later(DEAD_LAYOUT, (uint64_t)(uintptr_t)l)) DRV(vkDestroyPipelineLayout)(d, l, NULL); }

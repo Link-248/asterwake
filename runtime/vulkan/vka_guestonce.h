@@ -31,6 +31,7 @@ static void window_picture(VkImage im) { pthread_mutex_lock(&g_mu); wr_t *w = wr
 static void forget(nvn_hmap *m, uint64_t key) { pthread_mutex_lock(&g_mu); free(nvn_hm_del(m, &key)); pthread_mutex_unlock(&g_mu); }
 static uint64_t view_image(VkImageView v) { return H64(nvn_hm_get(&g_views, KEY(v))); }
 
+GVKB(vkCreateImage, VkResult, VkDevice d, const VkImageCreateInfo *ci, const VkAllocationCallbacks *a, VkImage *out) { (void)a; return DRV(vkCreateImage)(d, ci, NULL, out); }
 GVKB(vkDestroyImage, void, VkDevice d, VkImage im, const VkAllocationCallbacks *a) { (void)a; if (im) forget(&g_wr, H64(im)); DRV(vkDestroyImage)(d, im, NULL); }
 GVKB(vkCreateImageView, VkResult, VkDevice d, const VkImageViewCreateInfo *ci, const VkAllocationCallbacks *a, VkImageView *out) {
     (void)a; VkResult r = DRV(vkCreateImageView)(d, ci, NULL, out); if (!r) { pthread_mutex_lock(&g_mu); nvn_hm_put(&g_views, KEY(*out), (void *)(uintptr_t)ci->image); pthread_mutex_unlock(&g_mu); } return r;

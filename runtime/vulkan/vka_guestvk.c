@@ -1,6 +1,8 @@
 // Games that draw with Vulkan themselves instead of NVN. The game gets the renderer's own instance, device and queue. Its vk*
 // imports go straight to the phone's driver through a table filled at vkCreateInstance, so all of the driver's Vulkan is there; only the functions below differ:
 //   · instance and device setup answers with what the shared device has; queue calls take the queue lock the present thread uses;
+//   · a wrapped create and destroy must both use the device allocator. Forwarding just one can give a driver allocation to the game's free callback or vice versa.
+//     Objects passed straight to the driver keep the game's callbacks on both calls.
 //   · the window (VK_NN_vi_surface) and swapchain are the host's: its images are shown by the present thread like NVN window textures, in GENERAL instead of PRESENT_SRC;
 //   · what the console's NVIDIA driver accepts and others do not: copies inside a render pass, ArrayStride on the struct member, a second blend source without its Index;
 //   · pipelines are made on the big host stack through a pipeline cache of the host's that is kept between runs; the console driver's cache data is dropped.
@@ -195,6 +197,7 @@ GVK(vkGetDeviceQueue2, void, VkDevice d, const VkDeviceQueueInfo2 *i, VkQueue *q
 GVK(vkCreateCommandPool, VkResult, VkDevice d, const VkCommandPoolCreateInfo *ci, const VkAllocationCallbacks *a, VkCommandPool *out) {
     (void)a; VkCommandPoolCreateInfo c = *ci; c.queueFamilyIndex = V.qf; return DRV(vkCreateCommandPool)(d, &c, NULL, out);
 }
+GVKB(vkDestroyCommandPool, void, VkDevice d, VkCommandPool pool, const VkAllocationCallbacks *a) { (void)a; DRV(vkDestroyCommandPool)(d, pool, NULL); }
 
 // ---------- The queue ----------
 static VkResult sent(VkResult r) { if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("the game's submission"); return r; }
@@ -511,6 +514,7 @@ static void cache_start(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; 
 GVK(vkCreatePipelineCache, VkResult, VkDevice d, const VkPipelineCacheCreateInfo *ci, const VkAllocationCallbacks *a, VkPipelineCache *out) {   // the console driver's data means nothing here; every pipeline uses g_pc
     (void)a; VkPipelineCacheCreateInfo c = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .flags = ci->flags}; return DRV(vkCreatePipelineCache)(d, &c, NULL, out);
 }
+GVKB(vkDestroyPipelineCache, void, VkDevice d, VkPipelineCache cache, const VkAllocationCallbacks *a) { (void)a; DRV(vkDestroyPipelineCache)(d, cache, NULL); }
 static int src1(VkBlendFactor f) { return f >= VK_BLEND_FACTOR_SRC1_COLOR && f <= VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA; }
 static int two_source(const VkGraphicsPipelineCreateInfo *c) {
     const VkPipelineColorBlendStateCreateInfo *b = c->pColorBlendState; if (!b || !b->attachmentCount || !b->pAttachments) return 0;
