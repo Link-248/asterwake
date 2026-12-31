@@ -701,6 +701,11 @@
     <string name="game_save_copied_to_app">Ваше збереження скопійовано у сховище додатка (%1$s). Стару папку %2$s залишено без змін.</string>
     <string name="err_save_record">Не вдалося зареєструвати збереження в %1$s.</string>
     <string name="game_save_copy_failed">Не вдалося скопіювати ваше збереження у сховище додатка (%1$s). Цей запуск використовуватиме його з поточного місця: %2$s.</string>
+    <string name="game_driver_device">Вибраний драйвер не виявив графічний чип. Використовується %1$s.</string>
+    <string name="game_driver_load">Не вдалося завантажити вибраний графічний драйвер. Використовується %1$s.</string>
+    <string name="game_driver_stopped">Вибраний графічний драйвер зупинився під час запуску. Використовується %1$s.</string>
+    <string name="game_driver_missing_feature">Вибраний графічний драйвер не підтримує потрібну грі функцію. Використовується %1$s.</string>
+    <string name="game_driver_none">Жоден зі встановлених графічних драйверів не може запустити цю гру. Перевірте наявність оновлень системи або графічного драйвера.</string>
     <string name="game_name_checking_gpu">%1$s: перевірка GPU цього телефона…</string>
     <string name="game_details_also_in_readiness">Подробиці також є в Налаштування › Чи підійде цей телефон?.</string>
     <string name="game_name_starting">%1$s: запуск…</string>

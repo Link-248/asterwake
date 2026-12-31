@@ -695,6 +695,11 @@
     <string name="game_save_copied_to_app">Kaydınız uygulamanın depolamasına kopyalandı (%1$s). Eski klasör (%2$s) olduğu gibi kalır.</string>
     <string name="err_save_record">%1$s konumundaki oyun kaydı kaydedilemedi.</string>
     <string name="game_save_copy_failed">Kaydınız uygulamanın depolamasına kopyalanamadı (%1$s). Bu başlangıçta bulunduğu yerde oynanır: %2$s.</string>
+    <string name="game_driver_device">Seçilen sürücü grafik işlemcisini bulamadı. %1$s kullanılacak.</string>
+    <string name="game_driver_load">Seçilen grafik sürücüsü yüklenemedi. %1$s kullanılacak.</string>
+    <string name="game_driver_stopped">Seçilen grafik sürücüsü başlatılırken durdu. %1$s kullanılacak.</string>
+    <string name="game_driver_missing_feature">Seçilen grafik sürücüsünde oyunun ihtiyaç duyduğu bir özellik eksik. %1$s kullanılacak.</string>
+    <string name="game_driver_none">Yüklü grafik sürücülerinin hiçbiri bu oyunu başlatamıyor. Sistem veya grafik sürücüsü güncellemelerini kontrol edin.</string>
     <string name="game_name_checking_gpu">%1$s: bu telefonun GPU\'su denetleniyor…</string>
     <string name="game_details_also_in_readiness">Ayrıntılar Ayarlar › Bu telefon yeterli mi?\'nde de var.</string>
     <string name="game_name_starting">%1$s: başlatılıyor…</string>

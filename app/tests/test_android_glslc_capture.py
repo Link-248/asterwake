@@ -175,13 +175,16 @@ METHOD
         static int detachedFd(GpuPrepareService s, File f) { throw new AssertionError(); }
     }
     static class PickedPath { static String forHost(String r, File f, int fd) { throw new AssertionError(); } }
-    static class GpuDriver { static void env(GpuPrepareService s, String id, List<String> env) {} }
+    static class GpuDriver {
+        static void applyChecked(String id, List<String> env) { env.add("DM_VK_DRIVER=checked"); }
+    }
     static class GameHost { static void load(String t) {} static String configure(String t, String m, String b, File surveyed) { return null; } }
     static class Native {
         static int boots;
         static File capture;
         static int start(String[] args, String[] env, String log, String cwd) throws IOException {
             boots++;
+            assert List.of(env).contains("DM_VK_DRIVER=checked");
             assert Arrays.equals(args, new String[]{"nxhost", root.getPath()});
             assert new File(cwd).equals(new File(root, "glslc-boot"));
             assert new File(cwd, "save").isDirectory() && new File(cwd, "temp").isDirectory();
@@ -192,6 +195,7 @@ METHOD
         }
     }
     static class GpuPrepareService {
+        private void driver(String title) {}
         BOOT
         WATCH
         RESULT

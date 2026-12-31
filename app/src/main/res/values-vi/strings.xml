@@ -727,6 +727,11 @@
     <string name="game_save_copied_to_app">Đã sao chép dữ liệu lưu vào bộ nhớ của ứng dụng (%1$s). Thư mục cũ %2$s được giữ nguyên.</string>
     <string name="err_save_record">Không thể ghi nhận bản lưu trong %1$s.</string>
     <string name="game_save_copy_failed">Không sao chép được dữ liệu lưu vào bộ nhớ của ứng dụng (%1$s). Lần này trò chơi sẽ dùng dữ liệu tại chỗ ở %2$s.</string>
+    <string name="game_driver_device">Trình điều khiển đã chọn không tìm thấy chip đồ họa. Trò chơi sẽ dùng %1$s.</string>
+    <string name="game_driver_load">Không thể tải trình điều khiển đồ họa đã chọn. Trò chơi sẽ dùng %1$s.</string>
+    <string name="game_driver_stopped">Trình điều khiển đồ họa đã chọn dừng khi khởi động. Trò chơi sẽ dùng %1$s.</string>
+    <string name="game_driver_missing_feature">Trình điều khiển đồ họa đã chọn thiếu một tính năng mà trò chơi cần. Trò chơi sẽ dùng %1$s.</string>
+    <string name="game_driver_none">Không có trình điều khiển đồ họa nào đã cài đặt có thể khởi động trò chơi này. Hãy kiểm tra bản cập nhật hệ thống hoặc trình điều khiển đồ họa.</string>
     <string name="game_name_checking_gpu">%1$s: đang kiểm tra GPU của điện thoại…</string>
     <string name="game_details_also_in_readiness">Bạn cũng có thể xem chi tiết trong Cài đặt › Máy này chạy được không?.</string>
     <string name="game_name_starting">%1$s: đang khởi động…</string>

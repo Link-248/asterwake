@@ -147,8 +147,7 @@ static int init_once(void) {
     { extern int nx_linux_vk_instance_exts(const char **out, int max); niext = (uint32_t)nx_linux_vk_instance_exts(iext, 4); V.has_android_surface = niext > 0; }
 #endif
     free(ie);
-    const char *layer = "VK_LAYER_KHRONOS_validation"; uint32_t nlayer = 0;
-    const char *ve = getenv("DM_VK_VALIDATE");
+    const char *layer = "VK_LAYER_KHRONOS_validation", *ve = getenv("DM_VK_VALIDATE"); uint32_t nlayer = 0;
     if (ve && atoi(ve)) {
         uint32_t nl = 0; vk.vkEnumerateInstanceLayerProperties(&nl, NULL); VkLayerProperties *lp = calloc(nl ? nl : 1, sizeof *lp); vk.vkEnumerateInstanceLayerProperties(&nl, lp);
         for (uint32_t i = 0; i < nl; i++) if (!strcmp(lp[i].layerName, layer)) nlayer = 1;
@@ -159,7 +158,7 @@ static int init_once(void) {
                                 .enabledLayerCount = nlayer, .ppEnabledLayerNames = &layer};
     const VkAllocationCallbacks *vka_hostmem_callbacks(void);   // DM_VK_HOSTMEM=1: the driver's host memory counted (vka_hostmem.c); NULL otherwise
     VkResult r = vk.vkCreateInstance(&ici, vka_hostmem_callbacks(), &V.inst);
-    if (r) { VRED("vkCreateInstance %d", r); return 0; }
+    if (r) { if (r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) vka_driver_finish(1); VRED("vkCreateInstance %d", r); return 0; }
 #define I(f) vk.f = (PFN_##f)vk.vkGetInstanceProcAddr(V.inst, #f);
     VKA_INSTANCE_FNS(I)
 #undef I
@@ -366,7 +365,6 @@ static int init_once(void) {
 #endif
     const int x_db = has_ext(de, nde, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);   // (not switched on: only its sizes are read, below)
     free(de);
-
     // Every feature the device has, but robustness and capture-replay (they cost and nothing needs them); the shader side takes what it needs from the same device
     static VkPhysicalDeviceMapMemoryPlacedFeaturesEXT fmp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
     static VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT fvin = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
@@ -498,7 +496,9 @@ static int init_once(void) {
     qci.queueFamilyIndex = V.qf;
     g_dci = (VkDeviceCreateInfo){VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); V.driver_id = (int)pdr0.driverID; vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
-    if ((r = vk.vkCreateDevice(V.pd, &g_dci, vka_hostmem_callbacks(), &V.dev))) { VRED("vkCreateDevice %d", r); return 0; }
+    r = vk.vkCreateDevice(V.pd, &g_dci, vka_hostmem_callbacks(), &V.dev);
+    vka_driver_finish(!r || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    if (r) { VRED("vkCreateDevice %d", r); return 0; }
 #define D(f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f);
     VKA_DEVICE_FNS(D)
     if (vka_unseen() || vka_importing) { g_submit = vk.vkQueueSubmit; vk.vkQueueSubmit = submit_empty; }
@@ -676,7 +676,6 @@ static int init_once(void) {
     }
     V.upload_type = V.guest_type;
     V.local_type = vka_mem_type(~0u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-
     VkSemaphoreTypeCreateInfo st = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
     VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &st};
     if ((r = vk.vkCreateSemaphore(V.dev, &sci, NULL, &V.tl))) { VRED("timeline semaphore %d", r); return 0; }
@@ -706,6 +705,7 @@ int vka_init(void) {
     pthread_mutex_lock(&g_init_mu);
     // With the host's FPCR: the driver compiles at device creation, and the threads it makes here inherit this thread's FPCR (often a game thread's)
     if (!g_state) { uint64_t f = vka_fp_host(NULL); __atomic_store_n(&g_state, init_once() ? 1 : -1, __ATOMIC_RELEASE); 
+        if (g_state < 0) vka_driver_finish(0);
         const char *mb = getenv("DM_VK_MEMU_BENCH"); if (g_state > 0 && mb && atoi(mb) > 0) { void vka_memu_bench(void); vka_memu_bench(); }   // (diagnostic: the GPU is idle here)
         vka_fp_back(f); }
     pthread_mutex_unlock(&g_init_mu);

@@ -769,6 +769,11 @@
     <string name="game_save_copied_to_app">Your save was copied into the app\'s storage (%1$s). The old folder %2$s is kept as it was.</string>
     <string name="err_save_record">cannot record the save in %1$s</string>
     <string name="game_save_copy_failed">Your save could not be copied into the app\'s storage (%1$s). This start plays it where it is, %2$s.</string>
+    <string name="game_driver_device">The selected driver could not find the graphics chip. Using %1$s.</string>
+    <string name="game_driver_load">The selected graphics driver could not load. Using %1$s.</string>
+    <string name="game_driver_stopped">The selected graphics driver stopped while starting. Using %1$s.</string>
+    <string name="game_driver_missing_feature">The selected graphics driver lacks a feature this game needs. Using %1$s.</string>
+    <string name="game_driver_none">None of the installed graphics drivers can start this game. Check for a system or graphics driver update.</string>
     <string name="game_name_checking_gpu">%1$s: checking this phone\'s GPU…</string>
     <string name="game_details_also_in_readiness">Details are also in Settings › Can this phone run it?.</string>
     <string name="game_name_starting">%1$s: starting…</string>

@@ -244,7 +244,7 @@ public final class Prefs {
     }
     public static java.util.Map<String, String> facts(Context c, String driverChoice) { return Readiness.facts(of(c).getString("vk_facts@" + driverChoice, "")); }
 
-    /** The game's process pins the recommended driver when its readiness check starts (GameActivity.readinessHold): the driver opens once a process, so facts the check
+    /** The game's process pins the recommended driver when its readiness check starts (GameActivity.readinessHold): the facts the check
      *  writes cannot move the start to another driver than the one checked */
     private static String pinnedFor, pinnedDriver;
     public static void pinDriver(Context c, String titleId) { pinnedDriver = recommendedDriver(c, titleId); pinnedFor = titleId; }
@@ -269,7 +269,7 @@ public final class Prefs {
 
     /** The driver choice a game starts with (GpuDriver.selected's): Recommend.SYSTEM or a folder name */
     public static String driverChoice(Context c, String titleId) {
-        GpuDriver.Info i = GpuDriver.selected(c, titleId);
+        GpuDriver.Info i = DriverStart.forProgress(c, titleId);
         return i == null ? Recommend.SYSTEM : i.dir.getName();
     }
 

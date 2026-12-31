@@ -22,6 +22,10 @@ static void put(outbuf *o, const char *fmt, ...) {
     va_end(ap);
     if (w > 0) o->at = o->at + w < o->n - 1 ? o->at + w : o->n - 1;
 }
+// Resource pressure during a probe says nothing about this driver after memory has been freed.
+static void transient_error(outbuf *o, VkResult r) {
+    if (r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) put(o, "driver.transient=1\n");
+}
 static void put_str(outbuf *o, const char *key, const char *s) {   // a driver string on one line: no newline or '=' trouble for the parser (it splits at the first '=')
     char c[512]; size_t i = 0;
     for (; s && s[i] && i + 1 < sizeof c; i++) c[i] = s[i] == '\n' || s[i] == '\r' ? ' ' : s[i];
@@ -85,7 +89,8 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
     if (vkGetPhysicalDeviceFeatures2) vkGetPhysicalDeviceFeatures2(pd, &features);
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &bda, .queueCreateInfoCount = 1, .pQueueCreateInfos = &q,
                              .enabledExtensionCount = next, .ppEnabledExtensionNames = exts};
-    VkDevice dev; if (vkCreateDevice(pd, &dci, NULL, &dev)) { put(o, "memory.placedUsable=0\nmemory.placedProbe=device creation failed\n"); return 0; }   // an untested advertised feature is not passed
+    VkDevice dev; VkResult result = vkCreateDevice(pd, &dci, NULL, &dev);
+    if (result) { transient_error(o, result); put(o, "memory.placedUsable=0\nmemory.placedProbe=device creation failed\n"); return 0; }   // an untested advertised feature is not passed
 #define D(f) PFN_##f f = (PFN_##f)vkGetDeviceProcAddr(dev, #f);
     D(vkDestroyDevice)   // (the probe's allocation functions are loaded below)
 #undef D
@@ -121,50 +126,24 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
     return ok;
 }
 
-__attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n) {
-    if (!buf || n < 64) return -1;
-    outbuf o = {buf, n, 0}; buf[0] = 0;
-    void *lib = vka_driver_open();   // the custom driver when DM_VK_DRIVER names one (opened once per process: the replay gets the same library)
-    if (!lib) lib = dlopen(VKA_SYSTEM_LOADER, RTLD_NOW | RTLD_LOCAL);
-    PFN_vkGetInstanceProcAddr gipa = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
-    if (!gipa) { put(&o, "error=no Vulkan library (" VKA_SYSTEM_LOADER ")\n"); return 1; }
-    put_str(&o, "driver.custom", vka_driver_tag() ? vka_driver_tag() : "");
-#define G(f) PFN_##f f = (PFN_##f)gipa(NULL, #f);
-    G(vkCreateInstance) G(vkEnumerateInstanceVersion)
-#undef G
-    uint32_t api = VK_API_VERSION_1_0; if (vkEnumerateInstanceVersion) vkEnumerateInstanceVersion(&api);
-    put_ver(&o, "vk.instance", api);
-    if (!vkCreateInstance) { put(&o, "error=no vkCreateInstance\n"); return 1; }
-    VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "nxnative readiness", .pEngineName = "nxnative",
-                            .apiVersion = api >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : api >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0};
-    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &ai};
-    VkInstance inst; VkResult r = vkCreateInstance(&ici, NULL, &inst);
-    if (r) { put(&o, "error=vkCreateInstance returned %d\n", r); return 1; }
-#define I(f) PFN_##f f = (PFN_##f)gipa(inst, #f);
-    I(vkDestroyInstance) I(vkEnumeratePhysicalDevices) I(vkGetPhysicalDeviceProperties) I(vkGetPhysicalDeviceProperties2) I(vkGetPhysicalDeviceFeatures2)
-    I(vkGetPhysicalDeviceMemoryProperties) I(vkGetPhysicalDeviceQueueFamilyProperties) I(vkEnumerateDeviceExtensionProperties)
-    I(vkGetPhysicalDeviceImageFormatProperties) I(vkGetPhysicalDeviceSparseImageFormatProperties) I(vkGetPhysicalDeviceFormatProperties)
-#undef I
-    uint32_t npd = 1; VkPhysicalDevice pd = VK_NULL_HANDLE;
-    if (!vkEnumeratePhysicalDevices || vkEnumeratePhysicalDevices(inst, &npd, &pd) < 0 || !npd || !pd) {
-        put(&o, "error=no Vulkan physical device\n"); if (vkDestroyInstance) vkDestroyInstance(inst, NULL); return 1; }
-    VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(pd, &p);
-    if (vka_driver_tag()) { int vka_driver_mapped(void); put(&o, "driver.customMapped=%d\n", vka_driver_mapped()); }   // 0: adrenotools fell back to the system's driver (vka_driverpath.h)
-    put_str(&o, "gpu.name", p.deviceName);
-    put(&o, "gpu.vendor=%#x\ngpu.device=%#x\ndriver.version=%#x\n", p.vendorID, p.deviceID, p.driverVersion);
-    put_ver(&o, "vk.api", p.apiVersion);
-    const int v12 = p.apiVersion >= VK_API_VERSION_1_2, v13 = p.apiVersion >= VK_API_VERSION_1_3;
+typedef struct { int mesh, gpl, placed, placed_hidden, qsparse; } capabilities;
 
+#define I(f) PFN_##f f = (PFN_##f)gipa(inst, #f);
+static int probe_memory(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, outbuf *out, capabilities *ext) {
+    I(vkGetPhysicalDeviceQueueFamilyProperties) I(vkEnumerateDeviceExtensionProperties)
+    if (!vkGetPhysicalDeviceQueueFamilyProperties || !vkEnumerateDeviceExtensionProperties) return 0;
     // Extensions
     uint32_t nde = 0; vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, NULL);
-    VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, de);
-    int mesh = 0, placed = 0, map2_ext = 0, fd_ext = 0, ahb_ext = 0, gpl = 0;
+    VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de);
+    if (!de) return 0;
+    vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, de);
+    int map2_ext = 0, fd_ext = 0, ahb_ext = 0;
     for (size_t k = 0; k < sizeof k_exts / sizeof *k_exts; k++)
         for (uint32_t i = 0; i < nde; i++) if (!strcmp(de[i].extensionName, k_exts[k])) {
-            put(&o, "ext.%s=1\n", k_exts[k]);
-            if (!strcmp(k_exts[k], VK_EXT_MESH_SHADER_EXTENSION_NAME)) mesh = 1;
-            if (!strcmp(k_exts[k], VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) gpl = 1;
-            if (!strcmp(k_exts[k], VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME)) placed = 1;
+            put(out, "ext.%s=1\n", k_exts[k]);
+            if (!strcmp(k_exts[k], VK_EXT_MESH_SHADER_EXTENSION_NAME)) ext->mesh = 1;
+            if (!strcmp(k_exts[k], VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) ext->gpl = 1;
+            if (!strcmp(k_exts[k], VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME)) ext->placed = 1;
             if (!strcmp(k_exts[k], VK_KHR_MAP_MEMORY_2_EXTENSION_NAME)) map2_ext = 1;
             if (!strcmp(k_exts[k], VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) fd_ext |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
             if (!strcmp(k_exts[k], VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) fd_ext |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
@@ -172,21 +151,30 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
             if (!strcmp(k_exts[k], VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME)) ahb_ext++;   // both, or the pair is not used
             break;
         }
-    put(&o, "ext.count=%u\n", nde);
+    ext->placed &= map2_ext;   // the replay only enables the pair together
+    put(out, "ext.count=%u\n", nde);
     free(de);
     // Queues: the replay's one queue is the first family with graphics and compute (vka_dev.c); sparse binds go to the same queue
     uint32_t nq = 0; vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, NULL);
-    VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp); vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
+    VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp);
+    if (!qp) return 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
     uint32_t qf = vka_graphics_queue(qp, nq);
-    int qsparse = qf < nq && (qp[qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT);
-    put(&o, "queue.graphicsCompute=%d\nqueue.sparseBinding=%d\n", qf != UINT32_MAX, qsparse);
+    ext->qsparse = qf < nq && (qp[qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT);
+    put(out, "queue.graphicsCompute=%d\nqueue.sparseBinding=%d\n", qf != UINT32_MAX, ext->qsparse);
     free(qp);
     // Placed maps the driver has but does not advertise count as present (the replay uses them the same way: vka_dev.c)
     if (!(fd_ext & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT)) fd_ext = 0;
-    int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, qf, map2_ext, fd_ext, ahb_ext == 2, placed, &o, &fd_alias);   // advertised drivers too
-    int placed_hidden = !placed && placed_ok;
-    if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
+    int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, qf, map2_ext, fd_ext, ahb_ext == 2, ext->placed, out, &fd_alias);   // advertised drivers too
+    ext->placed_hidden = !ext->placed && placed_ok;
+    if (ext->placed_hidden) put(out, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
+    return 1;
+}
 
+static void driver_limits(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, VkPhysicalDeviceProperties p, outbuf *out, capabilities ext) {
+    I(vkGetPhysicalDeviceProperties2)
+    const int mesh = ext.mesh, gpl = ext.gpl;
+    const int v12 = p.apiVersion >= VK_API_VERSION_1_2, v13 = p.apiVersion >= VK_API_VERSION_1_3;
     // Driver identity (1.2 core) and the 1.1 / 1.3 properties the requirements may name
     if (v12 && vkGetPhysicalDeviceProperties2) {
         VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
@@ -196,24 +184,29 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
         VkPhysicalDeviceDriverProperties pdr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES, .pNext = gpl ? (void *)&pgpl : pgpl.pNext};
         VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pdr};
         vkGetPhysicalDeviceProperties2(pd, &p2);
-        put(&o, "driver.id=%d\n", (int)pdr.driverID);
-        put(&o, "feature.graphicsPipelineLibraryFastLinking=%d\n", gpl && pgpl.graphicsPipelineLibraryFastLinking);
+        put(out, "driver.id=%d\n", (int)pdr.driverID);
+        put(out, "feature.graphicsPipelineLibraryFastLinking=%d\n", gpl && pgpl.graphicsPipelineLibraryFastLinking);
         // This token reports the query path on this physical device, independent of the current wait mode.
         if (pdr.driverID == VK_DRIVER_ID_MESA_TURNIP && strstr(pdr.driverInfo, "[tu-oq-wfi]"))
-            put(&o, "feature.tu_query_wait_skip=1\n");
-        put_str(&o, "driver.name", pdr.driverName); put_str(&o, "driver.info", pdr.driverInfo);
-        put(&o, "driver.conformance=%u.%u.%u.%u\n", pdr.conformanceVersion.major, pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch);
-        put(&o, "limit.subgroupSize=%u\nlimit.subgroupStages=%#x\n", p11.subgroupSize, p11.subgroupSupportedStages);
-        if (v13) put(&o, "limit.minSubgroupSize=%u\nlimit.maxSubgroupSize=%u\n", p13.minSubgroupSize, p13.maxSubgroupSize);
-        if (mesh) put(&o, "limit.maxMeshSharedMemorySize=%u\nlimit.maxTaskSharedMemorySize=%u\n", pms.maxMeshSharedMemorySize, pms.maxTaskSharedMemorySize);
+            put(out, "feature.tu_query_wait_skip=1\n");
+        put_str(out, "driver.name", pdr.driverName); put_str(out, "driver.info", pdr.driverInfo);
+        put(out, "driver.conformance=%u.%u.%u.%u\n", pdr.conformanceVersion.major, pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch);
+        put(out, "limit.subgroupSize=%u\nlimit.subgroupStages=%#x\n", p11.subgroupSize, p11.subgroupSupportedStages);
+        if (v13) put(out, "limit.minSubgroupSize=%u\nlimit.maxSubgroupSize=%u\n", p13.minSubgroupSize, p13.maxSubgroupSize);
+        if (mesh) put(out, "limit.maxMeshSharedMemorySize=%u\nlimit.maxTaskSharedMemorySize=%u\n", pms.maxMeshSharedMemorySize, pms.maxTaskSharedMemorySize);
     }
     const VkPhysicalDeviceLimits *L = &p.limits;
-    put(&o, "limit.maxComputeSharedMemorySize=%u\nlimit.maxImageDimension2D=%u\nlimit.maxImageArrayLayers=%u\nlimit.maxStorageBufferRange=%u\n"
+    put(out, "limit.maxComputeSharedMemorySize=%u\nlimit.maxImageDimension2D=%u\nlimit.maxImageArrayLayers=%u\nlimit.maxStorageBufferRange=%u\n"
             "limit.maxPerStageDescriptorSampledImages=%u\nlimit.maxPerStageDescriptorStorageImages=%u\nlimit.maxBoundDescriptorSets=%u\nlimit.maxMemoryAllocationCount=%u\n"
             "limit.sparseAddressSpaceMiB=%llu\n",
         L->maxComputeSharedMemorySize, L->maxImageDimension2D, L->maxImageArrayLayers, L->maxStorageBufferRange, L->maxPerStageDescriptorSampledImages,
         L->maxPerStageDescriptorStorageImages, L->maxBoundDescriptorSets, L->maxMemoryAllocationCount, (unsigned long long)(L->sparseAddressSpaceSize >> 20));
+}
 
+static VkPhysicalDeviceFeatures features(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, uint32_t api, outbuf *out, capabilities ext) {
+    I(vkGetPhysicalDeviceFeatures2)
+    const int mesh = ext.mesh, gpl = ext.gpl, placed = ext.placed, placed_hidden = ext.placed_hidden;
+    const int v12 = api >= VK_API_VERSION_1_2, v13 = api >= VK_API_VERSION_1_3;
     // Features: core 1.0 by name, then the 1.2 / 1.3 ones the replay requires or uses, and the extensions' own
     VkPhysicalDeviceMeshShaderFeaturesEXT fms = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT fmp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
@@ -229,7 +222,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     f2.pNext = chain;
     if (vkGetPhysicalDeviceFeatures2) vkGetPhysicalDeviceFeatures2(pd, &f2);
     const VkPhysicalDeviceFeatures *F = &f2.features;
-#define B(name, v) put(&o, "feature." name "=%d\n", (v) ? 1 : 0);
+#define B(name, v) put(out, "feature." name "=%d\n", (v) ? 1 : 0);
     B("geometryShader", F->geometryShader) B("tessellationShader", F->tessellationShader) B("textureCompressionBC", F->textureCompressionBC)
     B("textureCompressionASTC_LDR", F->textureCompressionASTC_LDR) B("textureCompressionETC2", F->textureCompressionETC2) B("shaderInt64", F->shaderInt64)
     B("shaderInt16", F->shaderInt16) B("shaderFloat64", F->shaderFloat64) B("shaderStorageImageReadWithoutFormat", F->shaderStorageImageReadWithoutFormat)
@@ -252,30 +245,100 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     if (placed_hidden) B("memoryMapPlaced", 1)
     if (mesh) { B("meshShader", fms.meshShader) B("taskShader", fms.taskShader) }
 #undef B
+    return f2.features;
+}
 
+static void formats(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd, VkPhysicalDeviceProperties p, outbuf *out, const VkPhysicalDeviceFeatures *F, int qsparse) {
+    I(vkGetPhysicalDeviceMemoryProperties)
+    I(vkGetPhysicalDeviceImageFormatProperties) I(vkGetPhysicalDeviceSparseImageFormatProperties) I(vkGetPhysicalDeviceFormatProperties)
     // Sparse residency images as the replay takes them (vka_dev.c V.sparse_res): binding, 2D residency, the standard block shape, strict non-resident reads, on the queue
     const VkPhysicalDeviceSparseProperties *sp = &p.sparseProperties;
-    put(&o, "sparse.standard2DBlockShape=%d\nsparse.nonResidentStrict=%d\n", sp->residencyStandard2DBlockShape ? 1 : 0, sp->residencyNonResidentStrict ? 1 : 0);
+    put(out, "sparse.standard2DBlockShape=%d\nsparse.nonResidentStrict=%d\n", sp->residencyStandard2DBlockShape ? 1 : 0, sp->residencyNonResidentStrict ? 1 : 0);
     int sres = F->sparseBinding && F->sparseResidencyImage2D && sp->residencyStandard2DBlockShape && sp->residencyNonResidentStrict && qsparse;
-    put(&o, "sparse.residencyImages=%d\n", sres ? 1 : 0);
+    put(out, "sparse.residencyImages=%d\n", sres ? 1 : 0);
     // Per format: can a sparse residency 2D array image be made (sampled, uploaded to), as vka_tex.c asks before it makes one
     for (size_t k = 0; k < sizeof k_sparse_fmt / sizeof *k_sparse_fmt; k++) {
         VkFormat f = k_sparse_fmt[k].f; VkFormatProperties fp = {0};
         if (vkGetPhysicalDeviceFormatProperties) vkGetPhysicalDeviceFormatProperties(pd, f, &fp);
-        put(&o, "format.%s=%d\n", k_sparse_fmt[k].name, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) ? 1 : 0);
+        put(out, "format.%s=%d\n", k_sparse_fmt[k].name, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) ? 1 : 0);
         uint32_t ns = 0;
         if (sres && vkGetPhysicalDeviceImageFormatProperties && vkGetPhysicalDeviceSparseImageFormatProperties) {
             VkImageUsageFlags u = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT; VkImageFormatProperties ip;
             if (!vkGetPhysicalDeviceImageFormatProperties(pd, f, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, u, VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT, &ip))
                 vkGetPhysicalDeviceSparseImageFormatProperties(pd, f, VK_IMAGE_TYPE_2D, VK_SAMPLE_COUNT_1_BIT, u, VK_IMAGE_TILING_OPTIMAL, &ns, NULL);
         }
-        put(&o, "sparse.format.%s=%d\n", k_sparse_fmt[k].name, ns ? 1 : 0);
+        put(out, "sparse.format.%s=%d\n", k_sparse_fmt[k].name, ns ? 1 : 0);
     }
     // Memory: the device-local heaps (on a phone, the system's RAM the GPU shares)
+    if (!vkGetPhysicalDeviceMemoryProperties) return;
     VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(pd, &mp);
     uint64_t local = 0; for (uint32_t i = 0; i < mp.memoryHeapCount; i++) if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local += mp.memoryHeaps[i].size;
-    put(&o, "memory.deviceLocalMiB=%llu\n", (unsigned long long)(local >> 20));
+    put(out, "memory.deviceLocalMiB=%llu\n", (unsigned long long)(local >> 20));
+}
+#undef I
+
+static int readiness(char *buf, int n) {
+    if (!buf || n < 64) return -1;
+    outbuf o = {buf, n, 0}; buf[0] = 0;
+    void *lib = vka_driver_open();   // the custom driver when DM_VK_DRIVER names one (the replay reuses the accepted loader)
+    const char *request = getenv("DM_VK_DRIVER");
+    if (!lib && request && *request && strcmp(request, "system")) { put(&o, "error=custom driver did not load\n"); return 1; }
+    if (!lib) lib = dlopen(VKA_SYSTEM_LOADER, RTLD_NOW | RTLD_LOCAL);
+    PFN_vkGetInstanceProcAddr gipa = lib ? (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr") : NULL;
+    if (!gipa) { put(&o, "error=no Vulkan library (" VKA_SYSTEM_LOADER ")\n"); return 1; }
+    put_str(&o, "driver.custom", vka_driver_tag() ? vka_driver_tag() : "");
+#define G(f) PFN_##f f = (PFN_##f)gipa(NULL, #f);
+    G(vkCreateInstance) G(vkEnumerateInstanceVersion)
+#undef G
+    uint32_t api = VK_API_VERSION_1_0; if (vkEnumerateInstanceVersion) vkEnumerateInstanceVersion(&api);
+    put_ver(&o, "vk.instance", api);
+    if (!vkCreateInstance) { put(&o, "error=no vkCreateInstance\n"); return 1; }
+    VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "nxnative readiness", .pEngineName = "nxnative",
+                            .apiVersion = api >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : api >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0};
+    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &ai};
+#ifndef NX_LINUX
+    // Device swapchain support alone cannot put a frame on an Android window.
+    const char *surface[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    ici.enabledExtensionCount = 2; ici.ppEnabledExtensionNames = surface;
+#endif
+    VkInstance inst; VkResult r = vkCreateInstance(&ici, NULL, &inst);
+    if (r) {
+        transient_error(&o, r);
+        if (r == VK_ERROR_EXTENSION_NOT_PRESENT) put(&o, "driver.failure=features\n");
+        put(&o, "error=vkCreateInstance returned %d\n", r); return 1;
+    }
+#define I(f) PFN_##f f = (PFN_##f)gipa(inst, #f);
+    I(vkDestroyInstance) I(vkEnumeratePhysicalDevices) I(vkGetPhysicalDeviceProperties)
+#undef I
+    uint32_t npd = 1; VkPhysicalDevice pd = VK_NULL_HANDLE;
+    r = vkEnumeratePhysicalDevices ? vkEnumeratePhysicalDevices(inst, &npd, &pd) : VK_ERROR_INITIALIZATION_FAILED;
+    if (r < 0 || !npd || !pd) {
+        transient_error(&o, r);
+        put(&o, "driver.failure=device\nerror=no Vulkan physical device\n"); if (vkDestroyInstance) vkDestroyInstance(inst, NULL); return 1; }
+    if (!vkGetPhysicalDeviceProperties || !vkDestroyInstance) {
+        put(&o, "error=missing device entry points\n");
+        if (vkDestroyInstance) vkDestroyInstance(inst, NULL);
+        return 1;
+    }
+    VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(pd, &p);
+    if (vka_driver_tag()) { int vka_driver_mapped(void); put(&o, "driver.customMapped=%d\n", vka_driver_mapped()); }   // 0: adrenotools fell back to the system's driver (vka_driverpath.h)
+    put_str(&o, "gpu.name", p.deviceName);
+    put(&o, "gpu.vendor=%#x\ngpu.device=%#x\ndriver.version=%#x\n", p.vendorID, p.deviceID, p.driverVersion);
+    put_ver(&o, "vk.api", p.apiVersion);
+    capabilities ext = {0};
+    int ok = probe_memory(gipa, inst, pd, &o, &ext);
+    if (ok) {
+        driver_limits(gipa, inst, pd, p, &o, ext);
+        VkPhysicalDeviceFeatures f = features(gipa, inst, pd, p.apiVersion, &o, ext);
+        formats(gipa, inst, pd, p, &o, &f, ext.qsparse);
+    } else put(&o, "error=cannot query device capabilities\n");
     vkDestroyInstance(inst, NULL);
-    return 0;
+    return !ok;
+}
+
+__attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n) {
+    int result = readiness(buf, n);
+    vka_driver_finish(1);   // the call returned, including any failure in the facts
+    return result;
 }
 #endif

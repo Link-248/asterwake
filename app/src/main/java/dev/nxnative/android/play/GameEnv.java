@@ -82,6 +82,7 @@ public final class GameEnv {
     /** The DM_ switches this build reads (BuildConfig.NX_ENV_SWITCHES, from docs/env_switches.tsv) */
     static final java.util.Set<String> KNOWN_SWITCHES = new java.util.HashSet<>(java.util.Arrays.asList(BuildConfig.NX_ENV_SWITCHES.split(" ")));
     private final List<String> unknownNotes = new ArrayList<>();
+    public void addLaunchNote(String message) { unknownNotes.add(message); }
     private List<String> advNotes = new ArrayList<>();   // the [adv] log lines: every override in effect and where it came from (AdvancedSettings.notes)
     private String shapeNote;   // Aspect ratio › Screen shape: the window it read and the shape passed, for the log
 
@@ -347,8 +348,6 @@ public final class GameEnv {
         controls.setPicture(stretch, sz);
     }
 
-    public void addLaunchNote(String message) { unknownNotes.add(message); }
-
     public final class Launch {
         private final String id;
         private final File game, packDir, files;
@@ -481,6 +480,7 @@ public final class GameEnv {
             env.addAll(user);
             if (gpu.verifyScan != null && ShaderLibs.layerCovers(id, String.join("\n", user)))
                 env.add("DM_VK_VERIFY_SCAN=" + gpu.verifyScan);
+            GpuDriver.applyChecked(id, env);
             GpuDriver.queryWaitEnv(act, id, env);
             env.add("NX_STEADY_DIR=" + act.getNoBackupFilesDir().getAbsolutePath());
             env.add("NX_BOOT_ID=" + steadyBootId());
@@ -556,7 +556,7 @@ public final class GameEnv {
             gpu.note();
             Native.note("frame generation: " + (Setting.FRAME_GENERATION.get(act) ? "on" : "off") + "; " + Lsfg.note);
             Native.note(ReportEvidence.textureDetail(runDetail, runSoft, runSaver));
-            Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
+            Native.note(gpuNote + " (checked at startup, the host's [vk] driver line says which ran)");
             Native.note(Recommend.logLine(Prefs.recStates(act, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
             if (resNote != null) Native.note(resNote);
             if (shapeNote != null) Native.note(shapeNote);

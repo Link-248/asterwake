@@ -692,6 +692,11 @@
     <string name="game_save_copied_to_app">세이브를 앱 저장 공간(%1$s)으로 복사했어요. 기존 폴더 %2$s은(는) 그대로 남아 있어요.</string>
     <string name="err_save_record">%1$s의 저장 데이터를 등록할 수 없습니다.</string>
     <string name="game_save_copy_failed">세이브를 앱 저장 공간(%1$s)으로 복사하지 못했어요. 이번 실행에서는 원래 위치(%2$s)에서 플레이해요.</string>
+    <string name="game_driver_device">선택한 드라이버가 그래픽 칩을 찾지 못했습니다. %1$s 드라이버를 사용합니다.</string>
+    <string name="game_driver_load">선택한 그래픽 드라이버를 불러오지 못했습니다. %1$s 드라이버를 사용합니다.</string>
+    <string name="game_driver_stopped">선택한 그래픽 드라이버가 시작 중에 멈췄습니다. %1$s 드라이버를 사용합니다.</string>
+    <string name="game_driver_missing_feature">선택한 그래픽 드라이버에 이 게임에 필요한 기능이 없습니다. %1$s 드라이버를 사용합니다.</string>
+    <string name="game_driver_none">설치된 그래픽 드라이버로는 이 게임을 시작할 수 없습니다. 시스템 또는 그래픽 드라이버 업데이트를 확인하세요.</string>
     <string name="game_name_checking_gpu">%1$s: 이 휴대폰의 GPU 확인 중…</string>
     <string name="game_details_also_in_readiness">자세한 내용은 설정 › 이 휴대폰에서 될까요?에서도 볼 수 있어요.</string>
     <string name="game_name_starting">%1$s: 시작하는 중…</string>

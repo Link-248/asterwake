@@ -141,6 +141,9 @@ public final class Native {
      *  the frame limit holds (0 = none; a game that steps in whole vsyncs holds 60, 30 or 20: 45 and 40 run at 30); "-1 0 0" without a cap in the host. rates 0: the game picks its own frame rate */
     public static native String fpsCapStatus();
 
+    /** The app-private marker of the next readiness check and device creation. */
+    public static native void watchDriver(String path);
+
     /** The readiness check's Vulkan facts ("key=value" lines, nxhost_vk_readiness) on the driver env names (DM_VK_DRIVER / DM_VK_HOOKDIR; the other keys are not set);
      *  null when this host has no such entry point. Before start: the driver is opened once per process, and the host's replay gets the same one */
     public static native String readiness(String[] env);

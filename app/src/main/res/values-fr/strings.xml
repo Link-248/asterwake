@@ -698,6 +698,11 @@
     <string name="game_save_copied_to_app">Votre sauvegarde de jeu a été copiée dans le stockage de l\'app (%1$s). L\'ancien dossier %2$s est conservé tel quel.</string>
     <string name="err_save_record">Impossible d’enregistrer la sauvegarde dans %1$s.</string>
     <string name="game_save_copy_failed">Votre sauvegarde de jeu n\'a pas pu être copiée dans le stockage de l\'app (%1$s). Ce démarrage la lit sur place, %2$s.</string>
+    <string name="game_driver_device">Le pilote choisi ne détecte pas la puce graphique. Le jeu utilise %1$s.</string>
+    <string name="game_driver_load">Impossible de charger le pilote graphique choisi. Le jeu utilise %1$s.</string>
+    <string name="game_driver_stopped">Le pilote graphique choisi s’est arrêté au démarrage. Le jeu utilise %1$s.</string>
+    <string name="game_driver_missing_feature">Il manque au pilote graphique choisi une fonction requise par ce jeu. Le jeu utilise %1$s.</string>
+    <string name="game_driver_none">Aucun pilote graphique installé ne permet de lancer ce jeu. Vérifiez les mises à jour du système ou du pilote graphique.</string>
     <string name="game_name_checking_gpu">%1$s : vérification du GPU de ce téléphone…</string>
     <string name="game_details_also_in_readiness">Les détails sont aussi dans Paramètres › Ce téléphone convient-il ?.</string>
     <string name="game_name_starting">%1$s : démarrage…</string>

@@ -4,6 +4,28 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 
 ## Driver loading
 
+### An installed driver cannot start a game or its GPU preparation on Android
+
+- **Symptom:** a custom package fails to load, returns zero physical devices or ends the process while starting. Another driver on the phone can run the game. A loader can also return the phone's driver under the selected package's name.
+- **Cause:** the game and compiler used the requested path regardless of probe failures. The native loader kept its first library for the entire process. Changing the environment after a failed check still reached that library. A native crash left no result.
+- **Fix:** `DriverChoice` checks the requested driver, the phone's and then the other installed packages, once each. It keeps the first complete match. `DriverStart` supplies the phone build, patch level and library and manifest revisions. Readiness asks for both Android surface extensions. A package must actually load and enumerate a device. A lock on a private startup record distinguishes an interrupted load from another process still probing. It ends when the check returns or the game creates its device. A later shader or game crash leaves no load marker. A new package or system revision gets a new check. Play explains a switch once. The preference stays as saved.
+- **Check:** `test_android_driver_choice.py`, `t_android_driverpath` and `t_readiness` exercise a missing device, a loader substitution, interruption, real device failure, updates, shader requirements and switching loaders. On a phone compare the selected and running drivers at Prepare and Play. Check a second start and a package update.
+
+#### Which features decide a start
+
+| What the driver reports or does | Needed for | Replacement or decision |
+|---|---|---|
+| Loader, first physical device and device API at least Vulkan 1.3 | Entry points and device creation in `vka_dev.c` | Try another driver on failure. An explicit allocation failure at instance or device creation is temporary. |
+| Graphics and compute on the same family | The single submission queue and shared buffer check | Select the first family with both flags. Splitting the queues would need ownership transfers. |
+| Timeline semaphores and dynamic rendering | Guest fences and render passes | Both are required by device setup. The host completion thread still uses the timeline. |
+| Android surface, KHR surface and swapchain | Displaying the result | Require the instance extensions and device swapchain. Window-specific present support is only known at Play. |
+| Placed maps, map memory 2 and a working guest remap | Guest and GPU access to the same pool | Try the remap even for hidden support. If it fails, test an opaque file descriptor, then dma-buf, then an Android hardware buffer. Any passing alias replaces all three placed-map checks. |
+| Host-visible coherent memory that preserves guest addresses | Pool access across CPU writes and GPU fences | [Shared memory checks](memory.md#no-guest-memory-despite-a-working-export-or-android-buffer-android). Without remap or an alias, draws have no pools. `vka_hostmem.c` counts driver allocations. A copy at creation misses later writes and GPU results. |
+| Sampled image update after bind, partially bound descriptors and runtime arrays | Bindless texture and sampler pools in `vka_texpool.c` | Prefer a complete match. Keep the warning and Try anyway if only shader requirements are missing. Ordinary descriptor sets cannot emulate those tables. |
+| Push descriptors, dynamic vertex input, fast graphics pipeline libraries | Lower recording and compile cost | Allocate descriptor sets, bake the vertex layout into a pipeline, or build whole pipelines. These do not block selection. |
+| Sparse image residency and the format's sparse support | Large texture arrays | Use dense images within the memory budget. Detail can be lower. |
+| BC sampling, shader stages, buffer addresses, numeric types and format limits | Particular textures and programs | Use the existing software BC path where available. Compare required game rows separately. A degraded row, phone RAM or Android version never disqualifies a driver for another game. |
+
 ### A Qualcomm custom driver silently falls back on Android 15 and 13
 
 - **Symptom:** the launcher selects Qualcomm 891.14, but Vulkan reports the system driver's version and features. Logcat's `hook_impl` says `cannot locate symbol "AIBinder_Class_setTransactionCodeToFunctionNameMap"` and `falling back`. The custom-driver tag describes the requested loader, not proof that its ICD loaded.

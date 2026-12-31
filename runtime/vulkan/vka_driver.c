@@ -10,6 +10,7 @@
 // A driver that fails to load falls back to the system one, with a [RED] line saying why.
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vk_android.h"
 #include <ctype.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -59,13 +60,33 @@ static void set_tag(const char *s) {
     g_tag[n] = 0;
 }
 
-// Opened once per process: the readiness check (vka_readiness.c) may open it before the replay's vka_init does, and both get the same library (adrenotools would
-// otherwise load the custom driver into a second namespace)
+static char g_ubwc_note[200];   // what the hint did, logged at device creation (vka_driver_notes): the driver is opened before the game's log is
+static char g_marker[PATH_MAX];
+static int g_loading = -1;
+
+// Called only before readiness and the first device. The path comes directly from the app, never from a game's environment.
+void nxhost_vk_watch_driver(const char *path) {
+    size_t n = path ? strlen(path) : 0;
+    if (n && n < sizeof g_marker) memcpy(g_marker, path, n + 1);
+    else g_marker[0] = 0;
+}
+void vka_driver_finish(int ok) {
+    vkdp_finish(g_loading, g_marker, ok);
+    g_loading = -1;
+}
+
 static void *driver_open(void);
+static void *load_driver(void) {
+    g_tag[0] = g_dir[0] = g_name[0] = g_ubwc_note[0] = 0;
+    return driver_open();
+}
 void *vka_driver_open(void) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static int tried; static void *lib;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static vkdp_loader state;
     pthread_mutex_lock(&mu);
-    if (!tried) { void vka_kgsl_mark(void); vka_kgsl_mark(); tried = 1; lib = driver_open(); }   // (the libraries loaded before the driver: vka_dev.c's KGSL filter)
+    if (!state.tried) { void vka_kgsl_mark(void); vka_kgsl_mark(); }
+    g_loading = vkdp_begin(g_marker);
+    void *lib = vkdp_open(&state, getenv("DM_VK_DRIVER"), g_marker, load_driver);
     pthread_mutex_unlock(&mu);
     return lib;
 }
@@ -85,7 +106,6 @@ static int adreno_system_version(void) {   // the system driver's version (863 f
     }
     close(fd); return v;
 }
-static char g_ubwc_note[200];   // what the hint did, logged at device creation (vka_driver_notes): the driver is opened before the game's log is
 static void ubwc_hint(void) {
     if (getenv("FD_DEV_FEATURES") || !VKA_ENV("DM_VK_TU_UBWC_HINT", 1)) { snprintf(g_ubwc_note, sizeof g_ubwc_note, "Turnip: FD_DEV_FEATURES %s", getenv("FD_DEV_FEATURES") ? "set by the environment, kept" : "left alone (DM_VK_TU_UBWC_HINT=0)"); return; }
     char m[64] = ""; int fd = open("/sys/class/kgsl/kgsl-3d0/gpu_model", O_RDONLY | O_CLOEXEC);

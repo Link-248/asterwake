@@ -655,17 +655,22 @@ JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_fpsCapStatus(JNIEnv *
     return (*env)->NewStringUTF(env, buf);
 }
 
-// ---- The readiness check (Readiness.java): the Vulkan facts of the driver the game would run on (nxhost_vk_readiness), before the host starts. env is the game's
-// environment as start will set it (Readiness.gameEnv: KEY=VALUE, the last of each winning as in start, without the paths start sets): all of it is set here, since the
-// check makes the process's first Vulkan device and a driver reads some variables only then (Mesa's FD_DEV_FEATURES, GitHub #40). Null when this host has no such entry point ----
+// Set the driver's environment before its first device. Readiness runs before the game's log opens.
+static void driver_environment(JNIEnv *env, jobjectArray envs, int log) {
+    for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
+        jstring s = (jstring)(*env)->GetObjectArrayElement(env, envs, i);
+        char *kv = jstr(env, s); char *eq = strchr(kv, '=');
+        if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); if (log && launch_log_on()) fprintf(stderr, "[nxlaunch] env %s=%s\n", kv, env_shown(kv, eq + 1)); }
+        free(kv); (*env)->DeleteLocalRef(env, s);
+    }
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_watchDriver(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls; char *file = jstr(env, path); nxhost_vk_watch_driver(file); free(file);
+}
 #pragma weak nxhost_vk_readiness
 JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_readiness(JNIEnv *env, jclass cls, jobjectArray envs) {
     (void)cls; if (!nxhost_vk_readiness) return NULL;
-    for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
-        char *kv = jstr(env, (jstring)(*env)->GetObjectArrayElement(env, envs, i)); char *eq = strchr(kv, '=');
-        if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); }
-        free(kv);
-    }
+    driver_environment(env, envs, 0);
     size_t cap = 16384; char *buf = calloc(1, cap);
     if (!buf) return NULL;
     nxhost_vk_readiness(buf, (int)cap);
@@ -681,12 +686,7 @@ JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_hasSelftest(JNIEnv *
 // The selftest's environment (the picked GPU driver: DM_VK_DRIVER), set before its Vulkan device is made and written to its log, as start does for a game
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_selftestEnv(JNIEnv *env, jclass cls, jobjectArray envs) {
     (void)cls;
-    for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
-        jstring s = (jstring)(*env)->GetObjectArrayElement(env, envs, i);
-        char *kv = jstr(env, s); char *eq = strchr(kv, '=');
-        if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); if (launch_log_on()) fprintf(stderr, "[nxlaunch] env %s=%s\n", kv, env_shown(kv, eq + 1)); }
-        free(kv); (*env)->DeleteLocalRef(env, s);
-    }
+    driver_environment(env, envs, 1);
 }
 // Blocks for about frames / 60 s: call it on a thread of its own. 0 = every check passed; -1 = this host has no selftest
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_selftest(JNIEnv *env, jclass cls, jobject surface, jint frames) {

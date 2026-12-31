@@ -835,6 +835,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Rendering
 
+- a custom package fails to load, returns zero physical devices or ends the process while starting. Another driver on the phone can run the game. A loader can also return the phone's driver under the selected package's name. → [An installed driver cannot start a game or its GPU preparation on Android](../reference/rendering.md#an-installed-driver-cannot-start-a-game-or-its-gpu-preparation-on-android)
 - the launcher selects Qualcomm 891.14, but Vulkan reports the system driver's version and features. Logcat's `hook_impl` says `cannot locate symbol "AIBinder_Class_setTransactionCodeToFunctionNameMap"` and `falling back`. The custom-driver tag describes the requested loader, not proof that its ICD loaded. → [A Qualcomm custom driver silently falls back on Android 15 and 13](../reference/rendering.md#a-qualcomm-custom-driver-silently-falls-back-on-android-15-and-13)
 - clang reports null dereferences in `nvnWindowInitialize`. → [Null textures in diagnostic logs](../reference/rendering.md#null-textures-in-diagnostic-logs)
 - a crash on a texture descriptor with an absurd size (`height (1869367126) greater than … 16384`). → [Texture objects copied into command records](../reference/rendering.md#texture-objects-copied-into-command-records)

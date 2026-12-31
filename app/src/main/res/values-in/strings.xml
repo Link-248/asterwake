@@ -727,6 +727,11 @@
     <string name="game_save_copied_to_app">Data simpanan disalin ke penyimpanan aplikasi (%1$s). Folder lama %2$s tidak berubah.</string>
     <string name="err_save_record">Tidak dapat mencatat data simpanan di %1$s.</string>
     <string name="game_save_copy_failed">Data simpanan tidak dapat disalin ke penyimpanan aplikasi (%1$s). Kali ini game menggunakannya di lokasi saat ini, %2$s.</string>
+    <string name="game_driver_device">Driver yang dipilih tidak menemukan cip grafis. Game akan menggunakan %1$s.</string>
+    <string name="game_driver_load">Driver grafis yang dipilih gagal dimuat. Game akan menggunakan %1$s.</string>
+    <string name="game_driver_stopped">Driver grafis yang dipilih berhenti saat dimulai. Game akan menggunakan %1$s.</string>
+    <string name="game_driver_missing_feature">Driver grafis yang dipilih tidak memiliki fitur yang dibutuhkan game ini. Game akan menggunakan %1$s.</string>
+    <string name="game_driver_none">Tidak ada driver grafis terinstal yang dapat menjalankan game ini. Periksa pembaruan sistem atau driver grafis.</string>
     <string name="game_name_checking_gpu">%1$s: memeriksa GPU ponsel ini…</string>
     <string name="game_details_also_in_readiness">Detail juga tersedia di Setelan › Bisakah ponsel ini?.</string>
     <string name="game_name_starting">%1$s: memulai…</string>

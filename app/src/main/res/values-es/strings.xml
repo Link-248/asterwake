@@ -698,6 +698,11 @@
     <string name="game_save_copied_to_app">Tu partida se copió en el almacenamiento de la app (%1$s). La carpeta anterior %2$s se conserva tal como estaba.</string>
     <string name="err_save_record">No se pudo registrar la partida guardada en %1$s.</string>
     <string name="game_save_copy_failed">No se pudo copiar tu partida en el almacenamiento de la app (%1$s). Este inicio la usa donde está, %2$s.</string>
+    <string name="game_driver_device">El controlador elegido no detectó el chip gráfico. Se usará %1$s.</string>
+    <string name="game_driver_load">No se pudo cargar el controlador gráfico elegido. Se usará %1$s.</string>
+    <string name="game_driver_stopped">El controlador gráfico elegido se detuvo al iniciarse. Se usará %1$s.</string>
+    <string name="game_driver_missing_feature">Al controlador gráfico elegido le falta una función que necesita este juego. Se usará %1$s.</string>
+    <string name="game_driver_none">Ningún controlador gráfico instalado puede iniciar este juego. Busca actualizaciones del sistema o del controlador gráfico.</string>
     <string name="game_name_checking_gpu">%1$s: comprobando la GPU de este teléfono…</string>
     <string name="game_details_also_in_readiness">Los detalles también están en Ajustes › ¿Funciona en este móvil?.</string>
     <string name="game_name_starting">%1$s: iniciando…</string>
