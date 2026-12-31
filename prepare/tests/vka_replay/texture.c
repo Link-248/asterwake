@@ -245,6 +245,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "refresh_views")) refresh_views(atoi(argv[2]), argc > 3);
     else if (!strcmp(argv[1], "soft_copy")) soft_copy();
     else if (!strcmp(argv[1], "soft_cpu")) soft_cpu();
+    else if (!strcmp(argv[1], "soft_arrays")) soft_arrays();
     else if (!strcmp(argv[1], "region_writes")) region_writes();
     else if (!strcmp(argv[1], "reject_published")) reject_published();
     else if (!strcmp(argv[1], "sparse_usage")) sparse_usage();

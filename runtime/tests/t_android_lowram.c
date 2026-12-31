@@ -27,6 +27,16 @@ static void strong_checks(void) {   // RAM saver: Strong is the level alone (DM_
     CHECK(vklr_place_part_mb(0, 1) == 0 && vklr_place_part_mb(128, 1) == 128, "level 1: the profile's part size or the host's default");
     CHECK(vklr_place_part_mb(0, 2) == VKLR_STRONG_PLACE_PART_MB && vklr_place_part_mb(128, 2) == VKLR_STRONG_PLACE_PART_MB && vklr_place_part_mb(32, 2) == 32, "Strong: its part size unless the profile's is smaller");
 }
+static void tight_checks(void) {   // an 8 GB device with little left when the game starts; nothing changes on a larger one or with room
+    const uint64_t G8 = 6999 * MIB, G12 = 11265 * MIB;
+    CHECK(vklr_prewarm_max(2, G8, 1981 * MIB) == 990 && vklr_prewarm_max(2, G8, 600 * MIB) == 512, "pipelines made ahead by what is available, 512 at least");
+    CHECK(vklr_prewarm_max(2, G8, 2560 * MIB) == UINT32_MAX && vklr_prewarm_max(2, G12, 1000 * MIB) == UINT32_MAX && vklr_prewarm_max(2, G8, 0) == UINT32_MAX && vklr_prewarm_max(2, 0, 1000 * MIB) == UINT32_MAX,
+          "room, a larger device or a reading that failed: all of them");
+    CHECK(vklr_prewarm_max(1, G8, 1000 * MIB) == UINT32_MAX && vklr_prewarm_max(0, G8, 1000 * MIB) == UINT32_MAX, "only with RAM saver Strong");
+    CHECK(vklr_soft_array(2, G8, 586 * MIB, 26 * MIB) && vklr_soft_array(2, G8, 720 * MIB, 26 * MIB) && !vklr_soft_array(2, G8, 726 * MIB, 26 * MIB), "a large array starts softer only with RAM nearly gone");
+    CHECK(!vklr_soft_array(1, G8, 100 * MIB, 26 * MIB) && !vklr_soft_array(2, G12, 100 * MIB, 26 * MIB) && !vklr_soft_array(2, G8, 0, 26 * MIB), "not without RAM saver Strong, on a larger device or unmeasured");
+    CHECK(!vklr_soft_array_back(1049 * MIB, 26 * MIB) && vklr_soft_array_back(1050 * MIB, 26 * MIB) && !vklr_soft_array_back(0, 26 * MIB), "whole again once it fits with room to spare");
+}
 static void need_checks(void) {   // what a run says about the game's memory, on devices of 8, 12 and 16 GB
     const uint64_t G8 = 7475 * MIB, G12 = 11265 * MIB, G16 = 15255 * MIB;
     CHECK(vklr_need(5300 * MIB, G8, 60) == VKLR_NEEDS && vklr_need(7900 * MIB, G12, 60) == VKLR_NEEDS, "at the budget: needs it, at once");
@@ -43,7 +53,7 @@ static void pool_checks(void) {   // a pool placed by parts by the free memory, 
     CHECK(vklr_pool_part_mb(64, 512 * MIB, T, 100 * MIB) == 64, "RAM saver Strong's smaller size stays");
 }
 int main(void) {
-    strong_checks(); need_checks(); pool_checks();
+    strong_checks(); tight_checks(); need_checks(); pool_checks();
     vktl_cfg fix = vktl_cfg_default(), off = vktl_cfg_default(); off.psi = 0;   // DM_VK_IMG_PSI=0: the build before the pressure rule
     // The threshold is the texture cache's 12 GB class: the reserve is an eighth there while the system stalls on memory (vka_texlimit.h vktl_reserve)
     CHECK(VKLR_MEM_TOTAL_MAX == 12 * GIB, "threshold %llu", (unsigned long long)VKLR_MEM_TOTAL_MAX);

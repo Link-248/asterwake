@@ -481,6 +481,9 @@ static inline int vktl_atlas_shape(int bc5, int hdr, int bc7, int array, int lay
 }
 // Atlases made ahead and kept hold at most a quarter of the cache's limit (0: not known yet, no bound). Past it they are made at their first read, as any pool texture
 static inline int vktl_atlas_room(uint64_t held, uint64_t limit) { return !limit || held < limit / 4; }
+// Out of RAM (vklr_tight) an atlas goes too once no pool read named it for as long as a GPU-written image has to be unused, and none is made ahead: its next read makes it, as any
+// pool texture. Kept for their slots alone they were 118 MiB of unread images when Android closed Ocarina of Time on a tight 8 GB device (2026-12-31)
+static inline int vktl_atlas_stays(int tight, uint64_t cur, uint64_t last) { return !tight || !last || cur < last || cur - last < (uint64_t)VKTL_GPU_FRAMES; }
 // Block-compressed textures made at their registration (DM_VK_TEX_AHEAD): new: bytes of this one; prep: made so in this prepare; unread: made so and never used yet. One
 // that is larger than a prepare's share goes alone. made, read: how many were made so since the start, and how many block-compressed textures the GPU read through the pool
 // for the first time. A game that registers far more than it reads stops after a trial and goes on only as its reads earn it. The unread bound alone does not stop it: what the

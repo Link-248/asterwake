@@ -149,7 +149,7 @@ static void pfb_hit(int id, uint64_t frame, uint64_t fence, uint64_t read_frame,
         // with a 12 GB device's memory, 2026-12-10)
         vka_fmt rf; int fits = !se && vka_fmt_of(e->t.d.format, &rf);
         if (fits && compressed(&rf)) g_ahead_read++;   // (tex_ahead: one it would have been right for)
-        if (fits) src_willneed(&e->t, nvn_tex_level_offset(&e->t.d, soft_want(&e->t, &rf, ST_TRACK) ? soft_levels(d_levels_of(&e->t)) : 0));
+        if (fits) src_willneed(&e->t, nvn_tex_level_offset(&e->t.d, soft_want(&e->t, &rf, ST_TRACK) ? soft_levels(&e->t) : 0));
         // DM_VK_PFB_LOG=<n> (diagnostic, live, 0 = off): the first n pool reads of a slot that held the null view: the texture, whether its serial has an image now, and
         // whether a live image of its storage and shape was there to name (what vka_tex_get would have taken without making one)
         static int nl; if (nl < VKA_ENV("DM_VK_PFB_LOG", 0)) { nl++; vka_fmt f; int same = 0, lk;
@@ -784,7 +784,7 @@ void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptor
     // (docs/reference/rendering.md "Textures read only through the pool were never made", issue #97). Open: make such a texture at its first read through the pool
     // A slot the GPU read through the pool while it held the null view (PFB_WANT, "Texture pool reads") is made here as a first use: the image the read asked for
     int want = g_pfb_st && (g_pfb_st[id] & PFB_WANT), eager = !buffer && (want || VKA_ENV("DM_VK_EAGER_TEX", 0));
-    int atlas = atlas_prefetch() && light_atlas(e) && vktl_atlas_room(g_atlas_bytes, g_atlas_lim);
+    int atlas = atlas_prefetch() && !atlas_tight() && light_atlas(e) && vktl_atlas_room(g_atlas_bytes, g_atlas_lim);
     if (atlas) eager = 1;
     if (want) g_pfb_st[id] &= (uint8_t)~PFB_WANT;
     // A texture object whose storage and shape a live image already holds (another texture object over the same storage drew it or uploaded it) reads that image now:

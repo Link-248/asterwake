@@ -978,6 +978,7 @@ void vka_tex_prepare(VkCommandBuffer cb) {
         }
     }
     g_reup_beside = 0;
+    soft_arrays_back(cb);
     nvn_pool_use(0);   // (write_tex takes it again for each ID, after letting g_tmu go: never twice on one thread)
     lap = prep_lap(2, lap); g_prep_part[4] += (uint64_t)g_ntd;
     if (!g_set) { g_ntd = g_nsd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); if (g_sdflag) memset(g_sdflag, 0, 4096 * 4); pthread_mutex_unlock(&g_tmu); return; }

@@ -100,6 +100,7 @@ static void made_log(void) {
     pthread_mutex_unlock(&g_made_mu);
 }
 static vksoft_set g_soft_hard;
+static unsigned g_soft_arrays;   // live images with soft_array (under g_tmu)
 uint64_t g_soft_n, g_soft_bytes, g_soft_made, g_soft_whole;   // (under g_tmu) soft textures ("Soft textures" below): live, the storage bytes left out, made, made whole
 #define BIG_AHEAD_MIN (64ull << 20)   // the textures whose memory is got ahead (big_ahead_ask)
 static int g_ahead_probe;   // (under g_tmu) img_create_ makes no image: it notes the memory the image will need (big_ahead_probe)
@@ -461,7 +462,7 @@ void unref_locked(vka_img *im) {
     live_del(im);
     for (int i = 0; i < g_nbig; i++) if (g_big[i] == im) { g_big[i] = g_big[--g_nbig]; break; }
     g_img_bytes -= im->bytes; g_atlas_bytes -= im->atlas_bytes; im->atlas_bytes = 0;
-    if (im->soft) { g_soft_n--; g_soft_bytes -= im->soft_saved; }
+    if (im->soft) { g_soft_n--; g_soft_bytes -= im->soft_saved; g_soft_arrays -= im->soft_array; }
     if (im->pool_named && VKA_ENV("DM_VK_POOL_REL_REWRITE", 1)) { if (g_nrel < REL_MAX) g_rel[g_nrel++] = im->serial; else g_rel_over = 1; }
     int kept = zomb_keep_locked(im);
     uint64_t f = im->last_fence ? im->last_fence : (vka_fence_last() + 1);
@@ -1302,7 +1303,16 @@ void vka_lrz_touch(VkCommandBuffer cb, vka_img *cur, int loads) {
 // How many of the finest levels a soft texture leaves out: DM_VK_TEX_SOFT_LEVELS (live, 1 by default, 2 with DM_VK_RAM_SAVER=2 from older settings (Strong); 1 to 3; Game settings ›
 // Texture detail: Softer 1, Softest 2), leaving at least two levels. Each level out quarters what
 // is left: 1 keeps a quarter of the texture, 2 a sixteenth. For a game whose textures in use alone overrun memory (Mario Kart World on a 12 GB device: 3.9 GB of images in use)
-uint32_t soft_levels(uint32_t levels) {
+static vksoft_tex soft_desc(const tex_t *t, uint32_t block_w) {
+    const nvn_texdesc *d = &t->d;
+    return (vksoft_tex){(uint32_t)d->width, (uint32_t)d->height, (uint32_t)d->levels, d->samples > 1 ? (uint32_t)d->samples : 1, block_w, t->has_layout, t->mem != NULL,
+                        d->target == NVN_TEXTURE_TARGET_2D || d->target == NVN_TEXTURE_TARGET_2D_ARRAY, t->pool && pool_sparse(t->pool),
+                        (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0};
+}
+uint32_t soft_levels(const tex_t *t) {
+    uint32_t levels = d_levels_of(t);
+    vksoft_tex c = soft_desc(t, 4);
+    if (!vksoft_candidate(&c)) return 1;   // (a large array of small textures)
     uint32_t n = (uint32_t)VKA_ENV("DM_VK_TEX_SOFT_LEVELS", VKA_ENV("DM_VK_RAM_SAVER", 0) >= 2 ? 2 : 1); if (n < 1) n = 1; if (n > 3) n = 3;
     return levels > 2 && n > levels - 2 ? levels - 2 : n;
 }
@@ -1327,13 +1337,19 @@ static int soft_on(uint64_t size) {
     vktl_cfg cfg = img_cfg();
     return avail && vktl_8gb(total) && vktl_sub(avail, size) < vktl_reserve(total, &cfg, 0);
 }
+static int soft_array_on(uint64_t size) {
+    double setting = VKA_ENVF("DM_VK_TEX_SOFT", NAN);
+    if ((!isnan(setting) && !(int)setting) || !VKA_ENV("DM_VK_TEX_SOFT_AUTO", 1)) return 0;
+    uint64_t total, avail;
+    vka_ram_now(&total, &avail);
+    return vklr_soft_array(VKA_ENV("DM_VK_RAM_SAVER", 0), total, avail, size);
+}
 int soft_want(const tex_t *t, const vka_fmt *f, int mode) {   // caller holds g_tmu
     if (mode != ST_TRACK && mode != ST_FILL) return 0;
-    const nvn_texdesc *d = &t->d;
-    vksoft_tex c = {(uint32_t)d->width, (uint32_t)d->height, (uint32_t)d->levels, d->samples > 1 ? (uint32_t)d->samples : 1, f->bw, t->has_layout, t->mem != NULL,
-                    d->target == NVN_TEXTURE_TARGET_2D || d->target == NVN_TEXTURE_TARGET_2D_ARRAY, t->pool && pool_sparse(t->pool),
-                    (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0};
-    return f->kind < 3 && vksoft_candidate(&c) && !vksoft_has(&g_soft_hard, (uint64_t)(uintptr_t)t->mem) && soft_on(t->L.size);
+    vksoft_tex c = soft_desc(t, f->bw);
+    int array = t->d.target == NVN_TEXTURE_TARGET_2D_ARRAY && vksoft_array_candidate(&c, (uint32_t)t->d.depth, t->L.size);
+    if (f->kind >= 3 || (!array && !vksoft_candidate(&c)) || vksoft_has(&g_soft_hard, (uint64_t)(uintptr_t)t->mem)) return 0;
+    return vksoft_candidate(&c) ? soft_on(t->L.size) : soft_array_on(t->L.size);
 }
 static void soft_line(char *b, size_t n) {   // caller holds g_tmu
     snprintf(b, n, "soft textures: %llu now without their finest level, %.1f MiB of storage left out of their images (%llu made, %llu made whole again: the game copied from them)",
@@ -1342,6 +1358,8 @@ static void soft_line(char *b, size_t n) {   // caller holds g_tmu
 static void soft_note(vka_img *im, const tex_t *t) {   // a new soft image (caller holds g_tmu)
     if (!im->base) return;   // (img_create_ starts it at 0 when it could not; DM_VK_TEX_SOFT_LEVELS may start it at 2 or 3)
     im->soft = 1; im->soft_saved = vksoft_saved(nvn_tex_level_offset(&t->d, im->base ? im->base : 1), im->layers);
+    vksoft_tex c = soft_desc(t, im->f.bw);
+    im->soft_array = !vksoft_candidate(&c); g_soft_arrays += im->soft_array;
     g_soft_n++; g_soft_bytes += im->soft_saved; g_soft_made++;
     // A launch setting or even a prefetch request does not tell us whether a reduced image was made.
     if (g_soft_made == 1) VLOG("texture detail: first reduced texture at frame %llu, first mip level %u",
@@ -1525,7 +1543,6 @@ static int soft_restore_cpu(vka_img *im, vka_img *n, const tex_t *t, VkCommandBu
 // Replace the image in place so every serial follows it. Caller holds nvn_pool_use and g_tmu.
 static int soft_harden(vka_img *im, VkCommandBuffer cb, const char *why) {
     if (!im->soft) return 1;
-    vksoft_add(&g_soft_hard, (uint64_t)(uintptr_t)im->mem);   // (textures made over this storage from now on are whole)
     if (img_pool_dead(im)) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("soft texture serial %llu %ux%u format %#x: %s, but its pool was finalized: its finest level cannot be read again (that copy of it is skipped)",
                                                                                    (unsigned long long)im->serial, im->d.width, im->d.height, im->d.format, why); return 0; }
     tex_t t = {0}; t.serial = im->serial; t.mem = (uint8_t *)im->mem; t.d = im->d; t.L = im->L;
@@ -1553,7 +1570,7 @@ static int soft_harden(vka_img *im, VkCommandBuffer cb, const char *why) {
     n->img = oi; n->m = om; n->views = ov; n->bytes = 0; g_img_bytes -= ob;
     if (im->holds) { n->zold = im->zold; im->zold = n; }   // (a holder may read im->img unlocked: the old image stays until it lets go, vka_tex_drop)
     else vka_after(vka_fence_last() + 1, img_retired, n);   // (after the submission being recorded, which may hold commands that read it)
-    im->soft = 0; g_soft_n--; g_soft_bytes -= im->soft_saved; g_soft_whole++;
+    im->soft = 0; g_soft_arrays -= im->soft_array; im->soft_array = 0; g_soft_n--; g_soft_bytes -= im->soft_saved; g_soft_whole++;
     memo_flush();
     unsigned nid = redirty_ids(im);
     if (g_soft_whole <= 4 || !(g_soft_whole & (g_soft_whole - 1)))
@@ -1565,8 +1582,23 @@ void vka_tex_soft_copy(vka_img *im, int dst_level, VkCommandBuffer cb) {
     if (!im || !im->soft || dst_level >= (int)im->base) return;   // a retained destination already has storage
     if (cb && cb == vka_rp_cb() && vka_rp_is_open()) vka_rp_end();
     nvn_pool_use(1); pthread_mutex_lock(&g_tmu);   // (the upload reads guest storage: no pool is finalized under it; taken before g_tmu, as vka_tex_prepare does)
+    vksoft_add(&g_soft_hard, (uint64_t)(uintptr_t)im->mem);   // (textures made over this storage from now on are whole)
     soft_harden(im, cb, dst_level < 0 ? "the game copies from it" : "the game copies into an omitted level");
     pthread_mutex_unlock(&g_tmu); nvn_pool_use(0);
+}
+// Arrays made at half size with RAM nearly gone (soft_array_on) are made whole again when it is back, one every 60 frames, so each next one is decided on a new reading.
+// Caller holds nvn_pool_use and g_tmu, between passes
+void soft_arrays_back(VkCommandBuffer cb) {
+    static uint64_t next;
+    uint64_t frame = vka_frame();
+    if (!g_soft_arrays || !cb || frame < next || vka_rp_is_open()) return;
+    next = frame + 60;
+    for (int i = 0; i < g_nlive; i++) {
+        vka_img *im = g_live[i];
+        if (!im->soft_array || img_pool_dead(im)) continue;
+        if (vklr_soft_array_back(g_ram_avail, im->L.size)) soft_harden(im, cb, "memory is back");
+        return;
+    }
 }
 
 // The storage of a texture about to get its first image from it, read ahead (MADV_WILLNEED) once its mode and levels are known, before the image is made and the deswizzle
@@ -1674,7 +1706,7 @@ static void ra_sample(int id) {
     if (!t->has_layout && !vksm_get(&g_cpuw, t->serial) && !DM_GAME_TEX_DIRTY_UPLOAD && !(t->d.flags & NVN_TEXTURE_FLAGS_LINEAR)) return;
     for (vka_img *o = live_first(t->mem, &lk); o; o = live_next(o, t->mem, &lk)) if (o->mem == t->mem) return;
     if (dm_codec_is_video_mem(t->mem, t->L.size, NULL) || probe_gpu((uintptr_t)t->mem, t->L.size) || dm_guest_unmapped((uintptr_t)t->mem, t->L.size)) return;
-    uint32_t base = soft_want(t, &f, ST_TRACK) ? soft_levels(d_levels_of(t)) : 0;
+    uint32_t base = soft_want(t, &f, ST_TRACK) ? soft_levels(t) : 0;
     g_as.eligible++;
     ra_send(t, ra_source(t, nvn_tex_level_offset(&t->d, base), e->pgen), 1);
 }
@@ -1886,11 +1918,11 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             if (touch_active()) touch_faults(0);
             t_scanned = now_ns();
             soft = !base && soft_want(t, &f, mode);
-            if (mode == ST_TRACK || mode == ST_FILL) src_willneed(t, nvn_tex_level_offset(&t->d, soft ? soft_levels(d_levels_of(t)) : base));   // (GPU content, ST_ZERO, reads none of
+            if (mode == ST_TRACK || mode == ST_FILL) src_willneed(t, nvn_tex_level_offset(&t->d, soft ? soft_levels(t) : base));   // (GPU content, ST_ZERO, reads none of
             // it; the image's creation below runs while it is read)
             g_zwant = mode == ST_ZERO && !(t->d.flags & NVN_TEXTURE_FLAGS_IMAGE);   // (size: vkz_candidate)
             g_imkind = mode == ST_ZERO;
-            vka_imem_ahead_for = t->serial; im = img_create(t, &f, soft ? soft_levels(d_levels_of(t)) : base); vka_imem_ahead_for = 0;
+            vka_imem_ahead_for = t->serial; im = img_create(t, &f, soft ? soft_levels(t) : base); vka_imem_ahead_for = 0;
             g_zwant = 0; g_imkind = 0;
             if (im && soft) soft_note(im, t);   // (a soft texture: from level 1, "Soft textures" above)
             if (im) {

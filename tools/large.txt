@@ -291,14 +291,14 @@ runtime/vulkan/vka_spvpatch.c vka_spv_sink 63
 runtime/vulkan/vka_spvpatch.c vka_spv_subgroup_single 77
 runtime/vulkan/vka_tess_default.h vka_default_control 96
 runtime/vulkan/vka_tess_default.h vt_reflect 100
-runtime/vulkan/vka_tex.c 2676  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_tex.c 2708  # large arrays made softer with RAM nearly gone get their detail back in play
 runtime/vulkan/vka_tex.c img_create_ 155
 runtime/vulkan/vka_tex.c mtl_tex_write_region 90
 runtime/vulkan/vka_tex.c vka_tex_get 160
 runtime/vulkan/vka_texdraw.c id_view_ex 89
 runtime/vulkan/vka_texgw.c 817
 runtime/vulkan/vka_texgw.c mip_store 102
-runtime/vulkan/vka_texmem.c 1254
+runtime/vulkan/vka_texmem.c 1255  # large arrays made softer with RAM nearly gone get their detail back in play
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
@@ -307,9 +307,9 @@ runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74
 runtime/vulkan/vka_texsparse.c upload_sparse_parts 104
-runtime/vulkan/vka_texup.c 1020  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_texup.c 1021  # large arrays made softer with RAM nearly gone get their detail back in play
 runtime/vulkan/vka_texup.c upload_mt 86
-runtime/vulkan/vka_texup.c vka_tex_prepare 312  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_texup.c vka_tex_prepare 313  # large arrays made softer with RAM nearly gone get their detail back in play
 runtime/vulkan/vka_tf.c variant 62
 runtime/vulkan/vka_tf.c vka_tf_prepare 92
 runtime/vulkan/vka_tf_spv.c rewrite 267

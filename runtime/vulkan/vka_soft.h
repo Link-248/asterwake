@@ -22,6 +22,13 @@ static inline int vksoft_candidate(const vksoft_tex *t) {
     uint32_t lo = t->w < t->h ? t->w : t->h, hi = t->w < t->h ? t->h : t->w;
     return t->has_layout && t->has_mem && t->is_2d && !t->sparse_pool && !t->linear && t->samples <= 1 && t->levels >= 3 && hi >= 512 && lo >= 256 && t->block_w >= 2;
 }
+// A large set of small textures, all in use at once (Ocarina of Time's materials: six arrays of 128x128 with up to 396 layers, 129 MiB): too small for the rule above. Only with RAM
+// nearly gone (vka_lowram.h vklr_soft_array), and only the finest level goes
+#define VKSOFT_ARRAY_MIN (8ull << 20)
+static inline int vksoft_array_candidate(const vksoft_tex *t, uint32_t layers, uint64_t bytes) {
+    return layers >= 16 && bytes >= VKSOFT_ARRAY_MIN && t->has_layout && t->has_mem && t->is_2d && !t->sparse_pool && !t->linear && t->samples <= 1 && t->levels >= 4 &&
+           t->w >= 128 && t->h >= 128 && t->block_w >= 2;
+}
 // Texture level lv as a level of an image that starts at texture level base and has n levels: 0 when the image does not hold it (a soft texture's omitted levels, a sparse
 // texture's unmapped levels), else *lv is the image's level
 static inline int vksoft_lv(uint32_t base, uint32_t n, uint32_t *lv) { if (*lv < base) return 0; *lv -= base; return *lv < n; }

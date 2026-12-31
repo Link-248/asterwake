@@ -327,3 +327,43 @@ static void screen_reuse(int delayed) {
     img_destroy(retired);
     assert(destroyed == 1);
 }
+
+// An array of small textures made at half size with RAM nearly gone comes back whole, once, when RAM is there again. It may be made softer another time.
+static void soft_arrays(void) {
+    sparse_setup();
+    vk.vkCmdCopyBufferToImage = soft_cpu_copy;
+    allow_scratch = 1;
+    tex_t t = {.serial = 42, .d = {.target = NVN_TEXTURE_TARGET_2D_ARRAY, .format = NVN_FORMAT_BPTC_UNORM,
+                                    .levels = 8, .width = 128, .height = 128, .depth = 16, .samples = 1}};
+    nvn_tex_layout(&t.d, &t.L);
+    vka_fmt f;
+    t.mem = calloc(1, t.L.size);
+    assert(t.mem && t.L.size && vka_fmt_of(t.d.format, &f));
+    assert(soft_levels(&t) == 1);
+    vka_img *im = img_create(&t, &f, 1), *retired = NULL, *images[] = {im};
+    assert(im && im->base == 1);
+    soft_note(im, &t);
+    assert(im->soft_array && g_soft_arrays == 1);
+    capture_retire = &retired;
+    g_live = images;
+    g_nlive = 1;
+    frame = 100;
+    g_ram_avail = 700 * VKTL_MIB;
+    soft_arrays_back(vka_rp_cb());
+    assert(im->soft && !retired);
+    g_ram_avail = 2048 * VKTL_MIB;
+    frame = 159;
+    soft_arrays_back(vka_rp_cb());
+    assert(im->soft && !retired);
+    frame = 160;
+    soft_arrays_back(vka_rp_cb());
+    assert(!im->soft && !im->base && !im->soft_array && !g_soft_arrays && !g_soft_n && retired);
+    assert(!vksoft_has(&g_soft_hard, (uintptr_t)t.mem));
+    g_nlive = 0;
+    g_live = NULL;
+    capture_retire = NULL;
+    img_destroy(retired);
+    g_img_bytes -= im->bytes;
+    img_destroy(im);
+    free(t.mem);
+}

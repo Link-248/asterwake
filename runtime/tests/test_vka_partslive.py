@@ -21,6 +21,7 @@ static void *test_calloc(size_t n, size_t size) { return fail_alloc ? NULL : cal
 #include <stdatomic.h>
 static int opt_saver, opt_ahead;
 static double opt_keep = NAN;
+static int g_pw_room;
 enum { VKA_PW_GFX = 1, VKA_PW_CS };
 static int vka_env_str(const char *k, char *buf, size_t n) {
     assert(!strcmp(k, "DM_VK_PSO_LIBS_AHEAD_MB"));
@@ -259,6 +260,7 @@ int main(int argc, char **argv) {
     la_prewarmed(VKA_PW_CS, 1);
     la_prewarmed(VKA_PW_GFX, 0);
     assert(!la_over_budget());
+    g_pw_room = 1; assert(la_store_limit(NAN) == (opt_ahead ? 0 : 1024)); g_pw_room = 0;
     la_prewarmed(VKA_PW_GFX, 1); opt_saver = 0;
     assert(!la_over_budget());
     opt_saver = 1;

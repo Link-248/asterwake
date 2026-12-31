@@ -665,6 +665,8 @@ int main(void) {
     CHECK(vktl_atlas_shape(1, 0, 0, 0, 1, 1, 0) && vktl_atlas_shape(0, 1, 0, 1, 3, 1, 1) && vktl_atlas_shape(0, 0, 1, 1, 3, 1, 1), "baked lighting: BC5 2D, BC6H and BC7 arrays");
     CHECK(!vktl_atlas_shape(0, 0, 1, 0, 1, 1, 1) && !vktl_atlas_shape(1, 0, 0, 0, 1, 9, 1) && !vktl_atlas_shape(0, 0, 0, 1, 3, 1, 1), "not a menu picture, a material with levels or another format");
     CHECK(vktl_atlas_room(0, 0) && vktl_atlas_room(255 * MIB, GIB) && !vktl_atlas_room(256 * MIB, GIB), "atlases made ahead: a quarter of the limit");
+    CHECK(vktl_atlas_stays(0, 5000, 100) && vktl_atlas_stays(1, 5000, 4881) && !vktl_atlas_stays(1, 5000, 4880) && vktl_atlas_stays(1, 5000, 0),
+          "an atlas a slot names stays, out of RAM only while pool reads still name it");
     CHECK(vktl_ahead_ok(MIB, 0, 0, 0, 0) && vktl_ahead_ok(20 * MIB, 0, 0, 0, 0) && vktl_ahead_ok(MIB, 3 * MIB, 63 * MIB, 0, 0), "textures made at their registration: a large one alone, small ones up to the share");
     CHECK(!vktl_ahead_ok(0, 0, 0, 0, 0) && !vktl_ahead_ok(2 * MIB, 3 * MIB, 0, 0, 0) && !vktl_ahead_ok(2 * MIB, 0, 63 * MIB, 0, 0), "textures made at their registration: not past a prepare's share or the unread bound");
     CHECK(vktl_ahead_ok(MIB, 0, 0, 63, 0) && !vktl_ahead_ok(MIB, 0, 0, 64, 0) && vktl_ahead_ok(MIB, 0, 0, 64, 1) && !vktl_ahead_ok(MIB, 0, 0, 50407, 487), "textures made at their registration: after the trial only as reads earn it");

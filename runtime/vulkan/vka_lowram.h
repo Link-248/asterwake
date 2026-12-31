@@ -46,6 +46,13 @@ static inline int vklr_strong(int saver) { return saver >= 2; }
 // RAM saver by itself, in any game: the player and the profile said nothing (set = DM_VK_RAM_SAVER is in the environment) and RAM is nearly gone, so level 1 comes on for the rest
 // of the run instead of Android closing the game (which turned it on for the next start only: Prefs.ramSaverDefault)
 static inline int vklr_auto(int sw, int set, uint64_t avail) { return sw > 0 && !set && avail && avail < VKLR_STRONG_TIGHT_ON; }
+// 8 GB class with RAM saver Strong, and only with RAM nearly gone: a large array of small textures (vksoft_array_candidate) made then starts at its second level. Once the whole one
+// fits with VKLR_SOFT_ARRAY_BACK to spare it gets its finest level back (vka_tex.c soft_arrays_back), with a gap between the two so it does not come and go
+#define VKLR_SOFT_ARRAY_BACK (1024 * VKTL_MIB)
+static inline int vklr_soft_array(int saver, uint64_t mem_total, uint64_t avail, uint64_t size) {
+    return vklr_strong(saver) && vktl_8gb(mem_total) && avail && vktl_sub(avail, size) < VKLR_STRONG_TIGHT_OFF;
+}
+static inline int vklr_soft_array_back(uint64_t avail, uint64_t size) { return vktl_sub(avail, size) >= VKLR_SOFT_ARRAY_BACK; }
 // What the game needs, measured while it plays (vka_tex.c mem_need), so the next start knows (Prefs.ramSaverDefault reads the note): the process's memory at RAM saver's budget
 // (70 % of RAM) on a device of 12 GB or less is VKLR_NEEDS, and level 1 comes on then too, which has nothing to do below it. Never over half of RAM in VKLR_FITS_SECS of play:
 // VKLR_FITS. A larger device has room and gets no answer
@@ -75,6 +82,14 @@ static inline int vklr_half_map(int saver, int gpu_depth, uint32_t w, uint32_t h
 // Whether rarely used pipelines wait for their first use, 5 to 12 ms each on the drawing thread when their scene comes: with RAM saver on, or on a device of 8 GB or less (MemTotal at
 // most 9 GiB, as Prefs' start rule). ponytail: a guess at who is short of memory; what the pipelines take on the Thor is not measured yet, a small cost makes this Strong's alone
 static inline int vklr_prewarm_pick(int saver, uint64_t mem_total) { return saver > 0 || vktl_8gb(mem_total); }
+// The most pipelines made ahead at a start with this much RAM left (8 GB class, RAM saver Strong): each keeps about 150 KB of driver memory that Android cannot take back, 350 MiB for the 2,648
+// of a whole playthrough of Ocarina of Time, on a device whose 2 GB have to hold the game too. The rest come from the driver's cache at their first use, a few ms each
+#define VKLR_PREWARM_ROOM (2560 * VKTL_MIB)
+static inline uint32_t vklr_prewarm_max(int saver, uint64_t mem_total, uint64_t avail) {
+    if (!vklr_strong(saver) || !vktl_8gb(mem_total) || !avail || avail >= VKLR_PREWARM_ROOM) return UINT32_MAX;
+    uint64_t n = avail / VKTL_MIB / 2;
+    return n > 512 ? (uint32_t)n : 512;
+}
 static inline int vklr_prewarm_pct(int saver) { return vklr_strong(saver) ? VKLR_STRONG_PREWARM_PCT : 12; }
 // The size from which pools are placed by parts: the profile's key where it applies (profile_mb, 0 = none), Strong's, the smaller when both; 0 = the host's default
 static inline int vklr_place_part_mb(int profile_mb, int saver) {

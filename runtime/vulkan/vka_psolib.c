@@ -683,12 +683,12 @@ void la_prewarmed(int kind, int built) {
 }
 static int la_memory(uint64_t t) { return vkpl_memory(&g_pl, t, (uint32_t)VKA_ENV("DM_VK_PREWARM_MEM_MB", 2048), mem_avail_mb); }
 // With a large set of whole pipelines ready, far fewer draws need the libraries guessed from new
-// programs. Leave cold starts and explicit budgets alone. Only the worker stops at this count.
+// programs. After a start cut short for RAM (g_pw_room) their parts would only fill what it left free. Leave cold starts and explicit budgets alone. Only the worker stops at this count.
 static double la_keep_setting(void) { return VKA_ENVF("DM_VK_PARTS_KEEP", NAN); }
 static uint32_t la_store_limit(double keep) {
     int saver = VKA_ENV("DM_VK_RAM_SAVER", 0);
     uint32_t ready = atomic_load(&g_pl_ready);
-    if (saver <= 0 || ready < 2048 || !isnan(keep)) return 0;
+    if (saver <= 0 || (ready < 2048 && !g_pw_room) || !isnan(keep)) return 0;
     static int custom_mb = -1, told;   // one store worker, restart-only size setting
     if (custom_mb < 0) {
         char value[32];

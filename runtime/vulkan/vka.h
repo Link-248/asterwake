@@ -520,7 +520,7 @@ typedef struct vka_img {
     uint8_t gpu_again, gpu_pfb;   // the prune opener until redraw, then for delayed pool feedback only
     _Atomic uint8_t gpu_history, presented;   // read before a frame's first write; holds in present slots past the last CPU read
     // A soft texture's image (vka_soft.h, profile tex_soft): base counts the omitted levels, soft_saved their storage bytes (the stats' soft line)
-    uint8_t soft; uint64_t soft_saved;
+    uint8_t soft, soft_array; uint64_t soft_saved;   // soft_array: whole again as soon as RAM allows (soft_arrays_back)
     uint8_t age_back;       // made again after it went by its age with RAM to spare (vktl_aged): it stays now
     uint64_t made_frame;    // the frame it was made in
     uint8_t saver_recurs;   // made again soon after the RAM saver evicted its texture: the saver takes it only after VKTL_SHIELD_WINDOW frames unused (vka_texlimit.h vktl_gone_*)
