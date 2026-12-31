@@ -196,7 +196,7 @@ runtime/services/hle_sf.c sf_send_locked 72
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1113  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka.h 1112  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -219,7 +219,7 @@ runtime/vulkan/vka_drawbind.c __attribute__ 161
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 134
 runtime/vulkan/vka_enc.c run 70
-runtime/vulkan/vka_exec.c 1470
+runtime/vulkan/vka_exec.c 1469
 runtime/vulkan/vka_exec.c dlss_eval 138
 runtime/vulkan/vka_exec.c exec 216
 runtime/vulkan/vka_exec.c sub_commit 101  # its size on 2026-12-30, when the limits became exact
