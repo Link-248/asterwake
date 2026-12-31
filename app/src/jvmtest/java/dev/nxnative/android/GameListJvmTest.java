@@ -2,6 +2,7 @@ package dev.nxnative.android;
 
 import dev.nxnative.android.settings.Profile;
 import dev.nxnative.android.library.PackCheck;
+import dev.nxnative.android.library.PrepareQueue;
 import dev.nxnative.android.library.Pack;
 import java.io.File;
 import java.io.IOException;
@@ -514,7 +515,7 @@ public final class GameListJvmTest {
         check(Profile.curated(FIX2) != null, "and given back when the job can't be written");
         String job = "/x/" + FIX2 + "-work/ondevice/job.json", keyed = "/x/" + FIX2 + "-work/917504-" + "ab".repeat(32) + "/ondevice/job.json";
         List<String> line = java.util.Arrays.asList(null, "/x/0100000000000000-work/ondevice/job.json", keyed, job);
-        check(Profile.ownJob(FIX2, line, x -> x.getPath().equals(job)) && !Profile.ownJob(FIX2, line, x -> x.getPath().equals(keyed)) && !Profile.ownJob(FIX2, line, x -> false),
+        check(PrepareQueue.ownJob(FIX2, line, x -> x.getPath().equals(job)) && !PrepareQueue.ownJob(FIX2, line, x -> x.getPath().equals(keyed)) && !PrepareQueue.ownJob(FIX2, line, x -> false),
                 "a preparation with the game's own profile that isn't finished keeps the host, one without a profile or a finished one doesn't");
         Profile.owned = id -> false;
         check(Profile.anywayHolds(FIX2), "Try anyway holds where no such pack is");

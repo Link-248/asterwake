@@ -638,12 +638,6 @@ public final class Profile {
     /** Whether this device has a pack of the game that its own host made: that one stays with its host, or it could not be played until all of it is prepared again (NxApp) */
     public static volatile java.util.function.Predicate<String> owned = id -> false;
 
-    /** Whether one of these preparations is of this game with its own profile and goes on (open): its work folder has no build in its name, as a game's without a profile has */
-    public static boolean ownJob(String id, List<String> jobs, java.util.function.Predicate<File> open) {
-        for (String j : jobs) if (j != null && j.endsWith("/" + id + "-work/ondevice/job.json") && open.test(new File(j))) return true;
-        return false;
-    }
-
     /** From now on this game runs on the generic host here, unless it is owned. The choice is kept in a file (curated), so it holds after an app update too. → whether it does */
     public static boolean general(String id) { return general(id, false); }
 
