@@ -71,7 +71,8 @@ public final class DriverChoice {
     // the lock, even after a native crash. A simultaneous live check in another process is not a crash.
     private Reason interrupted(Driver d) {
         File file = marker(d);
-        if (!file.isFile()) return null;
+        // Android can also kill a healthy start for memory. A day later the driver gets another try.
+        if (!file.isFile() || System.currentTimeMillis() - file.lastModified() > 86_400_000L) return null;
         try (RandomAccessFile in = new RandomAccessFile(file, "rw"); FileLock held = in.getChannel().tryLock()) {
             if (held == null) return null;
             int c = in.read();

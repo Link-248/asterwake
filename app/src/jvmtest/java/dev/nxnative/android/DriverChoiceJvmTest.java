@@ -59,6 +59,8 @@ public final class DriverChoiceJvmTest {
         check(crash.driver.system() && crash.reason == DriverChoice.Reason.STOPPED, "death at load even after successful readiness");
         Files.writeString(marker.toPath(), "!");
         check(choice.choose(CUSTOM_A, INSTALLED, List.of(), true, (d, m) -> OK).reason == DriverChoice.Reason.LOAD, "device creation failed");
+        marker.setLastModified(System.currentTimeMillis() - 90_000_000L);
+        check(choice.choose(CUSTOM_A, INSTALLED, List.of(), false, (d, m) -> CUSTOM).driver == CUSTOM_A, "another try a day later");
     }
 
     public static void main(String[] args) throws Exception {
