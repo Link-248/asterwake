@@ -988,9 +988,11 @@ void vka_tex_prepare(VkCommandBuffer cb) {
     for (int k = 0; k < g_ntd; k++) {
         int id = g_tdirty[k]; g_tdflag[id] = 0;
         if (id >= (int)(g_treg[id].img ? g_nimg_slots : g_ntex_slots)) { VRED_ONCE("texture ID %d beyond the table", id); continue; }
-        // Only a new image made by this prepare can have its first fence overestimated
-        // here. Leave earlier images, including those made by a parked part, alone.
-        uint64_t fresh = g_pool_refresh && !g_treg[id].img ? g_treg[id].t.serial : 0;
+        // This prepare's own upload can be dated one past the last reservation.
+        // Check sampled replacements even when later GPU-write refresh is off.
+        // An image already made (possibly by a parked part) keeps its estimate.
+        uint64_t old = g_treg[id].img ? 0 : vkps_serial(&g_sv[0], (uint32_t)id);
+        uint64_t fresh = old && old != g_treg[id].t.serial ? g_treg[id].t.serial : 0;
         if (fresh && map_get(fresh)) fresh = 0;
         uint64_t ser = 0; write_tex(id, cb, &w[nw], &ii[nw], &ser);
         if (fresh && g_tdflag[id]) fresh = 0;   // re-registered while write_tex let go of g_tmu

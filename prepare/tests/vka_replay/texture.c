@@ -129,7 +129,7 @@ int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) { return 0; }
 uint64_t vka_frame(void) { return frame; }
 uint64_t vka_rp_fence(void) { return fence; }
 static unsigned test_pool_flags;
-static int sparse_device, transient, reserved;
+static int sparse_device, dense_pool, transient, reserved;
 static VkDeviceSize actual = 65536;
 int dm_sdk_ounce(void) { return nvn2; }
 uint64_t now_ns(void) { return test_time; }
@@ -150,7 +150,7 @@ uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse) {
     // Simulate re-registration while write_tex has dropped the lock to take a view.
     if (reregister && reregister->holds) g_tdflag[1] = 1;
     if (flags) *flags = test_pool_flags;
-    if (sparse) *sparse = sparse_device;
+    if (sparse) *sparse = sparse_device && !dense_pool;
     return pool_generation;
 }
 const void *nvn_dirty_span(const void *p, size_t size) { return tracked ? p : NULL; }
@@ -230,6 +230,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "park_contents")) park_contents();
     else if (!strcmp(argv[1], "placed_update")) placed_update();
     else if (!strcmp(argv[1], "pending_ids")) pending_ids();
+    else if (!strcmp(argv[1], "replace_slot")) replace_slot(argv[2]);
     else if (!strcmp(argv[1], "destroyed_slots")) destroyed_slots();
     else if (!strcmp(argv[1], "bound_alias")) bound_alias();
     else if (!strcmp(argv[1], "publish_draw")) publish_draw();

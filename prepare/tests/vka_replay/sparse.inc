@@ -160,3 +160,61 @@ static void sparse_floor(void) {
     assert(im && im->base == 1 && im->bfloor == 1 && im->bneed == UINT64_MAX);
     free(im);
 }
+
+static int replacements;
+static void replacement_copy(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout layout,
+                             uint32_t n, const VkBufferImageCopy *r) {
+    assert(cb && src && dst && n == 1 && r->imageExtent.width == 16 && staging[0] == 0x5a);
+    replacements++;
+}
+static void replace_slot(const char *scenario) {
+    int defer = strcmp(scenario, "ready") != 0;
+    sparse_setup();
+    dense_pool = 1;
+    test_pool_flags = NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED;
+    set_number("DM_VK_TEX_WILLNEED", 0);
+    vk.vkGetPhysicalDeviceImageFormatProperties = format_dense;
+    vk.vkCreateImageView = pool_view;
+    vk.vkUpdateDescriptorSets = pool_update;
+    vk.vkCmdCopyBufferToImage = replacement_copy;
+    allow_scratch = 1;
+    block_size = 4096;
+    done = 15;
+    // A prior pool read parked on a later fence, or a part still in flight.
+    prep = !strcmp(scenario, "in_flight") ? 17 : 16;
+    fence = !strcmp(scenario, "parked") ? 17 : 15;
+    vka_tex_pfb_draw();
+    fence = 18;   // last reservation + 1 during worker prepare
+    treg_ent entries[3] = {0};
+    g_treg = entries;
+    g_ntreg = g_ntex_slots = 3;
+    g_pfb_st = pool_state;
+    g_tdflag = registration_dirty;
+    g_set = (VkDescriptorSet)1;
+    g_null_view = (VkImageView)1;
+    tex_t t = {.mem = chain, .pool = &test_pool, .serial = 12,
+               .d = {.target = NVN_TEXTURE_TARGET_2D, .width = 16, .height = 16, .depth = 1,
+                     .samples = 1, .levels = 1, .format = NVN_FORMAT_RGBA8}};
+    nvn_tex_layout(&t.d, &t.L);
+    memset(chain, 0x5a, t.L.size);
+    vka_img *old = &slot_image[1];
+    *old = (vka_img){.serial = 11, .d = t.d, .pool = &test_pool, .pgen = pool_generation};
+    assert(vka_fmt_of(t.d.format, &old->f));
+    assert(vksm_put(&g_smap, old->serial, old));
+    vkps_put(&g_sv[0], 1, (VkImageView)10, old->serial, NULL);
+    entries[1] = (treg_ent){.pgen = pool_generation, .t = t};
+    if (!strcmp(scenario, "existing")) assert(vka_tex_get(&t, vka_rp_cb()));   // already made in a different part
+    pool_state[1] = PFB_WANT;
+    dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, 1);
+    vka_tex_prepare(vka_rp_cb());
+    assert(replacements == 1 && map_get(12) && map_get(12)->im->first_fence == 18);
+    assert(updates == !defer && vkps_serial(&g_sv[0], 1) == (defer ? 11 : 12));
+    assert(g_ntd == defer);
+    if (defer) {
+        done = 18;
+        prep = 19;
+        fence = 20;
+        vka_tex_prepare(vka_rp_cb());
+        assert(!g_ntd && replacements == 1 && updates == 1 && vkps_serial(&g_sv[0], 1) == 12);
+    }
+}

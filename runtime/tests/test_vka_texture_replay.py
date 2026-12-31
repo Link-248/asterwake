@@ -1557,6 +1557,11 @@ int main(void) {
     def test_atlas_feedback(self):
         run_texture("atlas_load")
 
+    def test_first_draw_after_replacing_a_sampled_slot(self):
+        for scenario in ("parked", "in_flight", "existing", "ready"):
+            with self.subTest(scenario=scenario):
+                run_texture("replace_slot", scenario)
+
     def test_slots_of_destroyed_images(self):
         run_texture("destroyed_slots")
 
