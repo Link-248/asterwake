@@ -195,7 +195,8 @@ static void sa_init(void) {
     g_sa_alloc = ms ? module_sym(ms, one) : NULL;
     g_sa_alloc_al = ms ? module_sym(ms, aligned) : NULL;
     if (!g_sa_alloc || !g_sa_alloc_al) { g_sa_alloc = guest_sym(one); g_sa_alloc_al = guest_sym(aligned); }   // Hogwarts Legacy for the Switch 2 has it in another module
-    if (!g_sa_alloc || !g_sa_alloc_al) die("StandardAllocator::Allocate not found in the SDK");
+    if (!g_sa_alloc) die("StandardAllocator::Allocate not found in the SDK");
+    if (!g_sa_alloc_al) return;   // Only the host's extra alignment needs the second overload. The game asked for Allocate(size).
 #ifdef __ANDROID__
     g_sa_big_align = 1;
 #else

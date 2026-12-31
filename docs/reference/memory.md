@@ -344,6 +344,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** the profile gives the region 4064 MB in Engage's 5 GB block, as DRAGON QUEST XI S's (profile key `game_args`). This SDK build aligns regions of 2 MB and more to 2 MB only (`VammManager::AllocateAddressRegion`, `sdk+0x145e00`), so it needs no alignment cut.
 - **Found on:** [FINAL FANTASY RESONANCE](../../titles/0100606026F12000/README.md) (Unreal Engine 5.6.1, SDK 20.5.17). Probed where each new block comes back (`DM_PROBE=main:13fcc`: x0 the block, x21 its size, x8 the region's end): a 1 GB block at boot from a static constructor, +1.5 GB 15 s in, +2.0 GB in the battle, level at +2.03 GB over seven minutes.
 
+### A single StandardAllocator overload
+
+- **Symptom:** the first allocation stops with `StandardAllocator::Allocate not found in the SDK` even though a loaded module exports `Allocate(size)`.
+- **Cause:** the host also required `Allocate(size, alignment)` for every call, even a small block. Only the host's optional 64 KiB alignment uses that overload.
+- **Fix:** `guest/hle_os.c` checks once which overloads exist. When the aligned one is absent the original one-argument call goes straight to its definition for every size. A missing one-argument definition is still fatal.
+- **Check:** `test_console_defaults.py` provides only the ordinary export in main and exercises both small and large requests with alignment enabled. The two-export cases check the alignment and a heap's refusal.
+
 ### Ring heaps cut from a pool at 64 KB alignment
 
 - **Symptom:** write to `0x268` right after the title screen (`main+0x5d6708`, a constructor whose `this` is `0x200`).
