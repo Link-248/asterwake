@@ -6,6 +6,7 @@ import struct
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 import javatext
@@ -412,6 +413,27 @@ class Details extends Panel {
         h = bytearray(128); struct.pack_into('<II', h, 0, 0x4B56534D, 1); h[40:56] = game.encode().ljust(16, b'\0'); struct.pack_into('<II', h, 72, len(ks), 128)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(bytes(h) + b''.join(struct.pack('<Q', k) + bytes(56) for k in ks))
+
+    def test_another_app_version_tries_failures_again(self):
+        # Once per app version, never during a build; what was built, and the count of pairs read, stay
+        d = Path(tempfile.mkdtemp(prefix='layerretry_'))
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        ok, bad, v = '1' * 16, '2' * 16, 'aaaaaaaaaaaa'
+        lib = d / f'lib/v-{v}'
+        (lib / 'results').mkdir(parents=True)
+        for k in (ok, bad): (lib / f'results/{k}.r').write_bytes(b'r')
+        rows = f'#pairs\t32\n{ok}\tok\t{v}\n'
+        (lib / 'built.tsv').write_text(rows + f'{bad}\tfail\t{v}\n')
+        now = int(time.time() * 1000)
+        (d / '.building').write_text('')
+        self.assertEqual(self.java('retry', d, v, 945, now), '0')
+        (d / '.building').unlink()
+        self.assertEqual(self.java('retry', d, v, 945, now), '1')
+        self.assertEqual((lib / 'built.tsv').read_text(), rows)
+        self.assertEqual([p.name for p in (lib / 'results').iterdir()], [f'{ok}.r'])
+        (lib / 'built.tsv').write_text(rows + f'{bad}\tfail\t{v}\n')   # it failed with this app too
+        self.assertEqual(self.java('retry', d, v, 945, now), '0')
+        self.assertEqual(self.java('retry', d, v, 946, now), '1')
 
     def test_mesh_only_pixel_needs_its_vertex_request(self):
         with tempfile.TemporaryDirectory() as tmp:

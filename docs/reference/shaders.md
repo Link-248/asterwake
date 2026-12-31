@@ -1668,5 +1668,6 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Cause:** the host and the translator took six graphics blocks and two compute blocks. The console's driver takes eight of each: it writes compute's eight sizes at control +0xa9 to +0xb0, just before the uniform buffer count. With a block past compute's second in use, every table after it in `c[0]` was also read from the wrong place.
 - **Fix:** general. `nvn_push.h` holds eight and eight. A compute shader that uses blocks 2 to 7 names their sizes in its job (`push_blocks`), and `AMapC0` maps each. Graphics may read `c[30]` and `c[31]` from any stage. The other shaders' jobs and output stay as they were.
 - **Also:** a shader whose image handle for a 64-bit maximum or minimum comes from a register was refused, though the path for it was there.
+- **Players' games:** no game prepares again. A new app version drops the failed rows of the layer's list once (`LayerPending.retryFailures`), so shaders that failed are tried again when the game next runs.
 - **Check:** `test_dmsh_ampere_image_rules.py` runs a compute shader that reads five blocks; `t_android_shlib` covers the host's table.
 - **Open:** no game that uses these blocks was at hand, so none has been run.
