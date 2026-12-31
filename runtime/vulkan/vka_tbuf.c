@@ -9,6 +9,7 @@
 //     written it since the one before) and again after a GPU write into its memory was recorded since its last copy (vka_tbuf_wrote, from the texture code's write
 //     tracking, vka_tex.c gw_add), so it reads what the work before it wrote
 // Unreal Engine 5 reads its per-object data in vertex shaders this way (Orbitals: the title screen's one plane read zeros and was never drawn, the background stayed black).
+// Through the pool, by a handle the shader has: "Buffer textures read through the pool" below.
 // Not done: a buffer texture bound as a storage image (its writes would have to go back to the memory); it reads and writes nothing (logged)
 #include "vka.h"
 #include <pthread.h>
@@ -289,3 +290,37 @@ VkImageView vka_tbuf_image_view_format(int id, uint8_t dim, VkFormat *fmt) {
     return v;
 }
 VkImageView vka_tbuf_image_view(int id, uint8_t dim) { return vka_tbuf_image_view_format(id, dim, NULL); }
+
+// ---------- Buffer textures read through the pool ----------
+// A shader that takes a handle from a buffer of the game's (Unreal Engine 5) reads the texture out of the pool's table, which holds images: a buffer texture's slot held the
+// null view and the shader read zeros. The shaders report the IDs they read (vka_texpool.c pfb_hit); a buffer texture reported gets its image in the slot, copied from the
+// memory again at the start of each submission while it is reported.
+// ponytail: a write recorded in the same submission is seen from the next one on; ending the pass before a draw that reads the pool would show it at once, for a game that needs it
+enum { POOL_IDS = 256, POOL_IDLE = 120 };
+#define POOL_BYTES (32ull << 20)   // copied a submission at most, the IDs reported first before the others
+static struct { int id; uint64_t frame; } g_pool_id[POOL_IDS]; static int g_npool_id;   // (the recording thread alone: vka_tex_prepare)
+static uint64_t g_pool_sub, g_pool_bytes;
+void vka_tbuf_pool_read(int id) {
+    if (!tbuf_mode()) return;
+    int i = 0; while (i < g_npool_id && g_pool_id[i].id != id) i++;
+    if (i == POOL_IDS) { VRED_ONCE("more than %d buffer textures read through the pool: ID %d reads as zeros", POOL_IDS, id); return; }
+    if (i == g_npool_id && !g_npool_id++) VLOGQ(tex, "buffer textures read through the texture pool (first: ID %d): their images are copied from guest memory at each submission", id);
+    g_pool_id[i].id = id; g_pool_id[i].frame = vka_frame();
+}
+int vka_tbuf_pool_id(int k) {   // the k-th of them, 0 at the end; an ID registered for an ordinary texture since is forgotten
+    while (k < g_npool_id && !vka_tex_id_is_buffer(g_pool_id[k].id)) g_pool_id[k] = g_pool_id[--g_npool_id];
+    return k < g_npool_id ? g_pool_id[k].id : 0;
+}
+// The view for its slot, its content copied in cb; none when no shader read it lately (the slot goes back to the null view before the image goes, IDLE)
+VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb) {
+    int i = 0; while (i < g_npool_id && g_pool_id[i].id != id) i++;
+    if (i == g_npool_id) return VK_NULL_HANDLE;
+    tb_t t; int live = vka_tex_id_is_buffer(id) && tbuf_mode() && tb_of(id, &t);
+    if (!live || g_pool_id[i].frame + POOL_IDLE < vka_frame()) { g_pool_id[i] = g_pool_id[--g_npool_id]; return VK_NULL_HANDLE; }
+    if (g_pool_sub != vka_rp_sub()) { g_pool_sub = vka_rp_sub(); g_pool_bytes = 0; }
+    if (g_pool_bytes + t.bytes > POOL_BYTES) { VRED_ONCE("buffer textures read through the pool: over %llu MiB a submission, ID %d (%llu bytes) reads as zeros", POOL_BYTES >> 20, id, (unsigned long long)t.bytes); return VK_NULL_HANDLE; }
+    g_pool_bytes += t.bytes;
+    uint8_t dim = 1 | (t.f.kind == 1 ? DMSH_VK_DIM_UINT : t.f.kind == 2 ? DMSH_VK_DIM_SINT : 0);
+    vka_tbuf_refresh(id, dim, cb);
+    return vka_tbuf_image_view(id, dim);
+}
