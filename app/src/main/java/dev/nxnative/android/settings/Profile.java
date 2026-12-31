@@ -679,7 +679,7 @@ public final class Profile {
             if (curated(p.titleId) != null && (GENERAL.contains(p.titleId) || program(p.titleId) > 0 || new File(new File(registry, p.titleId), "title").isFile())) general(p.titleId);
     }
 
-    /** Only registration after an actual import makes the generic host available for this title. */
+    /** The profile a game runs with here. A title the generic host takes has one without builds until a preparation registers it (register), so a card without its pack offers Prepare */
     public static Profile of(String id) {
         Profile p = curated(id);
         if (p != null || !canGenerate(id)) return p;
@@ -688,7 +688,7 @@ public final class Profile {
             String name = new String(Files.readAllBytes(new File(title, "title").toPath()), StandardCharsets.UTF_8);
             return provisional(id, named(name) ? name : id, "", null);
         } catch (IOException e) {
-            return null;
+            return otherPrograms(id).isEmpty() ? provisional(id, id, "", null) : null;
         }
     }
 
