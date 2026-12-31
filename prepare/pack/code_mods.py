@@ -1,14 +1,28 @@
 """A player's code mods (module replacements and IPS patches) as inputs of a separate pack: checked against the game's modules, never written into the dump."""
 import hashlib
+import os
 import re
+import shutil
 import struct
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
+import game
+
+
+def own_survey(title, work):
+    """A game without a profile: its normal pack's survey stays as it is, and the build with mods works in a copy (its memory size is another, newer tools survey again)"""
+    survey = game.prepared_dir(title)
+    if survey.parent not in game.extra_dirs(): return
+    if survey.is_dir(): shutil.copytree(survey, work / 'survey' / title)
+    os.environ |= {'DM_GAMES_DIR': str(work / 'survey'), 'DM_GAMES_FIRST': '1'}
 
 
 def checked_mod_source(payload, digest):
+    """The module a mod was made for, when it names one (<file>.sha256). Mods made for the console have no such file: their build ID says it (mod_sources)"""
     sidecar = Path(str(payload) + '.sha256')
-    if not sidecar.is_file():
-        raise ValueError(f'{payload}: missing {sidecar.name} with the expected source module SHA-256')
+    if not sidecar.is_file(): return
     with sidecar.open('rb') as f:
         expected = f.read(129)
     if len(expected) > 128:

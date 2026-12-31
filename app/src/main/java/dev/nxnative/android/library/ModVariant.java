@@ -53,6 +53,7 @@ public final class ModVariant {
                 String module = file.getName();
                 if (Mods.patchFile(file)) {
                     module = target(file, builds);
+                    if (module == null) continue;   // a mod brings a patch for each version of the game
                     args.add("--mod-patches");
                 } else if (Mods.moduleName(module) && file.getParentFile().getName().equals("exefs") && file.isFile()) {
                     args.add("--mod-exefs");
@@ -68,6 +69,7 @@ public final class ModVariant {
         selection = Verdict.stamp(id.toString(), BuildConfig.NX_COMMIT + "/" + BuildConfig.NX_DMSH_VK_CHAIN);
     }
 
+    /** The module a patch is for: its folder's name, or the one with the build ID the file is named by. null when this game has no such build */
     private static String target(File file, Map<String, String> builds) throws IOException {
         String dir = file.getParentFile().getName();
         if (Mods.moduleName(dir)) return dir;
@@ -81,7 +83,6 @@ public final class ModVariant {
             if (found != null) throw new IOException(Tx.s(R.string.mods_no_target, file.getName()));
             found = entry.getKey();
         }
-        if (found == null) throw new IOException(Tx.s(R.string.mods_no_target, file.getName()));
         return found;
     }
 

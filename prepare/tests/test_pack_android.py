@@ -299,14 +299,16 @@ class CodeMods(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'output folder|separate --out'):
                 self.pack(out, '--mod-patches', f'main={self.payload}', '--no-shaders')
         for i, (name, expected, why) in enumerate([('main', '0'*64, 'expected source bytes'), ('sdk', self.digest, 'build ID'),
-                                                   ('../main', self.digest, 'existing module'), ('main', None, 'missing')]):
-            if expected: self.guard.write_text(expected)
-            else: self.guard.unlink()
+                                                   ('../main', self.digest, 'existing module')]):
+            self.guard.write_text(expected)
             dest = self.root / f'bad-{i}'
             with self.assertRaisesRegex(SystemExit, why):
                 self.pack(dest, '--mod-patches', f'{name}={self.payload}', '--no-shaders')
             self.assertFalse((dest / 'pack.tsv').exists())
         self.assertEqual({p: p.read_bytes() for p in normal.iterdir() if p.is_file()}, snapshot)
+        self.guard.unlink()   # as every mod made for the console: its build ID says which module it is for
+        self.pack(self.root / 'console', '--mod-patches', f'main={self.payload}', '--no-shaders')
+        self.assertTrue((self.root / 'console/pack.tsv').is_file())
 
     def test_bad_records_and_conflicts(self):
         srcs = {'main': self.exe / 'main'}

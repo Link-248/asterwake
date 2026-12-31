@@ -76,6 +76,11 @@ public final class ModsJvmTest {
         try { Mods.importZip(new ByteArrayInputStream(zip("only/")), root, "Empty.zip"); } catch (IOException e) { empty = true; }
         check(empty, "a zip with no files is refused");
 
+        File full = new File(tmp, "full") { @Override public long getUsableSpace() { return Mods.KEEP_FREE; } };
+        boolean noRoom = false;
+        try { Mods.importZip(new ByteArrayInputStream(zip("a.bin")), full, "Full.zip"); } catch (IOException e) { noRoom = true; }
+        check(noRoom && full.list().length == 0, "no room: refused, nothing left behind");
+
         // the overlay: the mods that are on, in order, as a ':' list; added after the Resolution choice's
         Set<String> off = new TreeSet<>(Collections.singleton("Flat 2"));
         String ov = Mods.overlay(root, off);

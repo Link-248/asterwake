@@ -1182,8 +1182,8 @@ def main():
     ap.add_argument('--made-by', help='who makes this pack, written as its made_by row (the phone\'s pack step: "app <version>"; the launcher then updates the pack\'s code by itself when only the tools changed)')
     ap.add_argument('--in-process', action='store_true', help='run the rewriter in this process, no subprocesses (the phone\'s packer); the shader library must be current or left out')
     ap.add_argument('--modules', help='variant module list, comma-separated in the load order of the original build')
-    ap.add_argument('--mod-exefs', action='append', default=[], metavar='NAME=FILE', help='replace an existing NSO of the same build; FILE.sha256 must contain the original NSO digest')
-    ap.add_argument('--mod-patches', action='append', default=[], metavar='NAME=PATH', help='apply a build-ID-named IPS/IPS32 file or directory before rewriting; each patch needs a .sha256 sidecar naming the source NSO')
+    ap.add_argument('--mod-exefs', action='append', default=[], metavar='NAME=FILE', help='replace an existing NSO of the same build; a FILE.sha256 beside it names the digest of the original NSO')
+    ap.add_argument('--mod-patches', action='append', default=[], metavar='NAME=PATH', help='apply a build-ID-named IPS/IPS32 file or directory before rewriting; a .sha256 file beside a patch names the digest of the source NSO')
     a = ap.parse_args()
     modded = a.modules is not None or bool(a.mod_exefs or a.mod_patches)
     mod_work = None
@@ -1255,7 +1255,8 @@ def main():
         work = Path(mod_work.name) if modded else work_dir(out, app)
         title = f'{app:016X}'
         # A title without shader tables of its own is prepared from its files, as the launcher does it: with a survey of this build in a folder beside the pack
-        if not modded and not game.extra_dirs() and not (game.find_dir(title) / 'shader_map.tsv').is_file():
+        if modded: code_mods.own_survey(title, work)
+        if not game.extra_dirs() and not (game.find_dir(title) / 'shader_map.tsv').is_file():
             os.environ |= {'DM_GAMES_DIR': str(work / 'profiles' / f'{a.program}-{ver}'), 'DM_GAMES_FIRST': '1'}
         profile = game.prepared_dir(title)
         if profile.parent in game.extra_dirs():
@@ -1269,14 +1270,13 @@ def main():
             except (ValueError, OSError) as e: raise Error(f'split source verification failed: {e}') from None
         nros = {}
         nro_work = work   # the collected NROs go to the pack's work folder (work_dir), as the shaders (upstream 77f35219); a generated profile's may be NX_PACK_WORK
-        if generated and modded: raise Error('code mods require a registered module layout')
         if generated:
             import android_profile
             roots = game.extra_dirs()
             if len(roots) != 1 or not roots[0].is_absolute():
                 raise Error(f'{title}: an unlisted game needs one absolute private DM_GAMES_DIR for this build')
             if os.environ.get('DM_GAME', title) != title: raise Error(f'{title}: dump does not match the selected game')
-            nro_work = Path(os.environ.get('NX_PACK_WORK', roots[0].parent))
+            if not modded: nro_work = Path(os.environ.get('NX_PACK_WORK', roots[0].parent))   # (the app's process can still name the last job's: a modded build stays in its own folder)
             if not a.keep_code:
                 stage('surveying the game modules and RomFS')
                 nros = collect_nros(exe, romfs, nro_work, a.in_process)
