@@ -235,6 +235,10 @@ static void test_mixed_bindings(void) {
     dmsh_vk_bind t[] = {{.kind = DMSH_VK_KIND_UNKNOWN, .desc = 4, .binding = 268, .flags = DMSH_VK_BF_NOSLOT, .reg = -1, .dim = 5}, {.kind = DMSH_VK_KIND_UNKNOWN, .desc = 3, .binding = 269, .reg = -1}};
     CHECK(vka_needs_names(t, 2) && vka_mixed_bindings(module, end, t, 2) == 1 && t[0].kind == DMSH_VK_KIND_TEX_UBO && t[0].reg == 4 && t[0].off == 0xa8 && !(t[0].flags & DMSH_VK_BF_NOSLOT), "a buffer texture whose handle is in c[7]");
     CHECK(vka_unplaced(t, 2) == &t[1] && !vka_unplaced(t, 1), "what stays without a place");
+    dmsh_vk_entry cs = {.stage = DMSH_VK_STAGE_CS, .bind_count = 2}, ps = {.stage = DMSH_VK_STAGE_FS, .bind_count = 2};
+    dmsh_vk_bind im[] = {{.kind = DMSH_VK_KIND_IMG_UBO, .reg = 1}, {.kind = DMSH_VK_KIND_IMG, .flags = DMSH_VK_BF_NOSLOT, .reg = -1, .count = 32}};
+    CHECK(vka_shlib_unplaced_image(&cs, im) && !vka_shlib_unplaced_image(&ps, im), "a compute shader whose image has no slot is translated again");
+    cs.bind_count = 1; CHECK(!vka_shlib_unplaced_image(&cs, im), "an image named in a uniform buffer has its place");
     CHECK(!vka_mixed_source("fp_t2d_cb7_0", &bank, &offset, &sampler), "direct UBO");
     CHECK(!vka_mixed_source("fp_t_cb196610_1056805A", &bank, &offset, &sampler), "both handles in c2");
     vka_bstate state = {0};
