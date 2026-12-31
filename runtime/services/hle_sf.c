@@ -279,7 +279,7 @@ static Result sf_send_locked(sf_session *s, uint32_t h, uint32_t *m, uint64_t si
     unsigned key = (obj & 0xff) << 16 | (cmd & 0xffff);   // log each object / command once
     int first = s->seen != key; s->seen = key;
     uint32_t copy = reply.copy;
-    if (!audio && s->answer) res = s->answer(cmd & 0xffff, &copy);
+    if (!audio && s->answer) res = s->answer(cmd, &copy);   // CMIF uses the whole command word, only the log key above is shortened
     if (!audio && ((first && LOG_ON(hle)) || trace)) LOG("sf: %s object %u command %u (%u data words in): %s%s", s->name, obj, cmd, ndw, res ? "fails" : "success, zeroed output", copy ? ", a copied handle" : "");
     // The response: no descriptors. Without a handle there is no special header, so the data words start at +8; a copied handle takes a special header (its copy count) and the handle,
     // so they start at +0x10. The CMIF part starts at +0x10 either way (16-byte aligned); everything after the headers up to the buffer's end reads as zero

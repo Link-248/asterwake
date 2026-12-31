@@ -80,6 +80,7 @@ int main(void) {
     h_sf_Close(copy); h_sf_Close(any);
     CHECK(h_sf_Connect(&any, "fsp-srv") == RES_OK && any, "the file system service opens");
     CHECK(request(any, m, 1) == RES_OK && m[6] == RES_OK, "and takes the process");
+    CHECK(request(any, m, 0x10001) == RES_OK && m[6] == 0x202u, "a full command word ending in 1 is not SetCurrentProcess");
     CHECK(request(any, m, 51) == RES_OK && m[6] == 0x202u && request(any, m, 51) == RES_OK && m[6] == 0x202u, "but nothing else: path not found, which a game survives"); h_sf_Close(any);
     setenv("DM_SF_REFUSE", "1", 1);
     CHECK(h_sf_Connect(&any, "chat:u") == 0xe15u && h_sf_Connect(&any, "olsc:u") == RES_OK, "DM_SF_REFUSE: only the services with answers are served");
@@ -138,6 +139,7 @@ int main(void) {
     CHECK(h_cam_Context(&cam) == RES_OK && cam, "the camera context is a host session");
     CHECK(request(cam, m, 3) == RES_OK && m[4] == 0x4f434653 && m[6] == RES_OK && !(m[1] >> 31), "initializing the camera library: success");
     CHECK(request(cam, m, 29) == RES_OK && m[6] == 0x7c4u && !(m[1] >> 31), "querying the device: 0x7c4, no camera device");
+    CHECK(request(cam, m, 0x10015) == RES_OK && m[6] == 0x7c4u && !(m[1] >> 31), "only command 21 returns an event");
     CHECK(events == 0, "no event made for a failing command");
     CHECK(request(cam, m, 21) == RES_OK, "the camera's event");
     CHECK(m[1] >> 31 && (m[2] >> 1 & 15) == 1 && (m[2] & 1) == 0 && (m[2] >> 5 & 15) == 0, "special header: one copy handle, no process ID, no move handle");

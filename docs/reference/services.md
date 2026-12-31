@@ -47,6 +47,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** diff the undefined dynamic symbols of the two `main` modules before the first run, and read the call sites before choosing answers: Mario only reads the count from `PopOpenUsers` and falls back to `TryOpenPreselectedUser` on 0, and only counts add-on content when running on a Switch 2. The host answers as a Switch 1 with no amiibo and no add-on content (`hle_sdk16.c`, `hle_account.c`, `hle_misc.c`).
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md) (update 1.2.1).
 
+### A service answered another command with the same low bits
+
+- **Symptom:** a file service can report success with no object, or a camera service can hand out a copied event on an unrelated request.
+- **Cause:** CMIF carries a 32-bit command ID at SFCI +8. `sf_send_locked` passed only its low 16 bits to the service. For example, 0x10001 became SetCurrentProcess and 0x10015 became the camera event request.
+- **Fix:** `hle_sf.c` dispatches the entire word, as the audio service already does. The shortened value is only for suppressing repeated log lines.
+- **Check:** `t_sf` sends both pairs of commands. Only 1 sets the process and only 21 returns the camera event.
+
 ### Game-linked HIPC clients of system services
 
 - **Symptom:** abort in `sm::Initialize` under `sf::hipc::InitializeHipcServiceResolution`, right after the first frames (from `main+0x5b8198`); since that fix, `[RED] sf: the game connects to service <name> itself, which the host does not serve`, then an abort with `Result=0xe15` (`caps:su` in Super Smash Bros. Ultimate's single-player mode, `notif:a` when Fit Boxing 3 opens its Settings).
