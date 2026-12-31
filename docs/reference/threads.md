@@ -176,6 +176,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 ## Synchronization and address arbitration
 
+### Unknown address arbiter operations
+
+- **Symptom:** a refused operation changes a synchronization word or puts a thread to sleep.
+- **Cause:** an unknown `WaitForAddress` type fell through to the less-than test. An unknown `SignalToAddress` type followed the increment-and-wake path.
+- **Fix:** check the 32-bit operation before accessing the word or wait queue. Types outside 0–3 for a wait or 0–2 for a signal return InvalidEnumValue (0xF001).
+- **Check:** `t_thread_answers` exercises each upper bound and −1, checks that a refused signal leaves the word alone, then decrements and increments it with supported operations.
+
 ### `SignalToAddress` type 2 with count ≤ 0
 
 - **Symptom:** none seen; found while investigating [Fire Emblem Engage](../../titles/0100A6301214E000/README.md)'s demo crash, which it did not change (that was the address-space shortage, [Size-aligned regions exhaust the alias address space](memory.md#size-aligned-regions-exhaust-the-alias-address-space)).

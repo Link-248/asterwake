@@ -1779,9 +1779,10 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         regs[0] = 0; return 1;
     }
 
-    case 0x34: {  // WaitForAddress(x0 address, w1 type, x2 value, x3 timeout): 0 wait if less than, 1 decrement if less than then wait, 2 wait if equal, 3 wait if the 64-bit value is equal
-        // (Horizon 18; SDK 19's nn::os::WaitForAddress(const long*, long) uses it, which before fell into the 32-bit less-than test)
-        thr_t *t = cur(); uint64_t addr = regs[0]; int type = (int)regs[1]; int32_t val = (int32_t)regs[2];
+    case 0x34: {  // WaitForAddress: 0 less than, 1 decrement if less than then wait, 2 equal, 3 equal on 64 bits (Horizon 18)
+        uint64_t addr = regs[0]; uint32_t type = (uint32_t)regs[1]; int32_t val = (int32_t)regs[2];
+        if (type > 3) { regs[0] = R_BAD_ENUM; return 1; }
+        thr_t *t = cur();
         pthread_mutex_lock(&G);
         int64_t r; uint32_t v = ld32(addr);
         int ok = type == 3 ? ld64(addr) == regs[2] : type == 2 ? (int32_t)v == val : (int32_t)v < val;
@@ -1794,20 +1795,19 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         regs[0] = (uint64_t)r; return 1;
     }
     case 0x35: {  // SignalToAddress(x0 address, w1 type, w2 value, w3 count): 0 wake, 1 increment if equal and wake, 2 if equal modify the value by waiter count and wake
-        uint64_t addr = regs[0]; int type = (int)regs[1]; int32_t val = (int32_t)regs[2]; int cnt = (int)regs[3];
+        uint64_t addr = regs[0]; uint32_t type = (uint32_t)regs[1]; int32_t val = (int32_t)regs[2]; int cnt = (int)regs[3];
+        if (type > 2) { regs[0] = R_BAD_ENUM; return 1; }
         pthread_mutex_lock(&G);
-        int nw = 0; for (thr_t *w = g_wait; w; w = w->next) if (w->wkind == 3 && w->waddr == addr) nw++;
         int64_t r = 0;
         if (type != 0) {
             int32_t nv = val + 1;
             if (type == 2) {
-                // Waking all (count <= 0) with waiters subtracts 2, not 1 (mesosphere KAddressArbiter::SignalAndModifyByWaitingCountIfEqual; Ryujinx and yuzu agree).
-                // It used to subtract 1: Unity's (Engage) job fences decide from this value whether jobs are done, waiters were let through early, and the particle geometry job disagreed with the main thread's counts and wrote out of bounds (indices into texture objects, writes to a null pointer).
+                // KAddressArbiter::SignalAndModifyByWaitingCountIfEqual subtracts 2 when waking all waiters. A decrement of 1 can let job fences pass early.
+                int nw = 0; for (thr_t *w = g_wait; w; w = w->next) if (w->wkind == 3 && w->waddr == addr) nw++;
                 if (cnt <= 0) nv = nw > 0 ? val - 2 : val + 1;
                 else nv = nw == 0 ? val + 1 : nw <= cnt ? val - 1 : val;
             }
-            uint32_t e = (uint32_t)val;
-            if (!cas32(addr, &e, (uint32_t)nv)) r = R_BAD_STATE;
+            uint32_t e = (uint32_t)val; if (!cas32(addr, &e, (uint32_t)nv)) r = R_BAD_STATE;
         }
         if (!r) { int n = 0;
             for (thr_t *w; (cnt <= 0 || n < cnt) && (w = pick(3, addr)); n++) wake(w, 0); }
