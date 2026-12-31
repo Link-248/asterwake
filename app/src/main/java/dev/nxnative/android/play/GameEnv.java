@@ -469,7 +469,7 @@ public final class GameEnv {
         public void applyOverrides(TouchControls controls) {
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
             if (!App.testApp() && user.removeIf(kv -> kv.startsWith("DM_TEST_CRASH="))) unknownNotes.add("[nxlaunch] DM_TEST_CRASH not taken: the test app only");
-            // Per-game GPU diagnostics. Honor Debug logs and explicit user overrides.
+            if (Prefs.takeGpuLost(act, id)) env.add("DM_VK_CRUMBS=2");   // the graphics chip stopped in the last run. Below, the same for good: Debug logs and the player's own lines win
             if (Setting.GPU_DIAGNOSTICS.get(act, id)) {
                 env.add("DM_VK_CRUMBS=2");
                 if (ThorProfile.OOT.equals(id)) env.add("DM_VK_GRID_TRACE=2");

@@ -1033,6 +1033,7 @@ class ProgressTest {
         int optInt(String k) { return optInt(k, 0); }
         String toString(int n) throws IOException { StringWriter w = new StringWriter(); store(w, null); return w.toString(); }
     }
+    static class JobHistory { static void add(JSONObject o, String change) {} static String lines(JSONObject o) { return ""; } }
     static class Job {
         String gpuStepText() { return "preparing"; }
         File file; JSONObject o = new JSONObject();
@@ -1051,7 +1052,7 @@ class ProgressTest {
         boolean codeOnly() { return !driver; }
         Job(File f) throws IOException { file = f; if (file.isFile()) o.load(new StringReader(Files.readString(file.toPath()))); }
         void notAnotherApps(File f, JSONObject s) {}
-        String state() { return o.getProperty("state", "running"); }
+        String state() { return o.getProperty("state", "running"); } String reason() { return ""; }
         boolean gpuPhase() { return gpu && driver && !"done".equals(state()); }
         int active = PACK;
         int current() { return active; }

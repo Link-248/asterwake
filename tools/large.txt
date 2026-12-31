@@ -61,7 +61,7 @@ app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
 app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
 app/src/ondevice/java/dev/nxnative/android/PackService.java step 405  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
-app/src/ondevice/java/dev/nxnative/android/library/Job.java 1386  # its size on 2026-12-30, when the limits became exact
+app/src/ondevice/java/dev/nxnative/android/library/Job.java 1385  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
 app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2217
 platform/android/ondevice/spv_words.c drop 61
@@ -168,7 +168,7 @@ runtime/guest/crash.c on_crash 126
 runtime/guest/hle_svc.c 1335  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_svc.c svc_dispatch 383  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_thread.c 1980
-runtime/guest/hle_thread.c svc_thread_dump 106
+runtime/guest/hle_thread.c svc_thread_dump 91
 runtime/guest/hle_thread.c svc_thread_impl 305
 runtime/guest/loader.c 1112  # its size on 2026-12-30, when the limits became exact
 runtime/guest/loader.c read_layout 73

@@ -468,12 +468,9 @@ public final class Job {
         try {
             if ("done".equals(state)) resetProgress();   // a later driver pass can reuse this job
             else if (!"running".equals(state)) clearGpuStarts();
+            if (!state.equals(state()) || reason != null && !reason.equals(reason())) JobHistory.add(o, "job " + state + (reason == null ? "" : " " + reason));
             o.put("state", state).put("reason", reason == null ? "" : reason).put("error", error == null ? "" : error);
-            o.remove("reason_detail");
-            o.remove("go_on");
-            o.remove("error_detail");
-            o.remove("fix");
-            o.remove("fail_apk");
+            for (String old : new String[]{"reason_detail", "go_on", "error_detail", "fix", "fail_apk"}) o.remove(old);
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -561,6 +558,7 @@ public final class Job {
                 if (crash(s) != null) out.append(" crash=").append(crash(s));
             }
         }
+        out.append(JobHistory.lines(o));
         if (!reason().isEmpty()) out.append("\nreason=").append(reason()).append(' ').append(reasonDetail());
         if ("failed".equals(state())) out.append("\nfix=").append(fix()).append("\n").append(error()).append('\n').append(failureDetail());
         return out.toString();
@@ -626,6 +624,7 @@ public final class Job {
 
     public synchronized void stepState(String s, String state) {
         try {
+            if (!state.equals(stepState(s))) JobHistory.add(o, s + " " + stepState(s) + " to " + state);
             JSONObject j = step0(s).put("state", state);
             if ("pack".equals(s) && !"done".equals(state)) o.remove("gpu_complete");
             if (state.equals("running")) {   // a step that starts again: what an earlier run of it last said is not what this one does

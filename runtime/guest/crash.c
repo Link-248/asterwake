@@ -67,9 +67,8 @@ static void check_frame_stall(uint64_t now) {
     if (frame != last_frame || epoch != last_epoch) {
         last_frame = frame; last_epoch = epoch; since = now; dumps = 0; pending = 0;
     }
-    if (!frame) return;
-    uint64_t idle = (now - since) / 1000000000ull;
-    if (dumps < 3 && idle >= (uint64_t)g_dump_seconds + after[dumps]) {
+    uint64_t idle = (now - since) / 1000000000ull, start = frame ? 0 : 50;   // before its first frame a game may still load or make shaders
+    if (dumps < 3 && idle >= (uint64_t)g_dump_seconds + start + after[dumps]) {
         LOG("[RED] stall: no frame presented for %llu s (dump %u of 3)", (unsigned long long)idle, ++dumps);
         crash_gpu_dump();
         void (*wait_dump)(void) = atomic_load(&g_wait_dump);
@@ -80,7 +79,7 @@ static void check_frame_stall(uint64_t now) {
 }
 void crash_watch_stalls(uint64_t (*frame)(void), int (*dump)(void)) {
     const char *s = getenv("DM_STALL_DUMP");
-    int seconds = s ? atoi(s) : 0;
+    int seconds = s ? atoi(s) : PLAT_ANDROID ? 10 : 0;   // on a phone always: a report of a frozen game or a black screen then says what every thread waited for
     if (seconds <= 0) return;
     g_dump_seconds = (unsigned)seconds;
     g_dump_frame = frame; g_dump_threads = dump;
@@ -89,7 +88,7 @@ void crash_watch_stalls(uint64_t (*frame)(void), int (*dump)(void)) {
 static void *watchdog_main(void *arg) {
     (void)arg;
     for (;;) {
-        usleep(250000);
+        usleep(g_watch_stall ? 250000 : 1000000);
         // Read the last progress time first, then read now: reading in the opposite order, if the game thread happens to record progress between the two reads, last is newer than now and now − last underflows as unsigned into "no progress since second 18446744073",
         // which is misjudged on the spot as a hang and exits (accept inv_drag_out, local load 11, the watchdog thread was switched out between the two reads). Reading this way gives last ≤ now; and if the clock ever wraps around it is not judged either
         uint64_t last = atomic_load(&g_watch_last_ns), now = watch_now_ns();
@@ -137,7 +136,7 @@ void dm_backtrace(uint64_t fp) {
         uint64_t w[2];
         if (plat_mem_read((uint64_t)fp, w, sizeof w)) break;
         uint64_t nfp = w[0], ra = w[1];
-        off("", ra);
+        off("", dm_code_addr(ra));
         if (nfp <= fp) break;
         fp = nfp;
     }
@@ -231,6 +230,12 @@ static void crash_fault_where(int sig, const siginfo_t *si, uint64_t esr, uint64
 #endif
     for (int i = 0; i < g_nfault_explain; i++) g_fault_explain[i](si->si_addr);
 }
+// The instruction that faulted and the four before it: with the registers they say which pointer was wrong, also for a game nobody here has
+static void crash_code(uint64_t pc) {
+    uint32_t w[5];
+    if (pc < 16 || (pc & 3) || plat_mem_read(pc - 16, w, sizeof w)) return;
+    fprintf(stderr, "[dm] code up to pc: %08x %08x %08x %08x %08x\n", w[0], w[1], w[2], w[3], w[4]);
+}
 static void on_crash(int sig, siginfo_t *si, void *uc_) {
     ucontext_t *uc = uc_;
     if (sig == SIGTRAP && g_trap_hook && g_trap_hook(uc)) return;
@@ -306,7 +311,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     for (int i = 0; ftrylockfile(stderr); i++) {
         if (i < 100) { usleep(10000); continue; }
         char b[256]; int n = snprintf(b, sizeof b, "[dm] CRASH sig=%d (stderr held for 1 s, no dump)", sig);
-        uint64_t at[2] = {PLAT_UC_PC(uc), PLAT_UC_LR(uc)};
+        uint64_t at[2] = {PLAT_UC_PC(uc), dm_code_addr(PLAT_UC_LR(uc))};
         for (int k = 0; k < 2; k++) { module_t *m = module_of((void *)at[k]);
             n += m ? snprintf(b + n, sizeof b - n, " %s=%s+%#llx", k ? "lr" : "pc", m->name, at[k] - (uint64_t)m->base) : snprintf(b + n, sizeof b - n, " %s=%#llx", k ? "lr" : "pc", at[k]); }
         n += snprintf(b + n, sizeof b - n, "\n");
@@ -315,7 +320,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     }
     funlockfile(stderr);
     fprintf(stderr, "[dm] CRASH sig=%d", sig);
-    off("addr", (uint64_t)si->si_addr); off("pc", PLAT_UC_PC(uc)); off("lr", PLAT_UC_LR(uc));
+    off("addr", (uint64_t)si->si_addr); off("pc", PLAT_UC_PC(uc)); off("lr", dm_code_addr(PLAT_UC_LR(uc)));
     fprintf(stderr, " sp=%#llx\n", (unsigned long long)PLAT_UC_SP(uc));
     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, (unsigned long long)PLAT_UC_X(uc, i), i % 6 == 5 ? "\n" : " ");
     fprintf(stderr, "\n");
@@ -328,7 +333,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         for (int k = 0; k < 6; k++) off("", w[k]);
         fputc('\n', stderr);
     }
-    dm_backtrace(PLAT_UC_FP(uc));
+    crash_code(PLAT_UC_PC(uc)); dm_backtrace(PLAT_UC_FP(uc));
     // Stack scan: when the frame chain is broken (a return address was overwritten, pc = lr lands on garbage) the backtrace prints nothing; scan 512 words up from sp and list everything that resolves to a module / host symbol (nearest callers first)
     {   uint64_t sp = PLAT_UC_SP(uc);   // The frame just popped (when a return address was overwritten, the bad value and the leftovers of whatever overwrote it sit below sp)
         fprintf(stderr, "[dm] fp=%#llx  0x100 bytes below sp:", (unsigned long long)PLAT_UC_FP(uc));
@@ -337,7 +342,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     {   uint64_t sp = PLAT_UC_SP(uc); int n = 0;
         fprintf(stderr, "[dm] stack scan sp=%#llx:", (unsigned long long)sp);
         for (int i = -32; i < 512 && n < 24 && sp && !(sp & 7); i++) {
-            uint64_t v = ((uint64_t *)sp)[i]; Dl_info di;
+            uint64_t v = dm_code_addr(((uint64_t *)sp)[i]); Dl_info di;
             if (v < 0x100000000ull || (v & 3)) continue;
             int mod = -1; for (int k = 0; k < g_nmod; k++) { uint64_t b = (uint64_t)(uintptr_t)g_mod[k].base; if (v >= b && v < b + g_mod[k].size) mod = k; }
             if (mod >= 0) { fprintf(stderr, " [%+d]%s+%#llx", i * 8, g_mod[mod].name, (unsigned long long)(v - (uint64_t)(uintptr_t)g_mod[mod].base)); n++; }

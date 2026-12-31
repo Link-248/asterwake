@@ -207,7 +207,7 @@ class GameSettingsPage(unittest.TestCase):
         prefs, setting = (SRC / 'Prefs.java').read_text(encoding='utf-8'), (SRC / 'Setting.java').read_text(encoding='utf-8')
         cleared = set(re.findall(r'"(\w+)"', prefs.split('RESET_TOO = {')[1].split('};')[0]))
         kept = {'lp_mode', 'opt_', 'ndsr_seen', 'layer_explained', 'big_pages', 'save_migrated', 'shader_update_dismissed',   # reset by a line of its own, or a note of the app's
-                'save_initialized', 'own_rate', 'cheats_on', 'mods_off', 'edition_program1', 'lp_'}
+                'save_initialized', 'gpu_lost', 'own_rate', 'cheats_on', 'mods_off', 'edition_program1', 'lp_'}
         self.assertEqual(sorted(set(re.findall(r'gameKey\("(\w+)"', prefs)) - cleared - kept), [])
         stays = [m[1] for m in re.finditer(r'= (?:game|both)\("(\w+)".*?;\n', setting, re.S) if '.kept()' in m[0]]
         self.assertEqual(sorted(stays), ['companion_screen', 'env', 'layer_build'])

@@ -569,6 +569,13 @@ public final class Prefs {
     }
     /** Android stopped the game for memory while it was played (ExitWatch.end) */
     public static void memoryKilled(Context c, String titleId) { if (titleId != null) of(c).edit().putBoolean(gameKey("ram_saver_killed", titleId), true).commit(); }
+    /** The graphics chip stopped in this game's last run: its next start leaves marks that say which part of the picture it was in (once; they cost a little speed) */
+    public static void gpuLost(Context c, String titleId) { if (titleId != null) of(c).edit().putBoolean(gameKey("gpu_lost", titleId), true).apply(); }
+    public static boolean takeGpuLost(Context c, String titleId) {
+        boolean lost = of(c).getBoolean(gameKey("gpu_lost", titleId), false);
+        if (lost) of(c).edit().remove(gameKey("gpu_lost", titleId)).commit();
+        return lost;
+    }
     /** What the host measured of the game's memory (vka_tex.c mem_need): ExitNotice.NEEDS, FITS or UNMEASURED. Begun anew by Reset to defaults */
     static java.io.File memoryFile(Context c, String id) { return new java.io.File(autoNote(c, id).getPath() + ".mem"); }
     static int memoryNote(Context c, String id) {

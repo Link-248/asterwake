@@ -45,6 +45,11 @@ final class ReportPicture {
             decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             decoder.setTargetSize(Math.max(1, (int) (w * scale)), Math.max(1, (int) (h * scale)));
         });
+        return of(bitmap, bytes);
+    }
+
+    /** A picture of at most 1280 pixels a side, which this call takes over */
+    static ReportPicture of(Bitmap bitmap, ByteArrayOutputStream bytes) throws IOException {
         byte[] jpeg;
         BitmapFactory.Options options = new BitmapFactory.Options();
         try {

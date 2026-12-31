@@ -21,22 +21,26 @@ int main(void) {
     crash_watch_stalls(frame, dump_threads);
     crash_set_wait_dump(dump_graphics);
 
-    poll_at(100, 0);   // no first frame
+    poll_at(100, 0); poll_at(151, 0); poll_at(152, 1);   // no first frame: 50 s more
+    threads = graphics = 0;
     ticket = 1;
-    poll_at(110, 0); poll_at(111, 0); poll_at(112, 1);
-    poll_at(121, 1); poll_at(122, 2); poll_at(151, 2); poll_at(152, 3); poll_at(200, 3);
+    poll_at(210, 0); poll_at(211, 0); poll_at(212, 1);
+    poll_at(221, 1); poll_at(222, 2); poll_at(251, 2); poll_at(252, 3); poll_at(300, 3);
     ticket++;
-    poll_at(201, 3); poll_at(203, 4);
+    poll_at(301, 3); poll_at(303, 4);
     crash_watch_hold(1);
-    poll_at(250, 4);
+    poll_at(350, 4);
     crash_watch_hold(0);
-    poll_at(251, 4); poll_at(252, 4); poll_at(253, 5);
+    poll_at(351, 4); poll_at(352, 4); poll_at(353, 5);
     crash_watch_hold(1); crash_watch_hold(0);   // both transitions between polls
-    poll_at(300, 5); poll_at(302, 6);
+    poll_at(400, 5); poll_at(402, 6);
     busy = 1;
-    check_frame_stall(312000000000ull);
+    check_frame_stall(412000000000ull);
     assert(graphics == 7 && threads == 6);
     busy = 0;
-    poll_at(313, 7); poll_at(314, 7);
+    poll_at(413, 7); poll_at(414, 7);
+    // a signed return address loses only its code
+    assert(dm_code_addr(0x7a715b1a68) == 0x7a715b1a68 && dm_code_addr((uint64_t)(uintptr_t)main) == (uint64_t)(uintptr_t)main);
+    assert(dm_code_addr((uint64_t)(uintptr_t)main | 0x007a000000000000ull) == (uint64_t)(uintptr_t)main);
     puts("Frame stall timing, repeat limit and resume passed");
 }
