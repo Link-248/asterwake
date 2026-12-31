@@ -62,7 +62,7 @@ def main():
                     run(tree, 'prepare/pack/split_android.py', source, main_file, package, *tables, DM_GAME=title, DM_GAMES_DIR=str(work / 'new/survey'), DM_GAMES_FIRST='1',
                         DM_SPLIT_TARGETED='0', DM_SPLIT_SELECTED='0', DM_SPLIT_DUMP=str(game), NX_PACK_WORK=str(work / name), NX_PACK_VERSION=str(newest))
                     found[name] = files(out)
-                bad |= differs('shaders found', 'DM_SHADERS_VERSION', found['old'], found['new'])
+                bad |= differs('shaders found', 'DM_SEARCH_VERSION', found['old'], found['new'])
                 keys = [r[3] for r in (l.split('\t') for l in tables[0].read_text().splitlines()) if len(r) == 5 and len(r[3]) == 16]
                 print(f'{len(keys)} shaders found', flush=True)
                 keys = [keys[i * len(keys) // a.shaders] for i in range(min(a.shaders, len(keys)))]

@@ -633,6 +633,9 @@ public final class GameListJvmTest {
         File stamp = new File(new File(initial.profile.gamesDir, tid), "split.tsv");
         write(stamp, "game\t" + tid + "\ninputs\t123456abcdef\ncount\t3\n");
         check(Pack.profileFor(pack.dir, tid).shaderTotal == 3 && Profile.of(tid).shaderInputs.isEmpty(), "shader metadata belongs only to its build");
+        check(Pack.profileFor(pack.dir, tid).searchOld("202612310001") && !Profile.of(tid).searchOld("202612310001"), "a search without a version is searched again, a game not searched yet is not");
+        write(stamp, "game\t" + tid + "\ninputs\t123456abcdef\ncount\t3\nsearch\t202612310001\n");
+        check(!Pack.profileFor(pack.dir, tid).searchOld("202612310001") && Pack.profileFor(pack.dir, tid).searchOld("202701010001"), "searched once for each search version");
         File lib = new File(pack.dir, "shaders/v-c0ffee000001/dmsh_vk.lib"), lost = new File(lib.getParentFile(), "failed.tsv");
         write(lib, library(tid, 2));
         check(Pack.libraryProblem(pack.dir, tid) != null && Pack.incomplete(pack.dir, tid) == null, "a library that lacks a shader of the scan with no word about it is refused");

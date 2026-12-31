@@ -16,6 +16,7 @@ sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import android_profile
 import dmsh_chain
 import game
+import versions
 
 FOUND = 'shaders.found'   # beside the tables: a search of this build found shaders
 TABLES = ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')
@@ -46,7 +47,6 @@ def publish_none(g, pkg, outputs):
 def publish(g, pkg, sources, unreadable=0):
     if len(sources) != len(TABLES): raise ValueError('a provisional split requires the map, facts and both shader pair tables')
     marker = g.table('split.tsv')
-    marker.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=g.dir, prefix='.tables-') as td:
         tmp = Path(td)
         for name, src in zip(TABLES, sources): shutil.copyfile(src, tmp / name)
@@ -75,10 +75,12 @@ def publish(g, pkg, sources, unreadable=0):
             if any(len(row) != 2 or not keys.issuperset(row) for row in records(tmp / name)):
                 raise ValueError(f'invalid pair of shader keys in {name}')
         android_profile.gamedump.settle()
+        marker.unlink(missing_ok=True)
         for name in TABLES: os.replace(tmp / name, g.table(name))
         if g.get('graphics') == 'unknown': android_profile.replace_value(g, 'graphics', 'nvn')
         stamp = f'game\t{g.id}\ninputs\t{dmsh_chain.inputs(g)}\ncount\t{len(keys)}\n'
         if unreadable: stamp += f'unreadable\t{unreadable}\nreader\t{reader}\n'
+        stamp += f'search\t{versions.SEARCH}\n'
         (tmp / marker.name).write_text(stamp, encoding='utf-8')
         android_profile.gamedump.settle()   # the tables are in place on storage before the marker says so
         os.replace(tmp / marker.name, marker)
@@ -132,10 +134,8 @@ def main():
     if g.get('provisional', '') != '1' or g.dir.parent not in [p.resolve() for p in game.extra_dirs()]:
         raise ValueError('shader discovery requires a private provisional game profile')
     marker = g.table('split.tsv')
-    old = marker.read_bytes() if marker.is_file() else None
     # shaders of an earlier search of this build: its list, its note (a new survey empties the list) or the pack's library (PackService)
     had = has_rows(g.table(TABLES[0])) or g.table(FOUND).is_file() or os.environ.get('DM_SPLIT_HAD') == '1'
-    marker.unlink(missing_ok=True)
     from romfs import Path as DumpPath
     exe = DumpPath(sys.argv[2]).parent
     observed = android_profile.module_headers(exe)
@@ -178,7 +178,7 @@ def main():
     if not has_rows(Path(sys.argv[4])):
         try: empty_scan(g, had, reasons)
         except (Exception, SystemExit):
-            if old is not None and has_rows(g.table(TABLES[0])): marker.write_bytes(old)   # the earlier search stands
+            if not has_rows(g.table(TABLES[0])): marker.unlink(missing_ok=True)   # else the earlier search stands
             raise
     publish(g, Path(sys.argv[3]), [Path(p) for p in sys.argv[4:8]], unreadable)
 

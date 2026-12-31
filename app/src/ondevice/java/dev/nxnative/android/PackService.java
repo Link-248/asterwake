@@ -984,6 +984,7 @@ public final class PackService extends Service {
                 }
                 if (!j.codeOnly() && j.next() >= Job.SHADERS && Ondevice.retrySearch(this, p)) {
                     stepLog(j, p.asksAll ? "the previous search found no shaders, checking again with this app's readers"
+                            : p.searchOld(BuildConfig.NX_SEARCH_VERSION) ? "an older app version searched this game: this one searches it again and keeps the finished shaders"
                             : "an older app version left " + p.unreadable + " file(s) out of the shader search: this one tries them before it goes on");
                     j.stepState("split", "pending");
                     j.stepState("shaders", "pending");
@@ -1572,8 +1573,8 @@ public final class PackService extends Service {
         PackEngine.setenv("DM_REWRITE_J", String.valueOf(budget.rewrite));
         PackEngine.setenv("NX_PACK_JOBS", String.valueOf(workers));
         PackEngine.setenv("J", s.equals("split") ? "1" : String.valueOf(workers));   // the split's J is its process pool: 1 = in this process
-        File lists = Pack.libraryOf(pack);   // (a list of shader pairs by an older rule needs every file read again)
-        PackEngine.setenv("DM_SPLIT_MISSING", new File(splitScan, SPLIT_UNREAD).isFile() && (lists == null || !ShaderLibs.pairsOld(lists)) ? "1" : "0");
+        File lists = Pack.libraryOf(pack);   // (a list of shader pairs by an older rule, or an older search, needs every file read again)
+        PackEngine.setenv("DM_SPLIT_MISSING", new File(splitScan, SPLIT_UNREAD).isFile() && j.profile() != null && j.profile().search.equals(BuildConfig.NX_SEARCH_VERSION) && (lists == null || !ShaderLibs.pairsOld(lists)) ? "1" : "0");
         PackEngine.setenv("DM_SPLIT_HAD", !Pack.libraryVersions(pack).isEmpty() ? "1" : "0");   // a search that finds no shader is then a fault, not a game without a reader (split_android.py)
         PackEngine.setenv("DM_SPLIT_RESUME", splitScan.getPath());   // the split's kept scan results (only shader_split.py reads it)
         // the dump the split's RomFS is of: a program n > 0 (a Switch 2 Edition's program 1) keeps its shaders in its application's add-ons, which the split then

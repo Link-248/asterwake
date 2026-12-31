@@ -27,7 +27,7 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 
 - **Symptom:** A prepared game still lacks programs that a fresh search of the same files finds after an update.
 - **Cause:** An earlier scan could finish with some programs missing and no unreadable files. The reader digest protects resumed searches, but a completed library can still appear current.
-- **Fix:** After an app update, the search runs again for games with files it could not read. Other missing programs are made while playing or by a new preparation. `DM_SHADERS_VERSION` stays: raising it makes every game translate all its shaders again.
+- **Fix:** Raise `DM_SEARCH_VERSION` when the search finds more programs or pairs. `split.tsv` names the version that searched a game. The app then searches each prepared game once more in the background and makes only the shaders its library lacks. The earlier result stays until the new one is published, so the game can be played meanwhile. `DM_SHADERS_VERSION` stays: raising it makes every game translate all its shaders again.
 - **Check:** Compare a known archive and the same stages in a previously unreadable container. Check the program keys and pairs as well as the translated bytes for matching inputs.
 
 ### Large archives repeat the search for compressed data

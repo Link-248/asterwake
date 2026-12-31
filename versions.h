@@ -11,3 +11,6 @@
 #define DM_CODE_VERSION "202612310002"
 // What preparation finds out about a game by itself (prepare/pack/android_profile.py). Games are then surveyed again at their next preparation.
 #define DM_SURVEY_VERSION "202612310001"
+// What the search finds in a game's files (prepare/shaders/shader_split.py and its readers). Raise it when it finds more shaders or pairs in files it could read before.
+// Prepared games are then searched once more in the background, and only the shaders they lack are made.
+#define DM_SEARCH_VERSION "202612310001"

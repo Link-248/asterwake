@@ -277,6 +277,16 @@ class PrepareShared(unittest.TestCase):
         self.none_found('an earlier search', DM_SPLIT_HAD='1')
         self.assertFalse(self.marker.exists())
 
+    def test_a_repeated_search_leaves_the_result_until_it_has_its_own(self):   # without it the game could not be played meanwhile
+        shared(self.rom, 'Game.utoc', LIB, pixel(1))
+        self.publish(); before = self.marker.read_bytes()
+        self.assertIn(f'search\t{split_android.versions.SEARCH}\n'.encode(), before)
+        def stopped(**_):
+            self.assertEqual(self.marker.read_bytes(), before)
+            raise SystemExit('stopped')
+        with patch.object(shader_split, 'main', stopped), self.assertRaisesRegex(SystemExit, 'stopped'): self.publish()
+        self.assertEqual(self.marker.read_bytes(), before)
+
     def publish_after_reader(self):
         shared(self.rom, 'Game.utoc', LIB, pixel(1))
         rows = self.publish()
@@ -1166,7 +1176,7 @@ class PrepareShared(unittest.TestCase):
         pak_file(self.rom / 'Game.pak', [(cache, b'cache' + table[:-1])])
         with patch.object(split_decoder, 'oodle_ask', return_value=(a, False)):
             with self.assertRaisesRegex(SystemExit, 'incomplete shader table.*1 of 2'): self.publish()
-        self.assertFalse(self.marker.exists())
+        self.assertIn('count\t2\n', self.marker.read_text())   # the earlier search stands
 
     def test_only_try_anyway_publishes_with_a_refused_declared_shader(self):
         self.mark_decoder()
@@ -1175,6 +1185,7 @@ class PrepareShared(unittest.TestCase):
         for name in ('Engine/GlobalShaderCache-X.bin', 'Plugin/Shaders/Library.bin'):
             with self.subTest(name=name):
                 pak_file(self.rom / 'Game.pak', [('Content/M.uexp', inline(pixel(1))), (name, table)])
+                self.marker.unlink(missing_ok=True)
                 with patch.object(split_decoder, 'oodle_ask', return_value=(None, False)):
                     with self.assertRaisesRegex(SystemExit, 'unreadable.*' + name): self.publish()
                     self.assertFalse(self.marker.exists())

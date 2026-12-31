@@ -29,6 +29,7 @@ public final class Profile {
     public boolean noShaders;   // the scan found that the game draws with Vulkan or OpenGL and brings its own shaders: no library (split.tsv "none")
     public boolean asksAll;   // the scan finished and found no shader (a container no reader knows): the game starts without a library and the layer builds everything it asks for
     public boolean openGl;   // it draws with OpenGL (split.tsv "api"): the start unpacks Mesa for it (MesaGl)
+    public String search = "";   // the search that found the shaders (split.tsv, versions.h DM_SEARCH_VERSION)
     public String reader = "";   // app commit for omitted files, empty-<reader version> for a complete search that found no shaders
     public int unreadable;   // the files and parts a generated profile's scan could not read and left out (split.tsv, prepare/pack/split_android.py)
     public boolean generated;
@@ -759,10 +760,13 @@ public final class Profile {
         return null;
     }
 
+    /** Whether the search of this app version (now) may find more shaders in files an older version searched to the end (versions.h DM_SEARCH_VERSION) */
+    public boolean searchOld(String now) { return generated && shaderTotal > 0 && !search.equals(now); }
+
     private static Profile provisional(String id, String name, String builds, File games) {
         String inputs = "";
         int total = 0, unreadable = 0;
-        String reader = "";
+        String reader = "", search = "";
         boolean none = false, gl = false, asksAll = false;
         if (games != null) {
             File stamp = new File(new File(games, id), "split.tsv");
@@ -780,6 +784,7 @@ public final class Profile {
                     asksAll = total == 0 && !none && unreadable > 0;   // (split_android.py publish)
                     if (total > 0 || none || asksAll) inputs = rows.get("inputs");
                     reader = rows.getOrDefault("reader", "");
+                    search = rows.getOrDefault("search", "");
                 }
             } catch (IOException | NumberFormatException e) {
                 // The split publishes its marker last. It may still be preparing or need a retry.
@@ -789,6 +794,7 @@ public final class Profile {
         p.generated = true;
         p.unreadable = unreadable;
         p.reader = reader;
+        p.search = search;
         p.noShaders = none;
         p.asksAll = asksAll;
         p.openGl = gl;

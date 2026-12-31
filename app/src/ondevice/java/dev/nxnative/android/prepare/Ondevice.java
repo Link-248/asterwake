@@ -659,6 +659,7 @@ public final class Ondevice {
 
     /** A complete search can find no shaders. Retry it when the reader changes. Actual omissions and older profiles still retry on each app update. */
     public static boolean retrySearch(Context c, Profile p) {
+        if (p != null && p.searchOld(BuildConfig.NX_SEARCH_VERSION)) return true;
         if (p == null || !p.generated || p.unreadable <= 0 || p.reader.equals(BuildConfig.NX_COMMIT)) return false;
         if (!p.asksAll || !p.reader.startsWith("empty-")) return true;
         String key = PackNative.reader(c);
@@ -666,8 +667,8 @@ public final class Ondevice {
     }
 
     /**
-     * Whether an older app version left files of this game out of its search (Pack.incomplete) and this one has not tried them: the search runs again, over those files alone
-     * where its results were kept (PackService.dropScan), and only shaders the pack lacks are made. Reads files: off the main thread
+     * Whether an older app version searched this game (Profile.searchOld), or left files out (Pack.incomplete) that this one has not tried: the search runs again, for files left out over those
+     * alone where its results were kept (PackService.dropScan), and only shaders the pack lacks are made. Reads files: off the main thread
      */
     static boolean unreadOld(Context c, File dump, File packDir, String titleId) {
         Profile p = Pack.profileFor(packDir, titleId);

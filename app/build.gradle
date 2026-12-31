@@ -313,6 +313,7 @@ android {
         // A library of another version with this library version plays while the shader update makes this version's (ShaderLibs.playable, as vka_shader.c lib_load)
         buildConfigField 'String', 'NX_DMSH_VK_ABI', "\"${versionOf('LIBRARY')}\""
         buildConfigField 'String', 'NX_CODE_VERSION', "\"${versionOf('CODE')}\""
+        buildConfigField 'String', 'NX_SEARCH_VERSION', "\"${versionOf('SEARCH')}\""
         buildConfigField 'String', 'NX_PACK_ENGINE', "\"$nxPackEngine\""
         // The DM_ switches some part of this build reads (docs/env_switches.tsv, which tools/env_switches.py keeps current), space-separated: a user line naming
         // another DM_ variable gets a [RED] line in the game's log (Readiness.unknownSwitches; GitHub #40 had DM_VK_PS0_ASYNC, a zero for the O)

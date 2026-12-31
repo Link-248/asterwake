@@ -1593,6 +1593,7 @@ class ProgressTest {
         panel = (SERVICE.parent / 'Ondevice.java').read_text()
         engine = (SERVICE.parent / 'PackNative.java').read_text()
         stamp = engine[engine.index('    static String reader(Context c)'):engine.index('    static void packInterrupt()')]
+        old, = [line for line in (launcher_src.APP / 'main/java/dev/nxnative/android/Profile.java').read_text().splitlines() if 'boolean searchOld(' in line]
         home = panel[panel.index('\n    }', panel.index('static boolean pairsOld(')) + 6:panel.index('        Job adopt(DumpCheck.Result r, File pack)')]
         missing = service.index('                if (p == null || p.shaderInputs.isEmpty())')
         retry = service[service.index('                if (', service.index('\n                }', missing)):service.index('            }\n            if (j.needsPublishedGpuPass(this))')]
@@ -1600,8 +1601,11 @@ class ProgressTest {
             src = Path(d) / 'Reader.java'
             src.write_text("""import java.io.*;
 import java.nio.charset.StandardCharsets;
-class BuildConfig { static String NX_COMMIT = "new"; }
-class Profile { boolean generated = true, asksAll; int unreadable; String reader; }
+class BuildConfig { static String NX_COMMIT = "new", NX_SEARCH_VERSION = "2"; }
+class Profile {
+    boolean generated = true, asksAll; int unreadable, shaderTotal; String reader = "", search = "";
+""" + old + """
+}
 class Context {
     String stamp = "1234567890abcdef";
     Context getAssets() { return this; }
@@ -1659,6 +1663,11 @@ public class Reader extends Context {
         if (!Ondevice.refresh(this, null, new Pack()).shaders) throw new AssertionError("changed reader");
         p.reader = "old";
         if (!Ondevice.refresh(this, null, new Pack()).shaders) throw new AssertionError("legacy scan");
+        p.asksAll = false; p.unreadable = 0; p.shaderTotal = 3;   // searched to the end
+        p.search = "1";
+        if (!Ondevice.refresh(this, null, new Pack()).shaders) throw new AssertionError("older search");
+        p.search = "2";
+        if (Ondevice.refresh(this, null, new Pack()).needed()) throw new AssertionError("searched twice by the same search");
         Pack.profile = null;
         if (Ondevice.refresh(this, null, new Pack()).needed()) throw new AssertionError("no profile");
         check(-1, 0, "old", false, false);

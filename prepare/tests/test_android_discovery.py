@@ -232,7 +232,6 @@ class Discovery(unittest.TestCase):
         android_profile.replace_value(other, 'graphics', 'ambiguous')
         self.assertNotEqual(pack_android.run_in_process(REPO / 'prepare/pack/split_android.py', args, {'DM_GAME': other.id}, log), 0)
         self.assertIn('multiple guest graphics APIs', log.read_text())
-        self.assertFalse(other.table('split.tsv').exists())
 
     def test_32bit_game(self):   # its code is translated (prepare/rewrite/arm32_module.py), the survey is the same
         p = self.exe / 'main.npdm'; b = bytearray(p.read_bytes()); b[0xc] = 0; p.write_bytes(b)
@@ -536,7 +535,7 @@ class Discovery(unittest.TestCase):
                 self.assertEqual(result, 4, log.read_text())
                 self.assertIn('survey tools changed', log.read_text())
                 scan.assert_not_called()
-                self.assertFalse(g.table('split.tsv').exists())
+                self.assertEqual(g.table('split.tsv').read_text(), 'previous split')   # the game plays on with it
                 self.assertEqual(list(split.iterdir()), [])
                 g = self.discover()
                 self.assertEqual(g.get('survey_revision'), android_profile.generator_revision())
@@ -563,7 +562,7 @@ class Discovery(unittest.TestCase):
         tables[1].write_text(key + '\t{}\n'); tables[2].touch(); tables[3].touch()
         split_android.publish(g, pkg, tables)
         self.assertEqual(dict(r.split('\t') for r in g.table('split.tsv').read_text().splitlines()),
-                         {'game': g.id, 'inputs': dmsh_chain.inputs(g), 'count': '1'})
+                         {'game': g.id, 'inputs': dmsh_chain.inputs(g), 'count': '1', 'search': split_android.versions.SEARCH})
         tables[2].write_text(f'{key}\tbad-key\n')
         with self.assertRaisesRegex(ValueError, 'invalid pair'): split_android.publish(g, pkg, tables)
-        self.assertFalse(g.table('split.tsv').exists())
+        self.assertIn('count\t1\n', g.table('split.tsv').read_text())   # the earlier search stands
