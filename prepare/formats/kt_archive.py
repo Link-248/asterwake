@@ -1,17 +1,17 @@
 """Koei Tecmo RDB entries and LINKDATA indices."""
-import struct
-from archive_fields import red
-from romfs import os
+import contextlib, struct
+from archive_fields import read_window, red
+from romfs import mapped_bytes, os, uncache
 
 
 IDRK, PDRK = b'IDRK0000', b'PDRK0000'
-def idrk_entries(d):
+def idrk_entries(d, start=0):
     """Koei Tecmo RDB data files (Hyrule Warriors: Age of Calamity: asset/*.rdb.bin*, asset/data/*.file) are a run of IDRK entries: 'IDRK0000', u64 entry length, u64 stored length, u64 length,
     u32 0, u32 file KTID, u32 type KTID, u32 flags, a few parameter words, and the stored data at the end of the entry. Entries follow each other directly, some after padding (to 64 KB).
     ROMANCE OF THE THREE KINGDOMS 8 REMAKE's RDB (0002/root.rdb and system.rdb, indexed by .rdx) keeps the entries in .fdata files named by KTID, each starting with 'PDRK0000' and u64 0x10
     (its length), and in data/*.file as before; its entries have u32 1 or 0 where Age of Calamity's have 0, and pad to 16 bytes.
     → (start of the stored data, its end, flags, its inflated length) for each entry"""
-    o = 0
+    o = start
     while o + 0x30 <= len(d):
         if d[o:o + 8] != IDRK:
             o = d.find(IDRK, o)
@@ -21,6 +21,22 @@ def idrk_entries(d):
         if esz < 0x30 or csz > esz - 0x30: red(f'IDRK entry at {o:#x}: an entry of {esz:#x} bytes with {csz:#x} stored')
         yield o + esz - csz, o + esz, struct.unpack_from('<I', d, o + 0x2c)[0], struct.unpack_from('<Q', d, o + 0x18)[0]
         o += esz
+
+def idrk_windows(f):
+    """Keep the archive's offsets, but release its resident pages after a window of complete entries.
+    The next header can follow padding and the last entry can extend beyond the window."""
+    start, window = 0, read_window()
+    while True:
+        with mapped_bytes(f) as d:
+            size = len(d)
+            for a, b, flags, n in idrk_entries(d, start):
+                yield d, a, b, flags, n
+                if b - start >= window: break
+            else: b = size
+        if size < window: return
+        with contextlib.suppress(OSError): uncache(d, start, min(b, size))
+        if b >= size: return
+        start = b
 
 def idrk_data(d, a, b, flags, head=None, sink=None):
     """An entry's data. Flag 0x100000 alone = zlib in chunks (Age of Calamity): u32 stored length + a zlib stream each, a zero length ends; the chunks inflate to at most 16 KB.

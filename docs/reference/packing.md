@@ -324,6 +324,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** At the first group of a new import, log the previous batch and busy key counts, the total held back, whether marker transfer was blocked and the number of recorded crashes. The batch runs one key at a time. A key left busy by an isolated compile is held out of speculative work. The markers alone cannot identify a memory kill. Compare them with Android’s exit reason.
 - **Check:** `test_vka_parts_queue` ends a process in a group of three and its successor on the second key alone. The third process reports one busy key and only that key is held.
 
+### The shader search loses memory partway through an IDRK archive
+
+- **Symptom:** Progress within one large file advances for a while, then Android ends the process for memory. The next search starts that file over.
+- **Cause:** The IDRK reader walks the entries in file order. Even when each inflated container had been released, the pages read from the outer mapping stayed in the process until the last entry.
+- **Fix:** Release the mapping and advise the file cache after a window of complete entries. Resume at the previous entry’s end so the reader still handles padding, a crossing entry and absolute shader offsets. A single entry may use more than a window.
+- **Check:** `test_split_stream` checks that the previous mapping is closed before the next one is used and compares every result across a padded boundary with the single mapping.
+
 ### GPU preparation finishes and then starts again with the same driver
 
 - **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.
