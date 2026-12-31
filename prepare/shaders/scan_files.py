@@ -31,6 +31,7 @@ from shader_godot import godot
 from shader_haxe import MARK as HAXE_MARK
 from shader_kpk import contents as kpk
 from shader_lnk import lnk
+import shader_local_zip
 from shader_lspk import lspk
 from shader_members import indexed_stream
 from shader_monolith import arh_shaders
@@ -54,7 +55,7 @@ from shader_tgp import tgp
 from shader_tiger import TAFS, tiger
 from shader_unity import unity_shaders
 from shader_unreal import UE_IO, UE_LEGACY, _PAKS, close_paks, ue3_file, ue_io_shaders, ue_legacy_shaders
-from shader_zip import zip_shaders
+from shader_zip import local_range, zip_shaders
 from split_decoder import DecoderServiceError, ForParent, restart_decoder
 from ue3 import ue3_package
 
@@ -198,6 +199,9 @@ def scan_open(args, ext, stream):
 
 
 def scan_range(path, rel, head, job, found, trees):
+    if job[0] == shader_local_zip.LOCAL:
+        extra = local_range(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
     if job[0] == DATNX:
         extra = datnx_range(path, rel, job[1], found)
         return rel, uniq_keys(found), var_pairs(found), extra or trees
@@ -298,16 +302,19 @@ def stream_empty(stream, head, path):
         prefix += stream.read(unmarked.BACK - len(prefix))
         if raw_pieces.possible(prefix, size, stream): return False
     # Read to EOF even for a texture so a short read or damaged frame still fails the scan.
+    local = split_config.GENERIC and (head[:4] == shader_local_zip.SIGNATURE or path.endswith('/main') or shader_local_zip.store(path))
+    overlap = shader_local_zip.OVERLAP if local else 15
     n, piece = len(prefix), prefix
     while True:
         if not texture:
             if may_hold_shaders(piece): return False
+            if local and shader_local_zip.ENTRY.search(piece): return False
             if split_config.GENERIC and path.endswith('/main') and (HAXE_MARK in piece or b'KPKl' in piece or b'bKPK' in piece): return False
             if split_config.GENERIC and (GFX_MAGIC in piece or CS_MAGIC in piece or any(r.search(piece) for r in GEN_STREAMS)): return False
         chunk = stream.read(min(scan_windows.SCAN_WINDOW, 1 << 20))
         if not chunk: return n == size
         n += len(chunk)
-        piece = piece[-15:] + chunk if not texture else b''   # SUMO_NX, the longest marker, has 16 bytes
+        piece = piece[-overlap:] + chunk if not texture else b''   # retain every possible split marker
 
 def scan_whole(path, rel, head, found, trees, stream):   # scan_file_in for a file no archive reader took: mapped when large, else read whole, decoded by its first bytes, then scanned
     if head and head[:4] != ZSTD_MAGIC and (path.lower().endswith('.pak') or os.path.getsize(path) >= min(split_config.LARGE_FILE, split_config.WORKER_FILE)):

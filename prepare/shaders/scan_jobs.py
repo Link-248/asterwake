@@ -7,6 +7,7 @@ from scan_errors import no_format
 from shader_archives import CRA, cpk_jobs, cra_jobs, mvgl_jobs, pkz_jobs, smash_arc_jobs, trpfs_jobs, ttdat_jobs
 from shader_capcom import kpka_jobs
 from shader_datnx import datnx_jobs
+from shader_local_zip import local_jobs, store
 from shader_monolith import arh_jobs
 from shader_mt import mt_jobs
 from shader_octane import OCTANE
@@ -211,8 +212,10 @@ def scan_jobs(files, want=None, mains=(), nros=(), archive_sizes=None):
     tg_jobs, tigers = indexed(tiger_jobs, [(p, r) for p, r in files if r.lower().endswith('.tiger')], bad) if split_config.GENERIC else ([], set())
     mt, parts = indexed(mt_jobs, [(p, r) for p, r in files if r.endswith(('.mt', '.mt.index'))], bad) if split_config.GENERIC else ([], set())
     nx, datnx = indexed(datnx_jobs, [(p, r) for p, r in rest if r.lower().endswith('.datnx') and p not in tts], bad) if split_config.GENERIC else ([], set())
-    big += mv_jobs + tt_jobs + tg_jobs + mt + nx + bad
     taken = mvgls | tts | tigers | parts | datnx
+    local, stores = indexed(local_jobs, [(p, r) for p, r in files if store(r) and p not in taken], bad, want=want) if split_config.GENERIC else ([], set())
+    big += mv_jobs + tt_jobs + tg_jobs + mt + nx + local + bad
+    taken.update(stores)
     files = [(p, r) for p, r in files if p not in taken]
     if want is not None: big, files = [j for j in big if j[1] in want], [f for f in files if f[1] in want]
     return big, files

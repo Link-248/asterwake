@@ -240,6 +240,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Read the network extent after the one NDSR pack. The ROUL wrapper and a standalone network table use the same checks on the compute stage, workgroup and code lengths.
 - **Check:** `prepare/tests/test_split_networks.py` covers nested tables, overlap, workgroup limits and the distinction between pack and network programs.
 
+### Local ZIP shader records outside the directory
+
+- **Symptom:** A store or executable contains individual ZIP entries, but preparation misses their shaders.
+- **Cause:** A central directory can be absent or cover only the entries after a shader record. The compressed body has its own stage and two lengths.
+- **Fix:** Read complete local entries within the search budget. Check the entry name, decompressed size, checksum, wrapper, control and stage together. Split large indexed stores into ranges and give each header one owner.
+- **Check:** A record split across a range boundary appears once. A bad checksum produces one `[RED]` line with the record offset and leaves the neighboring programs available.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

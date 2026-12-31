@@ -4,7 +4,8 @@ from game_archives import ZIP, zip_member
 from romfs import open
 from shader_blob import scan_blob
 from shader_cpck import cpck
-from shader_generic import GenState, gen_add, gen_loose, gen_why
+from shader_generic import GenState, Held, gen_add, gen_loose, gen_results, gen_stage, gen_why
+import shader_local_zip
 from shader_glslc import glslc_shaders
 from shader_key import CTL_MAGIC, nvn2_ctl
 from shader_objects import VIPER_GLSLC
@@ -13,17 +14,35 @@ from shader_program import CS_MAGIC, shader_sig, skey, stage_pairs
 from shader_sdc import padded, sdc
 
 
+def local_range(path, rel, job, out):
+    state = GenState(job[2], False)
+    records = Held()
+    records.extend(shader_local_zip.scan_range(path, rel, job, state, gen_stage))
+    programs, issue = gen_results(state, records, '/' + rel)
+    gen_add(out, programs)
+    if issue:
+        print(f'[RED] {issue}', flush=True)
+        return 'unreadable', issue
+
+
 def zip_jobs(candidates, parts=64):
     """Every member of every zip archive in ranges of about equal length (Portal: the whole game in game.zip, 41,416 members, 4.6 GB inflated, Deflate or stored; its GLSLC outputs are the
     221 nxcontent/nvsb/*.nvsb files, but no name is relied on). → ([(path, rel, (ZIP, members)), …], the zip paths). An archive zipfile cannot read is scanned as one file, as before"""
-    zs = []
+    zs, prefixes = [], {}
     for p, r in candidates:
         try:
             with open(p, 'rb') as source, zipfile.ZipFile(source) as z:
                 infos = z.infolist()
-                if split_config.GENERIC: check_prefix(source, infos)
+                if split_config.GENERIC:
+                    check_prefix(source, infos)
+                    first = min((i.header_offset for i in infos), default=z.start_dir)
+                    if first and shader_local_zip.starts_with_entry(source): prefixes[p] = first
                 zs.append((p, r, [(i.filename, i.file_size) for i in infos if not i.is_dir()]))
-        except (zipfile.BadZipFile, NotImplementedError, OSError, ValueError) as e: print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
+        except (zipfile.BadZipFile, NotImplementedError, OSError, ValueError) as e:
+            if split_config.GENERIC and isinstance(e, zipfile.BadZipFile):
+                with open(p, 'rb') as source:
+                    if shader_local_zip.starts_with_entry(source): continue   # the loose reader reports the entry itself
+            print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
     jobs, step = [], sum(n for _, _, es in zs for _, n in es) / parts
     for p, r, es in zs:
         cur, size = [], 0
@@ -31,6 +50,7 @@ def zip_jobs(candidates, parts=64):
             cur.append(nm); size += n
             if size >= step: jobs.append((p, r, (ZIP, tuple(cur)))); cur, size = [], 0
         if cur: jobs.append((p, r, (ZIP, tuple(cur))))
+        if p in prefixes: jobs.extend(shader_local_zip.ranges(p, r, prefixes[p]))
     return jobs, {p for p, _, _ in zs}
 
 def zip_stage_ok(st, ctl, code):
@@ -75,6 +95,11 @@ def zip_shaders(path, rel, names, out, lost, *, indexed=False):
         for nm in names:
             label, d, n = f'/{rel}/{nm}', b'', len(out)
             with lost.part(label): d = read_member(z, nm)
+            if split_config.GENERIC and d[:4] == shader_local_zip.WRAPPER and (m := shader_local_zip.NAME.fullmatch(nm.encode())):
+                with lost.part(label):
+                    item = label, *shader_local_zip.program(d, m[1], gen_stage)
+                    raw.extend(gen_results(GenState(len(d), False), [item], label)[0])
+                continue
             if indexed and d[8:12] == CTL_MAGIC:
                 with lost.part(label):
                     p = octane(d, label)
