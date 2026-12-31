@@ -38,6 +38,22 @@ static void tick_rate(int core, uint64_t rate) {
     want("one CPU second on its core", dm_thread_ticks(SELF, core, &res), rate);
     fixed_us = 0;
 }
+static void dump_caller(void) {
+    thr_t *self = cur(), retired = {.mport = self->mport, .exited = 1, .handle = self->handle + 1};
+    int fds[2], err = dup(2);
+    assert(err >= 0 && !pipe(fds) && dup2(fds[1], 2) == 2);
+    close(fds[1]);
+    thr_bt(&retired);
+    thr_bt(self);
+    fflush(stderr);
+    assert(dup2(err, 2) == 2);
+    close(err);
+    char actual[128], expected[128];
+    int n = snprintf(expected, sizeof expected, "[dm] thread dump on guest handle %#x\n", self->handle);
+    assert(read(fds[0], actual, sizeof actual) == n && !memcmp(actual, expected, n));
+    close(fds[0]);
+}
+
 static void masks(uint32_t h, int ideal, uint64_t mask) { want("GetThreadCoreMask", svc(0x0E, 0, 0, h, 0, 0, 0), 0); want("ideal core", (uint32_t)R[1], (uint32_t)ideal); want("core mask", R[2], mask); }
 // A Switch 2 game's file names cores 0 to 5: every one of them takes a thread and is told back, and the next one is refused (Red Dead Redemption turned forever on its search for one)
 static int six_cores(void) {
@@ -72,6 +88,7 @@ int main(void) {
     plat_slots_init(); guest_thread_init(); svc_thread_main_init();
     tick_rate(1, 19200000);
     address_types();
+    dump_caller();
 
     // The main thread is where the file puts it
     want("main thread's priority", (svc(0x0C, 0, SELF, 0, 0, 0, 0), R[1]), 45); masks(SELF, 1, 2);
