@@ -1006,6 +1006,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Check:** `app/tests/test_android_gametask.py` (`ResumedBeforeStart`).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game) (AYN Thor, 2026-11-24; fixed in 0.3.51-aw51, not yet run on the phone).
 
+### Android: the app stops responding when the player leaves a game or comes back
+
+- **Symptom:** Android closes the game as not responding just after its screen went or came back. The last lines are the play time ("foreground this run"), sometimes `Android refused to hold the game`.
+- **Cause:** `nxhost_lifecycle` drained the graphics on the app's UI thread: it waited for the submit or present under way and for the GPU, and saved the pipeline cache, without a limit. Android waits 5 s. `nxhost_paused` and the audio focus calls waited on the same lock.
+- **Fix:** `runtime/shell/launcher.c` suspends and resumes on a thread of its own; the UI thread waits 2 s for it at most. `GameActivity.onStop` asks for the background hold first.
+- **Check:** `runtime/tests/t_android_joypair.c` (graphics that take 600 ms to drain). Not seen on a phone: that the reports' stops had this cause is read from their last lines.
+
 ### A game is never told it resumed or that the player wants to stop
 
 - **Symptom:** a game that acts on the resume message (`oe` message 16) does nothing on return from the background; Stop during an autosave loses the save.

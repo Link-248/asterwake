@@ -902,7 +902,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override protected void onStop() {
         ThorLowerScreen.release(this);
         if (!started && !isChangingConfigurations() && !gpu.awaitingHelper()) stopped = true;
-        if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); if (!isFinishing() && !isChangingConfigurations()) GameHold.start(this); }
+        if (started) {
+            stopped = true; if (!isChangingConfigurations()) hostInBackground = true;
+            if (!isFinishing() && !isChangingConfigurations()) GameHold.start(this);   // before the graphics drain: Android refuses it a few seconds after the screen went
+            Native.lifecycle(1);
+        }
         super.onStop();
     }
     @Override public void onConfigurationChanged(Configuration c) {

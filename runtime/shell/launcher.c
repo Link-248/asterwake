@@ -51,17 +51,54 @@ static void cpu_line(const char *what) {
     else LOGQ(perf, "[lifecycle] %s: threads' CPU since the process started %.2f s (%d threads)%s%s", what, (double)total / hz, threads, tlen ? "; busiest: " : "", tl);   // the first line: no earlier reading
     memcpy(g_cpu, cur, (size_t)n * sizeof cur[0]); g_ncpu = n; g_cpu_at = now;
 }
-static void suspend_apply(const char *why) {
-    int want = !g_ending && (g_bg || g_pause);
-    if (want == g_susp) return;
-    g_susp = want;
-    if (want) {
-        dm_focus_set(2); dm_focus_set(3); audio_apply(); guest_clock_freeze_for(1, 1); dm_gfx_suspend(1); dm_guest_suspend(1); crash_watch_hold(1);
-        cpu_line(why);
-    } else {
+// Suspending waits for the submit or present under way and for the GPU, and saves the pipeline cache: seconds on a busy phone. The events come on the app's UI thread, which Android
+// reports as not responding after 5 s, so a thread of its own does the work and the UI thread waits g_lc_ui_ms for it at most (as nxhost_set_window does). The events only say
+// what is wanted: a return before the suspend is through is seen when it ends, and undone then.
+static int g_lc_ui_ms = 2000;
+static int g_lc_busy, g_lc_up; static const char *g_lc_why; static pthread_cond_t g_lc_cv = PTHREAD_COND_INITIALIZER;
+static int susp_want(void) { return !g_ending && (g_bg || g_pause); }
+static void suspend_step(void) {   // g_lc_mu held, let go while the graphics drain
+    int on = g_susp = susp_want(); const char *why = g_lc_why;
+    if (!on) {
         cpu_line(why);
         crash_watch_hold(0); dm_guest_suspend(0); dm_gfx_suspend(0); guest_clock_freeze_for(1, 0); audio_apply(); dm_focus_set(2);
         if (g_resumed) dm_focus_set(1);
+        return;
+    }
+    g_lc_busy = 1;
+    dm_focus_set(2); dm_focus_set(3); audio_apply(); guest_clock_freeze_for(1, 1);
+    pthread_mutex_unlock(&g_lc_mu);
+    dm_gfx_suspend(1); dm_guest_suspend(1); crash_watch_hold(1);
+    cpu_line(why);
+    pthread_mutex_lock(&g_lc_mu);
+    g_lc_busy = 0; pthread_cond_broadcast(&g_lc_cv);
+}
+static void *suspend_thread(void *u) {
+    (void)u; pthread_mutex_lock(&g_lc_mu);
+    for (;;) {
+        while (susp_want() == g_susp) pthread_cond_wait(&g_lc_cv, &g_lc_mu);
+        suspend_step(); pthread_cond_broadcast(&g_lc_cv);
+    }
+    return NULL;
+}
+static int ui_thread(void) {
+#ifdef __APPLE__
+    return pthread_main_np();
+#else
+    return gettid() == getpid();
+#endif
+}
+static void suspend_apply(const char *why) {   // g_lc_mu held
+    g_lc_why = why;
+    if (!g_lc_up) { pthread_t t; if (!pthread_create(&t, NULL, suspend_thread, NULL)) { pthread_detach(t); g_lc_up = 1; } }
+    if (!g_lc_up) { if (susp_want() != g_susp) suspend_step(); return; }
+    pthread_cond_broadcast(&g_lc_cv);
+    int ui = ui_thread();
+    struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
+    dl.tv_sec += g_lc_ui_ms / 1000; dl.tv_nsec += g_lc_ui_ms % 1000 * 1000000l; if (dl.tv_nsec >= 1000000000l) { dl.tv_sec++; dl.tv_nsec -= 1000000000l; }
+    while (g_lc_busy || susp_want() != g_susp) {
+        if (!ui) pthread_cond_wait(&g_lc_cv, &g_lc_mu);
+        else if (pthread_cond_timedwait(&g_lc_cv, &g_lc_mu, &dl)) { LOG("[lifecycle] %s: the graphics take longer than %d ms to stop; it goes on without the app's UI thread", why, g_lc_ui_ms); return; }
     }
 }
 void nxhost_audio_interrupt(bool on) {

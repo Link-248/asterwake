@@ -37,6 +37,7 @@ int android_message(int kind, const char *title, const char *text);   // host-in
 // audio suspended, the guest clock frozen, the graphics drained and gated, the guest threads stopped at their next SVC (dm_guest_suspend), the game told Background; it
 // comes back OutOfFocus and InFocus once resumed (3). Each change of suspension logs a "[lifecycle] …" line with the threads' CPU since the last one. Audio focus loss (AUDIOFOCUS_LOSS / LOSS_TRANSIENT) is an interruption: nxhost_audio_interrupt(true), and false when focus comes back;
 // with Play with other apps' sound on the game holds no focus, and a phone call's audio mode is the interruption instead (AudioFocus.interrupts)
+// On the UI thread it returns after 2 s at the latest; the suspend then ends on the host's own thread
 NXHOST_API void nxhost_lifecycle(int event);
 // Whether the game is paused (4 until 5), whatever the screen: a game screen created again while the game runs (the activity recreated) shows the pause it finds
 NXHOST_API int nxhost_paused(void);
