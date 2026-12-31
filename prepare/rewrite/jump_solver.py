@@ -34,7 +34,7 @@ LOW = 0xfff                 # roots track their low 12 bits as a set
 FULL = (1 << 4096) - 1
 MAXC = 8                    # constants a register may hold before it is unknown
 MAXN = 1 << 16              # the most entries a table may have
-UNBOUNDED, REACHES = 'the index is not bounded', 'the index reaches'   # why a table has no size: no guard says it
+UNBOUNDED, REACHES, OUTSIDE = 'the index is not bounded', 'the index reaches', 'a target is not an instruction of the function'   # why a table has no size: no guard says it, or it allows too much
 ENUM = 1 << 12              # a root range this small is enumerated exactly
 WIDEN = 6                   # visits of an entry point before growing ranges and constant sets widen to unknown
 OUTER = 16                  # rounds of table edges before giving up
@@ -686,9 +686,10 @@ class Function:
         targets = [c + (struct.unpack_from(FMT[(size, signed)], self.img, tb + size * i)[0] << sh) for i in range(n)]
         if not all(ok(t) for t in targets):
             reach = idx.members()   # the words between reachable entries may be no entries at all
-            if reach is None: return None, 'a target is not an instruction of the function'
+            if self.to_end and (whole := self.whole_table(size, signed, recs, cs, sh)): return whole, None
+            if reach is None: return None, OUTSIDE
             targets = [c + (struct.unpack_from(FMT[(size, signed)], self.img, tb + size * i)[0] << sh) for i in reach]
-            if not all(ok(t) for t in targets): return None, 'a target is not an instruction of the function'
+            if not all(ok(t) for t in targets): return None, OUTSIDE
         return targets, None
 
 def solve(insl, img, code_ok, entries=(), outside=(), landing=None, unwound=True, to_end=False):
@@ -701,7 +702,7 @@ def solve(insl, img, code_ok, entries=(), outside=(), landing=None, unwound=True
     flow with those numbers unknown, so that each table's size is what its guards allow, however control reaches it: a path the analysis cannot see then still
     finds its entry (Manual Samuel main+0x2e8174: cmp w18,#6 allows 7 entries where the constants on the known paths reach 2). Only a br x18 that no guard bounds
     keeps the first reading's table (a base that is the constant 1 on another path, Cuphead).
-    to_end: a table whose index no guard bounds (a switch the compiler knew to cover every value has none) is read as far as its words are instructions of the function"""
+    to_end: a table whose index no guard bounds (a switch the compiler knew to cover every value has none), or whose guard allows more than it holds, is read as far as its words are instructions of the function"""
     if not insl: return {}, {}
     insl = [Ins(p) for p in insl]
     x18 = {p.address for p in insl if p.mnemonic == 'br' and p.op_str == 'x18'}
@@ -722,11 +723,11 @@ def solve(insl, img, code_ok, entries=(), outside=(), landing=None, unwound=True
     return found, failed
 
 def solve_all(insl, *args):
-    """solve, and once more with to_end when a br x18 is left whose table has no size: a table read too far still lands every index the game has, a refused one stops the whole game"""
+    """solve, and once more with to_end when a br x18 is left whose table has no size or a guard that allows too much: a table read too far still lands every index the game has, a refused one stops the whole game"""
     found, failed = solve(insl, *args)
-    left = [p.address for p in insl if p.mnemonic == 'br' and p.op_str == 'x18' and failed.get(p.address, '').startswith((UNBOUNDED, REACHES))]
+    left = [p.address for p in insl if p.mnemonic == 'br' and p.op_str == 'x18' and failed.get(p.address, '').startswith((UNBOUNDED, REACHES, OUTSIDE))]
     if not left: return found, failed
     found, failed = solve(insl, *args, to_end=True)
     for a in left:
-        if a in found: print(f'jump table {a:#x}: no guard says its size, {len(found[a])} entries read up to the first word that is none')
+        if a in found: print(f'jump table {a:#x}: its guard does not say its size, {len(found[a])} entries read up to the first word that is none')
     return found, failed

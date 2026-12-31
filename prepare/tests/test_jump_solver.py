@@ -155,6 +155,14 @@ class Bounds(Solver):
         w[5] = NOP   # no test: the mask's 8 entries, the eighth not an instruction
         self.assertIsNone(self.site(w))
 
+    def test_a_guard_that_allows_more_than_the_table_holds(self):
+        t = [40 + 4 * i for i in range(5)]; self.table(t)
+        w = self.base(16) + [ldr_x(8), cmp_w(8, 6), bcond(HI, 16, 60), zext(18, 8), ldrsw(18, 16, 18), ADDR(18, 18, 16), BR(18)] + [RET] * 8   # seven entries, five in the table
+        self.assertIsNone(self.site(w))
+        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
+        ins = [p for i, x in enumerate(w) for p in md.disasm(struct.pack('<I', x), 4 * i)]
+        self.assertEqual(jump_solver.solve_all(ins, self.img, lambda a: 0 <= a < 0x4000)[0].get(4 * w.index(BR(18))), t)
+
     def test_mask_whose_highest_value_leaves(self):
         # Tied Together: and w18,w17,#7; cmp w18,#7; b.eq: 7 entries
         t = [40 + 4 * i for i in range(7)]; self.table(t)

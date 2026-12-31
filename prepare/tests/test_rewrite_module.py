@@ -67,6 +67,21 @@ class Layout(unittest.TestCase):
         self.assertEqual(rw.stats, {'hop': 1})
         self.assertEqual(layout(0x1000, 0).stats, {})
 
+    def test_two_hops_where_no_padding_reaches_both_ends(self):   # Minecraft: 251 MB between the site and its stub, and 16 MB of code without padding in the middle
+        rw = layout(0x1000, 0)
+        rw.starts, rw.data_blocks = [], []
+        end = 0xf800000   # 248 MB: a single hop would have to lie between 0x7800000 and 0x8000000
+        rw.orig_text = bytes(end + 0x1000)
+        for frm, to in ((end, 0), (0, end)):
+            with self.subTest(frm=frm):
+                rw.img, rw._holes, rw._hops = bytearray(rw.orig_text), [0x7000000, 0x9000000], {}
+                first = rw.reach_via(frm, to); word = lambda at: struct.unpack_from('<I', rw.img, at)[0]
+                second = 0x7000000 if first == 0x9000000 else 0x9000000
+                self.assertEqual(first, 0x9000000 if frm else 0x7000000)
+                self.assertEqual((word(first), word(second)), (B(first, second), B(second, to)))
+        rw._holes, rw._hops = [0x7000000], {}
+        with self.assertRaisesRegex(AssertionError, 'no padding word'): rw.reach_via(end, 0)
+
     def test_frame_and_ordinary_stub_contexts(self):
         rw = layout(0x1000, 0)
         rw.kinds, rw.windows, rw.cuts = {}, [], []

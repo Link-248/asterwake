@@ -154,10 +154,12 @@ class Rewrite:
         if self._holes is None: self._holes = self.hop_holes()
         lo, hi = max(frm, to) - REACH, min(frm, to) + REACH
         i = bisect.bisect_left(self._holes, lo)
-        assert i < len(self._holes) and self._holes[i] <= hi, f'no padding word for a hop from {frm:#x} to {to:#x} (between {lo:#x} and {hi:#x})'
+        if i == len(self._holes) or self._holes[i] > hi:   # none within reach of both ends: two hops, the first just past that stretch on frm's side (Minecraft: 16 MB without one)
+            i -= frm < to; lo, hi = frm - REACH, frm + REACH
+        assert 0 <= i < len(self._holes) and lo <= self._holes[i] <= hi, f'no padding word for a hop from {frm:#x} to {to:#x} (between {lo:#x} and {hi:#x})'
         h = self._holes.pop(i)
         assert self.img[h:h + 4] == self.orig_text[h:h + 4], f'hop {h:#x} was written by something else'
-        struct.pack_into('<I', self.img, h, B(h, to)); self._hops.setdefault(to, []).append(h); self.stat('hop')
+        struct.pack_into('<I', self.img, h, B(h, self.reach_via(h, to))); self._hops.setdefault(to, []).append(h); self.stat('hop')
         return h
 
     def bx(self, frm, to): return B(frm, self.reach_via(frm, to))
