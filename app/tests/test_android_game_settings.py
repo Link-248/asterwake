@@ -26,6 +26,74 @@ class GameSettingsPage(unittest.TestCase):
     def setUp(self):
         self.gs = (SRC / 'GameSettings.java').read_text(encoding='utf-8')
 
+    @unittest.skipUnless(shutil.which('java'), 'no JDK')
+    def test_measured_frame_limit_in_panel(self):
+        # The launcher chooses the limiter once. The panel can reopen after the saved cap changes.
+        prefs = (SRC / 'Prefs.java').read_text()
+        source = (SRC / 'SidePanel.java').read_text()
+        panel = source.split('caps = new RadioGroup(act);', 1)[1].split('box.addView(caps);', 1)[0]
+        refresh = source.split('private void refresh()', 1)[1].split('int cap = Integer.parseInt(f[0])', 1)[1]
+        branch = panel.split('if (', 1)[1].split(') {', 1)[0]
+        self.assertIn('if (' + branch + ') {', refresh)
+        body = panel.split('int v = list[id - 3000];', 1)[1].split('refresh();', 1)[0]
+        code = '''class Panel {
+    static class GameEnv { static boolean measuredRun, hostPacedRun; }
+    static class Native { static int limit; static void fpsLimitSet(int v) { limit = v; } }
+    static class Prefs {
+        static boolean own, paced;
+        static boolean ownRateCaps(Object a, String id) { return own; }
+        static boolean limited(String id) { return paced; }
+        static boolean paced(String id) { return paced; }
+        static boolean fpsProfile(String id) { return false; }
+        static Integer saved;
+        static void fpsCap(Object a, String id, Integer v) { saved = v; }
+        @caps@
+        static int[] paceCaps(Object a, String id) { return own ? new int[] {120, 90, 0, 45, 40, 30, 20} : PACE_CAPS; }
+    }
+    static Object act;
+    static String game() { return "game"; }
+    static void note(String message) {}
+    static boolean usesLimit() { return @branch@; }
+    static void pick(int cur, int v) { @body@ }
+    public static void main(String[] args) {
+        if (usesLimit()) throw new AssertionError("ordinary target cap");
+        GameEnv.measuredRun = true;
+        for (boolean own : new boolean[] {false, true}) {
+            Prefs.own = own;
+            int cur = 40;
+            for (int choice : new int[] {45, 30, 40, 0}) {
+                if (!usesLimit()) throw new AssertionError("measured run would change target instead of limit at " + cur);
+                @list@
+                if (!java.util.Arrays.equals(list, new int[] {0, 45, 40, 30, 20})) throw new AssertionError("measured choices");
+                pick(cur, choice);
+                int wanted = choice == 0 ? 60 : choice;
+                if (Native.limit != wanted || !Integer.valueOf(wanted).equals(Prefs.saved))
+                    throw new AssertionError("limit " + Native.limit + " saved " + Prefs.saved);
+                cur = choice;
+            }
+        }
+        GameEnv.measuredRun = false;
+        if (!usesLimit()) throw new AssertionError("game with no target lock");
+        pick(40, 0);
+        if (Native.limit != 0 || Prefs.saved != null) throw new AssertionError("game's own");
+        Prefs.own = false; Prefs.paced = true;
+        if (!usesLimit()) throw new AssertionError("paced game");
+        pick(45, 0);
+        if (Native.limit != 60 || Prefs.saved != 0) throw new AssertionError("paced 60");
+    }
+}'''
+        code = code.replace('@branch@', branch).replace('@body@', body)
+        code = code.replace('@caps@', re.search(r'static final int\[\] PACE_CAPS = [^;]+;', prefs)[0])
+        code = code.replace('@list@', re.search(r'int\[\] list = [^;]+;', panel)[0])
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'Panel.java').write_text(code)
+            subprocess.run(['java', 'Panel.java'], cwd=d, check=True)
+        activity = (SRC / 'GameEnv.java').read_text()
+        self.assertIn('measuredRun = !timing && Prefs.measuredCap(act, id) > 0;', activity)
+        launch = activity.split('else if (measuredRun) {', 1)[1].split('}', 1)[0]
+        self.assertIn('DM_SEAD_STEP=rate', launch)
+        self.assertIn('DM_FPS_LIMIT=" + cap', launch)
+
     def test_reset_clears_every_choice(self):   # the settings of a game reset themselves (Setting.reset); a key beside the list is in RESET_TOO, or here because it is no choice in the game's settings
         prefs, setting = (SRC / 'Prefs.java').read_text(encoding='utf-8'), (SRC / 'Setting.java').read_text(encoding='utf-8')
         cleared = set(re.findall(r'"(\w+)"', prefs.split('RESET_TOO = {')[1].split('};')[0]))

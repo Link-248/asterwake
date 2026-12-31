@@ -733,9 +733,9 @@ public final class SidePanel extends FrameLayout {
 
         head(Tx.s(R.string.common_frame_rate_cap));   // the game's own frame rate; frame generation (below, its own heading) adds frames on top
         caps = new RadioGroup(act);
-        if (Prefs.limited(game()) || Prefs.ownRateCaps(act, game())) {   // a frame limit, no locking (Prefs.PACE_CAPS); for a game the host found no limiter for, experimental
+        if (GameEnv.measuredRun || Prefs.limited(game()) || Prefs.ownRateCaps(act, game())) {   // a frame limit, no locking (Prefs.PACE_CAPS); for a game the host found no limiter for, experimental
             int cur = Prefs.paceCap(act, game());
-            int[] list = Prefs.paceCaps(act, game());
+            int[] list = GameEnv.measuredRun ? Prefs.PACE_CAPS : Prefs.paceCaps(act, game());
             for (int i = 0; i < list.length; i++) {
                 RadioButton b = new RadioButton(act);
                 b.setId(3000 + i); b.setText(Prefs.paceLabel(game(), list[i]));
@@ -744,6 +744,7 @@ public final class SidePanel extends FrameLayout {
             }
             caps.setOnCheckedChangeListener((g, id) -> {
                 int v = list[id - 3000];
+                if (GameEnv.measuredRun && v == 0) v = 60;   // PACE_CAPS labels 0 as 60. Saving 0 here would restore the game's own rate on restart.
                 if (Prefs.fpsProfile(game())) {
                     Prefs.fpsCap(act, game(), v);
                     if (cur != 0) Native.fpsLimitSet(v);
@@ -773,7 +774,7 @@ public final class SidePanel extends FrameLayout {
         }
         box.addView(caps);
         if (Prefs.fixed60(game())) note(Tx.s(R.string.game_applies_at_the_next_start_3));
-        if (Prefs.limited(game()) && Prefs.presentOnly(game()) || Prefs.ownRateCaps(act, game())) note(Prefs.PRESENT_ONLY_NOTE());   // fps_limit_present: the limit paces the presents only
+        if (!GameEnv.measuredRun && (Prefs.limited(game()) && Prefs.presentOnly(game()) || Prefs.ownRateCaps(act, game()))) note(Prefs.PRESENT_ONLY_NOTE());   // fps_limit_present: the limit paces the presents only
         if (Prefs.fullSpeed(game())) {   // Full game speed at low frame rates: sead's controller at the measured rate, or late frames skipped (Game settings has the same), live in the host
             android.widget.CheckBox full = new android.widget.CheckBox(act);
             full.setText(Tx.s(R.string.game_full_game_speed_at_low));
@@ -1320,7 +1321,7 @@ public final class SidePanel extends FrameLayout {
         }
         String[] f = Native.fpsCapStatus().split(" ");
         int cap = Integer.parseInt(f[0]), rates = Integer.parseInt(f[1]), now = Integer.parseInt(f[2]);
-        if (Prefs.limited(game()) || Prefs.ownRateCaps(act, game())) {   // the frame limiter's caps are always available
+        if (GameEnv.measuredRun || Prefs.limited(game()) || Prefs.ownRateCaps(act, game())) {   // the frame limiter's caps are always available
             // The overlay shows the frame rate, the cap is checked above; one line only when the limit holds another rate: a game whose frame step moves in whole
             // vsyncs (hle_fpslock.c dm_fps_limit_step) runs 45 and 40 at 30, at full speed
             int chosen = Prefs.paceCap(act, game()), held = f.length > 3 ? Integer.parseInt(f[3]) : 0;

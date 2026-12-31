@@ -75,6 +75,7 @@ public final class GameEnv {
     }
 
     static boolean fps60Run;   // this process's game started as its version runs at 60 fps (VersionExtras.fps60)
+    static boolean measuredRun;   // DM_SEAD_STEP=rate stays active even after the panel changes the saved 40 or 45 fps
     static boolean hostPacedRun;   // this process's game started host-paced (Prefs.hostCapped): the in-game panel's 60 fps is then the host's limit of 60, not none. Static: a screen recreated after the start (the Thor's displays) runs no start() of its own
     static String runProfileKey;
 
@@ -148,12 +149,14 @@ public final class GameEnv {
             if (tuned.main60) env.add("DM_PATCH_VARIANT=fps60");
             env.addAll(Arrays.asList(tuned.fps60.split(" ")));
         }
-        if (Prefs.fpsProfile(id)) {
+        boolean timing = Prefs.fpsProfile(id);
+        measuredRun = !timing && Prefs.measuredCap(act, id) > 0;
+        if (timing) {
             env.add("DM_FPS_TARGET=0");
             env.add("DM_FPS_LIMIT=" + Prefs.paceCap(act, id));
             String[] plan = prof != null && prof.generated ? Profile.fpsPlan(id) : null;   // the generic host has no plan compiled in: the repo profile's (its rows name the exact build)
             if (plan != null) { env.add("DM_FPS_PROFILE_CAPS=" + plan[1]); env.add("DM_FPS_PROFILE_PLAN=" + plan[2]); env.add("DM_FPS_PROFILE_MEMORY=" + plan[3]); }
-        } else if (Prefs.measuredCap(act, id) > 0) {   // 45 or 40 fps in a version that steps its world by the rate it is told: as a paced game
+        } else if (measuredRun) {   // 45 or 40 fps in a version that steps its world by the rate it is told: as a paced game
             env.add("DM_PRESENT_INTERVAL=display"); env.add("DM_PRESENT_HZ=" + displayHz()); env.add("DM_FPS_TARGET=0"); env.add("DM_FPS_LIMIT=" + cap); env.add("DM_SEAD_STEP=rate");
         } else if (Prefs.paced(id) || hostPacedRun) {   // speed follows the measured rate: presents on the host's own tick at the display's refresh rate, no interval locking, and a frame limit (Prefs.PACE_CAPS)
             int pace = Prefs.paceCap(act, id);
