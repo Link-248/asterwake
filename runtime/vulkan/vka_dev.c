@@ -207,6 +207,9 @@ static int init_once(void) {
     if (placed) dext[ndext++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;
     int x_fd = has_ext(de, nde, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     if (x_fd) dext[ndext++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+    const char *e_ahb = "VK_ANDROID_external_memory_android_hardware_buffer", *e_foreign = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;   // guest memory in shared buffers (vka_ahb_alias.c)
+    int x_ahb = (!placed || V.props.vendorID == 0x13B5) && has_ext(de, nde, e_ahb) && has_ext(de, nde, e_foreign);   // (Arm's GPUs also with placed maps: a driver can refuse them)
+    if (x_ahb) dext[ndext++] = e_ahb, dext[ndext++] = e_foreign;
     if (V.display_timing) dext[ndext++] = VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME;
     // The draw path (vka_draw.c): each one optional, with a fallback when absent
     int x_mask = has_ext(de, nde, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
@@ -322,23 +325,20 @@ static int init_once(void) {
     const char *fg_engine = getenv("DM_FG_ENGINE");
     if ((VKA_ENV("DM_VK_FSR4_NPU", 0) && VKA_ENV("DM_VK_FSR4_AHB", 1)) ||
         (fg_engine && !strcmp(fg_engine, "fsr4"))) {
-        const char *ahb = "VK_ANDROID_external_memory_android_hardware_buffer";
-        const char *foreign = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
         PFN_vkGetPhysicalDeviceExternalBufferProperties query = (PFN_vkGetPhysicalDeviceExternalBufferProperties)
             vk.vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceExternalBufferProperties");
         VkPhysicalDeviceExternalBufferInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO,
             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
         VkExternalBufferProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
-        int advertised = has_ext(de, nde, ahb) && has_ext(de, nde, foreign);
+        int advertised = has_ext(de, nde, e_ahb) && has_ext(de, nde, e_foreign);
         if (advertised && query) query(V.pd, &info, &props);
         VkExternalMemoryProperties p = props.externalMemoryProperties;
         // Both slots share one allocation, which rules out dedicated imports.
         if ((p.compatibleHandleTypes & info.handleType) &&
             (p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) &&
             !(p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT)) {
-            dext[ndext++] = ahb;
-            dext[ndext++] = foreign;
+            if (!x_ahb) dext[ndext++] = e_ahb, dext[ndext++] = e_foreign;
             V.fsr_ahb = 1;
         }
         VLOG("FSR4 AHB | extensions %d features 0x%x compatible 0x%x enabled %d",
@@ -349,19 +349,18 @@ static int init_once(void) {
     V.motion_dmabuf = 0;
     if (VKA_ENV("DM_LSFG_NPU", 0) && VKA_ENV("DM_LSFG_NPU_ASYNC", 0) && VKA_ENV("DM_LSFG_NPU_SHARED", 0)) {
         const char *dma = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
-        const char *foreign = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
         PFN_vkGetPhysicalDeviceExternalBufferProperties query = (PFN_vkGetPhysicalDeviceExternalBufferProperties)
             vk.vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceExternalBufferProperties");
         VkPhysicalDeviceExternalBufferInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO,
             .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
         VkExternalBufferProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
-        if (x_fd && query && has_ext(de, nde, dma) && has_ext(de, nde, foreign)) query(V.pd, &info, &props);
+        if (x_fd && query && has_ext(de, nde, dma) && has_ext(de, nde, e_foreign)) query(V.pd, &info, &props);
         VkExternalMemoryProperties p = props.externalMemoryProperties;
         if ((p.compatibleHandleTypes & info.handleType) && (p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT)
             && !(p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT)) {
             dext[ndext++] = dma;
-            if (!V.fsr_ahb) dext[ndext++] = foreign;
+            if (!V.fsr_ahb && !x_ahb) dext[ndext++] = e_foreign;
             V.motion_dmabuf = 1;
         }
         VLOG("LSFG DSP DMA-BUF: import support %d", V.motion_dmabuf);
@@ -534,9 +533,9 @@ static int init_once(void) {
         const char *e = getenv("DM_VK_PLACED_PROBE");
         if (!e || strcmp(e, "0")) V.placed = vka_placed_probe();
     }
-    if (!V.placed && x_fd && vka_fd_enabled()) {
-        char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
-        VLOGQ(dev, "exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
+    if (!V.placed && vka_fd_enabled()) {
+        char why[512]; V.fd_alias = vka_alias_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda, x_fd, x_ahb, why, sizeof why);
+        VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
     }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
@@ -670,11 +669,11 @@ static int init_once(void) {
     }
     // An advertised placed-map feature can still refuse the guest pools' remaps (vka_remap_probe.h): then the tested exported-memory alias, if it works
     if (placed && V.placed) {
-        char why[160]; V.placed = vka_guest_remap_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);
+        char why[512]; V.placed = vka_guest_remap_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);
         VLOGQ(dev, "guest placed memory: %s", why);
         if (!V.placed) {
             V.placed_range = V.unmap_reserve = 0;
-            if (!V.fd_alias && x_fd && vka_fd_enabled()) { V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why); VLOGQ(dev, "exported guest memory alias: %s (%s)", V.fd_alias ? "on" : "unavailable", why); }
+            if (!V.fd_alias && vka_fd_enabled()) { V.fd_alias = vka_alias_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda, x_fd, x_ahb, why, sizeof why); VLOG("exported guest memory alias: %s (%s)", V.fd_alias ? "on" : "unavailable", why); }
         }
     }
     V.upload_type = V.guest_type;

@@ -532,6 +532,15 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** whether a 64 KiB or 32 MiB test map works on a Mali-G77 (the first log with the test lines tells); a fallback when the maps fail (the exported-memory alias, `vka_fd_alias.h`, is tried only when the extension is not advertised: a PanVK that fails placed maps might export memory, not known; `DM_VK_FD_ALIAS=1` does not force it while placed is on); the readiness check does not make the test map for an advertised extension (it passes on such a phone).
 - **Found on:** [Pokémon Pokopia](../../titles/0400A3A01EE4C000/README.md#android) (v655360, v0.2.7 and v0.3.40) on a Motorola Edge 40 (Mali-G77 MC9, Android 15), [#92](https://git.eden-emu.dev/moceure/BananaNative/issues/92): `placed map -5` for every pool with JimVulkan PanVK Mesa 27.0.0-devel, faux123 v1.1.4 and FristOneRR v3.7.0.
 
+### Arm's own Mali driver: the GPU sees none of the game's memory (Android)
+
+- **Symptom:** (Android, a Mali GPU on the system's driver, most MediaTek phones) sound and input work and nothing is drawn. The log has `[RED] vk: no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool` and `draws and dispatches are off (no placed guest memory …)`; the readiness check fails for placed memory.
+- **Cause:** the driver has no placed maps, and it can only import memory (`VK_KHR_external_memory_fd` is there, but nothing is exportable: buffers with an opaque fd are refused, a dma-buf fd comes back as -1). So neither way of putting Vulkan memory at the game's addresses worked.
+- **Fix:** general: memory comes from Android instead (`runtime/vulkan/vka_ahb_alias.c`). An `AHardwareBuffer` of the blob format is imported into Vulkan and its dma-buf is mapped at the guest address, from there on like exported memory (`vka_fd_alias.h`). Tried only after placed maps and exported memory have failed. A probe picks the kind: a cached buffer where the GPU's and the CPU's accesses stay in step, else an uncached one.
+- **Check:** the log says `exported guest memory alias: on (…; shared buffers: cached: …; uncached: works; …)`. Mali-G715 (Tensor G4, driver r54p3, 2026-12-30, a program of its own): cached buffers lose most words of a small exchange, uncached ones none, from 4 KiB to 1 GiB; the CPU reads those at 0.2 to 0.5 GB/s.
+- **Open:** reads of uncached memory cost the CPU time: copying textures out of it and games that read their pools are slower than with a driver that has placed maps. Which kind MediaTek's chips get is not known.
+- **Found on:** nine player reports, all of them MediaTek phones and tablets on the system's driver.
+
 ### A log line inside a placed-memory swap stops every thread (Android)
 
 - **Symptom:** on the phone a game stops for good, not crashed: no more frames, and the log stops in the middle of the frame statistics (no audio lines, no control lines, no watchdog line either).
