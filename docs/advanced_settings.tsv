@@ -838,7 +838,7 @@ DM_VK_RAWGROUP	developer	Performance			text		1 with Turnip, 0 (off) with other d
 DM_VK_RAWLOAD	developer	Diagnostics			text		1 with Turnip, 0 (off) with other drivers	both							
 DM_VK_RAWLOAD_SPV	internal	Diagnostics			text			both						test harness	
 DM_VK_RAY	advanced	Graphics	Ray tracing (experimental)	reflections, shadows or light are missing in a Switch 2 game that has ray tracing	toggle	Off=0;On=1	Off	both	Experimental: no game with ray tracing has been tried yet. Pictures can be wrong and it can cost much speed. A ray tracing game prepared with an older version must be prepared again.						
-DM_VK_RC_GPU	advanced	Performance	GPU occlusion culling	the game is slow where much is hidden behind walls or hills (the GPU skips hidden draws itself)	toggle	Off=0;On=1	On with Turnip, off with other drivers	both	Measured on Ocarina of Time with the Turnip driver only.			0100152000022000,01006F8002326000,0100B99019412000,0100F2C0115B6000,040015100B514001,0400380020056000,0400486024DEC000,040074A01BF12000,0400C3F00006E000	slow;fps		
+DM_VK_RC_GPU	advanced	Performance	GPU occlusion culling	the game is slow where much is hidden behind walls or hills (the GPU skips hidden draws itself)	toggle	Off=0;On=1	On with Turnip, off with other drivers and on an Adreno 845 or later	both	Measured on Ocarina of Time with the Turnip driver only.			0100152000022000,01006F8002326000,0100B99019412000,0100F2C0115B6000,040015100B514001,0400380020056000,0400486024DEC000,040074A01BF12000,0400C3F00006E000	slow;fps		
 DM_VK_RC_LOG	developer	Diagnostics			text			both							
 DM_VK_RC_LOG_FROM	developer	Diagnostics			text			both							
 DM_VK_RC_QUERY_MEM	developer	Diagnostics			text			both							

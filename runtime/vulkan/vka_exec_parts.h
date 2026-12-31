@@ -75,6 +75,7 @@ void ps_done(const pop *o, uint64_t ticks);
 extern struct g_state { int tried; VkBuffer buf; VkDeviceMemory mem; volatile uint32_t *map; PFN_vkCmdBeginConditionalRenderingEXT begin; PFN_vkCmdEndConditionalRenderingEXT end; PFN_vkCmdCopyQueryPoolResults copy; } G;
 enum { RC_DIRECT = 1, RC_MESH = 2, RC_PRED = 4 };
 extern unsigned g_rc_paths;
+extern _Atomic uint64_t g_rcg_fence;
 extern int g_rcg_on;
 extern uint64_t g_rcg_lo, g_rcg_copied;
 extern uint64_t g_rcs_n[RCG_N], g_rcs_d[RCG_N], g_rcs_fb[RCGF_N], g_rcs_gread, g_rcs_gunread, g_rcs_gskip, g_rcs_gskipd, g_rcs_copies;

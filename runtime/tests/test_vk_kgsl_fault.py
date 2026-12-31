@@ -59,14 +59,41 @@ int main(void) {
     return puts("ok"), 0;
 }
 '''
+QUERY = (VKA / 'vka_query.c').read_text()
+CONDITIONS = r'''#include <assert.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include "vulkan/vka_auto.h"
+enum { VK_DRIVER_ID_MESA_TURNIP = 18 };
+static struct { int driver_id, adreno; struct { uint32_t deviceID; } props; } V = {18, 740, {0x43050a01}};
+static uint64_t done; static uint64_t vka_done(void) { return done; }
+#define VRED(...) ((void)0)
+''' + QUERY[QUERY.index('_Atomic uint64_t g_rcg_fence;'):QUERY.index('struct g_state G;')] + r'''
+static void fault_at(uint64_t predicated, uint64_t finished) { atomic_store(&g_rcg_fence, predicated); done = finished; vka_rcg_gpu_fault(); }
+int main(void) {
+    fault_at(100, 99); assert(vka_rcg_default());   // an Adreno 740 keeps them
+    V.adreno = 850; V.props.deviceID = 0x44050001; assert(!vka_rcg_default());
+    V.adreno = 830; assert(vka_rcg_default());
+    fault_at(0, 99); assert(vka_rcg_default());     // none was ever used
+    fault_at(100, 500); assert(vka_rcg_default());  // not lately
+    fault_at(100, 99); assert(!vka_rcg_default());
+    return puts("ok"), 0;
+}
+'''
 
 
 @unittest.skipUnless(shutil.which('cc'), 'needs a C compiler')
 class KgslFault(unittest.TestCase):
     def test_goes_on_after_a_recovered_fault_only(self):
+        self.run_c(TOOL)
+
+    def test_a_fault_on_an_adreno_8xx_turns_gpu_render_conditions_off(self):
+        self.run_c(CONDITIONS)
+
+    def run_c(self, source):
         with tempfile.TemporaryDirectory() as d:
             src, exe = Path(d, 't.c'), Path(d, 't')
-            src.write_text(TOOL)
+            src.write_text(source)
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', *INCLUDES, '-I', VKA, src, '-o', exe], check=True)
             self.assertEqual(subprocess.run([exe], capture_output=True, text=True).stdout.strip(), 'ok')
 

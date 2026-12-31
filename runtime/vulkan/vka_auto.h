@@ -16,6 +16,11 @@ enum { VKA_DRV_RADV = 3, VKA_DRV_QCOM = 8, VKA_DRV_TURNIP = 18 };   // VK_DRIVER
 static inline int vka_auto_mesh_off(int driver_id) { return driver_id == VKA_DRV_QCOM || driver_id == VKA_DRV_RADV; }   // mesh draws through compute although the driver has mesh shaders
 static inline int vka_auto_a740(unsigned device_id) { return device_id >> 12 == 0x43050; }   // an Adreno 740 (0x43050a01 the Snapdragon 8 Gen 2's, 0x43050b00 the XR2 Gen 2's), as Turnip names it
 static inline int vka_auto_a8xx(unsigned device_id) { return device_id >> 24 == 0x44 || device_id >> 24 == 8; }        // an Adreno 8xx, by VkPhysicalDeviceProperties.deviceID
+// The model an Adreno's device name gives ("Adreno (TM) 830v1": 830), 0 for another GPU or a name without a number
+static inline int vka_auto_adreno(const char *device) { int m = 0; return device && (device = strstr(device, "Adreno (TM) ")) && sscanf(device + 12, "%d", &m) == 1 ? m : 0; }
+// Turnip on an Adreno 845 or 850 hangs in the first scene whose render conditions the GPU decides (Ocarina of Time; games without such conditions run)
+enum { VKA_ADRENO_NO_PREDICATE = 845 };
+static inline int vka_auto_rc_gpu(int adreno) { return adreno < VKA_ADRENO_NO_PREDICATE; }
 
 typedef struct {
     int driver_id;          // VkPhysicalDeviceDriverProperties.driverID
@@ -28,6 +33,7 @@ typedef struct {
     int prof_oq_split;      // the profile's occlusion_split_pass (DM_GAME_OCCLUSION_SPLIT_PASS)
     int a8xx;               // an Adreno 8xx (vka_auto_a8xx)
     int a740;               // an Adreno 740 (vka_auto_a740)
+    int adreno;             // the Adreno's model number (vka_auto_adreno)
 } vka_auto_in;
 
 typedef struct { const char *key, *why; char val[8]; } vka_auto_rule;   // why: NULL or what else the rule keys on, besides the driver ID
@@ -43,7 +49,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(t, "DM_VK_CS_PARALLEL", 1, NULL);                                                           // vka_pso.c vka_pso_prep_slots
     VKA_AUTO_ADD(t, "DM_VK_PRE_LAYOUT", 1, NULL);                                                            // vka_pso.c
     VKA_AUTO_ADD(t, "DM_VK_PRESENT_GATE_WAIT", 150, NULL);                                                   // vka_present.c (ponytail: 30 there with DM_VK_RC_GPU=0, which this line does not show)
-    VKA_AUTO_ADD(t, "DM_VK_RC_GPU", 1, NULL);                                                                // vka_exec.c
+    VKA_AUTO_ADD(t, "DM_VK_RC_GPU", vka_auto_rc_gpu(in->adreno), vka_auto_rc_gpu(in->adreno) ? NULL : "Adreno 845 and later"); // vka_query.c vka_rcg_default
     VKA_AUTO_ADD(t, "DM_VK_RAWGROUP", 1, NULL);                                                              // vka_shader.c csm_rl
     VKA_AUTO_ADD(t, "DM_VK_RAWLOAD", 1, NULL);                                                               // vka_shader.c csm_rl
     VKA_AUTO_ADD(t, "DM_VK_ZSHARE_MAX_MB", 0, NULL);                                                         // vka_tex.c, vka_zshare.h vkz_max

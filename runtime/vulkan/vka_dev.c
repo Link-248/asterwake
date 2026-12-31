@@ -560,7 +560,7 @@ static int init_once(void) {
     // Separate the patch number so the report filter does not mistake the version for an IPv4 address.
     VLOG("driver: %s (%s), driver ID %d, conformance %u.%u.%u patch %u, driver version %#x; %s", pdr.driverName, pdr.driverInfo, pdr.driverID, pdr.conformanceVersion.major,
          pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch, V.props.driverVersion, vka_driver_tag() ? "custom (DM_VK_DRIVER)" : "the system's");
-    V.driver_id = (int)pdr.driverID;
+    V.driver_id = (int)pdr.driverID; V.adreno = vka_auto_adreno(V.props.deviceName);
     VkPhysicalDeviceFloatControlsProperties pfc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES}; VkPhysicalDeviceProperties2 pf2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pfc};
     vk.vkGetPhysicalDeviceProperties2(V.pd, &pf2); V.round_even = pfc.roundingModeIndependence == VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE ? 0 : (pfc.shaderRoundingModeRTEFloat16 != 0) | (pfc.shaderRoundingModeRTEFloat32 != 0) << 1;
     // A sample count may use all 32 bits even though the draw reads at most one record.
@@ -647,7 +647,7 @@ static int init_once(void) {
     }
     auto_log(&(vka_auto_in){.driver_id = V.driver_id, .qcom_old = V.qcom_old, .mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT, .prof_oq_split = DM_GAME_OCCLUSION_SPLIT_PASS,
-                            .a8xx = vka_auto_a8xx(V.props.deviceID), .a740 = vka_auto_a740(V.props.deviceID)}, pdr.driverName);
+                            .a8xx = vka_auto_a8xx(V.props.deviceID), .a740 = vka_auto_a740(V.props.deviceID), .adreno = V.adreno}, pdr.driverName);
     vka_enc_install();
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;
@@ -2034,6 +2034,7 @@ static int kg_call(int fd, unsigned req, void *arg, int game) {
     int r = kgf_ioctl(g_kf_ioctl, fd, req, arg, g_kg_recover, &ev);
     if (!ev.err) return r;
     int e = errno; unsigned n = atomic_fetch_add(&g_kg_faults, 1) + 1;
+    if (game) vka_rcg_gpu_fault();
     if (kgf_log(n, ev.err, &g_kg_lost)) {
         char th[16] = "?"; pthread_getname_np(pthread_self(), th, sizeof th);
         const char *op = req == (unsigned)KGF_WAIT ? "wait" : req == (unsigned)KGF_AUX ? "auxiliary submit" : "submit";

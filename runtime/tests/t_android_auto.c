@@ -76,6 +76,13 @@ int main(void) {
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .a8xx = 1}, r, 24);
     CHECK(!val(r, n, "DM_VK_KGSL_PRIO"), "Qualcomm's driver names its own priority");
 
+    // Render conditions on the GPU hang Turnip's Adreno 845 and 850
+    CHECK(vka_auto_adreno("Adreno (TM) 830v1") == 830 && vka_auto_adreno("Turnip Adreno (TM) 740") == 740 && !vka_auto_adreno("Mali-G720 MC7") && !vka_auto_adreno(""), "the model in a device name");
+    n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .a8xx = 1, .adreno = 850}, r, 24);
+    CHECK((v = val(r, n, "DM_VK_RC_GPU")) && !strcmp(v, "0"), "Turnip on an Adreno 850: render conditions on the CPU");
+    n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .a8xx = 1, .adreno = 840}, r, 24);
+    CHECK((v = val(r, n, "DM_VK_RC_GPU")) && !strcmp(v, "1"), "Turnip on an Adreno 840: render conditions on the GPU");
+
     // Whole-number textures through one shader version drew dark noise in PRAGMATA: on nowhere
     CHECK(vka_auto_a740(0x43050a01u) && vka_auto_a740(0x43050b00u) && !vka_auto_a740(0x43051401u) && !vka_auto_a740(0x44050001u), "Adreno 740 by device ID");
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .a740 = 1}, r, 24);

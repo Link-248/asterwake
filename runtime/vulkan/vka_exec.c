@@ -749,6 +749,7 @@ static uint64_t sub_commit(uint64_t reserved, int final) {
     g_rec_ns += now_ns() - g_sub_t0;
     g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
     record_visibility(fence, g_oq_head - g_sub_queries0, g_rc_paths);
+    if (g_rc_paths & RC_PRED) atomic_store(&g_rcg_fence, fence);
     vka_tex_gw_commit(fence);
     vka_floor_commit(tail);
     tc0 = now_ns();
@@ -1097,7 +1098,7 @@ volatile uint32_t *vka_event_word(volatile uint32_t *w) {
     return (volatile uint32_t *)(uintptr_t)rc_address((uintptr_t)w, sizeof *w);
 }
 static int rc_cond(const p_render_cond *rc, const uint8_t *next) {
-    int on = next && VKA_ENV("DM_VK_RC_GPU", V.driver_id == VK_DRIVER_ID_MESA_TURNIP) != 0, why, which, inv;   // (next: the record after the condition; none for a condition the GPU does not take)
+    int on = next && VKA_ENV("DM_VK_RC_GPU", vka_rcg_default()) != 0, why, which, inv;   // (next: the record after the condition; none for a condition the GPU does not take)
     uint64_t q[2]; rcg_side s[2];
     const rc_ent *a = rcm_find(rc->addr), *b = rcm_find(rc->addr + 16);
     int untracked = rcg_untracked(DM_GAME_RENDER_COND, a != NULL, b != NULL);
