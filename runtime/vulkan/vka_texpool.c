@@ -519,7 +519,6 @@ int storage_able(const vka_img *im, VkFormat need) {
 // need: a view format the binding asks for (a texture view in another format of the same texel size, bound as a shader image): an image whose format list lacks it is remade
 // the same way, once the pair is learned (img_view_learn), so the view sees the image's bits in that format instead of reading as unbound
 // storage = 0: the same for a sampled view or a render target view of need, without asking for storage use
-enum { VIEW_TRIES = 8 };
 int img_remake(vka_img *im, VkCommandBuffer cb, VkFormat need, int storage) {
     int listed = !need || img_lists(im, need);
     if ((!storage || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) && listed) return 1;

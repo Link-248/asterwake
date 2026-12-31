@@ -166,6 +166,7 @@ static inline int img_lists(const vka_img *a, VkFormat v) {   // the image's for
 int vl_learn(VkFormat a, VkFormat b, uint32_t w, uint32_t h);
 int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int learn);
 extern pthread_mutex_t g_vlmu;
+enum { VIEW_TRIES = 8 };   // tries to remake one image for a view format (vka_img.no_view)
 enum { VL_PER_IMAGE = VKFL_MAX };   // learned formats one image takes at most (vka_img.fl.x)   // under g_vlmu
 int vl_pair_ok(VkFormat a, VkFormat b);
 int vl_formats(VkFormat a, uint32_t w, uint32_t h, int img, VkFormat *out, int max);

@@ -58,4 +58,21 @@ static void wide_test(const char *dir) {
     assert(!tex_id_pending(1, 1, 1));
     plain.no_view = 0; plain.fl.x[plain.fl.nx++] = wanted;
     assert(!tex_id_pending(1, 1, 1) && !plain.no_view);
+
+    // A shader that reads or writes a packed colour texture's texels as whole words: the image is remade with that view, before the pass and a bounded number of times
+    VkFormat packed = VK_FORMAT_A2B10G10R10_UNORM_PACK32, words = VK_FORMAT_R32_UINT;
+    vka_img colour = {.f = {.vk=packed, .view=packed, .bpb=4, .bw=1, .bh=1}, .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .usage = VK_IMAGE_USAGE_SAMPLED_BIT, .w = 64, .h = 16};
+    map_get(1)->im = &colour;
+    table[1].v.format = NVN_FORMAT_RGB10A2;
+    assert(!tex_id_pending(1, 1, 0));
+    colour.holds = 1; assert(!tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0)); colour.holds = 0;
+    for (int i = 0; i < VIEW_TRIES; i++) assert(tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0));
+    assert(!tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0));
+    assert(img_view_learn_fmt(words, &colour) == words);
+    assert(vl_formats(packed, 64, 16, 1, list, VKFL_MAX) == 1 && list[0] == words);
+    colour.no_view = 0; colour.fl.x[colour.fl.nx++] = words;
+    assert(!tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0) && !colour.no_view);
+    vka_fmt rgba8 = {.bpb=4, .bw=1, .bh=1}, half4 = {.bpb=8, .bw=1, .bh=1}, block = {.bpb=8, .bw=4, .bh=4};
+    assert(raw_words(&rgba8, 1) == words && raw_words(&rgba8, 2) == VK_FORMAT_R32_SINT);
+    assert(raw_words(&half4, 1) == VK_FORMAT_R32G32_UINT && !raw_words(&block, 1));
 }

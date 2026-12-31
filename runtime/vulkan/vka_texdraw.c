@@ -162,6 +162,20 @@ static VkFormat class_twin(VkFormat v, int cls) {
     if (v == VK_FORMAT_R16G16_UNORM || v == VK_FORMAT_R16G16_SNORM) return cls == 1 ? VK_FORMAT_R16G16_UINT : cls == 2 ? VK_FORMAT_R16G16_SINT : VK_FORMAT_UNDEFINED;
     return VK_FORMAT_UNDEFINED;
 }
+// The view of an uncompressed texture for a shader image of integers: the shaders load and store its texels as whole words there (r8 to rgba32 of the texel's size), whatever
+// the texture's own format (an A2B10G10R10 or R11G11B10 target read or written as r32ui: such a binding read as unbound)
+static VkFormat raw_words(const vka_fmt *f, int cls) {
+    int i = cls == 2;
+    if (f->bw != 1 || f->bh != 1) return VK_FORMAT_UNDEFINED;
+    switch (f->bpb) {
+    case 1: return i ? VK_FORMAT_R8_SINT : VK_FORMAT_R8_UINT;
+    case 2: return i ? VK_FORMAT_R16_SINT : VK_FORMAT_R16_UINT;
+    case 4: return i ? VK_FORMAT_R32_SINT : VK_FORMAT_R32_UINT;
+    case 8: return i ? VK_FORMAT_R32G32_SINT : VK_FORMAT_R32G32_UINT;
+    case 16: return i ? VK_FORMAT_R32G32B32A32_SINT : VK_FORMAT_R32G32B32A32_UINT;
+    default: return VK_FORMAT_UNDEFINED;
+    }
+}
 // Only registered low IDs have versions. A pass attachment always resolves its view again.
 typedef struct { vmemo image; int sid, filter; uint32_t sver; int cls; VkSampler sampler; VkImage handle; uint64_t frame, fence; } isamp;   // cls: vka_tex_id_class, in a slot only
 static const isamp *img_samp(int tid, int sid, uint8_t dim, int filter, uint64_t *frame, uint64_t *fence) {
@@ -346,7 +360,7 @@ static VkImageView id_view_ex(int id, VkCommandBuffer cb, uint8_t dim, int stora
         // Another class (a compute pass reading a UINT texture as float, or the reverse: Ocarina of Time's UI pass, R16G16_UINT): a view in the same-size format of the shader's
         // class when the image's format list takes it (learned on first use: vka_view, then the next images of this format and size are made with it). Not the bits' own class
         // otherwise: that reads as unbound
-        ovr = class_twin(vf.vk, want);
+        ovr = storage && want ? raw_words(&vf, want) : class_twin(vf.vk, want);
         if (!ovr || vf.kind > 2) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
     }
     if (!storage && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT) { pthread_mutex_lock(&g_tmu); VkFormat x = sampled_need(ovr ? ovr : vf.view, im); if (x) img_remake(im, cb, x, 0); pthread_mutex_unlock(&g_tmu); }   // (tex_id_pending ended the pass)
@@ -544,6 +558,15 @@ int vka_tex_id_storage_pending(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+// A shader image of integers whose view (raw_words) the image's format list lacks: the image is remade for it, before the pass
+static int words_need(const treg_ent *e, vka_img *im, uint8_t dim) {
+    vka_fmt f = view_fmt(e, im); int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0;
+    if (!want || f.kind || im->no_view >= VIEW_TRIES || im->par || im->nkids) return 0;
+    VkFormat need = raw_words(&f, want);
+    if (!need || img_lists(im, need) || !vl_pair_ok(im->f.vk, need) || !storage_able(im, need)) return 0;
+    im->no_view++;   // (counted, as above)
+    return 1;
+}
 static int tex_id_pending(int id, uint8_t dim, int sampled) {
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = direct_texture(id);
@@ -559,7 +582,7 @@ static int tex_id_pending(int id, uint8_t dim, int sampled) {
         } else if (sampled && e && e->im && !e->im->holds) {
             r = sampled_need(sampled_format(te, e->im, dim), e->im) != VK_FORMAT_UNDEFINED;   // (remade with that view format)
             if (r) e->im->no_view++;   // (counted: a binding that never gets that far must not end a pass at every draw)
-        }
+        } else if (!sampled && e && e->im && !e->im->holds) r = words_need(te, e->im, dim);
     }
     pthread_mutex_unlock(&g_tmu);
     return r;
