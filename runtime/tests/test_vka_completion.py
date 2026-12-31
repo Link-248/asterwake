@@ -44,18 +44,20 @@ static int logged;
 // Measure the deadlines requested by wait_done. A descheduled test process can
 // take arbitrarily long to return from even a single 100 ms timed wait.
 static uint64_t now;
+static int wall_back;
 static uint64_t ns(void) { return now; }
 static uint64_t now_ns(void) { return now; }
 static int test_clock(clockid_t clock, struct timespec *t) {
-    assert(clock == CLOCK_REALTIME);
-    t->tv_sec = now / 1000000000; t->tv_nsec = now % 1000000000; return 0;
+    assert(clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC);
+    t->tv_sec = now / 1000000000 + (clock == CLOCK_REALTIME ? wall_back : 0);
+    t->tv_nsec = now % 1000000000; return 0;
 }
 static int test_wait(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
 """
         code += part("enum { POST_RING =", "uint64_t vka_fence_last(")
-        code += "#define clock_gettime test_clock\n#define pthread_cond_timedwait test_wait\n"
+        code += '#define clock_gettime test_clock\n#include "base/cond_wait.h"\n#define dm_cond_wait_until test_wait\n'
         code += part("void vka_tick_post(", "extern _Thread_local void *vka_cw_site;")
-        code += "#undef pthread_cond_timedwait\n#undef clock_gettime\n"
+        code += "#undef dm_cond_wait_until\n#undef clock_gettime\n"
         code += part("void vka_after(", "// ---------- Gates")
         # Complete exactly the requested value, as on a successful timeline wait.
         code += "static void step(void) { pthread_mutex_lock(&g_fmu);\n    assert(g_post[(g_tick + 1) % POST_RING].tick == g_tick + 1);\n"
@@ -105,6 +107,12 @@ static int test_wait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct times
     return 0;
 }
 int main(void) {
+    // The wall clock drops an hour between making the deadline and
+    // entering the wait. No thread will signal this fence.
+    wall_back = 3600;
+    assert(!wait_done(1, 2000000, VKA_WAIT_SYNC));
+    assert(now == 2000000);
+    wall_back = 0;
     for (int mode = 0; mode <= 1; mode++) for (int at = 0; at <= 1; at++) {
         uint64_t t = V.tl_queued = g_submitted = g_tick = at ? POST_RING - 2 : 0, f = g_done = g_sent = at ? POST_RING - 3 : 0;
         memset(g_ended, 0, sizeof g_ended); memset(g_handed, 0, sizeof g_handed); writes = seen = 0; last = mode;

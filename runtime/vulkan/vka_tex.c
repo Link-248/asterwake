@@ -2073,7 +2073,7 @@ static void *big_ahead_main(void *a) {
     for (int left = 0;;) {
         tex_t q[BIG_AHEAD_Q]; int n;
         pthread_mutex_lock(&g_baqmu);
-        if (!g_baqn && left) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 5; pthread_cond_timedwait(&g_baqcv, &g_baqmu, &ts); }
+        if (!g_baqn && left) { struct timespec ts = dm_wait_deadline(5000000000ull); dm_cond_wait_until(&g_baqcv, &g_baqmu, &ts); }
         else while (!g_baqn) pthread_cond_wait(&g_baqcv, &g_baqmu);
         n = g_baqn; memcpy(q, g_baq, (size_t)n * sizeof *q); g_baqn = 0;
         pthread_mutex_unlock(&g_baqmu);

@@ -521,8 +521,8 @@ static void *worker_main(void *arg) {
             if (!parked) { pthread_cond_wait(&g_cv, &g_mu); continue; }
             if (g_kick) break;
             // Parked with nothing to replay: a word may change through a plain store to mapped pool memory, and the park time runs: looked at every millisecond
-            struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 1000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-            pthread_cond_timedwait(&g_cv, &g_mu, &dl);
+            struct timespec dl = dm_wait_deadline(1000000);
+            dm_cond_wait_until(&g_cv, &g_mu, &dl);
             break;
         }
         g_kick = 0;

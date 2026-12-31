@@ -1179,11 +1179,8 @@ int vka_present_motion(int release, uint64_t deadline, int (*ready)(void)) {
         uint64_t now = now_ns();
         if (now >= deadline) break;
         if (ready()) { use = 1; break; }
-        struct timespec dl;
-        clock_gettime(CLOCK_REALTIME, &dl);
-        dl.tv_nsec += (long)(deadline - now);
-        if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-        if (pthread_cond_timedwait(&g_pcv, &g_pmu, &dl)) break;
+        struct timespec dl = dm_wait_deadline(deadline - now);
+        if (dm_cond_wait_until(&g_pcv, &g_pmu, &dl)) break;
     }
     pthread_mutex_unlock(&g_pmu);
     return use;
@@ -1298,9 +1295,8 @@ void vka_present_settle(void) {
     if (!(ms > 0) || vka_hung() || !VKA_ENV("DM_VK_GATE_AFTER_PRESENT", 1)) return;
     pthread_mutex_lock(&g_pmu);
     if (g_thread_up && g_pq_done < g_pq_fill && g_pq_sent < g_pq_fill) {
-        uint64_t ns = (uint64_t)((ms + 50.0) * 1e6); struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
-        dl.tv_sec += (time_t)(ns / 1000000000u); dl.tv_nsec += (long)(ns % 1000000000u); if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-        while (g_thread_up && g_pq_done < g_pq_fill && g_pq_sent < g_pq_fill) if (pthread_cond_timedwait(&g_pcv, &g_pmu, &dl)) break;
+        struct timespec dl = dm_wait_deadline((uint64_t)((ms + 50.0) * 1e6));
+        while (g_thread_up && g_pq_done < g_pq_fill && g_pq_sent < g_pq_fill) if (dm_cond_wait_until(&g_pcv, &g_pmu, &dl)) break;
     }
     pthread_mutex_unlock(&g_pmu);
 }

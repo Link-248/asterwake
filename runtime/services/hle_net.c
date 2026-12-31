@@ -6,7 +6,7 @@
 #include "hle_coop.h"
 #include <stdatomic.h>
 #include <errno.h>
-#include <pthread.h>
+#include "base/cond_wait.h"
 #include <time.h>
 
 HLE_FORCE("_ZN2nn6socket10InitializeERKNS0_6ConfigE", "connects to the bsd socket service; offline, creates no session (cut)", Result, h_socket_Initialize, const void *cfg) { (void)cfg; return RES_OK; }
@@ -100,12 +100,10 @@ static int efd_err(int sk, int libc) {   // -1 with the socket error code and th
     return -1;
 }
 static int efd_wait(int64_t ms) {   // waits for a change of any counter, at most ms (< 0: 100 ms, as an endless wait, sk_idle); 0 when the time is up. Caller holds g_efd_mu
-    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-    int64_t ns = ts.tv_nsec + (ms < 0 || ms > 100 ? 100 : ms) * 1000000;
-    ts.tv_sec += ns / 1000000000; ts.tv_nsec = ns % 1000000000;
+    struct timespec ts = dm_wait_deadline((ms < 0 || ms > 100 ? 100 : ms) * 1000000);
     int native = net_native_wait();
     if (native) dm_thread_native_wait(1);
-    int r = pthread_cond_timedwait(&g_efd_cv, &g_efd_mu, &ts);
+    int r = dm_cond_wait_until(&g_efd_cv, &g_efd_mu, &ts);
     if (native) dm_thread_native_wait(0);
     return r != ETIMEDOUT;
 }

@@ -3,7 +3,7 @@
 #ifndef VKA_PSO_SAVER_H
 #define VKA_PSO_SAVER_H
 #include "base/plat.h"
-#include <pthread.h>
+#include "base/cond_wait.h"
 #include <stdatomic.h>
 #include <time.h>
 
@@ -35,8 +35,7 @@ static inline void vka_save_request(vka_save_queue *q, enum vka_save_work work) 
     pthread_mutex_lock(&q->mutex);
     if (work > q->pending) {
         if (work == VKA_SAVE_RECIPES) {
-            clock_gettime(CLOCK_REALTIME, &q->due);
-            q->due.tv_sec += 2;
+            q->due = dm_wait_deadline(2000000000);
         }
         q->pending = work;
         plat_sem_signal(q->changed);
@@ -74,7 +73,7 @@ static inline enum vka_save_work vka_save_next(vka_save_queue *q) {
         int64_t wait = -1;
         if (work == VKA_SAVE_RECIPES) {
             struct timespec now;
-            clock_gettime(CLOCK_REALTIME, &now);
+            clock_gettime(CLOCK_MONOTONIC, &now);
             wait = (q->due.tv_sec - now.tv_sec) * 1000000000ll + q->due.tv_nsec - now.tv_nsec;
             if (wait > 0) work = 0;
         }

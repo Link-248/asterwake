@@ -64,9 +64,8 @@ static int csw_sleep(csw_budget *w, pid_t tid, pthread_cond_t *cv, pthread_mutex
     uint64_t step = w->limit + w->cpu - w->spent;
     if (step > 100000000) step = 100000000;   // check for loss, pause or a queued compile that has found a worker
     uint64_t t0 = now_ns(), c0 = tid > 0 && w->cpu < w->limit ? vka_thread_cpu_ns(tid) : 0;
-    struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
-    dl.tv_nsec += (long)step; if (dl.tv_nsec >= 1000000000l) { dl.tv_sec++; dl.tv_nsec -= 1000000000l; }
-    int r = pthread_cond_timedwait(cv, mu, &dl);
+    struct timespec dl = dm_wait_deadline(step);
+    int r = dm_cond_wait_until(cv, mu, &dl);
     uint64_t dt = now_ns() - t0;
     w->spent += dt;
     if (c0) {

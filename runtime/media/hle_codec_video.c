@@ -16,7 +16,7 @@
 // nvnNativeImage to an RGBA texture (hle_nvn.c "Native images"), so a pool whose handle was asked for keeps each picture as RGBA in the pool's own memory, which the texture is made over
 #include "guest/hle.h"
 #include "guest/arm32_hooks.h"
-#include <pthread.h>
+#include "base/cond_wait.h"
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <sys/mman.h>
@@ -934,9 +934,9 @@ static void cv_dec_rel(void *t, uint32_t i, cv_sync sync) {
 static void cv_first_fill(cv_dec *d, uint32_t i) {
     static int on = -1; if (on < 0) { const char *e = getenv("DM_CODEC_FIRST_FILL"); on = !(e && *e == '0'); }
     if (!on || !d->buf[i].reg || d->buf[i].gen || d->buf[i].filled || (d->pcount && !d->buf[i].first)) return;
-    struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 200000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
+    struct timespec dl = dm_wait_deadline(200000000);
     uint32_t gen = d->qgen;
-    while (!d->nheld && !d->buf[i].filled && d->nq && gen == d->qgen && !d->quit && !pthread_cond_timedwait(&d->idle, &d->mu, &dl)) {}
+    while (!d->nheld && !d->buf[i].filled && d->nq && gen == d->qgen && !d->quit && !dm_cond_wait_until(&d->idle, &d->mu, &dl)) {}
     if (!d->nheld || d->pcount || d->buf[i].gen || d->buf[i].filled) return;
     d->pend[d->phead] = i; d->pcount = 1; drain(d, 0);
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) LOGQ(codec, "[codec] %s decoder %u: initial buffer %u read before its first release: it takes the first picture", k_cv_name[d->codec], d->id, i);

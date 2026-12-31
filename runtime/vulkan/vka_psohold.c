@@ -134,10 +134,8 @@ void vka_pso_prepare_hold(void) {
             if (!atomic_load(&g_prep)) break;   // (else hold work is compiling: the last to return ends it, hold_leave, or DM_VK_HOLD_STOP_MS passes)
         }
         if (atomic_load(&g_pso_paused) && dm_guest_suspended && !dm_guest_suspended()) { if (++awake >= 2) { vka_pso_pause(0); awake = 0; } } else awake = 0;
-        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-        if (!atomic_load(&g_hold_stop)) ts.tv_sec++;
-        else if ((ts.tv_nsec += 100000000) >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
-        pthread_cond_timedwait(&g_prep_cv, &g_prep_mu, &ts);
+        struct timespec ts = dm_wait_deadline(atomic_load(&g_hold_stop) ? 100000000 : 1000000000);
+        dm_cond_wait_until(&g_prep_cv, &g_prep_mu, &ts);
     }
     pthread_mutex_unlock(&g_prep_mu);
 }
@@ -187,7 +185,7 @@ __attribute__((visibility("default"))) void nxhost_pso_prepare_skip(void) {
 // After the first submission decided on the hold (prep_arm; a prewarm thread past its keys before then waits for it): 1 while it runs and no stop came
 static int hold_decided(void) {
     pthread_mutex_lock(&g_prep_mu);
-    while (!g_prep_decided && !vka_hung()) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec++; pthread_cond_timedwait(&g_prep_cv, &g_prep_mu, &ts); }
+    while (!g_prep_decided && !vka_hung()) { struct timespec ts = dm_wait_deadline(1000000000); dm_cond_wait_until(&g_prep_cv, &g_prep_mu, &ts); }
     int on = atomic_load(&g_prep) && !atomic_load(&g_hold_stop) && !vka_hung();
     pthread_mutex_unlock(&g_prep_mu);
     return on;

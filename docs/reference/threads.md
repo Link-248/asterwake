@@ -312,6 +312,13 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 - **Found on:** no game run here: written from reports of audio and loading threads that poll this way.
 - **Check:** `t_pollwait`: such a loop sleeps from 2 ms on and not before; a changed value or a signalled event is answered at once; loops that move on, poll several objects in turn or work between their polls never sleep. A power line of a game on a device is still to be measured.
 
+### A host timeout lasts until the clock catches up
+
+- **Symptom:** moving the phone's clock back during a load can leave a fence, a film buffer or a save waiting for the whole adjustment. The UI timeout on pause or surface destruction can also be missed.
+- **Cause:** the kernel's timed guest waits already used elapsed time on Android. Host condition variables still used calendar deadlines. Even the replay worker's 1 ms check for a store to a mapped event could wait an hour when no signal accompanied the store.
+- **Fix:** `base/cond_wait.h` makes deadlines on `CLOCK_MONOTONIC` and waits on the same clock. The host, file, service, video and Vulkan waits keep their budgets across unrelated wake-ups. Calendar and file timestamps keep their wall time.
+- **Check:** `test_vka_completion` moves the clock back one hour between the deadline calculation and a fence wait without a producer. It must time out in 2 ms. `t_net_eventfd` checks the 100 ms poll interval. `test_android_motion_async` and `test_vk_compute_wait` check the gate and pipeline deadlines.
+
 ### Timed waits on the wall clock (Android)
 
 - **Symptom:** after the phone's clock is set back during play (network time, the user), a game thread that waits with a timeout sleeps for the time the clock went back; a game that polls with timed waits stops, as if a wake-up were lost.
