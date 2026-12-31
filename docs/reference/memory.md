@@ -12,6 +12,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md).
 - **Check:** measure before sizing (`DM_SVC=1`: the `SetHeapSize` request and the highest `MapPhysicalMemory` address).
 
+### The first thread of a 32-bit program needs more than 4 MiB
+
+- **Symptom:** the first thread faults below the stack region even though MainThreadStackSize in main.npdm covers its stack use. QueryMemory reports only 4 MiB of stack.
+- **Cause:** the launcher compared every stack request with the 8 MiB native stack. A translated thread uses a separate stack inside the 32-bit guest window. That mapping, the initial guest SP and the kernel's range table always used 4 MiB, even for a larger request that reached the host.
+- **Fix:** use the META instruction flag to compare with the right initial size. Reserve the requested guest pages once and use that size for all three operations.
+- **Check:** `NupJvmTest` checks a 6 MiB request for both instruction sets. `arm32-program` runs with the default and a larger guest stack, queries the last word, writes it and checks the stack pointer after the guest returns.
+
 ### Thread stacks placed at random in the stack region
 
 - **Symptom:** an `nn::diag` abort with Result 0 under `nn::os::detail::ThreadManager::CreateThread` → `ThreadManagerImplByHorizon::MapAliasStack`, on some boots and not on others, with no `MapMemory refused` line.

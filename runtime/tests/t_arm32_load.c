@@ -214,15 +214,30 @@ static void later_module(const char *dir) {
     }
 }
 
+static void main_stack(uint32_t expected) {
+    uint32_t top = ARM32_STACK_START + expected;
+    assert(arm32_thread_ctx()->r[13] == top);
+    arm32_ctx_t ctx = *arm32_thread_ctx();
+    uint32_t mi = arm32_alloc_aux(0x28, 8);
+    ctx.r[0] = mi; ctx.r[2] = top - 4;
+    arm32_svc_dispatch(0x06, &ctx);
+    uint64_t *info = arm32_ptr(mi);
+    assert(!ctx.r[0] && info[0] == ARM32_STACK_START && info[1] == expected);
+    *(volatile uint32_t *)arm32_ptr(top - 4) = 1;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     assert(!arm32_thread_ctx());   // as in every 64-bit game: with a state there, hle_thread.c takes a paused thread's registers for 32-bit ones
     const char *names[] = {"main", "sdk"};
+    const char *stack = getenv("DM_NPDM_STACK");
+    uint32_t expected = stack ? (uint32_t)strtoul(stack, NULL, 0) : ARM32_MAIN_STACK;
     load_modules(argv[1], names, 2);
     assert(g_is_arm32 && g_nmod == 3 && !g_mod[2].loaded && g_mod[0].is_arm32 && g_mod[0].guest_base32 == ARM32_MOD_START && !(g_mod[1].guest_base32 & 0xFFFF));
     assert(module_of(g_mod[1].base + 4) == &g_mod[1] && dm_game_imports("sdk_") && !dm_game_imports("nothing_"));
     guest_thread_init(); svc_thread_main_init();
-    arm32_thread_init(ARM32_STACK_START + 0x100000);
+    arm32_thread_init(ARM32_STACK_START + g_arm32_main_stack);
+    main_stack(expected);
     run_module_inits();
     int failed = break_report(0);
     failed |= break_report(1);
@@ -233,7 +248,7 @@ int main(int argc, char **argv) {
     alarm(60);
     bad = arm32_call(address("threads"), 0, 0, 0, 0);
     if (bad) { fprintf(stderr, "t_arm32_load: failed kernel checks, one bit each (threads.c): %#x\n", bad); return 1; }
-    assert(arm32_thread_ctx()->r[13] == ARM32_STACK_START + 0x100000);
+    assert(arm32_thread_ctx()->r[13] == ARM32_STACK_START + expected);
     int kind = (int)arm32_call(address("kinds"), 0, 0, 0, 0);
     if (kind || g_kind_wrong || g_kind_calls != KINDS) { fprintf(stderr, "t_arm32_load: calls into the host: %d of %d made, %d wrong arguments, wrong result of %s\n", g_kind_calls, KINDS, g_kind_wrong, kind ? g_kind_name[kind - 1] : "none"); return 1; }
     tokens(); host_side(); lookups(); keyboard(); later_module(argv[1]);

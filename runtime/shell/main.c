@@ -25,7 +25,7 @@ static char *g_argv[64] = {g_arg0}; static int g_argc = 1;
 
 // The same start for a 32-bit game: its SDK's functions run translated, on a stack in its window, and read the arguments there
 static void guest_main32(uint32_t hmain) {
-    arm32_thread_init(ARM32_STACK_START + ARM32_MAIN_STACK);
+    arm32_thread_init(ARM32_STACK_START + g_arm32_main_stack);
     uint32_t argv[g_argc + 1]; for (int i = 0; i < g_argc; i++) argv[i] = arm32_dup_str(g_argv[i]);
     argv[g_argc] = 0;
     uint32_t args = arm32_alloc_aux(sizeof argv, 8); memcpy(arm32_ptr(args), argv, sizeof argv);

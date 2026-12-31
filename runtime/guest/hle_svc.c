@@ -161,7 +161,7 @@ static void place_regions32(void) {
     g_stack = g_as; g_stack_cap = ARM32_STACK_SIZE;
     g_alias = g_guest32_base + ARM32_ALIAS_START; g_alias_cap = ARM32_ALIAS_SIZE;
     g_heap = g_guest32_base + ARM32_HEAP_START; g_heap_cap = ARM32_HEAP_SIZE;
-    pthread_mutex_lock(&g_map_lock); map_add((uint64_t)(uintptr_t)g_stack, ARM32_MAIN_STACK, 0, 0x0B); pthread_mutex_unlock(&g_map_lock);   // the main thread's stack
+    pthread_mutex_lock(&g_map_lock); map_add((uint64_t)(uintptr_t)g_stack, g_arm32_main_stack, 0, 0x0B); pthread_mutex_unlock(&g_map_lock);   // the main thread's stack
 }
 static void mem_init_once(void) {
     size_t pg = (size_t)getpagesize();

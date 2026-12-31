@@ -121,6 +121,7 @@ _Static_assert(offsetof(arm32_ctx_t, host_sp_save) == ARM32_CTX_HOST_SP_OFF, "ho
 // Global 32-bit mode state (arm32_run.c)
 extern int g_is_arm32;
 extern uint8_t *g_guest32_base;
+extern uint32_t g_arm32_main_stack;   // size in bytes, fixed when reserving the guest window
 extern arm32_mod_desc_t *g_arm32_mod_dir[65536];
 void arm32_thread_run(uint64_t entry, uint64_t arg, uint64_t stack_top);
 int arm32_in_code(uint64_t pc);
