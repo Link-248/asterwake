@@ -170,7 +170,7 @@ runtime/guest/hle_svc.c svc_dispatch 383  # its size on 2026-12-30, when the lim
 runtime/guest/hle_thread.c 1980
 runtime/guest/hle_thread.c svc_thread_dump 91
 runtime/guest/hle_thread.c svc_thread_impl 305
-runtime/guest/loader.c 1109  # its size on 2026-12-30, when the limits became exact
+runtime/guest/loader.c 1106  # its size on 2026-12-30, when the limits became exact
 runtime/guest/loader.c read_layout 73
 runtime/input/hle_hid.c 1653
 runtime/media/hle_audio.c 980
@@ -310,7 +310,7 @@ runtime/vulkan/vka_texmem.c 1254
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1311
+runtime/vulkan/vka_texpool.c 1306
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74
