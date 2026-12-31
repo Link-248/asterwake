@@ -162,4 +162,34 @@ void draw_repeated_colour(tex_t *t) {
     vka_rp_end();
 }
 
+// An unlocked reader drops the image between the draw's preflight and its
+// binding, or only after the prepare outside the render pass has failed.
+VkImageView screen_draw(vka_img *im, int delayed) {
+    vka_shader fs = {0};
+    vka_shader *sh[VKA_NSTAGE] = {[1] = &fs};
+    g_draw_cb = vka_rp_cb();
+    g_wk.n[1] = 1;
+    g_wk.r[1][0] = (vka_res){.what = VKA_R_IMG, .tid = 1, .dim = 1, .flags = DMSH_VK_BF_RW};
+    R.on = 1;
+    if (delayed == 1) vka_tex_ref(im);
+    int pending = make_images(NULL, sh, 1);
+    if (delayed == 1) vka_tex_drop(im);
+    if (pending) {
+        R.on = 0;
+        if (delayed == 2) vka_tex_ref(im);
+        make_images(NULL, sh, 0);
+        if (delayed == 2) vka_tex_drop(im);
+        R.on = 1;
+    }
+    VkImageLayout layout;
+    VkImageView v = binding_view(1, 1, VKA_VIEW_STORAGE, &layout);
+    R.on = 0;
+    if (delayed == 2) {
+        assert(!v && make_images(NULL, sh, 1));
+        make_images(NULL, sh, 0);
+        v = binding_view(1, 1, VKA_VIEW_STORAGE, &layout);
+    }
+    return v;
+}
+
 #include "draw_host.inc"

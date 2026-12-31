@@ -1285,6 +1285,12 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Cause:** the present keeps its reference until the next use of that frame slot, even with the fence signalled. A game cycling two images can need the first one again before the third slot is used. Waiting for all references kept the replay from reaching that next present, so it never added storage use.
 - **Fix:** once the present thread has finished reading the image and submitted its copy, only the old Vulkan image and views must stay alive. Count those slot references separately. Allow the storage copy and swap while they remain, keeping the old allocation through the present fence and the replay submission. An unlocked CPU reader still prevents the swap.
 
+### A storage image copy inside rendering
+
+- **Symptom:** missing writes or a validation error for `vkCmdCopyImage` inside a render pass when a draw first writes a texture another thread is reading.
+- **Cause:** the check before the pass waited for the reader. A timeout looked like no copy was needed. If the reader then finished before descriptor binding, the binding remade the image inside the pass. The same could happen if the copy outside the pass had to wait and failed.
+- **Fix:** decide that a pass split is needed from the image usage and required view format. Wait for readers only when preparing the actual copy. Binding inside rendering cannot initiate a new storage copy.
+
 ### Present waiting for a fence still being recorded on the Vulkan replay
 
 - **Symptom:** (Android) the GPU stops while a level loads: `[RED] vk: GPU: fence N+2 not reached after 2.0 s (at N)` over and over, `giving back pool memory …: the GPU was not done with it after 2 s: freed anyway`, then the phone's system server restarts (a soft reboot). Now: `[RED] vk: GPU hang: …` and the host exits; `[vk] present ticket … came while fence … was still being recorded` shows each time the race came up.

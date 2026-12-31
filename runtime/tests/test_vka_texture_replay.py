@@ -2053,6 +2053,11 @@ int main(void) {
 """
         run_fixture(code, DM / "runtime/gpu/nvn_tex.c")
 
+    def test_storage_copy_outside_render_pass(self):
+        for delayed in ("1", "2"):
+            with self.subTest(delayed=delayed):
+                run_texture("screen_reuse", delayed)
+
     def test_screen_image_reused_during_present(self):
         run_texture("screen_reuse")
 

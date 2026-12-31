@@ -65,7 +65,7 @@ static void wide_test(const char *dir) {
     map_get(1)->im = &colour;
     table[1].v.format = NVN_FORMAT_RGB10A2;
     assert(!tex_id_pending(1, 1, 0));
-    colour.holds = 1; assert(!tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0)); colour.holds = 0;
+    colour.holds = 1; assert(tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0)); colour.holds = colour.no_view = 0;
     for (int i = 0; i < VIEW_TRIES; i++) assert(tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0));
     assert(!tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0));
     assert(img_view_learn_fmt(words, &colour) == words);

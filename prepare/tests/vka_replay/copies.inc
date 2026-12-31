@@ -277,6 +277,7 @@ static void region_writes(void) {
 static VkImage screen_source;
 static void screen_copy(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl,
                         uint32_t n, const VkImageCopy *regions) {
+    assert(!vka_rp_is_open());
     assert(cb && src == screen_source && src != dst && n == 1 && regions->extent.width == 64);
     assert(sl == VK_IMAGE_LAYOUT_GENERAL && dl == VK_IMAGE_LAYOUT_GENERAL);
     screen_source = VK_NULL_HANDLE;
@@ -285,7 +286,7 @@ static VkResult screen_view(VkDevice dev, const VkImageViewCreateInfo *ci, const
     *view = (VkImageView)ci->image;
     return VK_SUCCESS;
 }
-static void screen_reuse(void) {
+static void screen_reuse(int delayed) {
     sparse_setup();
     vk.vkGetPhysicalDeviceImageFormatProperties = format_dense;
     vk.vkCmdCopyImage = screen_copy;
@@ -308,8 +309,14 @@ static void screen_reuse(void) {
     assert(!img_storage_upgrade(im, vka_rp_cb(), VK_FORMAT_UNDEFINED) && im->img == first);
     im->holds--;
     vka_tex_drop(im);
-    assert(vka_tex_id_storage_pending(1));
-    VkImageView v = vka_tex_id_view(1, vka_rp_cb(), 1, VKA_VIEW_STORAGE, NULL);
+    VkImageView v;
+    if (delayed) {
+        extern VkImageView screen_draw(vka_img *im, int delayed);
+        v = screen_draw(im, delayed);
+    } else {
+        assert(vka_tex_id_storage_pending(1));
+        v = vka_tex_id_view(1, vka_rp_cb(), 1, VKA_VIEW_STORAGE, NULL);
+    }
     assert(v && im->img != first && !screen_source && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT));
     assert(im->holds == 1 && im->zold && im->zold->img == first && !destroyed);
     vka_img *retired = NULL;
