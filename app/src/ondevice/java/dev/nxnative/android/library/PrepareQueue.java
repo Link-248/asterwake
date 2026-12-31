@@ -115,5 +115,11 @@ public final class PrepareQueue {
         return line;
     }
 
+    /** Whether one of these preparations is of this game with its own profile and goes on (open): its work folder has no build in its name, as a game's without a profile has */
+    public static boolean ownJob(String id, List<String> jobs, java.util.function.Predicate<File> open) {
+        for (String j : jobs) if (j != null && j.endsWith("/" + id + "-work/ondevice/job.json") && open.test(new File(j))) return true;
+        return false;
+    }
+
     private PrepareQueue() {}
 }

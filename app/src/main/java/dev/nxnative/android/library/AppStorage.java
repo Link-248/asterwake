@@ -65,7 +65,7 @@ public final class AppStorage {
         if (Job.remembered(c) != null) jobs.add(Job.remembered(c).getPath());
         jobs.addAll(Job.receipts(c));
         for (Game g : games) if (g.titleId.equals(id)) jobs.add(Job.fileOf(new File(new File(g.gameDir).getAbsoluteFile().getParentFile(), id + "-work")).getPath());
-        if (Profile.ownJob(id, jobs, f -> Job.unfinished(f) || !f.isFile() && away(c, f))) return true;
+        if (PrepareQueue.ownJob(id, jobs, f -> Job.unfinished(f) || !f.isFile() && away(c, f))) return true;
         for (Game g : games) {
             File dir = null;
             if (g.titleId.equals(id)) dir = new File(g.packDir);
@@ -80,7 +80,7 @@ public final class AppStorage {
     }
 
     /** Whether a file can't be told to be gone: its storage is out, or this app may not look there (CopyPlan.unseen) */
-    public static boolean away(Context c, File f) { return CopyPlan.unseen(f, CopyPlan.inApp(root(c), f.getPath()) || android.os.Environment.isExternalStorageManager()); }
+    public static boolean away(Context c, File f) { return CopyPlan.ownHidden(f.getPath(), c.getPackageName()) || CopyPlan.unseen(f, CopyPlan.inApp(root(c), f.getPath()) || android.os.Environment.isExternalStorageManager()); }
 
     /** A game's pack folder in app storage; a swap that stopped part way (PackZip.swapIn) is put back first */
     public static File pack(Context c, String titleId) {

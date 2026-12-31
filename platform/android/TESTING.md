@@ -169,10 +169,11 @@ A profile and its own host library hold for the game versions its `game.tsv` lis
 An empty file `<title ID>.no-profile` in the app's `no_backup/generated-profiles` leaves the game's hand-written profile out: the app then prepares and plays it as any new game. In a debuggable build:
 
 ```bash
-adb shell run-as <package> touch no_backup/generated-profiles/<title ID>.no-profile
+adb shell run-as <package> mkdir -p no_backup/generated-profiles/<title ID>
+adb shell run-as <package> touch no_backup/generated-profiles/<title ID>.no-profile no_backup/generated-profiles/<title ID>/title
 ```
 
-Start the app again, open the game's file and prepare it. This version gets a pack, a temp folder and a work folder of its own (`<title ID>-<version>-<checksum>`), so the version with the profile stays as it is and comes back when the file is removed. Compare at fixed places, with everything built in both.
+The `title` file stands for a preparation: without it, a game with a pack made by its own host goes back to that host at the next start. Start the app again, open the game's file and prepare it. This version gets a pack, a temp folder and a work folder of its own (`<title ID>-<version>-<checksum>`), so the version with the profile stays as it is and comes back when the file is removed. Compare at fixed places, with everything built in both.
 
 ## Frame capture and replay on the phone
 

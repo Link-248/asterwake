@@ -65,6 +65,8 @@ public final class CopyPlanJvmTest {
             check("dev.x.one".equals(CopyPlan.otherApp(p, own)), "another app's: " + p + ": " + CopyPlan.otherApp(p, own));
         check("dev.x.one".equals(CopyPlan.otherApp("/storage/emulated/0/Download/../Android/data/dev.x.one/files/packs/A", own)), "another app's, by a path with ..");
         check(CopyPlan.unseen(new File("/storage/1A2B-3C4D/packs/A"), true), "a card that is not there says nothing about its pack");
+        check(CopyPlan.ownHidden(data + own + "/files/packs/A", own) && !CopyPlan.ownHidden(data + "dev.x.one/files/packs/A", own) && !CopyPlan.ownHidden("/storage/emulated/0/Download/A", own),
+                "the app's own folder can't be seen: nothing is known of a pack in it");
         File here = new File(System.getProperty("java.io.tmpdir"));
         check(!CopyPlan.unseen(new File(here, "no-such-pack/x"), true) && CopyPlan.unseen(here, false), "a deleted pack is gone; a folder the app may not look into is not");
         check(CopyPlan.inApp(root, root + "/packs/x") && !CopyPlan.inApp(root, root + "x/y") && !CopyPlan.inApp(root, "/sdcard/x"), "inApp");

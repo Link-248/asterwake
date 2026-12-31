@@ -2,6 +2,7 @@ package dev.nxnative.android;
 
 import dev.nxnative.android.settings.Profile;
 import dev.nxnative.android.library.PackCheck;
+import dev.nxnative.android.library.PrepareQueue;
 import dev.nxnative.android.library.Pack;
 import java.io.File;
 import java.io.IOException;
@@ -514,7 +515,7 @@ public final class GameListJvmTest {
         check(Profile.curated(FIX2) != null, "and given back when the job can't be written");
         String job = "/x/" + FIX2 + "-work/ondevice/job.json", keyed = "/x/" + FIX2 + "-work/917504-" + "ab".repeat(32) + "/ondevice/job.json";
         List<String> line = java.util.Arrays.asList(null, "/x/0100000000000000-work/ondevice/job.json", keyed, job);
-        check(Profile.ownJob(FIX2, line, x -> x.getPath().equals(job)) && !Profile.ownJob(FIX2, line, x -> x.getPath().equals(keyed)) && !Profile.ownJob(FIX2, line, x -> false),
+        check(PrepareQueue.ownJob(FIX2, line, x -> x.getPath().equals(job)) && !PrepareQueue.ownJob(FIX2, line, x -> x.getPath().equals(keyed)) && !PrepareQueue.ownJob(FIX2, line, x -> false),
                 "a preparation with the game's own profile that isn't finished keeps the host, one without a profile or a finished one doesn't");
         Profile.owned = id -> false;
         check(Profile.anywayHolds(FIX2), "Try anyway holds where no such pack is");
@@ -538,6 +539,16 @@ public final class GameListJvmTest {
         for (String g : Profile.GENERAL) check(Profile.curated(g) == null, g + " starts without its profile");
         // on Home with nothing registered: the pack its own host made was removed, or the list came from another phone
         for (String g : List.of(oot, "0100000000990000")) check(Profile.missing(g, null) == null && Profile.of(g).generated && Profile.shownName(g, "Its name").equals("Its name"), g + " can be prepared again");
+        Profile.owned = id -> id.equals(oot);
+        Profile.chooseHosts();
+        check(Profile.curated(oot) != null, "its own host's pack was only out of sight at that start: the game has its host again");
+        Profile.owned = id -> false;
+        Profile.chooseHosts();
+        write(new File(Profile.registry, oot + "/title"), "Its name");
+        Profile.owned = id -> id.equals(oot);
+        Profile.chooseHosts();
+        check(Profile.curated(oot) == null, "once prepared for the generic host it stays there");
+        Profile.owned = id -> false;
         check(Profile.curated(p1) == null && Profile.otherPrograms("0100000000CA0000").isEmpty(), "an Edition's program runs without its profile");
         check(Profile.curated(FIX3) == null && Profile.of(FIX3).generated, "a game prepared without a profile stays so when an app brings one");
         check(Profile.curated(FIX_TID) != null && Profile.curated("040074A01BF12000") != null, "every other game keeps its profile");

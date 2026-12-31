@@ -65,6 +65,12 @@ public final class CopyPlan {
         return m != null && m.find() && !m.group(1).equals(own) ? m.group(1) : null;
     }
 
+    /** Whether path lies in this app's own storage (own: its package) and that folder can't be seen now: it is there as long as the app is, so nothing in it is known to be gone */
+    public static boolean ownHidden(String path, String own) {
+        java.util.regex.Matcher m = APP_FOLDER.matcher(path);
+        return m.find() && m.group(1).equals(own) && !new File(m.group()).exists();
+    }
+
     /** A provider's display name as one safe file name: null for none, ".", "..", ".import" (its .part is ImportLine's folder), or one with a path separator or a NUL in it (refused, not repaired) */
     public static String safeName(String name) {
         if (name == null) return null;

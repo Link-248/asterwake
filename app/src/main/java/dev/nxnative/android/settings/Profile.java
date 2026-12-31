@@ -638,12 +638,6 @@ public final class Profile {
     /** Whether this device has a pack of the game that its own host made: that one stays with its host, or it could not be played until all of it is prepared again (NxApp) */
     public static volatile java.util.function.Predicate<String> owned = id -> false;
 
-    /** Whether one of these preparations is of this game with its own profile and goes on (open): its work folder has no build in its name, as a game's without a profile has */
-    public static boolean ownJob(String id, List<String> jobs, java.util.function.Predicate<File> open) {
-        for (String j : jobs) if (j != null && j.endsWith("/" + id + "-work/ondevice/job.json") && open.test(new File(j))) return true;
-        return false;
-    }
-
     /** From now on this game runs on the generic host here, unless it is owned. The choice is kept in a file (curated), so it holds after an app update too. → whether it does */
     public static boolean general(String id) { return general(id, false); }
 
@@ -672,11 +666,14 @@ public final class Profile {
 
     /**
      * At the start of each process: the generic host for the games of GENERAL, for a Switch 2 Edition's program (the phone cannot prepare it with a profile, DumpLayout.find), and for a game this
-     * device prepared without a profile before the app had one
+     * device prepared without a profile before the app had one. A game taken off its own host whose pack is there after all gets it back, unless it was prepared for the generic one
      */
     public static void chooseHosts() {
-        for (Profile p : all())
-            if (curated(p.titleId) != null && (GENERAL.contains(p.titleId) || program(p.titleId) > 0 || new File(new File(registry, p.titleId), "title").isFile())) general(p.titleId);
+        for (Profile p : all()) {
+            boolean registered = new File(new File(registry, p.titleId), "title").isFile();
+            if (curated(p.titleId) == null) { if (!registered && owned.test(p.titleId)) back(p.titleId); }
+            else if (registered || GENERAL.contains(p.titleId) || program(p.titleId) > 0) general(p.titleId);
+        }
     }
 
     /** The profile a game runs with here. A title the generic host takes has one without builds until a preparation registers it (register), so a card without its pack offers Prepare */
