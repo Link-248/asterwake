@@ -11,7 +11,7 @@ VKA = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 
 class PoolRelease(unittest.TestCase):
-    def test_only_drop_untracked_whole_segments_on_committed_release(self):
+    def test_only_drop_untracked_pages_on_committed_release(self):
         src = whole(VKA / "vka_mem.c")
 
         def section(first, end):
@@ -45,7 +45,8 @@ static _Atomic uint64_t g_sg_gen, g_placed_bytes;
 static seg_t g_give_region[2], seg;
 static const seg_t *g_give_ready;
 static _Atomic int g_give_visible;
-static int verbose, saver, waiting, pending, tracked, copies, published, retired, syncs;
+static int verbose, saver, waiting, pending, tracked, published, retired, syncs;
+static size_t copied;
 static unsigned char arena[65536], stage_bytes[65536];
 static pthread_mutex_t g_pendmu = PTHREAD_MUTEX_INITIALIZER, g_pl = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
@@ -85,7 +86,8 @@ static struct {
 #define swap_end() ((void)0)
 #define sw_mprotect(a,n,p) 0
 static size_t vkg_copy(void *d, const void *s, size_t n) {
-    copies++;
+    assert(!(n % VKFB_PG));
+    copied += n;
     memcpy(d, s, n);
     return n / VKFB_PG;
 }
@@ -106,11 +108,13 @@ static void unplace_after(const seg_t *s, uint64_t fence, int waited, int worker
         code += section("typedef struct { uint64_t start, locked, copied, published;", "static void *give_stage(")
         code += section("static void give_segment(", "static void *give_main(")
         code += r"""
-static size_t left, right;
+static size_t left, right, extra;
 static void *waiter(void *arg) {
     int release = arg != NULL;
     pthread_mutex_lock(&g_pl);
-    give_map_wait(seg.lo + (release ? left : 0), seg.hi - (release ? right : 0), release);
+    uintptr_t lo = left ? seg.lo + left : seg.lo - extra;
+    uintptr_t hi = right ? seg.hi - right : seg.hi + extra;
+    give_map_wait(release ? lo : seg.lo, release ? hi : seg.hi, release);
     pthread_mutex_unlock(&g_pl);
     return NULL;
 }
@@ -119,16 +123,18 @@ static void test(int level, int alias, int live, int partial, int fence, int rel
     tracked = live;
     left = (partial & 1) ? 16384 : 0;
     right = (partial & 2) ? 16384 : 0;
-    waiting = copies = published = retired = syncs = 0;
+    extra = (partial & 4) ? 16384 : 0;   // the unmap can cross multiple segments
+    waiting = published = retired = syncs = 0;
+    copied = 0;
     pending = 1;
-    memset(arena, 0xab, sizeof arena);
+    for (size_t i = 0; i < sizeof arena; i++) arena[i] = 1 + i / VKFB_PG;
     seg = (seg_t){(uintptr_t)arena, (uintptr_t)arena + sizeof arena, .head = 4096, .fd_alias = 1};
     g_placed_bytes = sizeof arena + seg.head;
     g_sg[0] = seg; g_nsg = 1; g_npend = 0;
     segvec v = {0};
     detach(0, &v);
     assert(v.n == 1 && !g_nsg && g_placed_bytes == sizeof arena + seg.head);
-    g_give_region[1] = alias ? seg : (seg_t){0};
+    g_give_region[1] = alias ? (seg_t){seg.lo - extra, seg.hi + extra} : (seg_t){0};
     pthread_t a, b;
     assert(!pthread_create(&a, NULL, waiter, release ? arena : NULL));
     pthread_mutex_lock(&g_pendmu);
@@ -142,14 +148,18 @@ static void test(int level, int alias, int live, int partial, int fence, int rel
     assert(!pthread_join(a, NULL));
     assert(!pthread_join(b, NULL));
     assert(!g_give_drop.hi && !g_give_visible && !g_give_ready);
-    int drop = level > 0 && alias && !live && !partial && fence && release;
-    assert(copies == (!drop && fence) && published == fence && retired == fence && syncs == !fence);
-    for (size_t i = 0; i < sizeof arena; i++) assert(arena[i] == (drop ? 0 : 0xab));
+    int drop = level > 0 && alias && !live && fence && release;
+    assert(copied == (drop ? left + right : fence ? sizeof arena : 0));
+    assert(published == fence && retired == fence && syncs == !fence);
+    for (size_t i = 0; i < sizeof arena; i++) {
+        int gone = drop && i >= left && i < sizeof arena - right;
+        assert(arena[i] == (gone ? 0 : 1 + i / VKFB_PG));
+    }
 }
 int main(void) {
     for (int level = 0; level <= 2; level++)
-        for (int i = 0; i < 64; i++)
-            test(level, i & 1, i & 2, (i >> 2) & 3, !!(i & 16), i & 32);
+        for (int i = 0; i < 128; i++)
+            test(level, i & 1, i & 2, (i >> 2) & 7, !!(i & 32), i & 64);
 }
 """
         with tempfile.TemporaryDirectory() as tmp:
