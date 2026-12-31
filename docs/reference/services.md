@@ -12,6 +12,13 @@ SDK calls and system services the host answers (`runtime/hle_*.c`). Each entry: 
 - **Found on:** [Super Mario Galaxy](../../titles/010099C022B96000/README.md) (SDK 18): `nn::hid::InitializeTouchScreen(int, int)`, the SDK 18 overload of the hooked `InitializeTouchScreen()`; [Super Mario Odyssey](../../titles/0100000000010000/README.md) (SDK 7): `account::OpenPreselectedUser`, then `bcat::Initialize`, then `audio::AcquireAudioDeviceSwitchNotification`, and a null read in `account::GetLastOpenedUser`.
 - **Note:** the same abort from other services: `ec::InitializeForShopServiceAccessors` ([Shop service accessors](#shop-service-accessors)), `pctl::IsFreeCommunicationAvailable` ([Parental controls and free communication](#parental-controls-and-free-communication)), `oe::FinishStartupLogo` ([The startup logo](#the-startup-logo)), `hid::VibrationNode::Update` ([Vibration values flushed by the SDK's vibration graph](#vibration-values-flushed-by-the-sdks-vibration-graph)), `audio::GetAudioDeviceOutputVolume` ([Audio device output volume and names](audio.md#audio-device-output-volume-and-names)), `capsrv::InitializeForApplication` ([Album calls fail with no album](#album-calls-fail-with-no-album)), `settings::LanguageCode` ([Language codes](#language-codes)), and the rest of this file.
 
+### Sending a request directly on a host service session
+
+- **Symptom:** a 64-bit client opens a service through the SDK, then rejects the reply to a direct `svcSendSyncRequest` or `svcSendSyncRequestWithUserBuffer`. The message still starts with the request's `SFCI` where the client expects `SFCO`.
+- **Cause:** the kernel dispatcher answered success without forwarding the message. The client checks the reply even when the kernel call succeeds.
+- **Fix:** `guest/hle_svc.c` passes the first 0x100 bytes of the calling thread's TLR for 0x21 and the buffer and length from x0 and x1 for 0x22 to the same service transport as the SDK and 32-bit clients. w0 holds the kernel Result. The service Result travels in the reply. This requires an open session. Opening a named port directly with 0x1f remains unsupported.
+- **Check:** `t_arm32_load.c` exercises both 64-bit calls before the test switches to 32-bit addresses. It checks the TLR boundary, a file service refusal in the reply and an invalid handle after close.
+
 ### SDK 3.6.0 answered as SDK 4
 
 - SDK 3.6.0 booted to its frame loop with the provisional profile as generated and no host change: the services, the NVN API version (53, as for every SDK up to 10), the audio output and the heap all answered as for SDK 4.

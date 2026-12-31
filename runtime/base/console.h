@@ -13,5 +13,5 @@ void dm_applet_enter(const char *name);
 void dm_applet_leave(void);
 static inline void dm_applet_leave_(const char *const *name) { (void)name; dm_applet_leave(); }
 #define DM_APPLET(name) const char *const dm_applet_ __attribute__((cleanup(dm_applet_leave_))) = (name); dm_applet_enter(dm_applet_)
-// A request to a service session as the kernel passes it on, for 32-bit games (hle_sf.c)
+// A request to a service session as the kernel passes it on (hle_sf.c)
 uint32_t sf_send_sync_request(uint32_t h, uint32_t *m, uint64_t size);

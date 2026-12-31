@@ -336,4 +336,4 @@ HLE_FORCE_BIG("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a requ
     dm_object_release(s);
     return res;
 }
-Result sf_send_sync_request(uint32_t h, uint32_t *m, uint64_t size) { return h_sf_Send(h, m, size); }   // the system call itself, which a 32-bit game's code makes (arm32_svc.c)
+Result sf_send_sync_request(uint32_t h, uint32_t *m, uint64_t size) { return h_sf_Send(h, m, size); }   // direct system calls (hle_svc.c, arm32_svc.c)
