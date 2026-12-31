@@ -3,6 +3,7 @@
 // After seedds/nxnative runtime/guest/loader.c (MIT, third_party/nxnative/LICENSE).
 #include "hle.h"
 #include "arm32.h"
+#include "module_file.h"
 #include <stdatomic.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -136,15 +137,6 @@ unsigned arm32_rebind(module_t *k, module_t *nm, int load) {
     return n;
 }
 
-static uint8_t *file_into(const char *dir, const char *name, const char *ext, size_t *n) {
-    char path[1200]; snprintf(path, sizeof path, "%s/%s%s", dir, name, ext);
-    FILE *f = fopen(path, "rb"); if (!f) die("open %s", path);
-    fseek(f, 0, SEEK_END); long len = ftell(f); rewind(f);   // NOLINT(bugprone-unsafe-functions): a file that did not rewind reads short, which ends the start on the next line but one
-    uint8_t *b = malloc(len > 0 ? (size_t)len : 1);   // NOLINT(clang-analyzer-unix.Errno): nothing here decides by errno
-    if (!b || len <= 0 || fread(b, 1, (size_t)len, f) != (size_t)len) die("read %s", path);
-    fclose(f); *n = (size_t)len; return b;
-}
-
 void arm32_map_image(module_t *m, const char *dir) {
     if (!g_is_arm32) { g_is_arm32 = 1; arm32_runtime_init(); }
     uint32_t span = (uint32_t)((m->image_size + 0xFFFF) & ~UINT64_C(0xFFFF));
@@ -152,22 +144,30 @@ void arm32_map_image(module_t *m, const char *dir) {
     m->guest_base32 = g_next_base; g_next_base += span;
     m->base = g_guest32_base + m->guest_base32; m->size = span;
     if (mprotect(m->base, span, PROT_READ | PROT_WRITE)) die("%s: mprotect image (errno %d)", m->name, errno);
-    size_t n; uint8_t *raw = file_into(dir, m->name, ".patched.bin", &n);
+    size_t n;
+    int fd = module_file_open(dir, m->name, ".patched.bin", &n);
     if (n > m->image_size) die("%s: image of %#zx bytes, %#llx announced", m->name, n, (unsigned long long)m->image_size);
-    memcpy(m->base, raw, n); free(raw);
+    module_file_read(fd, m->base, n, m->name);
+    close(fd);
 
-    raw = file_into(dir, m->name, ".tr.bin", &n);
+    fd = module_file_open(dir, m->name, ".tr.bin", &n);
     size_t code = (n + 0x3FFF) & ~(size_t)0x3FFF;
     uint8_t *map = mmap(NULL, META_PAGE + code, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (map == MAP_FAILED) die("%s: mmap translated code (%#zx)", m->name, code);
-    memcpy(map, &m->guest_base32, 4); memcpy(map + META_PAGE, raw, n); free(raw);
+    memcpy(map, &m->guest_base32, 4);
+    module_file_read(fd, map + META_PAGE, n, m->name);
+    close(fd);
     if (mprotect(map, META_PAGE, PROT_READ) || mprotect(map + META_PAGE, code, PROT_READ | PROT_EXEC)) die("%s: mprotect translated code (errno %d)", m->name, errno);
     __builtin___clear_cache((char *)map + META_PAGE, (char *)map + META_PAGE + code);
 
     int k = atomic_load(&g_ncode); if (k == (int)(sizeof g_code / sizeof *g_code)) die("%s: too many 32-bit modules", m->name);
     g_code[k].lo = (uint64_t)(uintptr_t)map + META_PAGE; g_code[k].hi = g_code[k].lo + code; atomic_store(&g_ncode, k + 1);
 
-    uint32_t *idx = (uint32_t *)file_into(dir, m->name, ".tr.idx", &n);   // header, then an offset per word of text, then the entries of the Thumb code; kept
+    fd = module_file_open(dir, m->name, ".tr.idx", &n);
+    uint32_t *idx = malloc(n);   // the address table stays live
+    if (!idx) die("%s: address table", m->name);
+    module_file_read(fd, (uint8_t *)idx, n, m->name);
+    close(fd);
     uint64_t table = 16 + (uint64_t)m->text_end / 4 * 4;
     if (n < 16 || idx[0] != ARM32_TR_MAGIC || idx[1] != ARM32_TR_VERSION || idx[2] != m->text_end || idx[3] > code || n < table || (n - table) % 8)
         die("%s: the address table does not belong to this translation: prepare the game again", m->name);

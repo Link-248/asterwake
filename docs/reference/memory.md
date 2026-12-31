@@ -367,6 +367,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** the guard (`pthread_attr_getguardsize`) is left out of the range (`runtime/base/plat_android.c`).
 - **Found on:** [Fire Emblem Engage](../../titles/0100A6301214E000/README.md).
 
+### Loading a module needs two copies of its image
+
+- **Symptom:** Anonymous memory peaks while loading a large module, before the first frame.
+- **Cause** The loader read the entire rewritten file into a heap buffer before copying it into the module. The translated code of a 32-bit module went through another such buffer. With a 64 MiB file the two copies alone needed 128 MiB during the copy.
+- **Fix** `loader.c` and `arm32_load.c` read directly into the final writable mappings. The front and optional back patches follow the image bytes in the file. Each goes to its own address before the loader seals the executable pages. The 32-bit address table stays live for translated calls. The saving lasts through the load of each file.
+- **Check** `runtime/tests/t_module_pages.c` checks the temporary allocation size, interrupted and short reads, the boundaries of all three layouts, relocation and page protections.
+
 ### Modules mapped apart: a read past a module's end faults (Android)
 
 - **Symptom:** (Android) a game faults reading a few bytes past the end of `main`, where the console has the next module (Link's Awakening: `main+0x1c180` reads `main+0x214c889`, which lies in `subsdk0` on the console).
