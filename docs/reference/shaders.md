@@ -184,6 +184,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Report the damage within the pool reader. Keep the ordinary search available for an unrelated file with the same four leading bytes.
 - **Check:** `test_split_pools` checks reversed sections, an invalid offset in stored and framed data, and a prefix before an independent record.
 
+### NXSD controls and code can occur in different orders
+
+- **Symptom:** A whole shader library is missing or a stage takes its neighbour’s code.
+- **Cause:** The control and code regions use independent offsets from a descriptor table.
+- **Fix:** Verify both region sizes, the control permutation and complete non-overlapping code ranges before reading in descriptor order.
+- **Check:** `test_split_nxsd` covers different permutations, damaged offsets, a matching prefix, compute dimensions and the boundary between separate arrays.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

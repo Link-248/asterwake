@@ -32,6 +32,7 @@ from shader_lspk import lspk
 from shader_members import indexed_stream
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
+from shader_nxsd import nxsd
 from shader_objects import phyre_shaders
 from shader_octane import OCTANE
 from shader_parc import parc
@@ -320,6 +321,7 @@ def scan_partition(path, rel, head, found, trees):
 
 INDEXED = {
     b'GDPC': godot,
+    b'NXSD': nxsd,
 }
 
 CONTAINERS = (

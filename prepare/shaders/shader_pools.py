@@ -149,12 +149,18 @@ def read_pool(main, blocks, label, found, state):
     total += sum(n for _, n in spans)
     if total > unmarked.FILE_RECORD_BYTES: raise ValueError('shader pools exceed record budget')
     codes = read_codes(blocks, spans)
+    emit(main, refs, codes, label, found, state)
+
+
+def emit(main, refs, codes, label, found, state):
+    """Publish in descriptor order. An untyped reference promises neither a compute stage nor a pair."""
     programs = Held()
     for c, k, own, _, i, cs in refs:
-        where = label + (f'#cs{i}' if cs else f'#var{i}')
+        where = label + (f'#stage{i}' if cs is None else f'#cs{i}' if cs else f'#var{i}')
         ctl, code = bytes(main[c:c + own]), codes[k]
-        stage = gen_stage(ctl, code, cs)
-        if not stage or (stage == 'cs') != cs or gen_why(stage, ctl, code, probe=True) or not ctl[4] and not gen_header(ctl, code, stage):
+        stage = gen_stage(ctl, code, cs is True)
+        if (not stage or cs is not None and (stage == 'cs') != cs or gen_why(stage, ctl, code, probe=True)
+                or not ctl[4] and not gen_header(ctl, code, stage)):
             state.short.append(f'{where}: inconsistent pool stage')
             continue
         programs.append((where, stage, ctl, code))
