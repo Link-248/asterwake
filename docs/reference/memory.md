@@ -667,6 +667,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix** Link a completely filled block after the open block when the latter has space left. Both belong to the same submission or upload batch. The next span still checks alignment, space and index usage. Each block keeps its own used extent, and the whole list retires on the same timeline value.
 - **Check** `runtime/tests/test_vka_texture_replay.py` exercises a small span, whole 32 MiB and 16 MiB transfers and a final aligned span on each timeline. It also checks that an ordinary buffer cannot supply index data.
 
+### Sparse volumes stage much more than their mapped pages (Android)
+
+- **Symptom:** A change to a partly mapped 3D texture takes several times its mapped bytes in staging during an area load.
+- **Cause** A single mapped page sent a whole band through the deswizzler. The page walk had already filled every gap with zeros. Each copy of those zeros occupied scratch space until the submission finished.
+- **Fix** `nvn_sparse_copy_tiles` records which 64 KiB tiles supplied data during that same walk. For full bands with mostly absent pages, `volume_tiles` packs the populated rectangles and shares one zero source in the same Vulkan copy. Every empty rectangle is written, including ones with old data after an unmap. Partial tiles keep all their bytes. Padded bands, partial edges, ASTC and heavily fragmented runs keep the ordinary upload.
+- **Check** `test_sparse_volume_staging` in `runtime/tests/test_vka_texture_replay.py` applies the regions to a nonzero image and compares every byte with a complete deswizzle in both GOB orders. On a phone the large upload line gives the bytes staged and the saving from shared zero tiles.
+
 ### Write tracking of small textures fills the process's memory maps (Android)
 
 - **Symptom:** (Android) a game that has run for minutes stops with an allocation failure in a thread that has nothing to do with it: `scudo::reportMapError`, an `mremap` check failure in the garbage collector, `SIGABRT` on `vk-present` or `HeapTaskDaemon`, and no `-4` before it. `/proc/<pid>/maps` has about 65,530 lines (`vm.max_map_count`), most of them single pages of `/kgsl-3d0`. Or the host stops on a guest memory call: `FATAL SVC 0x2c mprotect 0x40fe420000+0x22000 errno=12` (MapPhysicalMemory in the alias region, `hle_svc.c`; ENOMEM is also Linux's answer when a split would pass the limit), then `CRASH sig=6 … pc=abort+0xa0`. Since the fix below such a stop is preceded by `[RED] MapPhysicalMemory mprotect …: ENOMEM with N memory maps in the process (vm.max_map_count M)` (also for `guest_release` and `SetHeapSize`), and the `[vk] memory maps:` lines show the count climbing.

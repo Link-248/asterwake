@@ -73,6 +73,7 @@ uint64_t vka_scratch_bytes(uint32_t *blocks) { if (blocks) *blocks = 1; return s
 int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
     assert(allow_scratch && n && n <= sizeof staging && align);
     if (fail_scratch || (pages.im && !begin_sparse_upload())) return 0;
+    if (pages.im) pages.staged += n;
     *out = (vka_span){.buf=(VkBuffer)1, .ptr=staging + (pages.im ? 4 * TILE : 0), .off=scratch_offset};
     return 1;
 }

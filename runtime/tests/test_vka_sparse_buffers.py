@@ -1021,6 +1021,7 @@ static void sparse_buffer_place(uint64_t a, uint64_t n, int record) { abort(); }
         code += sparse[sparse.index("static const vpte *vpt_get("):sparse.index("// Whether the host can read")]
         code += 'void sparse_buffer_place(uint64_t a, uint64_t n, int record);\n' + take('runtime/nvn/hle_nvn.c', 'g_cvp vpool_reserve vpool_drop vpool_release vrun_set sparse_prepare_map nvnMemoryPoolMapVirtual')
         code += function(sparse, "static struct vpool *vpool_at(")
+        code += function(sparse, "static inline uint64_t copy_pages(")
         code += function(sparse, "uint64_t nvn_sparse_copy(")
         i = nvn.index("nvn_tex_layout(&o->d, &o->L);", nvn.index("NVN(nvnTextureInitialize,"))
         code += "static void capture(tex_t *o, const tex_t *s) {\n"

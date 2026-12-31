@@ -330,6 +330,9 @@ int main(void){
 }
 """)
 
+    def test_sparse_volume_staging(self):
+        run_texture("volume")
+
     def test_sparse_upload_retry_without_guest_writes(self):
         for scenario in range(1, 25):
             with self.subTest(scenario=scenario):

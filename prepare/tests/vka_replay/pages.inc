@@ -35,6 +35,7 @@ static struct {
     uint64_t gen, other, space;
     unsigned present[2];
     uint8_t gpu[3];
+    size_t holes, staged;
 } pages;
 
 int nvn_sparse_any(const void *pool, uint64_t a, uint64_t n) { return pages.im != NULL; }
@@ -54,7 +55,12 @@ uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {
     uint64_t off = a - (uintptr_t)pages.im->mem;
     assert(off + n <= pages.im->L.size);
     memcpy(dst, (const void *)(uintptr_t)a, n);
-    return 0;
+    return pages.holes;
+}
+uint64_t nvn_sparse_copy_tiles(const void *pool, void *dst, uint64_t a, uint64_t n, uint8_t *tiles) {
+    assert(n == 4*TILE && a == (uintptr_t)pages.im->mem);
+    for (unsigned i = 0; i < 4; i++) tiles[i] = (pages.present[0] >> i) & 1;
+    return nvn_sparse_copy(pool, dst, a, n);
 }
 uint64_t nvn_sparse_gen(void) { return pages.im ? pages.gen + pages.other : generation; }
 int nvn_sparse_mapped(const void *pool, uint64_t a, uint64_t n) {

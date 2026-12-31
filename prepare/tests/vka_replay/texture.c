@@ -252,6 +252,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "pooled_views")) pooled_views(argv[2]);
     else if (!strcmp(argv[1], "image_room")) image_room(argv[2]);
     else if (!strcmp(argv[1], "sparse_retry")) sparse_retry(atoi(argv[2]));
+    else if (!strcmp(argv[1], "volume")) sparse_volume();
     else if (!strcmp(argv[1], "linear_read")) linear_read();
     else if (!strcmp(argv[1], "sparse_read")) sparse_read();
     else if (!strcmp(argv[1], "paired")) paired();

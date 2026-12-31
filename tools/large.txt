@@ -307,7 +307,7 @@ runtime/vulkan/vka_texpool.c 1307
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74
-runtime/vulkan/vka_texsparse.c upload_sparse_parts 105
+runtime/vulkan/vka_texsparse.c upload_sparse_parts 104
 runtime/vulkan/vka_texup.c 1020  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_texup.c upload_mt 86
 runtime/vulkan/vka_texup.c vka_tex_prepare 312  # its size on 2026-12-30, when the limits became exact
