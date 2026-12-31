@@ -5,6 +5,7 @@ import zlib
 
 from test_split_apart import replace
 from test_split_pieces import g, scan, words
+from test_split_tgp import archive, member
 
 
 def stage(kind, tag, n=256, own=2176):
@@ -52,6 +53,25 @@ class Legacy(unittest.TestCase):
         self.exact(b''.join(v) + b'unrelated' + b''.join(p), [v, p])
         self.exact(packed(v, p), [v, p], indexed=True)
         self.reject(replace(packed(v, p), 28, 1))
+
+    def test_member_controls_without_a_version(self):
+        stages = [self.vertex, self.pixel, stage('ps', 16)]
+        keys = [g.shader_program.skey(*s) for s in stages]
+        raw = member(stages)
+        for name, data in (('scene.nhshd', raw), ('scene.arc', archive([(b'path/a.nhshd', raw)]))):
+            with self.subTest(name=name):
+                found, links, extra, log = scan(data, rel=name)
+                self.assertEqual(list(found.items()), list(zip(keys, stages)), log)
+                self.assertEqual(links, {(keys[0], k) for k in keys[1:]})
+                self.assertEqual((extra, log), ({}, ''))
+                self.assertEqual(scan(data, '2', name), ({}, set(), {}, ''))
+
+    def test_member_still_requires_a_complete_program_header(self):
+        ctl, code = self.pixel
+        for bad in (replace(code, 0x30, 0x1401), replace(code, 0x30, 0x1461),
+                    code[:-1], code + bytes(1)):
+            with self.subTest(size=len(bad), header=bad[0x30:0x34]):
+                self.reject(archive([(b'a.nhshd', member([self.vertex, (ctl, bad)]))]))
 
     def test_disputed_area_and_control_array(self):
         (a, b), (c, d) = self.vertex, self.pixel

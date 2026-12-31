@@ -18,10 +18,10 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 
 ### Pixel variations in a shared LZ4 block
 
-- **Symptom:** A TGP0 archive yields no shader programs and loose NHSHD members lack vertex and pixel pairs.
-- **Cause:** The directory addresses uncompressed bytes in one block. A loose search cannot associate several pixel stages with a single vertex stage.
-- **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` verifies the directory, pairs stages only inside the same member and keeps other valid stages unpaired.
-- **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents.
+- **Symptom:** TGP0 archives and loose NHSHD members lose shader programs or their vertex and pixel pairs, including records whose control version is zero.
+- **Cause:** The directory addresses uncompressed bytes in one block. A loose search cannot associate several pixel stages with a single vertex stage. Requiring a version of one also discards older controls.
+- **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` checks the directory and pairs stages only within a member. A zero version requires a complete program header and adjacent code of exactly the declared length.
+- **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents. `prepare/tests/test_split_legacy.py` checks older controls and rejects inconsistent headers.
 
 ### Large archives repeat the search for compressed data
 
