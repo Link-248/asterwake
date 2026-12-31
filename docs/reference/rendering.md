@@ -118,6 +118,12 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 - **Found on:** [Orbitals](../../titles/040032B023CA4000/README.md): the title screen's background plane (vertex shader `995c2e803134d795` reads buffer texture ID 558, 8 RGBA texels, as a 2D image).
 - **Check:** a replay of the title-screen capture (`nxreplay … DM_VK_PLACE_LAZY=0`) binds 3 buffer textures as texel buffers and 3 as row images with no `[RED]` line, and the plane draws where the live frame was black.
 
+### A pool slot outlives its buffer texture copy
+
+- **Symptom:** a shader reads an old list or the device is lost when the game returns to a buffer texture it stopped reading.
+- **Cause:** a copied buffer view has no ordinary image serial. When feedback expired, the empty replacement was left out of the descriptor writes. Evicting the copy then left a destroyed view in the sampled table.
+- **Fix:** keep each published copy through the next preparation of the table. When its slot loses the view, clear the sampled descriptor before retiring the copy, including when the ID becomes a storage image. Drivers that need a real view get the zero image of the same numeric class.
+
 ### Logging a buffer texture in the pool
 
 - **Symptom:** with `DM_VK_ID_LOG` covering a buffer texture the replay crashes in `write_tex` when the pool gets its first filled view.

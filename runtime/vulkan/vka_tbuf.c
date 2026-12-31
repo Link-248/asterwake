@@ -117,12 +117,17 @@ VkBufferView vka_tbuf_view(int id, int writes) {
 // not made. The ones not read for IDLE frames go at the sweep as a frame begins (vka_tbuf_frame), with or without a new one to make. Their
 // memory is the shared image memory's (vka_imgmem.c), in the blocks of the images made from the game's storage, which an area change lets go together: 4,096
 // allocations of their own beside the textures' would run into the device's maxMemoryAllocationCount
-typedef struct { uint64_t addr, bytes, last, copied_sub, first; uint32_t elems, w, h; int format, is2d, laid, dirty, pool, next; VkImage img; vka_imem m; VkImageView v; } timg;   // first: the fence of its first copy; pool: a pool slot names it
+typedef struct { uint64_t addr, bytes, last, copied_sub, first, pool; uint32_t elems, w, h; int format, is2d, laid, dirty, next; VkImage img; vka_imem m; VkImageView v; } timg;   // first: the fence of its first copy; pool: a pool slot names it
 static timg g_i[NIMG]; static _Atomic int g_ni;
 static uint64_t g_ibytes;   // (g_mu held) the images' memory: the sum of img_mem
 // What an image's memory holds: its run's 256-byte units in a shared block, or its own allocation (one that held another image before can be an eighth larger than asked)
 static uint64_t img_mem(const vka_imem *m) { return m->blk ? (uint64_t)m->units * 256 : m->size; }
 static struct { uint64_t lo, hi; } g_ir[NIMG];   // each image's memory, for vka_tbuf_wrote
+// The presentation thread can advance the frame between two draws. A pool view
+// stays pinned until prepare queues *all* its slots for replacement. Retirement
+// then waits for that recording as well (img_drop).
+static _Atomic uint64_t g_pool_gen = 1;
+static int pool_bound(const timg *x) { return x->pool && x->pool == atomic_load_explicit(&g_pool_gen, memory_order_relaxed); }
 static _Atomic int g_pool_stale;   // an image a pool slot names went dirty (vka_tbuf_pool_refresh)
 static int g_ih[NBUCKET];   // index + 1 of a bucket's first image, 0 = none
 static int *bucket(uint64_t addr, uint32_t elems, int format, int is2d) {
@@ -134,7 +139,7 @@ static void img_unlink(int i) { int *b = bucket(g_i[i].addr, g_i[i].elems, g_i[i
 void vka_tbuf_wrote(uint64_t addr, uint64_t n) {
     if (!atomic_load_explicit(&g_ni, memory_order_relaxed)) return;
     pthread_mutex_lock(&g_mu);
-    for (int i = 0, k = g_ni; i < k; i++) if (addr < g_ir[i].hi && g_ir[i].lo < addr + n) { g_i[i].dirty = 1; if (g_i[i].pool) atomic_store_explicit(&g_pool_stale, 1, memory_order_relaxed); }
+    for (int i = 0, k = g_ni; i < k; i++) if (addr < g_ir[i].hi && g_ir[i].lo < addr + n) { g_i[i].dirty = 1; if (pool_bound(&g_i[i])) atomic_store_explicit(&g_pool_stale, 1, memory_order_relaxed); }
     pthread_mutex_unlock(&g_mu);
 }
 static void img_free(timg *x) {
@@ -144,6 +149,7 @@ static void img_free(timg *x) {
 }
 static void destroy_img(void *a) { img_free(a); free(a); }
 static int img_drop(int i) {   // (g_mu held; the last image takes its place) 0 = no memory for the record its destruction waits in: it stays
+    if (pool_bound(&g_i[i])) return 0;
     timg *c = malloc(sizeof *c); if (!c) return 0;
     int e = g_ni - 1;
     *c = g_i[i]; img_unlink(i); g_ibytes -= img_mem(&c->m);
@@ -163,7 +169,7 @@ static void img_fit(int n, uint64_t need, uint64_t fr) {   // (g_mu held)
     static uint64_t none[2];   // for each rule ([1]: over the count) the frame that found none to go: none can before the next (the list is not searched again at every image)
     int max = img_max(), cnt; uint64_t maxb = img_max_bytes();
     while ((cnt = g_ni + n > max) || g_ibytes + need > maxb) {
-        int o = -1; if (none[cnt] != fr) for (int i = 0; i < g_ni; i++) if (g_i[i].last + !cnt < fr && (o < 0 || g_i[i].last < g_i[o].last)) o = i;
+        int o = -1; if (none[cnt] != fr) for (int i = 0; i < g_ni; i++) if (g_i[i].last + !cnt < fr && !pool_bound(&g_i[i]) && (o < 0 || g_i[i].last < g_i[o].last)) o = i;
         if (o < 0 || !img_drop(o)) { none[cnt] = fr; return; }
     }
 }
@@ -311,6 +317,7 @@ void vka_tbuf_pool_read(int id) {
     g_pool_id[i].id = id; g_pool_id[i].frame = vka_frame();
 }
 int vka_tbuf_pool_id(int k) {   // the k-th of them, 0 at the end; an ID registered for an ordinary texture since is forgotten
+    if (!k && g_npool_id) atomic_fetch_add_explicit(&g_pool_gen, 1, memory_order_relaxed);   // prepare starts its list of slot writes
     while (k < g_npool_id && !vka_tex_id_is_buffer(g_pool_id[k].id)) g_pool_id[k] = g_pool_id[--g_npool_id];
     return k < g_npool_id ? g_pool_id[k].id : 0;
 }
@@ -326,20 +333,25 @@ VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb) {
     g_pool_bytes += t.bytes;
     vka_tbuf_refresh(id, pool_dim(&t), cb);
     pthread_mutex_lock(&g_mu);
-    timg *x = img_find(&t, 1); int filled = x && x->laid && vka_done() + 1 >= x->first;
-    if (x) x->pool = 1;
+    timg *x = img_find(&t, 1);
+    VkImageView view = VK_NULL_HANDLE;
+    if (x && x->laid && x->copied_sub == g_pool_sub && !x->dirty && vka_done() + 1 >= x->first) {
+        x->pool = atomic_load_explicit(&g_pool_gen, memory_order_relaxed);
+        view = x->v;
+    }
     pthread_mutex_unlock(&g_mu);
-    return filled ? vka_tbuf_image_view(id, pool_dim(&t)) : VK_NULL_HANDLE;
+    return view;
 }
 int vka_tbuf_pool_stale(void) { return atomic_load_explicit(&g_pool_stale, memory_order_relaxed); }
 // The images written into since their copy, copied again (outside a render pass)
 void vka_tbuf_pool_refresh(VkCommandBuffer cb) {
     if (!vka_tbuf_pool_stale()) return;
     atomic_store_explicit(&g_pool_stale, 0, memory_order_relaxed);
-    for (int k = 0, id; (id = vka_tbuf_pool_id(k)); k++) {
+    for (int k = 0; k < g_npool_id; k++) {
+        int id = g_pool_id[k].id;
         tb_t t; if (!tb_of(id, &t)) continue;
         pthread_mutex_lock(&g_mu);
-        const timg *x = img_find(&t, 1); int again = x && x->pool && x->dirty;
+        const timg *x = img_find(&t, 1); int again = x && pool_bound(x) && x->dirty;
         pthread_mutex_unlock(&g_mu);
         if (again) vka_tbuf_refresh(id, pool_dim(&t), cb);
     }

@@ -233,6 +233,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "park_contents")) park_contents();
     else if (!strcmp(argv[1], "placed_update")) placed_update();
     else if (!strcmp(argv[1], "buffer_log")) buffer_log();
+    else if (!strcmp(argv[1], "buffer_expired")) buffer_expired(atoi(argv[2]));
     else if (!strcmp(argv[1], "pending_ids")) pending_ids();
     else if (!strcmp(argv[1], "replace_slot")) replace_slot(argv[2]);
     else if (!strcmp(argv[1], "destroyed_slots")) destroyed_slots();

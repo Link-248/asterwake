@@ -795,8 +795,7 @@ void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptor
     // A texture object whose storage and shape a live image already holds (another texture object over the same storage drew it or uploaded it) reads that image now:
     // vka_tex_get takes the image without making one ("Texture objects over storage an image holds", docs/reference/rendering.md)
     if (!eager && !buffer && storage_has_image(e, NULL)) eager = 1;
-    int ahead = !eager && !buffer && tex_ahead(id, e);
-    if (ahead) eager = 1;
+    int ahead = !eager && !buffer && tex_ahead(id, e); if (ahead) eager = 1;
     vka_img *im = NULL;
     if (eager) {
         pthread_mutex_unlock(&g_tmu);
@@ -828,6 +827,7 @@ void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptor
     pthread_mutex_lock(&g_tmu);
     if (im && view != g_null_view) { if (e->img) im->store_named = 1; else im->pool_named = 1; }
     if (g_pfb_st && !e->img) {   // (whether the slot holds the null view: a pool read of it asks for its image, pfb_hit)
+        if (buffer && view != g_null_view && !buffer_class_locked(id, e)) view = g_null_view;
         if (view == g_null_view) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
         if (view == g_null_view && !buffer && e->t.mem && !treg_dead(id, e)) {
             null_pend_add(id);   // (named as soon as an image of its storage and shape is made: vka_tex_null_flush)

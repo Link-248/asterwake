@@ -17,6 +17,25 @@ static int dim_view_type(uint8_t dim) {
     default: return -1;
     }
 }
+// A buffer copy owns its view outside the ordinary image map. When a slot
+// loses that copy (including registration as storage), retract the actual
+// descriptor before the copy can retire. The driver may reject null views.
+VkImageView vka_pool_zero[3];
+void clear_buffer_slot_locked(int id, VkWriteDescriptorSet *pending, int *n) {
+    if ((uint32_t)id >= g_sv[0].n || !g_sv[0].e[id].v || g_sv[0].e[id].serial) return;
+    VkDescriptorImageInfo di = {.imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    if (!V.null_desc || V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) {
+        unsigned cls = g_pfb_st ? g_pfb_st[id] >> 6 : 0;
+        di.imageView = vka_pool_zero[cls];
+    }
+    // A re-registration while write_tex released the lock may have queued
+    // another write to this very ID. Publish those in order.
+    if (*n) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)*n, pending, 0, NULL); *n = 0; }
+    VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 0, .dstArrayElement = (uint32_t)id,
+                              .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &di};
+    vk.vkUpdateDescriptorSets(V.dev, 1, &w, 0, NULL);
+    vkps_clear(&g_sv[0], (uint32_t)id);
+}
 // The present reads a screen image without the lock for a frame or two (vka_img.holds), and an image is not remade then (img_remake). A shader that writes the screen itself
 // waits for it here, as it would otherwise write nowhere: 100 ms at most, and no more after four waits in vain. own: the caller's holds. g_tmu is let go of meanwhile
 static int storage_wait_locked(vka_img *im, int own) {

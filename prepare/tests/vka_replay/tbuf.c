@@ -20,6 +20,7 @@ uint64_t vka_frame(void) { return frame; }
 uint64_t vka_rp_sub(void) { return frame; }
 uint64_t vka_fence_last(void) { return 7; }
 uint64_t vka_rp_fence(void) { return 8; }
+uint64_t vka_done(void) { return 7; }
 int vka_ub_overlaps(uint64_t addr, uint64_t len) { return 0; }
 int vka_tex_id_is_buffer(int id) { return id > 0; }
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fmt) {
@@ -106,10 +107,30 @@ static void holds(const char *ids, uint64_t mib) {   // the list is these textur
     for (int i = 0; i < g_ni; i++) { const timg *x = img_of(ids[i] - '0'); assert(x); sum += holds_of(&x->m); }
     assert(sum == mib * MIB && g_ibytes == sum);
 }
-static void limits(void) {
+static void device(void) {
     V.props.limits.maxImageDimension1D = V.props.limits.maxImageDimension2D = 16384;
     vk = (vka_fns){.vkCreateImage=create_image, .vkGetImageMemoryRequirements=requirements, .vkCreateImageView=create_view,
         .vkDestroyImageView=check_destroy_view, .vkDestroyImage=destroy_image, .vkCmdPipelineBarrier=barrier, .vkCmdCopyBufferToImage=copy};
+}
+static void pool_lifetime(void) {
+    device();
+    frame = 100;
+    vka_tbuf_pool_read(1);
+    VkImageView view = vka_tbuf_pool_view(1, (VkCommandBuffer)1);
+    assert(view && view == img_of(1)->v);
+    // Presentation can run ahead while a replay still uses the pool set.
+    vka_tbuf_frame(frame = 500);
+    gpu_done();
+    assert(!gone[(uintptr_t)view] && img_of(1)->v == view);
+    // The next prepare marks the ID dirty and retracts the idle view.
+    assert(vka_tbuf_pool_id(0) == 1);
+    assert(!vka_tbuf_pool_view(1, (VkCommandBuffer)1));
+    vka_tbuf_frame(frame = 600);
+    gpu_done();
+    assert(gone[(uintptr_t)view] && !held);
+}
+static void limits(void) {
+    device();
     for (int k = 1; k <= 5; k++) { frame = 1000 + (unsigned)k; read_tex(k); }   // five images, read in frames 1001 to 1005
     holds("12345", 15); assert(binds == 5 && held == 15 * MIB);
     // no memory for the record its destruction waits in: the image stays
@@ -170,6 +191,7 @@ static void limits(void) {
 int main(int argc, char **argv) {
     assert(argc == 2);
     if (!strcmp(argv[1], "numeric")) numeric();
+    else if (!strcmp(argv[1], "pool")) pool_lifetime();
     else if (!strcmp(argv[1], "limits")) limits();
     else abort();
 }

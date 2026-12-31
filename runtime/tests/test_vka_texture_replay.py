@@ -2056,6 +2056,14 @@ int main(void) {
     def test_buffer_pool_log(self):
         self.assertIn("ID 5 slot write", run_texture("buffer_log", capture=True))
 
+    def test_expired_buffer_slot(self):
+        for replace in ("0", "1", "2", "3", "4"):
+            with self.subTest(replace=replace):
+                run_texture("buffer_expired", replace)
+
+    def test_buffer_pool_lifetime(self):
+        run_replay("tbuf", "pool")
+
     def test_buffer_image_numeric_class(self):
         run_replay("tbuf", "numeric")
 

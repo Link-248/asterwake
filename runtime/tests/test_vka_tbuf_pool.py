@@ -26,13 +26,15 @@ static int tb_of(int id, tb_t *t) { *t = (tb_t){id, size[id], {0}}; return 1; }
 static void refreshed(int id);
 static void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) { (void)cb; assert(dim == 1); copies++; refreshed(id); }
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER; static _Atomic int g_pool_stale; static uint64_t done = 100;
-typedef struct { int laid, dirty, pool; uint64_t first; } timg; static timg image[600];
+typedef struct { int laid, dirty; uint64_t first, copied_sub, pool; VkImageView v; } timg; static timg image[600];
+static _Atomic uint64_t g_pool_gen = 1;
+static int pool_bound(const timg *x) { return x->pool == g_pool_gen; }
 static timg *img_find(const tb_t *t, int is2d) { assert(is2d); return &image[t->id]; }
 static uint64_t vka_done(void) { return done; }
-static VkImageView vka_tbuf_image_view(int id, uint8_t dim) { (void)dim; return (VkImageView)(uintptr_t)id; }
+
 '''
 MAIN = r'''
-static void refreshed(int id) { image[id].laid = 1; image[id].dirty = 0; }
+static void refreshed(int id) { image[id].laid = 1; image[id].dirty = 0; image[id].copied_sub = sub; image[id].v = (VkImageView)(uintptr_t)id; }
 int main(void) {
     for (int i = 1; i < 600; i++) { buffer[i] = 1; size[i] = 1 << 10; }
     assert(!vka_tbuf_pool_view(5, 0) && !vka_tbuf_pool_id(0));            // nobody read it: the null view stays

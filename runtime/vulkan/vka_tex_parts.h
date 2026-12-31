@@ -498,7 +498,17 @@ extern VkImageView g_null_view;
 // (a vertex-pipeline module also vertexPipelineStoresAndAtomics, else it reports nothing). Idea and bitmap layout after Anka Native's texture-use feedback (MIT, copyright 2026
 // seedds and 2026 EddizEge), which needs a library built with it; here no library change
 enum { PFB_BYTES = 1 << 17, PFB_RING = 8, PFB_WANT = 1, PFB_NULL = 2, PFB_MADE = 4, PFB_PENDING = 8, PFB_NEW = 16 };
-extern uint8_t *g_pfb_st;
+extern uint8_t *g_pfb_st;   // high two bits hold a buffer view's placeholder class
+// A driver which needs a real view for a clear must have that view before publication.
+static inline int buffer_class_locked(int id, const treg_ent *e) {
+    if (V.null_desc && V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY) return 1;
+    vka_fmt f;
+    int fmt = e->has_v && e->v.set_format ? e->v.format : e->t.d.format;
+    int cls = vka_fmt_of(fmt, &f) ? (f.kind == 1 ? 2 : f.kind == 2) : 0;
+    if (!vka_pool_zero[cls]) { VRED_ONCE("buffer texture ID %d: no zero image for its pool slot", id); return 0; }
+    g_pfb_st[id] = (g_pfb_st[id] & 63) | (cls << 6);
+    return 1;
+}
 extern int g_pool_refresh, g_pool_retry;
 void pfb_consume_locked(void);
 int vka_tex_id_is_buffer(int id);
@@ -528,6 +538,7 @@ enum { NP_MAX = 4096 };
 extern int g_np[NP_MAX], g_nnp;
 void null_pend_prune(void);
 void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDescriptorImageInfo *ii, uint64_t *serial);
+void clear_buffer_slot_locked(int id, VkWriteDescriptorSet *pending, int *n);
 int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int why);
 void tex_ahead_begin(void);
 extern vkps g_sv[3];

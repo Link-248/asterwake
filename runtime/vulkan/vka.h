@@ -680,7 +680,7 @@ int vka_tex_id_target(int id);                      // the NVN target texture ID
 int vka_tex_id_can_cube(int id);                    // 1 when texture ID id's image (or registration) can form a Vulkan cube / cube-array view
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format);   // a buffer texture: its storage's guest address, elements and NVN format; 0 = not one
 int vka_tex_id_is_buffer(int id);                   // texture ID id was registered as a buffer texture (dense IDs are lock-free)
-// ---------- Buffer textures (vka_tbuf.c) ----------
+extern VkImageView vka_pool_zero[3];              // the sampled 2D placeholders (float, signed, unsigned) for retired buffer textures
 VkBufferView vka_tbuf_view(int id, int storage);     // a texel buffer view over buffer texture id's guest memory; VK_NULL_HANDLE = none (logged)
 uint64_t vka_ub_write_epoch(void);
 int vka_ub_overlaps(uint64_t addr, uint64_t size);   // an inline update to this range awaits the end of the render pass
