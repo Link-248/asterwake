@@ -133,7 +133,7 @@ prepare/shaders/spv_locals.py _promote_function 74
 prepare/shaders/spv_reduce.py warp_reduces 87
 prepare/shaders/vk_finish.py finish 89
 prepare/shaders/vk_publish.py publish 107  # its size on 2026-12-30, when the limits became exact
-prepare/shaders/vk_resume.py resume 62
+prepare/shaders/vk_resume.py resume 61
 prepare/shaders/vk_workers.py run_worker 62
 prepare/survey/game.py header 347
 runtime/base/generic_profile.c parse 75

@@ -248,6 +248,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** `Outputs.begin` requires an empty directory. `finish` refuses an unreadable tree or missing tables and records file lengths during the existing sync. The next start checks them before using the split. A marker from an older app still needs the package directory and four tables. A fresh split uses the marker directly.
 - **Check:** `test_android_outputs.py` simulates a refused listing, a short package, a missing table and an older marker on the JVM.
 
+### A large shader library runs out of memory during verification or reuse
+
+- **Symptom:** Translation has finished or an update is finding entries to keep. Memory rises with the number of shaders and the phone can stop the process.
+- **Cause:** Each entry had a pending task. A completed hash task held the entry's stored modules as well as its hash until earlier entries were read.
+- **Fix:** Read ordered batches with a bounded number in flight. Return just the key and hash from a check, and release the mapping even when a check fails.
+- **Check:** `test_prepare_split_space.LibraryCheck` checks peak allocation in both passes, hash order and cleanup on a damaged entry.
+
 ### An interrupted copy loses its place when the source is offline
 
 - **Symptom:** After an interruption, opening Home without the original file or folder available makes Copy into the app start over on the next pick. The partial copy still takes space.

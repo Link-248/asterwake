@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import sys
 import tempfile
+import tracemalloc
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -26,6 +27,49 @@ with tempfile.TemporaryDirectory() as profiles, patch.dict(sys.modules), patch.d
     profile.mkdir()
     (profile / 'game.tsv').write_text('shader_groups\t\nshader_note\tfixture\n')
     from prepare_shaders import SplitLibrary, build_split, main
+
+
+class LibraryCheck(unittest.TestCase):
+    def test_check_failure_releases_the_mapping(self):
+        closed = []
+        def damaged(i, _): raise ValueError('damaged entry')
+        lib = SimpleNamespace(ne=1, hash_of=damaged, close=lambda: closed.append(True))
+        with patch.object(delta, 'Library', lambda _: lib), self.assertRaisesRegex(ValueError, 'damaged entry'):
+            delta.library_hashes('fixture', None, nj=1)
+        self.assertEqual(closed, [True])
+
+    def test_delta_lookup_does_not_queue_every_shader(self):
+        import vk_resume, vk_state
+        keys = [f'{i:016x}' for i in range(8192)]
+        expected = dict.fromkeys(keys, '')
+        lib = SimpleNamespace(index=expected, close=lambda: None)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                patch.multiple(vk_state, create=True, GAME=None, INPUTS='', NJ=2, PAIRS={}, RES=tmp, STAGE_OF={}, VAL_ID='',
+                               VKV='', _split_scope=None, cache_root=tmp, keys=keys, out=tmp, want=set()), \
+                patch.multiple(vk_resume, stage=lambda _: None, result_file=lambda p, scope: (None, False), result_path=str), \
+                patch.object(vk_resume, 'older_libraries', lambda *_: [lib]), patch.object(delta, 'find_entry', lambda *_: (None, None, [])):
+            tracemalloc.start()
+            try:
+                heads, kept, _, _ = vk_resume.resume(expected, None, None)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertFalse(heads or kept)
+        self.assertLess(peak, 6 << 20)
+
+    def test_large_check_releases_module_bytes_as_it_goes(self):
+        # A finished hash task returns its stored module as well. Only its key and hash belong to the check.
+        keys = [f'{i:016x}' for i in range(8192)]
+        lib = SimpleNamespace(ne=len(keys), hash_of=lambda i, _: (keys[i], i, bytes(1024)))
+        with patch.object(delta, 'Library', lambda _: lib):
+            tracemalloc.start()
+            try:
+                _, hashes = delta.library_hashes('fixture', None, nj=2)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(list(hashes.items()), list(zip(keys, range(len(keys)))))
+        self.assertLess(peak, 6 << 20)
 
 
 class Space(unittest.TestCase):
