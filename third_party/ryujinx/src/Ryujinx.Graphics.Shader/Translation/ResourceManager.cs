@@ -44,6 +44,7 @@ namespace Ryujinx.Graphics.Shader.Translation
         private readonly Dictionary<TextureInfo, TextureMeta> _usedTextures;
         private readonly Dictionary<TextureInfo, TextureMeta> _usedImages;
 
+        public bool HasBindlessImages { get; set; }
         public int LocalMemoryId { get; private set; }
         public int SharedMemoryId { get; private set; }
 

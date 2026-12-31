@@ -31,9 +31,9 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             // TODO: Some of those are not optimizations and shouldn't be here.
 
-            if (context.Ampere && context.Stage == ShaderStage.Compute)
+            if (context.ResourceManager.HasBindlessImages)
             {
-                UniformSlotImages.RunPass(context.Blocks, context.GpuAccessor);   // nxnative: before their loads become storage buffer reads
+                UniformSlotImages.RunPass(context);   // nxnative: before their loads become storage buffer reads
             }
 
             GlobalToStorage.RunPass(context.Hfm, context.Blocks, context.ResourceManager, context.GpuAccessor, context.TargetLanguage, context.Ampere);

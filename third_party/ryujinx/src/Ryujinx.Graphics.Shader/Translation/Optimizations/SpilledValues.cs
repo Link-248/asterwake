@@ -27,7 +27,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
         }
 
-        // The values one step behind this one: a phi's sources, or what was last stored where a load reads. False when the value is neither.
+        // The values one step behind this one: a phi's sources, the alternatives of a select, or what was last stored where a load reads. False at a leaf.
         public bool TryStep(Operand value, List<Operand> sources)
         {
             sources.Clear();
@@ -39,6 +39,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     sources.Add(phi.GetSource(index));
                 }
 
+                return true;
+            }
+
+            if (value.AsgOp is Operation { Inst: Instruction.ConditionalSelect } select)
+            {
+                sources.Add(select.GetSource(1));
+                sources.Add(select.GetSource(2));
                 return true;
             }
 

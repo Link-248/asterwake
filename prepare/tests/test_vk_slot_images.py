@@ -14,6 +14,7 @@ import dmsh_ampere
 import shader_job
 from spv_module import Module
 from test_dmsh_indexed_interp import ampere_inst as inst
+import test_dmsh_maxwell_run as run
 from vk_layout import classify
 
 XLATE = os.environ.get('DMSH_TEST_XLATE')
@@ -23,8 +24,10 @@ ENTRY = inst(0xab9, 4, fields=((38, 16, 0x10 + 0x10 * SLOT), (73, 3, 5)))   # UL
 TEST = inst(0x919, 20, fields=((72, 8, 0x21),)) + inst(0x80c, 0, 20, ((32, 32, 5), (68, 3, 7), (76, 3, 1), (84, 3, 7), (87, 3, 7)))   # P0 = a comparison with the group's number
 
 
-def load(offset, size=4, always=7): return inst(0x981, 12, fields=((32, 6, 4), (40, 24, offset), (64, 3, 7 - always), (72, 1, 1), (73, 3, size), (91, 1, 1)))   # LDG R12, [UR4 + offset]
+def load(offset, size=4, always=7, rd=12): return inst(0x981, rd, fields=((32, 6, 4), (40, 24, offset), (64, 3, 7 - always), (72, 1, 1), (73, 3, size), (91, 1, 1)))   # LDG R12, [UR4 + offset]
 def load_past_constant(offset): return inst(0xa02, 6, 0, ((38, 16, 0), (54, 5, 1), (72, 4, 15))) + inst(0x981, 12, 6, ((32, 6, 4), (40, 24, offset), (72, 1, 1), (73, 3, 4), (91, 1, 1)))   # R6 = c[1][0]; LDG R12, [R6 + UR4 + offset]
+def direct(rd, offset=0x20, bank=3 + SLOT): return inst(0xa02, rd, 0, ((38, 16, offset), (54, 5, bank), (72, 4, 15)))   # MOV rd, c[bank][offset]
+def select(a, b): return inst(0x207, 12, a, ((32, 8, b), (87, 3, 0)))   # SEL R12, Ra, Rb, P0
 def entry(register, word): return inst(0xa02, register, 0, ((38, 16, 0x10 + 0x10 * SLOT + 4 * word), (72, 4, 15)))   # a register = the slot's entry in c[0]
 def spill(op, register, place, base=255): return inst(op, 255, base, ((32, 8, register), (40, 24, place), (73, 3, 4)))   # STL / STS [base + place], register
 def reload(op, register, place, base=255): return inst(op, register, base, ((40, 24, place), (73, 3, 4)))   # LDL / LDS
@@ -70,8 +73,41 @@ class SlotImages(unittest.TestCase):
                 offset = {'first word': 0, 'second word of a pair': 0x24}.get(name, 0x20)
                 self.assertEqual(self.images(body), [(abi.KIND_IMG_UBO, SLOT, offset)])
 
+    def test_one_word_through_spills_and_choices(self):
+        for put, get in ((0x387, 0x983), (0x388, 0x984)):
+            parked = direct(6) + spill(put, 6, 16) + reload(get, 12, 16)
+            for op in (store(3), atomic(3)):
+                with self.subTest(put=put, op=op[:2]):
+                    self.assertEqual(self.images(parked + op), [(abi.KIND_IMG_UBO, SLOT, 0x20)])
+            table = direct(6, 0x128, 2) + spill(put, 6, 16) + reload(get, 12, 16)
+            with self.subTest(table=put):
+                self.assertEqual(self.images(table + atomic(3)), [(abi.KIND_IMG, 1, 0)])
+        # One address, spelled three ways. c[1][0] - 0x20 is 0x20.
+        for choice in (load(0x20) + direct(6) + select(12, 6), load(0x20) + under_guard(direct(12)),
+                       load(0x20, rd=10) + load_past_constant(-0x20 & 0xffffff) + select(10, 12)):
+            with self.subTest(size=len(choice)):
+                self.assertEqual(self.images(TEST + choice + atomic(3)), [(abi.KIND_IMG_UBO, SLOT, 0x20)])
+
+    def test_maxwell_spilled_image_atomic(self):
+        surface = run.Surfaces()
+        programs = []
+        for put, get in ((0xef50, 0xef40), (0xef58, 0xef48)):
+            park = [run.word(op, 12, 255, (20, 24, 16), (48, 3, 4)) for op in (put, get)]
+            programs.append(surface.program(park + [surface.atomic(3, 0, 0, False)]))
+        modules, _ = run.translate(programs, img={'0': dict(fmt='R32Uint')})
+        for mod, _ in modules:
+            env = run.Env(mod, run.c3([11, 12, 0, 0, 7]))
+            env.texels = {(11, 12): [3]}
+            for _ in run.ImageLane(env, 0).run(): pass
+            self.assertEqual(env.texels, {(11, 12): [10]})
+            self.assertEqual({path[0]: v for (_, path), v in env.shared.items()}[run.SINK], 3)
+
     def test_two_handles_are_not_guessed(self):
         """A store through one of two handles, chosen as the shader runs, names neither"""
+        choice = TEST + direct(6) + direct(8, 0x28) + select(6, 8)
+        self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(choice + store(3))])
+        zero = TEST + direct(6) + select(6, 255)
+        self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(zero + store(3))])
         other = under_guard(load(0x28))
         self.assertNotIn(abi.KIND_IMG_UBO, [k for k, _, _ in self.images(TEST + load(0x20) + other + store(3))])
 

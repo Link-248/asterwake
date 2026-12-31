@@ -215,6 +215,11 @@ namespace Ryujinx.Graphics.Shader.Translation
 
         public void Add(Operation operation)
         {
+            if (operation is TextureOperation tex && tex.Inst.IsImage() && tex.Flags.HasFlag(TextureFlags.Bindless))
+            {
+                ResourceManager.HasBindlessImages = true;
+            }
+
             _operations.Add(operation);
         }
 

@@ -441,6 +441,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** three parts. The translator passes the bank on for SUATOM and SURED as for SULD and SUST (`InstEmitAmpereMem.cs` `ASuatom` / `ASured`, `InstEmitSurface.cs` `EmitSuatom` / `EmitSured`; upstream nxnative does the same). The library build files `<stage>_i<type>_cb<3..16>_<handle>` as `IMG_UBO` (`vk_layout.py` `ubo_img`: uniform slot bank − 3, byte offset the handle's word × 4; flags `ATOMIC` and `RW` as `IMG`'s). The replay reads the handle at bind time and binds the storage image of its texture ID with the pool base, as `TEX_UBO` does (`vka_bind.c`).
 - **Found on:** [Orbitals](../../titles/040032B023CA4000/README.md): 1,034 compute shaders refused (1,006 SUATOM, 28 SURED), 2,871 bindings with no slot in 2,820 compute, 50 pixel and 1 vertex shader (handles at `c[3]` words 0 to 0xE). With the fix, 7,044 `img_ubo` bindings and no binding without a slot.
 
+### A storage image handle saved in local or shared memory
+
+- **Symptom:** a surface store disappears or an image atomic fails translation after the compiler saves and reloads the image handle. A conditional choice between two loads of the same handle can do this too.
+- **Cause:** the spill walk stopped at a direct constant buffer word or a select. Only a compute global load through a uniform slot address could identify the image. The later binding pass no longer saw the original word.
+- **Fix:** `UniformSlotImages.cs` and `SpilledValues.cs` follow the stored word, both values of a select and incoming control flow on both instruction sets. A driver image slot, game uniform or push word can name the image. Only Switch 2 compute uses the uniform address table to identify the same word through a global load. A single binding requires agreement on both the bank and the word.
+- **Check:** `test_vk_slot_images.py` checks the bindings, mixes direct and indirect loads and runs a Maxwell atomic through both kinds of spill.
+
 ### A spill overwritten through a different address
 
 - **Symptom:** a dispatch writes the wrong image when another local or shared memory store can overwrite the uniform address it saved.
