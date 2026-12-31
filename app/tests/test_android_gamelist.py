@@ -153,6 +153,7 @@ class Launch extends Context {
         static File packFor(Context c, File game, String id) { return packDir; }
         ''' + part('Folders', 'static File goneSave(').replace('android.os.Environment.isExternalStorageManager()', 'access') + '''
     }
+    static class Setting { static List<String> log = new ArrayList<>(); static void carry(Context c, String a, String e) { log.add(a + ">" + e); } static void carried(Context c, String a) {} }
     static class PackCheck { static String blocking(Context c, Pack p, File f) { return BuildCheck.build(p, f).message; } }
     static class SaveWork { static boolean busy(String id) { return saving && FIX_TID.equals(id); } }
     static class PackUi { static boolean busy(String id) { return busy && FIX_TID.equals(id); } }
@@ -267,6 +268,14 @@ class Launch extends Context {
         a.recent("0100000000000000");
         a.verify("library");
         Game edition = Edition.forPlay(a, g);
+        check(Setting.log.contains(FIX_TID + ">" + p1) && Edition.settings(a, g).titleId.equals(p1), "the page has the settings of the version Play starts");
+        Edition.set(a, FIX_TID, false);
+        check(Edition.settings(a, g) == g, "and the Switch game's with the switch off");
+        Edition.set(a, FIX_TID, true);
+        File prepared = second;
+        second = new File(root, "none");
+        check(Edition.settings(a, g).titleId.equals(p1), "also before the Edition is prepared");
+        second = prepared;
         new MainActivity().start(edition, g);
         if (games.get(0).used == 0) failures.add("edition did not touch its application card");
         Prefs.times.put(edition.titleId, 53000L);

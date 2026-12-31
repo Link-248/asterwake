@@ -82,6 +82,19 @@ public final class AdvancedSettings {
         e.commit();
     }
 
+    /** One game's rows for another too, where that one has none (Setting.carry) */
+    static void copy(Context c, String from, String to) {
+        SharedPreferences p = Prefs.of(c);
+        SharedPreferences.Editor e = p.edit();
+        String end = Prefs.gameKey("", from);
+        for (String k : new ArrayList<>(p.getAll().keySet())) {
+            if (!k.startsWith(PREFIX) || !k.endsWith(end)) continue;
+            String name = k.substring(PREFIX.length(), k.length() - end.length());
+            if (own(c, name, to) == null) edit(e, name, to, own(c, name, from));
+        }
+        e.commit();
+    }
+
     /** How many rows are set: for a game its own and the global ones, or for the global page the global ones */
     public static int count(Context c, String titleId) { return active(c, titleId, null).size(); }
 

@@ -323,6 +323,24 @@ public final class Setting<T> {
     /** null: the game follows the app, or its default, again */
     public void set(Context c, String titleId, T v) { write(c, Prefs.gameKey(key, titleId), v); }
 
+    /** What a Switch 2 Edition starts with: the values its game's page kept under the Switch game's ID, before the page had the Edition's own (Edition.settings). Once; a value the
+     *  Edition has, from the in-game panel, stays: it is the one the game ran with. A picture size means another thing in a profile written by hand, so it goes only between two without */
+    public static synchronized void carry(Context c, String application, String edition) {
+        if (Prefs.of(c).getBoolean(Prefs.gameKey(CARRIED, application), false)) return;
+        boolean sizes = Profile.autoMode(Profile.of(application)) && Profile.autoMode(Profile.of(edition));
+        for (Setting<?> s : GAME_OWN) if (sizes || !SIZES.contains(s)) s.copy(c, application, edition);
+        AdvancedSettings.copy(c, application, edition);
+        carried(c, application);
+    }
+    /** The two versions' settings are apart from here on */
+    public static void carried(Context c, String application) { Prefs.of(c).edit().putBoolean(Prefs.gameKey(CARRIED, application), true).commit(); }
+    private static final String CARRIED = "edition_settings";
+    private static final List<Setting<?>> SIZES = List.of(WINDOW, RES_PRESET, SCENE_RES, RENDER_PCT, GFX_QUALITY, CONSOLE_MODE);
+    private void copy(Context c, String from, String to) {
+        T v = chosen(c, from);
+        if (v != null && !own(c, to)) set(c, to, v);
+    }
+
     /** Takes a game's own values away for "Reset to defaults": the launcher's file through its open editor, which the caller commits */
     static void reset(Context c, String titleId, SharedPreferences.Editor launcher) {
         java.util.Map<String, SharedPreferences.Editor> others = new java.util.HashMap<>();
