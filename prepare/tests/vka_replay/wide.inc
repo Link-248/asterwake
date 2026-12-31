@@ -23,7 +23,8 @@ static void wide_test(const char *dir) {
     assert(!vl_pair_ok(own, wide));
     V.image_atomic64 = 1;
     assert(tex_id_pending(1, dim, 0));
-    assert(!vka_tex_id_pending(1) && !tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0) && !tex_id_pending(1, 1 | DMSH_VK_DIM_SINT, 0));
+    assert(!vka_tex_id_pending(1) && !tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0));
+    assert(tex_id_pending(1, 1 | DMSH_VK_DIM_SINT, 0));   // R32G32_SINT is absent too
     im.f.bpb = 4;
     assert(!tex_id_pending(1, dim, 0));
     im.f.bpb = 8;
@@ -61,7 +62,7 @@ static void wide_test(const char *dir) {
     assert(vl_formats(own, 64, 16, 1, list, VKFL_MAX) == 1 && list[0] == wide);
     g_vl_loaded = g_nvl = V.image_atomic64 = 0;
     assert(!vl_formats(own, 64, 16, 1, list, VKFL_MAX));  // driver changed
-    // A sampled view in a format the image's list lacks ends the pass so the image can be remade, a bounded number of times; a storage binding never asks for it.
+    // Storage use itself and a sampled view the format list lacks both need a copy outside the pass.
     vka_img plain = {.f = {.vk=own, .view=own, .kind=1, .bpb=8, .bw=1, .bh=1}, .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .usage = VK_IMAGE_USAGE_SAMPLED_BIT, .w = 64, .h = 16};
     map_get(1)->im = &plain;
     assert(!tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 1));
@@ -69,7 +70,7 @@ static void wide_test(const char *dir) {
     table[1].has_v = table[1].v.set_format = 1;
     table[1].v.format = NVN_FORMAT_RGBA16F;
     assert(sampled_format(&table[1], &plain, 1) == wanted);
-    assert(!tex_id_pending(1, 1, 0) && !plain.no_view);
+    assert(tex_id_pending(1, 1, 0) && !plain.no_view);
     plain.holds = 1; assert(!tex_id_pending(1, 1, 1)); plain.holds = 0;
     for (int i = 0; i < VIEW_TRIES; i++) assert(tex_id_pending(1, 1, 1));
     assert(!tex_id_pending(1, 1, 1));
@@ -80,9 +81,11 @@ static void wide_test(const char *dir) {
     VkFormat packed = VK_FORMAT_A2B10G10R10_UNORM_PACK32, words = VK_FORMAT_R32_UINT;
     vka_img colour = {.f = {.vk=packed, .view=packed, .bpb=4, .bw=1, .bh=1}, .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .usage = VK_IMAGE_USAGE_SAMPLED_BIT, .w = 64, .h = 16};
     map_get(1)->im = &colour;
+    colour.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     table[1].v.format = NVN_FORMAT_RGB10A2;
     assert(!tex_id_pending(1, 1, 0));
-    colour.holds = 1; assert(tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0)); colour.holds = colour.no_view = 0;
+    colour.holds = 1; assert(tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0)); colour.holds = 0;
+    colour.no_view = 0;
     for (int i = 0; i < VIEW_TRIES; i++) assert(tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0));
     assert(!tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0));
     assert(img_view_learn_fmt(words, &colour) == words);
@@ -92,4 +95,33 @@ static void wide_test(const char *dir) {
     vka_fmt rgba8 = {.bpb=4, .bw=1, .bh=1}, half4 = {.bpb=8, .bw=1, .bh=1}, block = {.bpb=8, .bw=4, .bh=4};
     assert(raw_words(&rgba8, 1) == words && raw_words(&rgba8, 2) == VK_FORMAT_R32_SINT);
     assert(raw_words(&half4, 1) == VK_FORMAT_R32G32_UINT && !raw_words(&block, 1));
+    // A typed image view needs its own format in the image list even when
+    // storage itself was enabled from creation. The copy must precede rendering.
+    vka_img typed = {.f = {.vk=VK_FORMAT_R8G8B8A8_UNORM, .view=VK_FORMAT_R8G8B8A8_UNORM, .bpb=4, .bw=1, .bh=1},
+                     .aspect=VK_IMAGE_ASPECT_COLOR_BIT, .usage=VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, .w=32, .h=32};
+    map_get(1)->im = &typed;
+    table[1].t.d.format = NVN_FORMAT_RGBA8;
+    table[1].v.format = NVN_FORMAT_R32UI;
+    assert(vka_tex_id_pending_rec(1, 1 | DMSH_VK_DIM_UINT, 0));
+    typed.fl.x[typed.fl.nx++] = VK_FORMAT_R32_UINT;
+    assert(!vka_tex_id_pending_rec(1, 1 | DMSH_VK_DIM_UINT, 0));
+    table[1].v.format = NVN_FORMAT_R32F;
+    assert(vka_tex_id_pending_rec(1, 1, 0));
+    typed.fl.x[typed.fl.nx++] = VK_FORMAT_R32_SFLOAT;
+    assert(!vka_tex_id_pending_rec(1, 1, 0));
+
+    // The same ID and dimension as a cached sampled view. Sampling uses
+    // four integer channels, storage needs one raw word.
+    static _Atomic uint32_t versions[2];
+    g_tver = versions;
+    table[1].has_v = 0;
+    typed.fl = (vkfl){.x = {VK_FORMAT_R8G8B8A8_UINT}, .nx = 1};
+    uint8_t uint2d = 1 | DMSH_VK_DIM_UINT;
+    vksm_stamp stamp = vksm_stamp_of(g_map_epochs, 1);
+    vmemo *m = vm_slot(1, uint2d);
+    *m = (vmemo){.id=1, .dim=uint2d, .gen=g_tgen, .im=&typed, .fmt=typed.fl.x[0], .bucket=stamp.bucket, .epoch=stamp.value};
+    assert(vm_hit(m, 1, uint2d) && !vka_tex_id_pending_rec(1, uint2d, 1));
+    assert(vka_tex_id_pending_rec(1, uint2d, 0));
+    typed.fl.x[typed.fl.nx++] = VK_FORMAT_R32_UINT;
+    assert(!vka_tex_id_pending_rec(1, uint2d, 0));
 }

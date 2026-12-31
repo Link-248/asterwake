@@ -696,10 +696,10 @@ VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int sto
 VkImageView vka_tex_output_view(int id, VkCommandBuffer cb, uint8_t dim, vka_img **out);   // storage image for an emitted draw or dispatch
 VkFormat vka_tex_id_vkfmt(int id);   // the format texture ID id is viewed in, not its (possibly shared) image's (vka_tex.c)
 VkImageView vka_tex_id_view_bits(int id, VkCommandBuffer cb, VkImageLayout *layout);   // a storage view of its image as R32_UINT (4-byte texels), not written into the bindless table (vka_tex.c)
-int vka_tex_id_pending_rec(int id, uint8_t dim, int sampled);   // sampled: also when a sampled view of that shape needs the image remade with another view format
+// First use or a view that needs an image remade before rendering. Only sampled bindings can reuse a sampled view of this dimension.
+int vka_tex_id_pending_rec(int id, uint8_t dim, int sampled);
 int vka_tex_ahead(const int *ids, int n);
 void vka_tex_ahead_end(void);
-int vka_tex_id_storage_pending(int id);            // texture ID id's image exists without storage use and would be remade with it at its next storage binding (a draw ends its pass first)
 int vka_tex_id_class(int id);                       // the numeric class of texture ID id's view format: 1 uint, 2 sint, 0 other
 int vka_tex_id_bits16(int id);                      // that format has 16-bit integers (R16, RG16, RGBA16 UINT / SINT)
 int vka_tex_id_class_rec(int id);                   // the same, memoized for the recording thread (by the ID's registration version)

@@ -19,8 +19,9 @@ typedef struct {
 static inline int vkfl_has(const vkfl *l, uint32_t own, uint32_t v) {
     if (!v) return 0;
     if (v == own || v == l->alt || l->any) return 1;
-    for (int k = 0; k < l->nx && k < VKFL_MAX; k++) if (l->x[k] == v) return 1;
-    return 0;
+    _Static_assert(VKFL_MAX == 4, "the four learned view formats");
+    return (l->nx > 0 && l->x[0] == v) || (l->nx > 1 && l->x[1] == v) ||
+           (l->nx > 2 && l->x[2] == v) || (l->nx > 3 && l->x[3] == v);
 }
 // The VkImageFormatListCreateInfo entries (own first, no 0 entry), at most 2 + VKFL_MAX in out; 0 = the image needs no list (views in its own format only)
 static inline int vkfl_entries(const vkfl *l, uint32_t own, uint32_t *out) {

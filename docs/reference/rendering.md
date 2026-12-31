@@ -1735,6 +1735,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Fix:** a view inherits storage use only when the view's own format has the storage feature (`vkfl_view_usage` in `runtime/vulkan/vka_fmtlist.h`, unit test `runtime/tests/t_android_fmtlist.c`). An sRGB twin, or the image's own RGB9E5 format on an image that gets its storage use through a listed format, still leaves storage out. No shader change.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md): agl's NDSR pre-pass `a335c1db6270c355` packs the scene into the 1366x768 RGB9E5 target (binding 3, `r32ui`) that the upscaler network samples. Before the fix the target kept the scene's R11G11B10 bits, which the network read as RGB9E5.
 
+### A typed storage view first needed inside a draw
+
+- **Symptom:** A shader image reads old data, or validation reports an image copy inside rendering when the game binds a new format of a texture.
+- **Cause:** The check before the render pass looked for missing storage use and some raw integer views. A texture with storage use could still need an explicit typed view such as R32_UINT of RGBA8. A saved sampled view of that ID could also have a different format. Binding the storage descriptor then remade the image and copied its content after rendering had begun.
+- **Fix:** `vka_texdraw.c` checks storage use and the requested format together under the existing registry lock. Only sampled bindings take the saved sampled view. `make_images` and mesh replay can prepare the requested storage view before drawing.
+- **Check:** `prepare/tests/vka_replay/wide.inc` covers explicit integer and floating-point views, a cached sampled view of the same ID, and a repeat after the format has been added.
+
 ### A shader view inherits attachment use from another format
 
 - **Symptom:** Sampling or writing through an alternate format can fail at view creation, even though the device supports the requested shader access.
