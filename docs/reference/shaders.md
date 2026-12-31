@@ -46,10 +46,10 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 
 ### An unversioned control lies next to its program
 
-- **Symptom:** A scan finds no stages in a file that stores the control and code together.
-- **Cause:** Some controls have a zero version word but declare both section lengths.
-- **Fix:** Keep the usual readers and explicit tables first. For an otherwise unclaimed layout, accept an unversioned control only with an exact, unique neighbour whose header, constants and stage agree. Leave arrays without an index unpaired.
-- **Check:** `test_split_legacy.py` checks both orders, damaged headers, collisions and the priority of existing readers.
+- **Symptom:** A scan misses a shader whose control and code are adjacent, even when a compressed piece ends inside the control.
+- **Cause:** Some controls have a zero version word but declare both section lengths. A split can hide those lengths from the reader.
+- **Fix:** Keep the usual readers and explicit tables first. For an otherwise unclaimed layout, accept an unversioned control only with an exact, unique neighbour whose header, constants and stage agree. Join a leading control to its code across consecutive pieces only when the declared end matches a piece boundary. Leave arrays without an index unpaired.
+- **Check:** `test_split_legacy.py` checks both orders, cuts through the control and code, damage, generation selection, collisions and the priority of existing readers.
 
 ### NNDX graphics stages fail the program header check
 
