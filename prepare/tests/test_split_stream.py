@@ -73,6 +73,22 @@ class Stream(unittest.TestCase):
             spooled = self.scan()
         self.assertEqual(whole, spooled)
 
+    def test_large_archive_gives_back_finished_entries(self):
+        # A compressed entry, padding across the window, then a stored entry. Labels keep file offsets.
+        first = entry(G2S_A)
+        self.path.write_bytes(first + bytes((1 << 20) - len(first) - 32) + entry(G2S_B, 0) + entry(G2S_A))
+        expected = self.scan()
+        maps = []
+        def read(d, *args, **kwargs):
+            if not maps or d is not maps[-1]:
+                if maps: self.assertTrue(maps[-1].closed)
+                maps.append(d)
+            return kt_archive.idrk_data(d, *args, **kwargs)
+        with mock.patch.dict(os.environ, DM_PREPARE_WINDOW_MIB='1'), mock.patch.object(shader_resources, 'idrk_data', read):
+            self.assertEqual(self.scan(), expected)
+        self.assertGreater(len(maps), 1)
+        self.assertTrue(maps[-1].closed)
+
     def test_full_prepare_keeps_less_and_writes_identical_files_after_resume(self):
         def outputs(result, folder):
             with contextlib.redirect_stdout(io.StringIO()):

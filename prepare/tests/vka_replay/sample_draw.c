@@ -192,4 +192,14 @@ VkImageView screen_draw(vka_img *im, int delayed) {
     return v;
 }
 
+void *vka_mem_mapped(size_t n) { assert(n == LATER_BLOCK && !g_lt_nb); return NULL; }
+void later_space(int full) {
+    if (full) {
+        g_lt_nb = LATER_BLOCKS;
+        for (int i = 0; i < g_lt_nb; i++) g_lt_b[i].used = LATER_BLOCK;
+    }
+    assert(!later_copy(4096, 256));
+    assert(!later_copy(8192, 256));
+}
+
 #include "draw_host.inc"

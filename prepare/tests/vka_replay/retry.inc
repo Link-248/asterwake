@@ -23,6 +23,56 @@ static void sparse_copy(VkCommandBuffer cb, VkBuffer b, VkImage i, VkImageLayout
     }
     pages.copies++;
 }
+// Apply the recorded regions to a previously nonzero volume. Coordinates are
+// texels, the rows are BC blocks, and a copy may start inside a staging block.
+static void volume_copy(VkCommandBuffer cb, VkBuffer b, VkImage img, VkImageLayout layout,
+                        uint32_t n, const VkBufferImageCopy *r) {
+    assert(cb && img && b && layout == VK_IMAGE_LAYOUT_GENERAL);
+    for (; n; n--, r++) {
+        assert(r->imageSubresource.aspectMask == VK_IMAGE_ASPECT_COLOR_BIT && !r->imageSubresource.mipLevel &&
+               !r->imageSubresource.baseArrayLayer && r->imageSubresource.layerCount == 1);
+        uint32_t x = r->imageOffset.x, y = r->imageOffset.y, z = r->imageOffset.z;
+        uint32_t w = r->imageExtent.width, h = r->imageExtent.height, d = r->imageExtent.depth;
+        assert(!((x | y | w | h) & 3) && x+w <= 128 && y+h <= 128 && z+d <= 16);
+        size_t pitch = (r->bufferRowLength ? r->bufferRowLength : w) * 4;
+        size_t rows = (r->bufferImageHeight ? r->bufferImageHeight : h) / 4;
+        size_t off = r->bufferOffset - scratch_offset;
+        for (uint32_t k = 0; k < d; k++) for (uint32_t j = 0; j < h/4; j++) {
+            uint8_t *dst = staging + ((z+k)*32 + y/4+j)*512 + x*4;
+            size_t at = off + (k*rows+j)*pitch;
+            assert(at + w*4 <= pages.staged);
+            memcpy(dst, staging + 4*TILE + at, w*4);
+        }
+    }
+}
+static void sparse_volume(void) {
+    static uint8_t storage[4*TILE], expected[4*TILE];
+    vka_img im = {.mem=storage, .img=(VkImage)1, .aspect=VK_IMAGE_ASPECT_COLOR_BIT, .vpool=&test_pool,
+                  .levels=1, .layers=1, .w=128, .h=128, .depth=16};
+    im.d = (nvn_texdesc){.target=NVN_TEXTURE_TARGET_3D, .format=NVN_FORMAT_BPTC_UNORM,
+                         .flags=NVN_TEXTURE_FLAGS_SPARSE, .width=128, .height=128, .depth=16, .levels=1};
+    nvn_tex_layout(&im.d, &im.L);
+    assert(im.L.size == sizeof storage && vka_fmt_of(im.d.format, &im.f));
+    pages.im = &im;
+    pages.gen = allow_scratch = 1;
+    scratch_offset = 256;
+    vk.vkCmdCopyBufferToImage = volume_copy;
+    for (int k = 0; k < 2; k++) for (int dense = 0; dense < 2; dense++) {
+        nvn_gob_switch2 = k;
+        memset(staging, 0x75, sizeof staging);
+        memset(storage, 0, sizeof storage);
+        // Partly populated first and last tiles. The middle two lost their mappings.
+        if (dense) memset(storage, 0x36, sizeof storage);
+        for (int i = 0; i < TILE / 2; i++) storage[i+TILE/4] = storage[i+3*TILE] = 1+i%247;
+        pages.present[0] = dense ? 15 : 9;
+        pages.holes = dense ? 0 : 3*TILE;
+        pages.staged = 0;
+        assert(!nvn_deswizzle(&im.d, 0, 0, storage, expected, 512));
+        assert(upload_sparse_parts(&im, (VkCommandBuffer)1, 0, 0, 0, 0));
+        assert(!memcmp(staging, expected, sizeof expected));
+        assert(pages.staged == (dense ? 4 : 3)*TILE);
+    }
+}
 static void prepare_sparse(void) { vka_tex_prepare(vka_rp_cb()); }
 static void check_bands(void) {
     assert(pages.copies == 3 && pages.gpu[0] == 4 && pages.gpu[1] == 2 && pages.gpu[2] == 6);

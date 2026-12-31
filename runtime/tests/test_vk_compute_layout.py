@@ -40,13 +40,13 @@ _Atomic int vka_cache_full;
 typedef struct { uint64_t key; const dmsh_vk_entry *e; const void *lib; } vka_shader;
 enum { TYPED_ASK, TYPED_PASS, TYPED_PLAY };
 static int vka_cache_replace(const char *path, const char *data, size_t n);
-enum { NORMAL, DENSE, LIMITED, SLOW };
+enum { NORMAL, DENSE, LIMITED, SLOW, REJECTED };
 static int scenario;
 static uint32_t cs_bytes(const vka_shader *s) { return s->key % (scenario == DENSE ? 9 : 15) == 3 ? 2 << 20 : 4096; }
 typedef int vka_layout;
 static dmsh_vk_header header = {.entry_count = 108};
 static dmsh_vk_entry entries[108];
-static struct { int memu, clip_ctl, memu_many, tex_raw; } V;
+static struct { int memu, clip_ctl, memu_many, tex_raw; VkDevice dev; } V;
 // Shader 30 writes an image, 31 only samples a texture, 32 samples one it treats as a float: with V.tex_raw only the first can need a second version
 static const dmsh_vk_bind binds[2] = {{.desc = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .set = DMSH_VK_SET_DRAW, .flags = DMSH_VK_BF_RW}, {.desc = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .set = DMSH_VK_SET_DRAW}};
 static const dmsh_vk_bind *vka_shlib_binds(const void *lib, const dmsh_vk_entry *e) { return &binds[e->bind]; }
@@ -119,9 +119,15 @@ static vka_shader *vka_shader_make(void *lib, uint64_t k) {
 }
 static int vka_layout_of(vka_shader **sh, int cs, int *out) { *out = sh[5]->key; return 1; }
 static int vka_shader_int_uses(vka_shader *s, uint64_t *all, uint64_t *buf) { *buf = 0; *all = s->key == 32 ? 0 : 1; return *all != 0; }
-static int vka_prepare_compute_pipeline(vka_shader *s, int *layout, uint64_t umask) {
+typedef struct { VkPipeline p; } gval;
+#define VKA_ENV(...) 0
+#define vka_is_ndve_key(k) 0
+#define vka_shader_img_ok(...) 1
+static void destroy(VkDevice dev, VkPipeline p, const VkAllocationCallbacks *a) { assert(p); }
+static struct { PFN_vkDestroyPipeline vkDestroyPipeline; } vk = { destroy };
+static VkResult cs_build(gval *g, vka_shader *s, const int *layout, uint64_t umask, uint64_t smask, int prewarm, int async) {
     int k = s->key;
-    if (umask) { assert(umask == 1 && seen[106] && !second[k]++); return 1; }
+    if (umask) { assert(umask == 1 && seen[106] && !second[k]++); g->p = (VkPipeline)1; return VK_SUCCESS; }
     if (k == 106) while (!seen[107]) {}   // the last group holds both kinds, in no order: here the mesh form always starts first
     assert(k == *layout && k != 22 && !atomic_exchange(&seen[k], 1));
     atomic_fetch_add(&active, 1);
@@ -137,7 +143,11 @@ static int vka_prepare_compute_pipeline(vka_shader *s, int *layout, uint64_t uma
     if (k == 12 || k == 13 || k == 20) assert(active == 1 && group == 1);
     if (large) atomic_fetch_sub(&big, 1);
     atomic_fetch_sub(&active, 1);
-    return fail == k ? -1 : 1;
+    if (fail == k) return k == 105 ? VK_ERROR_DEVICE_LOST : VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (scenario == REJECTED && k == 39) return VK_ERROR_FEATURE_NOT_PRESENT;
+    if (scenario == REJECTED && k == 40) return VK_ERROR_UNKNOWN;
+    g->p = (VkPipeline)1;
+    return VK_SUCCESS;
 }
 static int vka_prepare_mesh_pipeline(uint64_t key, int form) {
     int k = key ^ vka_memu_tag(form);
@@ -164,6 +174,7 @@ static int vka_cache_replace(const char *path, const char *data, size_t n) {
     return fclose(f) == 0;
 }
 '''
+        source += function((VK / 'vka_psocs.c').read_text(), 'int vka_prepare_compute_pipeline(') + '\n'
         header = (VK / 'vka.h').read_text()
         source += header[header.index('typedef struct { unsigned end, skipped, kept, count; } vka_compute_update;'):header.index('unsigned vka_compute_pass_list(')]
         source += function((VK / 'vka_compute_lanes.c').read_text(), 'int vka_spv_exchanges(') + '\n'
@@ -196,6 +207,11 @@ int main(int argc, char **argv) {
     unsigned cursor = compute_cursor_read(argv[1], 42, 109, 106, &skipped, &old);
     if (write_error) assert(rc == (write_error == ENOSPC ? -ENOSPC : -3) && cursor == 11 && saved == 100);
     else if (fail) assert(rc == -2 && cursor == 100);
+    else if (scenario == REJECTED) {
+        assert(rc == 0 && cursor == 109 && skipped == 4 && seen[39] && seen[40] && seen[41]);
+        int before = samples;
+        assert(nxhost_vk_prepare_compute(limit, NULL) == 0 && samples == before);
+    }
     else {
         assert(rc == 0 && cursor == 109 && skipped == 2 && beside);
         compute_cursor_save(argv[1], 42, 106, 106, 1, (vka_compute_update){0});   // a record of before the mesh shaders' forms counted: only they are left
@@ -260,8 +276,8 @@ int main(int argc, char **argv) {
             exe = Path(temp, 'import')
             subprocess.run(['clang', '-std=gnu11', '-Werror', *INCLUDES, '-I', str(DM / 'third_party/vulkan-headers/include'), '-I', str(VK), '-o', str(exe),
                             str(path), '-pthread'], check=True)
-            cases = [(0, 0, mode) for mode in range(4)]
-            cases += [(104, 0, 0), (0, 1, 0), (0, errno.ENOSPC, 0)]
+            cases = [(0, 0, mode) for mode in range(5)]
+            cases += [(104, 0, 0), (105, 0, 0), (0, 1, 0), (0, errno.ENOSPC, 0), (0, errno.ENOSPC, 4)]
             for i, args in enumerate(cases):
                 subprocess.run([exe, Path(temp, str(i)), *map(str, args)], check=True, timeout=10)
 

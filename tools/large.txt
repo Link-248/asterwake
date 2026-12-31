@@ -56,7 +56,7 @@ app/src/ondevice/java/dev/nxnative/android/NxConvertService.java run 86
 app/src/ondevice/java/dev/nxnative/android/PackService.java 2418  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
 app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
-app/src/ondevice/java/dev/nxnative/android/PackService.java step 405  # its size on 2026-12-30, when the limits became exact
+app/src/ondevice/java/dev/nxnative/android/PackService.java step 400  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
 app/src/ondevice/java/dev/nxnative/android/library/Job.java 1384  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
@@ -72,7 +72,7 @@ prepare/formats/nro_collect.py main 68
 prepare/formats/nsp.py _packages 61
 prepare/formats/nup.py 1025
 prepare/formats/nup_pack.py main 112
-prepare/formats/uepak.py 1507  # its size on 2026-12-30, when the limits became exact
+prepare/formats/uepak.py 1498  # its size on 2026-12-30, when the limits became exact
 prepare/formats/uepak.py _index 74
 prepare/pack/android_profile.py discover 99
 prepare/pack/pack_android.py 1508  # its size on 2026-12-30, when the limits became exact
@@ -208,8 +208,8 @@ runtime/vulkan/vka_draw.c 2552
 runtime/vulkan/vka_draw.c draw_body 884
 runtime/vulkan/vka_draw.c vin_bind 69
 runtime/vulkan/vka_draw.c vka_state_op 162
-runtime/vulkan/vka_drawbind.c 1803  # a few lines from the joined area branches
-runtime/vulkan/vka_drawbind.c __attribute__ 161
+runtime/vulkan/vka_drawbind.c 1801  # a few lines from the joined area branches
+runtime/vulkan/vka_drawbind.c __attribute__ 159
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 134
 runtime/vulkan/vka_enc.c run 70
@@ -258,7 +258,7 @@ runtime/vulkan/vka_pso.c gfx_obtain 75
 runtime/vulkan/vka_pso.c layout_make 86
 runtime/vulkan/vka_pso.c pstate_fill_parts 182
 runtime/vulkan/vka_psocache.c pc_open_once 90
-runtime/vulkan/vka_psocache.c save_now 77
+runtime/vulkan/vka_psocache.c save_now 76
 runtime/vulkan/vka_psohold.c pw_main 159
 runtime/vulkan/vka_psolib.c 991
 runtime/vulkan/vka_psolib.c lib_make 69
@@ -307,7 +307,7 @@ runtime/vulkan/vka_texpool.c 1307
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74
-runtime/vulkan/vka_texsparse.c upload_sparse_parts 105
+runtime/vulkan/vka_texsparse.c upload_sparse_parts 104
 runtime/vulkan/vka_texup.c 1020  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_texup.c upload_mt 86
 runtime/vulkan/vka_texup.c vka_tex_prepare 312  # its size on 2026-12-30, when the limits became exact

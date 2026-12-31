@@ -2,7 +2,9 @@ package dev.nxnative.android.prepare;
 
 import dev.nxnative.android.BuildConfig;
 import dev.nxnative.android.PackNative;
+import dev.nxnative.android.library.PackPolicy;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -41,6 +43,12 @@ public interface PackEngine {
             @Override public void interrupt() { PackNative.packInterrupt(); }
             @Override public boolean simulated() { return false; }
         };
+    }
+
+    static PackPolicy.Budget budget(Context context, int cores, int requested, boolean reduced) {
+        ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
+        context.getSystemService(ActivityManager.class).getMemoryInfo(m);
+        return new PackPolicy.Budget(cores, requested, m.availMem, m.threshold, m.lowMemory, reduced);
     }
 
     /** Environment the tools read, set before a run: in ENV (the native engine's runs) and in the process (Os.setenv: native code's getenv) */

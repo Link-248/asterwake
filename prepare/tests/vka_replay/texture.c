@@ -232,6 +232,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "mip_exclusive")) mip_exclusive();
     else if (!strcmp(argv[1], "park_contents")) park_contents();
     else if (!strcmp(argv[1], "placed_update")) placed_update();
+    else if (!strcmp(argv[1], "later_space")) { extern void later_space(int); later_space(atoi(argv[2])); }
     else if (!strcmp(argv[1], "screen_reuse")) screen_reuse(argc > 2 ? atoi(argv[2]) : 0);
     else if (!strcmp(argv[1], "buffer_log")) buffer_log();
     else if (!strcmp(argv[1], "buffer_expired")) buffer_expired(atoi(argv[2]));
@@ -252,6 +253,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "pooled_views")) pooled_views(argv[2]);
     else if (!strcmp(argv[1], "image_room")) image_room(argv[2]);
     else if (!strcmp(argv[1], "sparse_retry")) sparse_retry(atoi(argv[2]));
+    else if (!strcmp(argv[1], "volume")) sparse_volume();
     else if (!strcmp(argv[1], "linear_read")) linear_read();
     else if (!strcmp(argv[1], "sparse_read")) sparse_read();
     else if (!strcmp(argv[1], "paired")) paired();

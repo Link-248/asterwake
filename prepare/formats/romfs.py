@@ -424,7 +424,8 @@ def _staged_split_map(raw):
             raw.seek(pos)
         tmp.flush()
         if tmp.tell() != len(raw): raise OSError('short split read')
-        return _BytesMap(tmp.fileno(), 0, access=_mmap.ACCESS_READ)
+        # A stored run can be larger than the current scan window. mapped_part needs this file too.
+        return _keep_file(_BytesMap(tmp.fileno(), 0, access=_mmap.ACCESS_READ), tmp.fileno(), 0)
 
 
 def mapped_bytes(f, *, split_limit=0):

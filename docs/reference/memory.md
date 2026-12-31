@@ -667,6 +667,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix** Link a completely filled block after the open block when the latter has space left. Both belong to the same submission or upload batch. The next span still checks alignment, space and index usage. Each block keeps its own used extent, and the whole list retires on the same timeline value.
 - **Check** `runtime/tests/test_vka_texture_replay.py` exercises a small span, whole 32 MiB and 16 MiB transfers and a final aligned span on each timeline. It also checks that an ordinary buffer cannot supply index data.
 
+### Sparse volumes stage much more than their mapped pages (Android)
+
+- **Symptom:** A change to a partly mapped 3D texture takes several times its mapped bytes in staging during an area load.
+- **Cause** A single mapped page sent a whole band through the deswizzler. The page walk had already filled every gap with zeros. Each copy of those zeros occupied scratch space until the submission finished.
+- **Fix** `nvn_sparse_copy_tiles` records which 64 KiB tiles supplied data during that same walk. For full bands with mostly absent pages, `volume_tiles` packs the populated rectangles and shares one zero source in the same Vulkan copy. Every empty rectangle is written, including ones with old data after an unmap. Partial tiles keep all their bytes. Padded bands, partial edges, ASTC and heavily fragmented runs keep the ordinary upload.
+- **Check** `test_sparse_volume_staging` in `runtime/tests/test_vka_texture_replay.py` applies the regions to a nonzero image and compares every byte with a complete deswizzle in both GOB orders. On a phone the large upload line gives the bytes staged and the saving from shared zero tiles.
+
 ### Write tracking of small textures fills the process's memory maps (Android)
 
 - **Symptom:** (Android) a game that has run for minutes stops with an allocation failure in a thread that has nothing to do with it: `scudo::reportMapError`, an `mremap` check failure in the garbage collector, `SIGABRT` on `vk-present` or `HeapTaskDaemon`, and no `-4` before it. `/proc/<pid>/maps` has about 65,530 lines (`vm.max_map_count`), most of them single pages of `/kgsl-3d0`. Or the host stops on a guest memory call: `FATAL SVC 0x2c mprotect 0x40fe420000+0x22000 errno=12` (MapPhysicalMemory in the alias region, `hle_svc.c`; ENOMEM is also Linux's answer when a split would pass the limit), then `CRASH sig=6 … pc=abort+0xa0`. Since the fix below such a stop is preceded by `[RED] MapPhysicalMemory mprotect …: ENOMEM with N memory maps in the process (vm.max_map_count M)` (also for `guest_release` and `SetHeapSize`), and the `[vk] memory maps:` lines show the count climbing.
@@ -956,6 +963,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Ocarina of Time](../../titles/0400486024DEC000/README.md), 2026-12-11.
 - **Experiment.** On Android, starting with RAM saver Strong lets the kernel reclaim clean pages from a temporary file. This requires at least 8 GiB of free space when opening the file. On requires an explicit `DM_MEM_ALIAS_TRIAL=1` for comparison. Off always skips it. Only fully fresh requests of at least 64 KiB on 4 KiB hosts qualify. Each offset belongs to one mapping for the life of the process, even after release. The 1,280 MiB limit bounds cumulative file allocation. Repeated writes can exceed that limit. When migration crosses this region, read all accessible pages, including clean file pages that the kernel has evicted. This can increase storage writes and stalls. Set `DM_MEM_ALIAS_TRIAL=0` before launch to disable the experiment while keeping Strong. With memory logging and `DM_MEM_RSSLOG`, the reported mapping total is cumulative.
 
+### Vulkan allocations at the last Android memory sample
+
+- **Symptom:** Available RAM falls as `vkAlloc` grows, but the last RAM saver budget predates the load.
+- **Cause:** The launcher's `memory: t=` line measured all Vulkan allocations together. The renderer logs their owners on a different schedule. A load can finish or the process can end before the next budget.
+- **Measurement:** `nxlaunch.c` appends `vkMiB` to the same sample. Compare consecutive readings of `placed` (pools visible to the GPU), `scratch` (staging blocks, including idle ones), `tiles` (sparse backing blocks) and `cache` (allocated image memory). The cache includes `holes` (free space inside blocks) and `spare` (unused separate allocations, including completed requests made ahead). A hole may share a block with live images. None of these counters measures residency. Do not add them to `vkAlloc`, `vkAnon` or RSS.
+- **Check:** The memory worker reads the counters only when writing a sample. A busy image allocator gives `?` for its three fields. Values can change between reads. `test_memory_sample_owners` covers startup, a partly used block, a spare and a busy allocator.
+
 ### A per-category RSS line (Android)
 
 - **Symptom:** the low-memory killer ends the game at 4.3-4.8 GB of footprint on a 12 GB phone while the Vulkan side (images, placed pools) is about 3.4 GB; the rest (guest heap, the GPU driver's mappings, zram) was not measured, so no saving could be aimed.
@@ -1031,6 +1045,12 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** none in the host. The AppImage launcher (`platform/linux/appimage/AppRun`) stops the game, and says why, when `MemAvailable` is below `NX_MEM_GUARD_MB` (300) and the game's log has had no new `pace up to frame` line for `NX_MEM_GUARD_STALL` seconds (20), and writes a per-second trace beside each log (`<log>.mem`: `MemAvailable`, the host's anonymous and file pages, its GPU memory, major faults, reads). Checked: quiet while Mario Kart World draws with the limit at 100,000 MiB; a host stopped with SIGSTOP was ended 21 s after its last frame.
 - **Open:** whether a smaller texture cache (`DM_VK_IMG_LIMIT_MB`) or a smaller 3D scene (the pack's `scene_res` overlays) makes Ocarina of Time's 3D world fit in 12 GB with no swap: not tried.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md) 2.0 (v131072), a pack made by the Android app 0.3.26, aarch64 Linux build of the host on an AYN Odin 2 Pro (2026-11-16).
+
+### Buffer space for a draw waiting for its shader (Android)
+
+- **Symptom:** A draw waiting for a shader has no room for its buffers even with RAM available.
+- **Cause** `later_copy` can run out of room in its own blocks or fail to make a mapped block. The old warning came after both paths had returned the same result. The game may overwrite the original data before the draw runs.
+- **Check** Read the reason on the first warning. `no block fits` gives the aligned request after all 16 blocks of 4 MiB were tried. `could not make a mapped block` points to `vka_mem_mapped`. Only a failure logs, once. `test_later_buffer_failure` checks both paths.
 
 ### A small shader constant takes another static buffer (Android)
 

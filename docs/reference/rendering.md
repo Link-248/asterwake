@@ -801,6 +801,13 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Since 2026-12-09:** the submissions share one arena (each keeps its own control buffer): five arenas of 128 MiB, one per submission in flight, held 640 MiB of GPU memory for at most 49 MiB a frame in Ocarina of Time. Each batch's first barrier (every stage to every stage) orders the earlier submissions' draws on the one queue before its compute writes the arena again, as it already did for the batches of one submission. The arena takes the largest slot's size (a quarter more when it grows) and never waits for the GPU to free the one it replaces.
 - For the first batch in a submission, the default vertex order lets the host add up direct mesh outputs during look-ahead before binding the arena. Each draw contributes its groups times its vertex and primitive strides plus the allocator's alignment allowance (one whole record for interleaved output, one vertex for indexed output, less one word). The host applies the usual growth margin when that total outgrows the plan and fits the limit. With prediction disabled it reserves just the required words. A failed larger allocation leaves the original plan available. An indirect count or a task shader's output is unknown on the host. Later batches keep the same buffer until the submission retires. Component-major order still takes the arena early because its shader choice depends on the capacity. The size tests are in `t_android_memu`.
 
+### Mesh geometry lost below the storage buffer limit
+
+- **Symptom:** the first frames of a scene lose geometry even though the reported demand fits the device's storage buffer range.
+- **Cause:** the current arena can be smaller than that limit. The highest allocation counter and the original size of a draw cut to fit are separate GPU measurements. The larger determines growth. It cannot tell which measurement caused the loss.
+- **Check:** `vka_memu.c` reports both measurements in the first four overflow warnings after the fence completes. A nonzero clipped size means one draw alone exceeded capacity. A peak above capacity with no clipped draw points to the combined allocations including alignment. The task count is for the whole submission. With batch resets off the peak covers the whole submission too.
+- **Open:** the host cannot predict a new GPU-generated count from a previous frame. Check a repeat of the scene with the saved peaks and compare with the first pass.
+
 ### Mesh draws through compute lost workgroups past the 128 MiB storage buffer range
 
 - **Symptom:** (Android, mesh draws through compute) in busy open scenes, speckled or thinned grass and patches of foliage or buildings missing, and the log has `[RED] vk: mesh draws through compute: submission <n> of frame <f> asked for 139.6 MiB of arena, it had 128.0: mesh geometry was lost in it` (upstream's line: `a submission asked for 139.6 MiB of arena, more than DM_VK_MESH_EMU_MB=128: some mesh workgroups were not drawn`). Setting `DM_VK_MESH_EMU_MB=256` changes nothing.
@@ -1931,6 +1938,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - A present can run out of time between checking the gate and releasing the queue lock. Subtracting elapsed time again after unlocking could wrap the unsigned wait. The present thread now uses the original start and budget under its lock, and each poll requests at most the time left. The existing fence wait still protects a copy with a pending gate. A host test advances time during the unlock and checks the remaining wait, including a one-nanosecond remainder.
 - **Check (2026-11-11, Odin 2 Portal, Adreno 740, Turnip Mesa 26.0.0, Ocarina of Time in Kokiri Forest, two 3-minute runs each):** with `DM_VK_PRESENT_GATE_WAIT=0`, 540-599 of every 600 frames went to the queue with a gate pending. With the default, 0 did (2 in the first 600 of one run); 546-600 of 600 waited, 1.4-2.0 ms on average, 4-35 ms at most. The frame rate was the same (8-30 fps in that spot either way). Whether the tearing is gone to the eye: not yet confirmed on the device.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game) on Turnip (tearing and rubber-banding at any resolution; upstream issues #128 and #129 describe black lines on Turnip that a screenshot does not show).
+
+### Black picture with every draw missing its vertex shader
+
+- **Symptom:** presentation and sound continue. The unbound draw count rises while the graphics pipeline count stays at zero.
+- **Cause:** the replay reached a vertex draw without a vertex module. This can happen with an empty vertex binding or with a bound program that supplied no vertex stage. A known key absent from the shader library takes a separate path.
+- **Check:** the first four warnings give the vertex and fragment program serials. Zero means an empty binding. The keys mask has one bit per input to `ProgramSetShaders`, in input order. A clear bit means the recorded program lacks that saved key. With every bit set, check which stages the program supplied and which ones the command bound.
+- **Open:** the warning cannot establish whether a missing binding was never set or was cleared. Replay cannot safely choose another program.
 
 ### Skipped work warning
 

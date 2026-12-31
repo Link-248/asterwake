@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 import unittest
-from tools.parts import whole
+from tools.parts import take, whole
 
 REPO = Path(__file__).resolve().parents[2]
 VKA = REPO / 'runtime/vulkan'
@@ -90,6 +90,39 @@ int main() {{
             subprocess.run(['c++', '-std=c++17', '-w', '-o', str(Path(td) / 'place'), str(src)], check=True)
             out = subprocess.run([str(Path(td) / 'place')], check=True, capture_output=True, text=True).stdout.strip()
         self.assertEqual(out, '100 0 0 0 200 wild 3 single 0 asked %d' % (300 * (256 + 378) + 2 * 3))
+
+    def test_arena_loss_distinguishes_a_clipped_draw_from_a_full_batch(self):
+        code = r"""
+#include "vka_memu_size.h"
+#include "vka_memu_abi.h"
+#include <stdatomic.h>
+#include <stdio.h>
+typedef uint64_t VkBuffer, VkDeviceMemory;
+#define VRED(...) printf(__VA_ARGS__), puts("")
+#define VLOG VRED
+#define VLOGQ(...) ((void)0)
+#define VKA_ENV(k, d) (d)
+#define hint_save() ((void)0)
+""" + take(VKA / 'vka_memu.c', 'g_bcap g_wg_mesh NARENA arena g_ar g_grow g_dem g_lost_sub wild_note harvest') + r"""
+int main(void) {
+    enum { MB = 1 << 18 };
+    uint32_t words[3][16] = {{0}};
+    for (int i = 0; i < 3; i++) g_ar[i] = (arena){.cp = words[i], .words = 8 * MB, .slot = i};
+    words[0][VKA_MEMU_CTL_ASKED] = 12 * MB;
+    words[1][VKA_MEMU_CTL_ASKED] = 8 * MB;
+    words[1][VKA_MEMU_CTL_SINGLE] = 12 * MB;
+    words[1][VKA_MEMU_CTL_TASK_WG] = 7;
+    words[2][VKA_MEMU_CTL_ASKED] = 8 * MB;
+    harvest(0, 8 * MB, 64 * MB, 1, "limit");
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'harvest'
+            subprocess.run(['cc', '-std=gnu11', '-I', VKA, '-x', 'c', '-', '-o', exe], input=code, text=True, check=True)
+            lines = subprocess.check_output([exe], text=True).splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn('batch peak 12.0 MiB, largest clipped draw 0.0 MiB, task groups 0', lines[0])
+        self.assertIn('batch peak 8.0 MiB, largest clipped draw 12.0 MiB, task groups 7', lines[1])
 
     def test_switches_documented(self):
         env = (REPO / 'docs/env_switches.tsv').read_text()

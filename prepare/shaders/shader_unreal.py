@@ -456,6 +456,11 @@ def ue_record(label, i, fr, s):
             if ue_unknown_ray(f'{label}: shader {i}', fr, s): return None
             red(f'{label}: shader {i} is neither an LSLG record nor an NVN2 one{ue_unknown(fr, s)}')
         _, ctl, code = sage
+        # Some archives number pixel and compute 5 and 7. Resolve just these two
+        # overlaps by the NVN2 control. A pixel shader must also have a pixel SPH.
+        if code and len(ctl) > 0x56:
+            if fr == 5 and ctl[0x56] == 1: fr = 3
+            elif fr == 7 and ctl[0x56] == 5: fr = 5
         if ue_ray_module(f'{label}: shader {i}', fr, ctl, code): return None
         st = nvn2_stage(ctl, code)
         if st not in {0: ('vs',), 1: ('ms',), 2: ('ts',), 3: ('ps',), 4: ('gs',), 5: ('cs',)}.get(fr, ()): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')

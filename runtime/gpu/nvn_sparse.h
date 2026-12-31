@@ -47,6 +47,8 @@ uint64_t nvn_geometry_prefix(uint64_t a, uint64_t n, unsigned *runs, uint64_t *c
 const char *nvn_sparse_buffer_snapshot(uint64_t a, uint64_t *generation);
 int nvn_sparse_pool(const void *pool);
 uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n);
+// Also return one byte per 64 KiB of dst, set if any page in that tile came from storage.
+uint64_t nvn_sparse_copy_tiles(const void *pool, void *dst, uint64_t a, uint64_t n, uint8_t *tiles);
 int nvn_sparse_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen, uint64_t stamp);
 int nvn_sparse_mapped(const void *pool, uint64_t a, uint64_t n);
 int nvn_sparse_protect_since(const void *pool, uint64_t a, uint64_t n, uint64_t gen);

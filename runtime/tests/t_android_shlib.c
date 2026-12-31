@@ -450,7 +450,14 @@ static void test_walk(void) {
 }
 
 // ---------- The real library ----------
-static int rd_zero(void *ctx, uint64_t a, void *out, size_t n) { (void)ctx; (void)a; memset(out, 0, n); return 1; }
+// A bound uniform buffer holds a handle (texture or image 1, sampler 1) or a storage address.
+static int rd_bound(void *ctx, uint64_t a, void *out, size_t n) {
+    (void)ctx; (void)a;
+    uint64_t word = n == 8 ? 0xa0000000u : (1u << 20) | 1u;
+    if (n != 4 && n != 8) return 0;
+    memcpy(out, &word, n);
+    return 1;
+}
 static void test_real(void) {
     const char *p = getenv("DM_VK_SHLIB");
     if (!p || access(p, R_OK)) { printf("t_android_shlib: no real library (DM_VK_SHLIB=%s): skipped\n", p ? p : "unset"); return; }
@@ -479,7 +486,7 @@ static void test_real(void) {
         CHECK(vka_shlib_find(&L, e->key) == e, "lookup of entry %u", i);
         int nvn = vka_nvn_stage(e->stage);
         char why[200] = ""; int pool = 0;
-        int k = vka_walk(&s, nvn, e, vka_shlib_binds(&L, e), L.h->ssbo_align, 64, rd_zero, NULL, res, 4096, &pool, why, sizeof why);
+        int k = vka_walk(&s, nvn, e, vka_shlib_binds(&L, e), L.h->ssbo_align, 64, rd_bound, NULL, res, 4096, &pool, why, sizeof why);
         if (k < 0) { refused++; if (refused < 4) printf("  %016llx refused: %s\n", (unsigned long long)e->key, why); continue; }
         CHECK(nvn >= 0, "%016llx: stage %u", (unsigned long long)e->key, e->stage);
         if (nvn < 0) continue;

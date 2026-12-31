@@ -232,12 +232,30 @@ class IoStore(unittest.TestCase):
         with self.assertRaises(IndexError): _ = toc.blocks[count]
         with self.assertRaises(IndexError): _ = toc.blocks[-count - 1]
 
+    def test_mixed_container_does_not_expand_every_chunk_and_block(self):
+        raw = b'LSLG-group'
+        chunks = [(LIB, library([(GROUP, raw, raw)])), (GROUP, raw)]
+        chunks.extend((chunk_id(i, uepak.IO_EXPORT_BUNDLE), b'export') for i in range(8192))
+        path = container(self.romfs, 'Mixed.utoc', chunks, compressed=True, method=b'zlib', block_size=1 << 20)
+        if not tracemalloc.is_tracing():
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        toc = uepak.Toc(str(path))
+        self.addCleanup(uepak.close_partitions, [toc])
+        self.assertEqual(toc.stored(0), [])
+        [(owner, i, lookup)] = uepak.io_libraries([toc])
+        self.assertTrue(uepak.io_archive(owner, i, None, lookup).endswith(raw))
+        self.assertEqual(toc.read(len(chunks) - 1), b'export')   # offset above 4 GiB
+        self.assertLess(tracemalloc.get_traced_memory()[1] - before, 3 * path.stat().st_size)
+
     def test_block_and_chunk_lengths_are_independent(self):
         toc = container(self.romfs, 'Game.utoc', [(GROUP, b'1234')], compressed=True)
         t = uepak.Toc(str(toc))
         with self.assertRaisesRegex(ValueError, 'block 0 produced 3 bytes'):
             t.read(0, lambda data, n: b'123')
-        t.ranges[0] = (2, 3)
+        t.ranges = [(2, 3)]
         with self.assertRaisesRegex(ValueError, 'chunk 0 needs 5'):
             t.read(0, lambda data, n: b'1234')
 

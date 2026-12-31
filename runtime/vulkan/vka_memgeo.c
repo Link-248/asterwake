@@ -1,6 +1,26 @@
 // Guest memory, one part: vertex and index data outside the pools' buffers, bound as sparse views (DM_VK_SPARSE_GEOMETRY)
 #if defined(__ANDROID__)
 #include "vka_mem_parts.h"
+// Only for the first unsized storage miss. Take a snapshot of the host's
+// pool ranges without touching the address or requesting a placement.
+void vka_storage_pool(uint64_t a, char *out, size_t n) {
+    uint64_t base = 0, size = 0, lo, hi;
+    const char *state = NULL;
+    pthread_mutex_lock(&g_pmu);
+    for (int i = 0; i < g_npool; i++) {
+        const pool_ent *p = &g_pool[i];
+        if (a < p->mem || a - p->mem >= p->size) continue;
+        if (state) { size = 0; break; }
+        base = p->mem;
+        size = p->size;
+        state = p->lazy == 2 ? "placing" : !p->lazy ? "not deferred" : p->part ? "placed by parts" : "deferred";
+    }
+    pthread_mutex_unlock(&g_pmu);
+    if (!size) { snprintf(out, n, "%s", state ? "overlapping pools" : "no pool"); return; }
+    int code = shp_find(a, 1, &lo, &hi) && lo == base && hi - lo == size;
+    snprintf(out, n, "pool %#llx+%#llx %s%s", (unsigned long long)base, (unsigned long long)size, state,
+             code ? ", tracked shader code" : "");
+}
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
 enum { GEO_BIND_MAX = 4096 };
 static _Atomic uint64_t geo_disjoint;

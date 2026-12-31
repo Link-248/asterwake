@@ -1,9 +1,13 @@
-"""Checked fields and ranges in binary archives."""
-import struct, sys
+"""Checked fields and read ranges in binary archives."""
+import os, struct, sys
 from typing import NoReturn
 
 
 def red(msg) -> NoReturn: sys.exit('[RED] ' + msg)
+
+def read_window(default_mib=64):
+    """One window in bytes, set by the launcher for this step. Never a format or codec limit."""
+    return int(os.environ.get('DM_PREPARE_WINDOW_MIB') or default_mib) << 20
 
 def field(d, fmt, at, where):
     """struct.unpack_from(fmt, d, at) of a field a header or table points at: red() naming where and the offset when it is not inside d (a damaged or cut file)"""

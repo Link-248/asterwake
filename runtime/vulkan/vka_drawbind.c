@@ -433,7 +433,6 @@ void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_
          (unsigned long long)t->serial, t->d.target, t->d.format, t->d.width, t->d.height, t->d.depth, t->d.levels, (void *)t->mem, lv, l0, nl,
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
-#if DM_SSBO_ORIGIN_DIAG
 // Only the first failed zero-length storage descriptor. Use the same stage metadata
 // as walk_all. Never read the source buffer again or assume zero means indirect.
 static __attribute__((cold, noinline)) void ssbo_origin(const vka_shader *sh, int st, const vka_res *res) {
@@ -457,11 +456,12 @@ static __attribute__((cold, noinline)) void ssbo_origin(const vka_shader *sh, in
         case DMSH_VK_KIND_CBUF: name = "cbuf"; break;
         }
     }
-    VRED("first size 0 storage miss shader %016llx stage %d binding %u elem %u source %s reg %d off %d rw %d fallback %s",
-         (unsigned long long)sh->key, st, res->binding, res->elem, name, src ? src->reg : -1, src ? src->off : -1,
-         !!(res->flags & DMSH_VK_BF_RW), V.null_desc ? "null" : "sink");
+    extern void vka_storage_pool(uint64_t, char *, size_t);
+    char pool[112]; vka_storage_pool(res->addr, pool, sizeof pool);
+    VLOG("first size 0 storage miss at %#llx shader %016llx stage %d binding %u elem %u source %s reg %d off %d rw %d fallback %s, now %s",
+         (unsigned long long)res->addr, (unsigned long long)sh->key, st, res->binding, res->elem, name, src ? src->reg : -1,
+         src ? src->off : -1, !!(res->flags & DMSH_VK_BF_RW), V.null_desc ? "null" : "sink", pool);
 }
-#endif
 static __attribute__((cold, noinline)) void ssbo_unplaced(uint64_t addr, uint64_t size, int mapped) {
     static _Atomic int once;
     if (atomic_exchange(&once, 1)) return;
@@ -1050,9 +1050,7 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
 #if DM_SSBO_DISPATCH_DIAG
                 if (st == 5 && storage && r[i].what == VKA_R_BUF && g_cs_miss.first >= 0) cs_storage_miss(k, physical != r[i].addr);
 #endif
-#if DM_SSBO_ORIGIN_DIAG
                 if (storage && r[i].what == VKA_R_BUF && !r[i].size) ssbo_origin(sh, st, &r[i]);
-#endif
                 if (V.null_desc) *bi = (VkDescriptorBufferInfo){VK_NULL_HANDLE, 0, VK_WHOLE_SIZE}; else *bi = (VkDescriptorBufferInfo){storage ? g_sink.buf : g_zero.buf, storage ? g_sink.off : g_zero.off, 65536};
             }
             w->pBufferInfo = bi;

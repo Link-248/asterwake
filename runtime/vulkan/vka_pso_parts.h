@@ -418,7 +418,7 @@ extern _Atomic uint64_t g_as_queued, g_as_made, g_as_skips, g_as_ns, g_as_lat_ma
 extern _Atomic int g_as_depth, g_as_depth_max;
 extern _Atomic uint64_t g_csw_n, g_csw_late, g_csw_ns;
 uint64_t as_cost(vka_shader *const sh[VKA_NSTAGE]);
-void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int prewarm, int async);
+VkResult cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int prewarm, int async);
 int as_threads(void);
 extern _Thread_local int vka_pso_wait;
 // Successful calls to the Vulkan driver, grouped by the thread that needed the pipeline.

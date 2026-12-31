@@ -332,10 +332,12 @@ static void harvest(uint64_t done, uint32_t start, uint32_t maxw, int predict, c
         if (!a->cp || a->used || a->seen || a->fence > done) continue;
         a->seen = 1; wild_note(a);
         uint32_t batch = a->cp[VKA_MEMU_CTL_ASKED]; int s = a->slot;
-        uint64_t asked = vka_memu_size_request(batch, a->cp[VKA_MEMU_CTL_SINGLE], maxw);
-        g_wg_mesh += a->cp[VKA_MEMU_CTL_MESH_WG]; g_wg_task += a->cp[VKA_MEMU_CTL_TASK_WG]; g_words += batch;   // (every word handed out is written: whole vertex slots, every index)
+        uint32_t single = a->cp[VKA_MEMU_CTL_SINGLE], tasks = a->cp[VKA_MEMU_CTL_TASK_WG];
+        uint64_t asked = vka_memu_size_request(batch, single, maxw);
+        g_wg_mesh += a->cp[VKA_MEMU_CTL_MESH_WG]; g_wg_task += tasks; g_words += batch;
         g_dem[s] = vka_memu_size_seen(g_dem[s], asked);
-        { int c = atomic_load_explicit(&g_bcap, memory_order_relaxed), used = a->bcap ? a->bcap : 128, n = VKA_ENV("DM_VK_MESH_EMU_RESET", 1) ? vka_memu_cap_after(c, batch, maxw, used) : c;   // (handed out across the submission: fewer draws a batch would not make it fit)
+        int reset = VKA_ENV("DM_VK_MESH_EMU_RESET", 1);
+        { int c = atomic_load_explicit(&g_bcap, memory_order_relaxed), used = a->bcap ? a->bcap : 128, n = reset ? vka_memu_cap_after(c, batch, maxw, used) : c;   // (handed out across the submission: fewer draws a batch would not make it fit)
           if (n != c) { atomic_store(&g_bcap, n);
               VLOGQ(draw, "mesh draws through compute: a batch of at most %d draws asked for %.1f MiB, more than the arena's %u MiB (%s): batches take at most %d draws now, for the rest of the run (DM_VK_MESH_EMU_BATCH)",
                    used, asked / 262144.0, maxw >> 18, lim, n); } }
@@ -345,8 +347,10 @@ static void harvest(uint64_t done, uint32_t start, uint32_t maxw, int predict, c
         a->grow = (uint32_t)w; if (a->grow > g_grow) g_grow = a->grow;   // (the old way's next size)
         g_lost_sub++; if (a->frame != g_lost_f) { g_lost_f = a->frame; g_lost_frames++; }
         uint32_t next = predict ? vka_memu_size_want(g_dem[s], 0, start, maxw) : a->grow;
-        if (g_lost_sub <= 4) VRED("mesh draws through compute: submission %d of frame %llu asked for %.1f MiB of arena, it had %.1f: mesh geometry was lost in it (workgroups not drawn); "
-                                  "%s now %.1f MiB (at most %u MiB: %s)", s, (unsigned long long)a->frame, asked / 262144.0, a->words / 262144.0, predict ? "arenas for that submission" : "that arena", next / 262144.0, maxw >> 18, lim);
+        if (g_lost_sub <= 4) VRED("mesh draws through compute: submission %d of frame %llu asked for %.1f MiB of arena, it had %.1f: mesh geometry was lost in it "
+                                  "(%s peak %.1f MiB, largest clipped draw %.1f MiB, task groups %u), %s now %.1f MiB (at most %u MiB: %s)",
+                                  s, (unsigned long long)a->frame, asked / 262144.0, a->words / 262144.0, reset ? "batch" : "submission",
+                                  batch / 262144.0, single / 262144.0, tasks, predict ? "arenas for that submission" : "that arena", next / 262144.0, maxw >> 18, lim);
         else VLOG("mesh draws through compute: submission %d of frame %llu asked for %.1f MiB of arena, it had %.1f: mesh geometry was lost in it; %s now %.1f MiB (at most %u MiB: %s)",
                   s, (unsigned long long)a->frame, asked / 262144.0, a->words / 262144.0, predict ? "arenas for that submission" : "that arena", next / 262144.0, maxw >> 18, lim);
     }

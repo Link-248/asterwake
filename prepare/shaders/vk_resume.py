@@ -29,29 +29,30 @@ def older_libraries(cache_root, out, GAME):
     return sorted(libs, key=lambda L: -os.stat(L.path).st_mtime)
 
 
-def resume(_expected, checkpoint, _release_split_result):
-    from vk_state import GAME, INPUTS, NJ, PAIRS, RES, STAGE_OF, VAL_ID, VKV, _split_scope, cache_root, keys, out, want
+def resume(_expected, checkpoint, _release_split_result, live=False):
+    from vk_state import GAME, INPUTS, NJ, PAIRS, RES, STAGE_OF, VAL_ID, VKV, _split_scope as _scope, cache_root, keys, out, want
     for _n in os.listdir(RES):   # what a killed or stopped build left: unfinished result files (a stop while a delta keeps shaders leaves one per kept shader).
         # A build of a key list may run beside a full one: then only the files of no running build go
         if _n.endswith('.tmp') and (not want or _tmp_owner_gone(_n)):
             try: os.unlink(os.path.join(RES, _n))
             except OSError: pass
-    heads, _cut = {}, []
-    _scope = _split_scope
-
-
+    heads, REUSED, _cut = {}, set(), []
     if checkpoint: checkpoint.start((VKV, INPUTS, VAL_ID))
     if _scope: _saved = split_files(RES, out, checkpoint)
     for k in keys:
         if _scope and k not in _saved: continue
         h, c = result_file(result_path(k), _scope)
-        if h: h.pop('refl'); heads[k] = h   # (the reflections stay in the files: StoredRefl)
+        if h:
+            # A full build reads inputs only for the vertices still to translate.
+            heads[k] = h['ps_inputs'] if live else None
+            if h.get('reused'): REUSED.add(k)
         elif c: _cut.append(k)
     if _scope:
         # A vertex translated without a failed pixel lacks its padding. Rebuild both on Retry.
         for k in list(heads):
             if STAGE_OF[k] == 'vs' and any(p in STAGE_OF and p not in heads for p in PAIRS.get(k, ())):
                 del heads[k]
+                REUSED.discard(k)
         for k in _saved - heads.keys(): _release_split_result(result_path(k))
         del _saved
     if _cut: print(f'[RED] {len(_cut)} result files are cut short (from {_cut[0]}, a stop that storage did not keep whole): translated again', flush=True)
@@ -59,7 +60,6 @@ def resume(_expected, checkpoint, _release_split_result):
     written = os.path.join(out, VK['LIB_FILE'])
     resuming = checkpoint and not heads and (checkpoint.expected is not None or checkpoint.matches(written))
     if resuming: _expected = None
-    REUSED = {k for k, h in heads.items() if h.get('reused')}
     if _expected:
         _cand = [k for k in keys if k in _expected and k not in heads]
         if _cand: stage('looking for shaders the older library already has')
@@ -81,7 +81,7 @@ def resume(_expected, checkpoint, _release_split_result):
                 if err: print(f'[RED] delta: {k}: the older library\'s entry cannot be read ({err}): translated', flush=True)
                 if v:
                     _from[v] += 1; REUSED.add(k); _tmps.append((tmp, k))
-                    heads[k] = {'reused': v, 'ps_inputs': None}
+                    heads[k] = None
             if _tmps: stage(f'saving the {len(_tmps):,} kept shaders to storage')
             sync_results(_tmps)
         finally:

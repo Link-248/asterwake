@@ -20,9 +20,11 @@ class XlateLib:
     def __call__(self, args, log):
         argv = (ctypes.c_char_p * len(args))(*[a.encode() for a in args])
         rc = self.fn(len(args), argv, log.encode())
+        text = ''
         try:
-            text = open(log, errors='replace').read(); os.unlink(log)
-        except OSError: text = ''
+            with open(log, errors='replace') as f: text = f.read()
+            os.unlink(log)
+        except OSError: pass   # a failed unlink must leave the diagnostics intact. The batch removes its directory.
         return Done(rc, text, text)
 
 

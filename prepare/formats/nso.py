@@ -16,6 +16,7 @@ truncated file raises Error (a ValueError):
 bss is only a size: the image never includes it (patch_nso.py lays it out; this script's output file gets it as a sparse tail).
 Usage on its own: nso.py <module> <out.bin> (the whole memory image, bss included, for nso_fnmap.py and analysis)"""
 import hashlib, struct, sys
+from archive_fields import read_window
 from typing import NamedTuple
 
 PAGE = 0x1000
@@ -99,6 +100,23 @@ class Module(NamedTuple):
 
 def load(d, name='module'):
     """Module of the file's bytes d (NSO0 or NRO0); name goes into the Error messages"""
+    return _load(d, name, len(d))
+
+
+def _read_segment(src, offset, size, target, what):
+    """A package reader may need a temporary buffer as large as each positioned read."""
+    src.seek(offset)
+    if target is None: target = memoryview(bytearray(size))
+    at, chunk = 0, min(4 << 20, read_window() // 4)
+    while at < size:
+        got = src.readinto(target[at:at + chunk])
+        if not got: raise Error(f'{what}: short read')
+        at += got
+    return target
+
+
+def _load(d, name, length, src=None):
+    """d holds at least the header. Validate every extent against the source before allocating the image."""
     if d[:4] == b'NSO0':
         if len(d) < 0x100: raise Error(f'{name}: the NSO header is cut short ({len(d)} bytes)')
         flags = struct.unpack_from('<I', d, 0xc)[0]
@@ -109,7 +127,7 @@ def load(d, name='module'):
             what = f'{name}: {NAMES[i]} segment'
             if mo % PAGE: raise Error(f'{what} is at {mo:#x}, not on a page')
             if sz > SIZE_MAX: raise Error(f'{what} claims {sz:#x} bytes, more than Horizon loads')
-            if fo + c > len(d): raise Error(f'{what} is stored at {fo:#x}..{fo + c:#x}, past the end of the file ({len(d):#x} bytes): the file is cut short or damaged')
+            if fo + c > length: raise Error(f'{what} is stored at {fo:#x}..{fo + c:#x}, past the end of the file ({length:#x} bytes): the file is cut short or damaged')
             if flags >> i & 1 and c > sz: raise Error(f'{what} is stored compressed in {c:#x} bytes, more than its {sz:#x}')
             if flags >> i & 1 and not flags & NSO_ZSTD and sz > c * LZ4_MAX_RATIO: raise Error(f'{what} claims {sz:#x} bytes from {c:#x} stored, more than LZ4 can produce')
         if stored[0][1]: raise Error(f'{name}: text segment is at {stored[0][1]:#x}, not at 0')
@@ -129,15 +147,17 @@ def load(d, name='module'):
             if sz % PAGE or o != at: raise Error(f'{name}: {NAMES[i]} segment {o:#x}..{o + sz:#x} is not whole pages right after the one before it (at {at:#x})')
             at += sz
         if at != size: raise Error(f'{name}: the segments end at {at:#x}, not at the module\'s size {size:#x}')
-        if size > len(d): raise Error(f'{name}: the module is {size:#x} bytes, the file {len(d):#x}: the file is cut short or damaged')
+        if size > length: raise Error(f'{name}: the module is {size:#x} bytes, the file {length:#x}: the file is cut short or damaged')
     else:
         raise Error(f'{name}: not an NSO or NRO (magic {bytes(d[:4])!r})')
     end = stored[2][1] + stored[2][2]
-    if end > len(d) * LZ4_MAX_RATIO: raise Error(f'{name}: the segments span {end:#x} bytes, more than a file of {len(d):#x} bytes can fill (a gap of zeros between them)')
+    if end > length * LZ4_MAX_RATIO: raise Error(f'{name}: the segments span {end:#x} bytes, more than a file of {length:#x} bytes can fill (a gap of zeros between them)')
     img = bytearray(end)
     for i, ((fo, mo, sz), c) in enumerate(zip(stored, csz)):
-        raw = d[fo:fo + c]
-        if flags >> i & 1:
+        target = memoryview(img)[mo:mo + sz]
+        compressed = flags >> i & 1
+        raw = d[fo:fo + c] if src is None else _read_segment(src, fo, c, None if compressed else target, f'{name}: {NAMES[i]} segment')
+        if compressed:
             if flags & NSO_ZSTD:
                 raw = zstd_segment(raw, sz, f'{name}: {NAMES[i]} segment')
             else:
@@ -147,13 +167,17 @@ def load(d, name='module'):
         if len(raw) != sz: raise Error(f'{name}: {NAMES[i]} segment decompresses to {len(raw):#x} bytes, not the {sz:#x} of the header: the file is damaged')
         if flags >> (3 + i) & 1 and hashlib.sha256(raw).digest() != d[0xa0 + 0x20 * i:0xc0 + 0x20 * i]:
             raise Error(f'{name}: {NAMES[i]} segment does not match its SHA-256 in the header: the file is damaged')
-        img[mo:mo + sz] = raw
+        if raw is not target: target[:] = raw
+        del raw
     return Module(img, tuple((mo, sz) for _, mo, sz in stored), bss, build_id)
 
 
-def read(path):
-    """load() of a file by path; Error carries the path"""
-    with open(path, 'rb') as f: return load(f.read(), str(path))
+def read(path, opener=open):
+    """Read one stored segment at a time. Pass romfs.open for files inside a package."""
+    with opener(path, 'rb') as f:
+        length = f.seek(0, 2)
+        f.seek(0)
+        return _load(f.read(0x100), str(path), length, f)
 
 
 def cli_read(path):

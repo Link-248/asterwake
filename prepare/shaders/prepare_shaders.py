@@ -3,7 +3,6 @@ import collections
 import contextlib
 import hashlib
 import json
-import mmap
 import os
 import re
 from pathlib import Path
@@ -17,7 +16,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import dmsh_chain
-import shader_program, split_config
+import shader_job, shader_program, split_config
 import versions
 
 BUILD = HERE / 'vk_android_build.py'
@@ -56,31 +55,38 @@ def record_hashes(pkg, rows):
     # If a package is numbered differently, leave location discovery to the normal builder.
     records = {}
     for path in sorted(pkg.glob('*.bin')):
-        if not path.stat().st_size: continue
-        with path.open('rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data, memoryview(data) as view:
-            # Same delimiters as the builder's record_index, including an empty record's header.
-            starts = [m.start() for m in re.finditer(b'BTCDBTCD', data)]
-            for i, (a, b) in enumerate(zip(starts, starts[1:] + [len(data)])):
-                row = rows.get((path.name, i))
-                if not row or not 0x38 < b - a <= 16 << 20: continue
-                nc, nb = struct.unpack_from('<II', data, a + 0x28)
-                if nc < 0x24 or 0x38 + nb + nc != b - a: continue
-                code = a + 0x38
-                if shader_program.skey(data[code + nb:b], view[code:code + nb], data[a + 8:a + 12] == b'CSL1') == row[3]:
-                    # Ordinal, file name and source path can change when one record is
-                    # inserted. Only the stage prefix and the record reach job_for.
-                    records[row[3]] = signature([row[0][:2], digest(view[a:b])])
+        name, i = path.name, 0
+        with path.open('rb') as f:
+            fd = f.fileno()
+            for _, data, starts in shader_job.record_windows(fd, os.fstat(fd).st_size):
+                with memoryview(data) as view:
+                    for a, b in zip(starts, starts[1:]):
+                        key = rows.get((name, i))
+                        i += 1
+                        if not key or not 0x38 < b - a <= shader_job.RECORD_LIMIT: continue
+                        nc, nb = struct.unpack_from('<II', data, a + 0x28)
+                        if nc < 0x24 or 0x38 + nb + nc != b - a: continue
+                        code = a + 0x38
+                        if shader_program.skey(data[code + nb:b], view[code:code + nb], data[a + 8:a + 12] == b'CSL1') == key:
+                            # Ordinal, file name and source path can change when one record is
+                            # inserted. Only the stage prefix and the record reach job_for.
+                            records[key] = signature([name[:2], digest(view[a:b])])
     return records
+
+
+def table_lines(path):
+    with path.open() as lines:
+        for line in lines: yield line.removesuffix('\n')
 
 
 def dependencies(pkg):
     g = split_config.GAME
     rows, seen = {}, set()
-    for line in g.table('shader_map.tsv').read_text().splitlines():
-        c = line.split('\t')
+    for line in table_lines(g.table('shader_map.tsv')):
+        c = line.split('\t', 4)
         if len(c) > 4 and c[0].endswith('.bin') and c[3] not in seen:
             seen.add(c[3])
-            rows[c[0], int(c[1])] = c
+            rows[c[0], int(c[1])] = c[3]
     records = record_hashes(pkg, rows)
     del rows
     profile = dmsh_chain.profile_rows(g)
@@ -92,7 +98,7 @@ def dependencies(pkg):
         p = g.table(table)
         if table == 'pso_pairs.tsv' and not p.exists(): p = pkg.parent / table
         if table == 'shader_facts.tsv' and p.is_file():
-            for line in p.read_text().splitlines():
+            for line in table_lines(p):
                 if not line.strip() or line.startswith('#'): continue
                 key, data = line.split('\t', 1)
                 facts[key] = digest(data.encode())
@@ -100,9 +106,9 @@ def dependencies(pkg):
                 if fact.get('mesh'): mesh_pairs[key] = fact.get('pair', ())
                 else: mesh_pairs.pop(key, None)
         elif table == 'dual_want.tsv' and p.is_file():
-            dual = {line.split()[0] for line in p.read_text().splitlines() if line.strip() and not line.lstrip().startswith('#')}
+            dual = {line.split()[0] for line in table_lines(p) if line.strip() and not line.lstrip().startswith('#')}
         elif p.is_file() and table in ('shader_pairs.tsv', 'pso_pairs.tsv'):
-            for line in p.read_text().splitlines():
+            for line in table_lines(p):
                 if line.strip() and not line.startswith('#'):
                     vs, ps = line.split()
                     pairs[vs].add(ps)
@@ -163,9 +169,12 @@ def retained_results(folder, proofs, pairs, inputs):
     marker = folder / 'proofs.json'
     try: old = json.loads(marker.read_bytes())
     except (FileNotFoundError, ValueError): old = {}
-    paths = {p.stem: p for p in folder.glob('*.r')}
     if not isinstance(old, dict) or not isinstance(old.get('keys'), dict): old = {}
     kept, retag = set(), old.get('inputs') != inputs
+    # Drop the duplicate proof table before collecting the saved paths on Resume.
+    same = not retag and old.get('keys') == proofs
+    if same: old['keys'] = proofs
+    paths = {p.stem: p for p in folder.glob('*.r')}
     # A completed build certifies every result. An interrupted build can also have
     # new results from the builder, but must still check all hashes it inherited.
     complete = 'results' in old
@@ -175,7 +184,7 @@ def retained_results(folder, proofs, pairs, inputs):
     # Keeping every decoded reflection until the last pixel check can take several GiB.
     for key in sorted(paths, key=pairs.__contains__) if retag and pairs else paths:
         if key not in proofs: continue
-        if old.get('keys', {}).get(key) != proofs[key]: continue
+        if not same and old.get('keys', {}).get(key) != proofs[key]: continue
         if complete and key not in checksums: continue
         path = paths[key]
         with path.open('rb') as f:
@@ -201,15 +210,16 @@ def retained_results(folder, proofs, pairs, inputs):
     kept = {k for k in kept if k not in pairs or pairs[k] <= kept}
     # If the builder stops during an unchanged warm run, its last completed checksums
     # must still protect the next retry. Nothing has changed that needs publishing.
-    if (complete and not retag and old.get('keys') == proofs
-            and len(kept) == len(paths) == len(proofs) == len(checksums)):
+    if complete and same and len(kept) == len(paths) == len(proofs) == len(checksums):
         return len(kept)
     for k in paths.keys() - kept: paths[k].unlink()
     retained = {k: checksums[k] for k in kept if k in checksums}
     # Old results are gone before the new generation can publish its first .r by rename.
     pending = {'inputs': inputs, 'keys': proofs}
     if retained: pending['retained'] = retained
-    atomic_write(marker, json.dumps(pending, separators=(',', ':')).encode())
+    if not same or old != pending:
+        del old, paths, checksums
+        atomic_write(marker, json.dumps(pending, separators=(',', ':')).encode())
     fd = os.open(folder, os.O_RDONLY)
     try: os.fsync(fd)
     finally: os.close(fd)
@@ -390,6 +400,7 @@ def main():
     pkg = Path(sys.argv[3])
     certify, pairs = dependencies(pkg)
     proofs = certify(producer())
+    del certify   # release the per-record hashes and facts before starting workers
     inputs = dmsh_chain.inputs(split_config.GAME)
     n = retained_results(folder, proofs, pairs, inputs)
     print(f'Prepare: {n} translation results with matching inputs', flush=True)

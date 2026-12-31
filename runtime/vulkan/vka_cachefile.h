@@ -87,8 +87,17 @@ typedef struct {
     void *data;
     size_t capacity;
     int fd;
+    const char *failure;
+    int error;
     char tmp[1200];
 } vka_cache_snapshot;
+
+// Closing the staging file can change errno. Keep the first failing operation of the final attempt.
+static inline int vka_cache_snapshot_error(vka_cache_snapshot *s, const char *operation, int err) {
+    s->failure = operation;
+    s->error = err;
+    return 0;
+}
 
 static inline void vka_cache_snapshot_close(vka_cache_snapshot *s) {
     if (s->data) munmap(s->data, s->capacity);
@@ -118,53 +127,65 @@ static inline int vka_cache_reserve(int fd, off_t length) {
 // Vulkan one contiguous mapping in private storage, unlinked before it grows. With fd
 // left at -1 the saver publishes in chunks as for a small snapshot. Never take over a
 // busy staging file, use a sparse mapping or move the whole allocation into RAM.
-static inline int vka_cache_private_snapshot(vka_cache_snapshot *s, int err) {
-    if (err != EOPNOTSUPP && err != ENOSYS && err != ENODEV && err != EPERM && err != EACCES && err != EINVAL) return 0;
+static inline int vka_cache_private_snapshot(vka_cache_snapshot *s, const char *operation, int err) {
+    if (err != EOPNOTSUPP && err != ENOSYS && err != ENODEV && err != EPERM && err != EACCES && err != EINVAL)
+        return vka_cache_snapshot_error(s, operation, err);
     const char *dir = getenv("TMPDIR");
-    if (!dir || !*dir) return 0;
+    if (!dir || !*dir) return vka_cache_snapshot_error(s, operation, err);
     vka_cache_snapshot_close(s);
     int n = snprintf(s->tmp, sizeof s->tmp, "%s/pipeline-XXXXXX", dir);
-    if (n < 0 || (size_t)n >= sizeof s->tmp) return 0;
+    if (n < 0 || (size_t)n >= sizeof s->tmp) return vka_cache_snapshot_error(s, "private path", ENAMETOOLONG);
     int fd = vka_cache_io(mkstemp(s->tmp));
-    if (fd < 0) return 0;
+    if (fd < 0) return vka_cache_snapshot_error(s, "private open", errno);
     void *data = MAP_FAILED;
-    if (!unlink(s->tmp) && vka_cache_reserve(fd, (off_t)s->capacity))
+    if (unlink(s->tmp)) operation = "private unlink";
+    else if (!vka_cache_reserve(fd, (off_t)s->capacity)) operation = "private reserve";
+    else {
+        operation = "private map";
         data = mmap(NULL, s->capacity, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    }
+    err = errno;
     int closed = vka_cache_io(close(fd));
-    if (data == MAP_FAILED) return 0;
-    if (closed) { munmap(data, s->capacity); return 0; }
+    if (data == MAP_FAILED) return vka_cache_snapshot_error(s, operation, err);
+    if (closed) { err = errno; munmap(data, s->capacity); return vka_cache_snapshot_error(s, "private close", err); }
     s->data = data;
     return 1;
 }
 
 static inline int vka_cache_snapshot_alloc(vka_cache_snapshot *s, const char *path, size_t size, int file) {
     s->capacity = size;
+    s->failure = NULL;
     int flags = MAP_PRIVATE | MAP_ANONYMOUS;
     if (file) {
-        if ((off_t)size <= 0 || (uint64_t)(off_t)size != size) return 0;
+        if ((off_t)size <= 0 || (uint64_t)(off_t)size != size) return vka_cache_snapshot_error(s, "size", EOVERFLOW);
         int n = snprintf(s->tmp, sizeof s->tmp, "%s.snapshot", path);
-        if (n < 0 || (size_t)n >= sizeof s->tmp) return 0;
+        if (n < 0 || (size_t)n >= sizeof s->tmp) return vka_cache_snapshot_error(s, "path", ENAMETOOLONG);
         // A killed saver leaves exactly one reusable staging inode. Never truncate a competing
         // writer's mapping, or a descriptor for a staging inode that already became the live cache.
         int fd = vka_cache_io(open(s->tmp, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
-        if (fd < 0) return 0;
+        if (fd < 0) return vka_cache_snapshot_error(s, "open", errno);
         struct stat st, named;
         if (flock(fd, LOCK_EX | LOCK_NB)) {
             int err = errno;
             close(fd);
-            return vka_cache_private_snapshot(s, err);
+            return vka_cache_private_snapshot(s, "lock", err);
         }
-        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
-            lstat(s->tmp, &named) || st.st_dev != named.st_dev || st.st_ino != named.st_ino) {
+        int err = 0;
+        if (fstat(fd, &st)) err = errno;
+        else if (!S_ISREG(st.st_mode) || st.st_nlink != 1) err = EINVAL;
+        else if (lstat(s->tmp, &named)) err = errno;
+        else if (st.st_dev != named.st_dev || st.st_ino != named.st_ino) err = ESTALE;
+        if (err) {
             close(fd);
-            return 0;
+            return vka_cache_snapshot_error(s, "verify staging file", err);
         }
         s->fd = fd;
-        if (vka_cache_io(ftruncate(fd, 0)) || !vka_cache_reserve(fd, (off_t)size)) return vka_cache_private_snapshot(s, errno);
+        if (vka_cache_io(ftruncate(fd, 0))) return vka_cache_private_snapshot(s, "truncate", errno);
+        if (!vka_cache_reserve(fd, (off_t)size)) return vka_cache_private_snapshot(s, "reserve", errno);
         flags = MAP_SHARED;
     }
     void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, flags, s->fd, 0);
-    if (data == MAP_FAILED) return file && vka_cache_private_snapshot(s, errno);
+    if (data == MAP_FAILED) return file ? vka_cache_private_snapshot(s, "map", errno) : vka_cache_snapshot_error(s, "map memory", errno);
     s->data = data;
     return 1;
 }

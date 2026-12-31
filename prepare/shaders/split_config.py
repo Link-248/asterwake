@@ -1,5 +1,6 @@
 """The selected profile and the settings installed in each search worker."""
 import game as _game, collections, decomp, nup, re
+from archive_fields import read_window
 from romfs import open, os
 
 
@@ -30,8 +31,9 @@ PREPARE_SCAN = None   # scoped to the full Prepare split
 
 COMMON, TREES = None, {}   # Unity common strings and borrowed type trees (given when the pool starts)
 
-LARGE_FILE = int(os.environ.get('DM_SPLIT_LARGE', 256 << 20))   # bytes: a file no archive reader takes at least this large is scanned by one pool worker at a time (scan_file_in)
-WORKER_FILE = 64 << 20   # bytes: from here on a file is mapped, not read whole (scan_whole), and left to the phone's main interpreter or, with enough memory, to a few workers after the others (PackService allows each file worker 512 MiB)
+SPLIT_STAGE = 64 << 20   # bytes a file across ZIP volumes may occupy on disk, independent of the search window
+WORKER_FILE = read_window()   # bytes: from here on map a file instead of reading it whole (scan_whole)
+LARGE_FILE = int(os.environ.get('DM_SPLIT_LARGE', 4 * WORKER_FILE))   # bytes: one pool worker at a time from here on (scan_file_in)
 WORKER_LARGEST = WORKER_FILE   # bytes: this worker takes loose files below it (prepare_split.FileWorkers.start)
 LARGE_LOCK = None   # the pool's lock for such files; None in this process (InProcess runs one job at a time)
 

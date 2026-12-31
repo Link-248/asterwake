@@ -71,6 +71,28 @@ class LibraryCheck(unittest.TestCase):
         self.assertEqual(list(hashes.items()), list(zip(keys, range(len(keys)))))
         self.assertLess(peak, 6 << 20)
 
+    def test_resuming_keeps_keys_without_result_headers(self):
+        import vk_resume, vk_state
+        keys = [f'{i:016x}' for i in range(4096)]
+        def result(key, scope):
+            return dict(st='ok', refl={}, modules=[[0, 1024, 256, 1]], ps_inputs=[3, 7],
+                        reused='previous' if key == keys[0] else None), False
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.multiple(vk_state, create=True, GAME=None, INPUTS='', NJ=1, PAIRS={}, RES=tmp, STAGE_OF={},
+                               VAL_ID='', VKV='', _split_scope=None, cache_root=tmp, keys=keys, out=tmp, want=set()), \
+                patch.multiple(vk_resume, result_file=result, result_path=str):
+            tracemalloc.start()
+            try:
+                heads, reused, _, _ = vk_resume.resume(None, None, None)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertEqual(list(heads), keys)
+            self.assertEqual(reused, {keys[0]})
+            self.assertLess(peak, 1 << 20)
+            live, _, _, _ = vk_resume.resume(None, None, None, live=True)
+            self.assertEqual(live[keys[-1]], [3, 7])
+
 
 class Space(unittest.TestCase):
     def setUp(self):
@@ -154,6 +176,26 @@ class Space(unittest.TestCase):
     def test_complete(self):
         self.assertEqual(self.build(False), self.build(True))
         self.assertLess(self.peaks[1], self.peaks[0])
+
+    def test_check_reads_a_large_blob_in_windows(self):
+        out, res = self.root / 'out', self.root / 'res'
+        out.mkdir(); res.mkdir()
+        with patch.dict(os.environ, dict(DMSH_VK_RESULTS=str(res)), clear=True), contextlib.redirect_stdout(io.StringIO()):
+            expected = self.fixture(out, False)['_hashes']
+            path = out / 'dmsh_vk.lib'
+            self.assertGreater(path.stat().st_size, 2 << 20)
+            original = delta.mmap.mmap
+            def bounded(fd, size, **kw):
+                self.assertTrue(0 < size <= 1 << 20, f'unbounded library mapping ({size})')
+                return original(fd, size, **kw)
+            with patch.dict(os.environ, DM_PREPARE_WINDOW_MIB='1'), patch.object(delta.mmap, 'mmap', bounded):
+                lib, hashes = delta.library_hashes(path, None, nj=2)
+                try:
+                    self.assertEqual(hashes, expected)
+                    first = next(iter(expected))
+                    self.assertEqual(lib.hash_of(lib.index[first], None)[1], expected[first])
+                finally:
+                    lib.close()
 
     def test_equal_modules_stored_once(self):
         out, res = self.root / 'out', self.root / 'res'

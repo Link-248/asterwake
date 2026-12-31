@@ -406,16 +406,27 @@ const char *nvn_sparse_buffer_snapshot(uint64_t a, uint64_t *generation) {
     return status;
 }
 int nvn_sparse_pool(const void *pool) { return pool && ((const pool_t *)pool)->vp; }   // no lock: set at Initialize, cleared at the first mapping (an aliased pool) or Finalize; called per texture lookup
-uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {
+static inline uint64_t copy_pages(const void *pool, void *dst, uint64_t a, uint64_t n, uint8_t *tiles) {
     pthread_mutex_lock(&g_vp_mu); struct vpool *v = vpool_at(pool, a); uint64_t miss = 0;
     if (!v) { pthread_mutex_unlock(&g_vp_mu); memset(dst, 0, n); return n; }
     for (uint64_t p = 0, o = a - (uint64_t)(uintptr_t)v->base; p < n;) {
         uint64_t at = o + p, k = 0x1000 - (at & 0xFFF); if (k > n - p) k = n - p;
         const vpte *e = at < v->size ? vpt_get(v, at) : NULL;
-        if (e && e->phys) memcpy((uint8_t *)dst + p, e->phys + (at & 0xFFF), k); else { memset((uint8_t *)dst + p, 0, k); miss += k; }
+        if (e && e->phys) {
+            // A page of an unaligned range can cover parts of two 64 KiB tiles.
+            if (tiles) { tiles[(p + k - 1) >> 16] = 1; tiles[p >> 16] = 1; }
+            memcpy((uint8_t *)dst + p, e->phys + (at & 0xFFF), k);
+        } else { memset((uint8_t *)dst + p, 0, k); miss += k; }
         p += k;
     }
     pthread_mutex_unlock(&g_vp_mu); return miss;
+}
+uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {
+    return copy_pages(pool, dst, a, n, NULL);
+}
+uint64_t nvn_sparse_copy_tiles(const void *pool, void *dst, uint64_t a, uint64_t n, uint8_t *tiles) {
+    memset(tiles, 0, (n + 65535) >> 16);
+    return copy_pages(pool, dst, a, n, tiles);
 }
 // Runs of consecutive physical pages behind [a, a+n): fn on each (nonzero stops the walk and is returned), or 1 at the first page mapped after gen (gen ~0 = do not look)
 // Protection needs the same mapping test but must visit every physical run.

@@ -3,7 +3,7 @@ import contextlib, re, split_config
 from romfs import open, os, uncache
 
 
-SCAN_WINDOW = 64 << 20   # bytes of a mapped file a search leaves in the process at a time (search_windows)
+SCAN_WINDOW = split_config.WORKER_FILE   # bytes of a mapped file a search leaves in the process at a time (search_windows)
 
 def search_windows(d, start=0, end=None):
     """The parts [a, b) a search of d goes through: d at once, or a mapped file of LARGE_FILE bytes or more in windows, each given back to the system when the search has passed it.

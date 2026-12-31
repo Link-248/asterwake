@@ -4,7 +4,7 @@ from archive_fields import red
 from bundle_members import bnd2_resources, bnd3_members, undcx
 from decomp import ZSTD_MAGIC, kt_gz, zstd_mod
 from game_archives import BND3, DCX, VFS3_STAGES, bhd5_entries, heaps_pak_files, iga_entries, iga_member, vfs3_members
-from kt_archive import idrk_data, idrk_entries, linkdata_index
+from kt_archive import idrk_data, idrk_windows, linkdata_index
 from nlg import variants
 from romfs import open, os
 from scan_windows import whole, finditer
@@ -107,9 +107,9 @@ def idrk_shaders(path, label, out):
     inflated into a temporary file, read through a mapping, instead of joined in memory; its outputs go to out as they are found (a Shaders keeps one copy of each key)"""
     from romfs import mmap
     import tempfile
-    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d:
-        at = InFile(label, len(d))
-        for a, b, flags, n in idrk_entries(d):
+    with open(path, 'rb') as f:
+        at = InFile(label, os.path.getsize(path))
+        for d, a, b, flags, n in idrk_windows(f):
             at.now(a)
             if idrk_data(d, a, b, flags, 4) not in (b'_S2G', b'_DOK'): continue
             where = f'{label}#IDRK@{a:#x}'

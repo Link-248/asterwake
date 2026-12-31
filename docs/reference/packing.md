@@ -254,12 +254,96 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Read ordered batches with a bounded number in flight. Return just the key and hash from a check, and release the mapping even when a check fails.
 - **Check:** `test_prepare_split_space.LibraryCheck` checks peak allocation in both passes, hash order and cleanup on a damaged entry.
 
+### Conversion failures split by operands and lose the opcode
+
+- **Symptom:** The build or startup summary lists several single failures for one instruction and prints a number sign in the opcode.
+- **Cause:** The builder removed every digit and the launcher removed numeric opcodes. Both kept parts of the 128-bit instruction that vary with the operands.
+- **Fix:** Keep the opcode in both forms of the instruction diagnostic. Remove the address and full instruction word when grouping failures by stage and reason.
+- **Check:** `test_failures_keep_the_refused_opcode` varies the operands of one instruction and keeps a different opcode in a separate group.
+
+### Cleaning up a batch loses the reason a shader failed
+
+- **Symptom:** The build reports a shader with no result even though its batch log contains the rejected input.
+- **Cause:** Reading the diagnostic and deleting the temporary file shared an error handler. A failed deletion discarded text already read, so the builder had no failure to save for the shader.
+- **Fix:** Start with an empty result and retain the text once read. The batch removes its work directory when it finishes.
+- **Check:** `test_log_cleanup_keeps_the_shader_failure` denies deletion after a successful read and checks that the original error reaches the caller.
+
 ### A vertex shader has no result even though its second translation gave a reason
 
 - **Symptom:** Translation reaches its last count and a vertex shader is missing when the builder reads the results.
 - **Cause:** When vertex inputs are used only as integer bits, the translator must match their format class. The batch kept errors from the first call only. It discarded a failure of the second call as if neither call had answered.
 - **Fix:** Distinguish the absence of a module and diagnostic from a failed result. Keep the integer pass's own diagnostic for the normal failure report and Retry, including when the first pass succeeded.
 - **Check:** `test_vk_android_results.Results.test_integer_vertex_pass_keeps_its_own_failure` exercises both calls and reads back the failed result. The full-storage test covers a call without a diagnostic.
+
+### A refused compute pipeline stops the offline pass
+
+- **Symptom:** GPU preparation reports a device limit or a compiler refusal. It finishes compiling the other pipelines but stops with status -2. The next pass repeats them.
+- **Cause:** `cs_build` lost the Vulkan result at its return. The importer treated a program above the shared memory limit and a compiler refusal like a failed allocation. After a failure it withheld every later checkpoint.
+- **Fix:** Return the result to `vka_prepare_compute_pipeline`. During import, count a feature the device lacks and `VK_ERROR_UNKNOWN` after the compiler's existing second attempt among the skipped items. Both still have their diagnostics. The game still requests its own pipelines. Device loss, allocation errors and a failed save still stop the pass.
+- **Check:** `test_vk_compute_layout.py` exercises both refusals before a checkpoint, reopens the completed record, and checks device loss, allocation failure and failed saves.
+
+### Searching a large IoStore container expands every block in memory
+
+- **Symptom:** The pack process runs out of memory checking Unreal shader libraries or looking for uncompressed regions in a large partition.
+- **Cause:** Each open container held a Python tuple for every chunk range, a separate ID and a full lookup table. Resolving patch libraries indexed them all again. Finding stored regions also sorted a decoded copy of every compression block before discarding compressed blocks.
+- **Fix:** Keep fixed-width tables packed and decode a range when a reader requests it. Index only the requested chunk type in mount order. Select stored blocks in the requested partition before sorting them.
+- **Check:** `test_uepak_iostore.py` reads a mixed library and a chunk above 4 GiB under a memory limit. The base and patch cases check that unchanged groups still come from the right supplier.
+
+### The survey runs out of memory loading a large program
+
+- **Symptom:** The process ends while reading the main module or an SDK library, before the survey can save its result.
+- **Cause:** The survey and shader readers kept the entire stored file, a slice of one segment, the decompressed segment and the memory image live together. A package reader may also allocate a buffer as large as each read.
+- **Fix:** Read the header and check all file ranges against the member length first. Read plain segments directly into their place in the image. Read a compressed segment in bounded pieces and release it before starting the next. Keep the same Horizon page, length and digest checks.
+- **Check:** `test_nso.Load.test_survey_streams_segments_into_the_image` bounds the extra memory above a plain image, compares a mixed LZ4 image and rejects a bad segment digest.
+
+### Resuming translation needs more memory with every saved shader
+
+- **Symptom:** Translation ends for lack of memory even though many results have already been saved and checked.
+- **Cause:** Resume held two copies of the same input proofs while collecting result paths. It then kept a decoded header for every complete result. Module tables, status and build fields stayed live through translation and library writing, alongside the next set of workers.
+- **Fix:** Compare the proof tables before listing files and release the duplicate on a match. Leave an identical pending receipt in place after checking each result and any inherited checksum. Still sync the directory. Keep the keys and which came from an older library. A full build reads pixel inputs for the remaining vertex shaders from the checked results as before. Only a live build keeps the input lists for immediate use. Release the index once the work list is known.
+- **Check:** `test_prepare_reuse.Prepare.test_resume_releases_duplicate_proofs_before_listing_results` checks the first peak. `test_prepare_split_space.LibraryCheck.test_resuming_keeps_keys_without_result_headers` checks the second, older library keys and live pixel inputs.
+
+### Large shader packages fill memory before translation
+
+- **Symptom:** The progress count has yet to move, or remains at the number of saved results while the package is opened.
+- **Cause:** Checking the records and indexing them each touched a whole mapping, keeping gigabytes resident until it closed. The proof pass also kept the full shader map and each row’s source string.
+- **Fix:** Use the same bounded mapping for both passes. Include the seven bytes needed to recognize a split delimiter and the previous record while it can still qualify for a proof. Every delimiter counts, including an empty record. Stream the tables and retain only the key at each map location. Hash exactly the same table bytes and missing-file markers.
+- **Check:** `test_prepare_reuse.Prepare.test_package_index_and_proofs_use_the_same_bounded_windows` checks the mapping sizes, record numbering and proof across window boundaries. `test_split_generic.ZipRecords.test_structured_layout_package_reorder` checks layout keys when the package order changes.
+
+### Retry runs out of memory at the same point in preparation
+
+- **Symptom:** Android reports low memory or Python raises `MemoryError` during survey, search or translation. Retry can start the same work with the same memory demand.
+- **Cause:** The search used a single worker on a second start, but Retry or durable progress reset that count. Translation chose the original pool again after the killed process freed its memory. A Python allocation failure returned to the launcher without an Android exit record. Fixed read-ahead, whole compressed members and queued translator calls could outlive the work that needed them.
+- **Fix:** At each step subtract Android’s low-memory threshold from available RAM. Leave 2 GiB for the serial search or 1 GiB before budgeting 512 MiB per translation worker. Limit a read window to one thirty-second of the room, from 8 to 64 MiB. Use it for package streaming, mapping and search, with four windows of IoStore read-ahead. Limit batch size to the worker’s share and bound the pending small batches. A confirmed low-memory end marks just that step in the job until it succeeds, even across Retry. Run it with one worker, a 4 MiB window and four shaders per translator call. The decoder keeps its required history. A file spanning ZIP volumes keeps its separate 64 MiB disk allowance so that large stored ranges can still be mapped in the smaller windows. The interruption limit still applies without progress.
+- **Check:** The launcher test `test_android_packpolicy.Policy.test_reopening_home_keeps_interrupted_attempts` covers both Android memory exit forms, a returned Python exception, automatic continuation, manual Retry and completion. Compare the `memory` line at the start of each tool log, then the resulting shader keys and library stamp. A normal update or user stop alone does not set the memory flag.
+
+### The on-device launcher fails to build at GLSLC capture
+
+- **Symptom:** Compiling `GpuPrepareService.startCapture` reports that `Native.start` takes no arguments.
+- **Cause:** Host startup moved file setup to `Native.prepareStart`. The capture service still passed the game arguments, environment, log and scratch folder to `start`.
+- **Fix:** Prepare the host on the capture worker, propagate any setup error and only then start its thread.
+- **Check:** `test_android_glslc_capture.py` checks the capture environment and verifies that a setup failure leaves the thread stopped.
+
+### Memory rises again while checking a finished shader library
+
+- **Symptom:** All shaders have results, but memory grows with the library size during verification. An interrupted build can reach the same check again.
+- **Cause:** `Library` touched the entire mapped blob to check every module. It also built a key-to-entry index for a pass that reads entries in order. A library can span several GiB.
+- **Fix:** Map the tables and share one budgeted window of module and constant data between the readers. Keep four parts of the window for repeated offsets and read a crossing record directly. Build the lookup index on demand. Check every entry and keep its hash in file order.
+- **Check:** `test_prepare_split_space.Space.test_check_reads_a_large_blob_in_windows` compares every hash with the directly mapped reader and looks up an earlier entry. The two readers must also agree on shared modules and offsets above 4 GiB.
+
+### GPU preparation loses the compiler service during a group
+
+- **Symptom:** The driver service ends without returning a result. The last completed count does not say which compiles were in flight.
+- **Cause:** The group record includes work queued ahead of the workers. It cannot identify a bad pipeline. The separate records of active compiles and driver faults can outlive a process, but their log lines include cache paths which a report can omit.
+- **Fix:** At the first group of a new import, log the previous batch and busy key counts, the total held back, whether marker transfer was blocked and the number of recorded crashes. The batch runs one key at a time. A key left busy by an isolated compile is held out of speculative work. The markers alone cannot identify a memory kill. Compare them with Android’s exit reason.
+- **Check:** `test_vka_parts_queue` ends a process in a group of three and its successor on the second key alone. The third process reports one busy key and only that key is held.
+
+### The shader search loses memory partway through an IDRK archive
+
+- **Symptom:** Progress within one large file advances for a while, then Android ends the process for memory. The next search starts that file over.
+- **Cause:** The IDRK reader walks the entries in file order. Even when each inflated container had been released, the pages read from the outer mapping stayed in the process until the last entry.
+- **Fix:** Release the mapping and advise the file cache after a window of complete entries. Resume at the previous entry’s end so the reader still handles padding, a crossing entry and absolute shader offsets. A single entry may use more than a window.
+- **Check:** `test_split_stream` checks that the previous mapping is closed before the next one is used and compares every result across a padded boundary with the single mapping.
 
 ### GPU preparation finishes and then starts again with the same driver
 
@@ -270,10 +354,10 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 
 ### The driver cache cannot grow past the first file-backed snapshot
 
-- **Symptom:** GPU preparation stops while reserving a cache snapshot after smaller saves worked. The volume may have enough free space for the cache.
-- **Cause:** Vulkan needs a contiguous buffer for the cache data. At 64 MiB the saver maps the staging file itself. Some writable volumes cannot lock it, reserve blocks or provide a writable shared mapping.
-- **Fix:** For those unsupported operations, map an unlinked file with space reserved in the app's private temporary directory. Publish through the existing bounded copy and atomic rename. A busy writer keeps its staging file. Full storage still stops the job. The ordinary file-backed path stays in place.
-- **Check:** `test_android_cache_snapshot` refuses the lock, reservation and mapping independently and tests a competing writer and full volumes. `test_android_cache_loss` checks the old and new cache bytes across interrupted saves.
+- **Symptom:** GPU preparation stops while reserving a cache snapshot after smaller saves worked. The saver can report a Vulkan allocation error even when the failure was on disk.
+- **Cause:** Vulkan needs a contiguous buffer for the cache data. At 64 MiB the saver maps the staging file itself. Some writable volumes cannot lock it, reserve blocks or provide a writable shared mapping. The saver used to label every staging failure as a driver error.
+- **Fix:** For those unsupported operations, map an unlinked file with space reserved in the app's private temporary directory. Publish through the existing bounded copy and atomic rename. A busy writer keeps its staging file. Full storage still stops the job. Record the failed operation and its error before cleanup so the log distinguishes storage failures from errors returned by the driver.
+- **Check:** `test_android_cache_snapshot` refuses the lock, reservation and mapping independently and tests a competing writer and full volumes. `test_android_cache_loss` checks the old and new cache bytes across interrupted saves and the error reported for a busy file or failed reservation.
 
 ### A resumed pack keeps copying a truncated shader library
 

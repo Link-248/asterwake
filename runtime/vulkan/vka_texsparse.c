@@ -41,12 +41,110 @@ static void sparse_look(sparse_seen *s, const uint8_t *p, uint64_t mem, uint64_t
         }
     }
 }
+typedef struct {
+    sparse_seen seen;
+    uint8_t *part;
+    uint64_t cap, miss;
+    uint64_t staged, up, mapped, zeroed, saved;
+} sparse_upload;
+
+static int gather_part(sparse_upload *r, const vka_img *im, uint64_t addr, uint64_t len, uint8_t *tiles) {
+    if (len > r->cap) {
+        free(r->part);
+        r->part = malloc(len);
+        if (!r->part) {
+            VRED("sparse texture serial %llu: copy of %llu bytes not allocated", (unsigned long long)im->serial, (unsigned long long)len);
+            return 0;
+        }
+        r->cap = len;
+    }
+    r->miss = tiles ? nvn_sparse_copy_tiles(im->vpool, r->part, addr, len, tiles) : nvn_sparse_copy(im->vpool, r->part, addr, len);
+    r->mapped += len - r->miss;
+    if (r->seen.on) sparse_look(&r->seen, r->part, addr, len);
+    return 1;
+}
+
+
+// A tight multiple of whole tiles, with whole format blocks on every edge.
+// ASTC needs a different bit pattern for absent texels.
+static uint32_t volume_cols(const vka_fmt *f, uint32_t w, uint32_t h, uint32_t rows, uint32_t nz, uint64_t band) {
+    if (!band || band % 65536 || 64ull * rows * nz > 65536 || 64 % f->bpb || w % f->bw || h % f->bh || is_astc(f->vk)) return 0;
+    uint64_t pitch = (uint64_t)(w / f->bw) * f->bpb;
+    return pitch * rows * nz == band ? band / 65536 : 0;
+}
+
+// Each 64 KiB tile of a full band holds a rectangle of whole block columns.
+// Share one zero source between empty rectangles. A newly empty tile still
+// overwrites old texels. All regions belong to the same copy and fence.
+static int volume_tiles(vka_img *im, VkCommandBuffer cb, uint32_t level, const uint8_t *tiles,
+                        uint32_t cols, uint32_t rows, uint32_t y0, uint32_t y1, uint32_t z0, uint32_t nz, sparse_upload *b) {
+    const vka_fmt *f = &im->f;
+    uint32_t tw = 65536 / (rows * nz * f->bpb) * f->bw;
+    uint32_t count = (y1 - y0) / rows * cols, data = 0, blank = 0, n = 0;
+    VkBufferImageCopy r[128];
+    for (uint32_t y = y0; y < y1; y += rows) {
+        uint32_t start = (y - y0) / rows * cols;
+        for (uint32_t x = 0, end; x < cols; x = end) {
+            if (n == sizeof r / sizeof *r) return 0;   // fragmented, use the ordinary box
+            int live = tiles[start + x];
+            end = x + 1;
+            // Split even one long hole. Round the quarter-box limit up to a whole tile.
+            while (end < cols && tiles[start + end] == live && (live || (end - x) * 4 < count)) end++;
+            if (live) data += end - x;
+            else if (end - x > blank) blank = end - x;
+            r[n++] = (VkBufferImageCopy){live ? (start + x) * 65536ull : VK_WHOLE_SIZE, 0, 0, {im->aspect, level, 0, 1},
+                                        {x * tw, y * f->bh, z0}, {(end - x) * tw, rows * f->bh, nz}};
+        }
+    }
+    if (data * 2 > count || data + blank >= count) return 0;
+    vka_span s;
+    if (!vka_scratch((data + blank) * 65536, 16, &s)) return -1;
+    memset(s.ptr + data * 65536, 0, blank * 65536);
+    // The narrow boxes retain the original block height and depth.
+    unsigned th, td;
+    nvn_tex_level_tiles(&im->d, im->base + level, &th, &td);
+    nvn_texdesc box = {.target=NVN_TEXTURE_TARGET_3D, .format=im->d.format, .height=rows * f->bh, .depth=nz, .levels=1,
+                       .pkg_layout=1 + th + (td << 4)};
+    size_t at = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        if (r[k].bufferOffset == VK_WHOLE_SIZE) { r[k].bufferOffset = s.off + data * 65536; continue; }
+        box.width = r[k].imageExtent.width;
+        size_t stride = box.width / f->bw * f->bpb;
+        if (nvn_deswizzle(&box, 0, 0, b->part + r[k].bufferOffset, s.ptr + at, stride)) return -1;
+        r[k].bufferOffset = s.off + at;
+        at += stride * rows * nz;
+    }
+    vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, r);
+    b->up += at;
+    b->staged += (data + blank) * 65536;
+    b->zeroed += (count - data) * 65536;
+    b->saved += (count - data - blank) * 65536;
+    return 1;
+}
+static void sparse_log(const vka_img *im, int all, const sparse_upload *b, uint64_t lvl_bb, unsigned nsub, unsigned nzero) {
+    const nvn_texdesc *d = &im->d; uint64_t mem = (uint64_t)(uintptr_t)im->mem;
+    sparse_seen seen = b->seen;
+    static _Atomic int nseen;
+    if (seen.bytes && atomic_fetch_add(&nseen, 1) < 20000)
+        VLOG("ind watch: frame %llu texture serial %llu %ux%u format %#x levels %u+%u at %#llx: %s, %llu KiB read, %llu KiB zero, %llu KiB still to be written by the GPU", (unsigned long long)vka_frame(), (unsigned long long)im->serial,
+             d->width, d->height, d->format, im->base, im->levels, (unsigned long long)mem, all ? "all of it" : "what changed", (unsigned long long)seen.bytes >> 10, (unsigned long long)seen.zero >> 10, (unsigned long long)seen.pending >> 10);
+    // Always logged (16 times): a call whose bands needed more than 32 MiB, the cost of a sparse texture that goes by parts larger than what is mapped
+    static _Atomic int nbig; if (b->staged + b->saved > (32u << 20) && atomic_fetch_add(&nbig, 1) < 16)
+        VLOG("sparse texture serial %llu %ux%ux%u layers %u levels %u+%u of %u format %#x target %d flags %#x: one upload staged %.1f MiB (%.1f deswizzled, %.1f MiB of pages mapped behind them; %.1f MiB of zero texels in all), bands of %llu bytes at its finest level (0: the whole level), %s, frame %llu, shared zero tiles saved %.1f MiB",
+             (unsigned long long)im->serial, im->d.width, im->d.height, im->depth, im->layers, im->base, im->levels, im->base + im->levels, d->format, d->target, d->flags, b->staged / 1048576.0, b->up / 1048576.0, b->mapped / 1048576.0,
+             b->zeroed / 1048576.0, (unsigned long long)lvl_bb, all ? "all of it" : "the parts that changed", (unsigned long long)vka_frame(), b->saved / 1048576.0);
+    static _Atomic int nl; if (nsub && atomic_fetch_add(&nl, 1) < 64)
+        VLOGQ(tex, "sparse texture serial %llu %ux%u layers %u levels %u+%u of %u format %#x: %u levels x layers uploaded (%u with nothing mapped), %.1f MiB through staging, %.1f MiB of zero texels, %.1f MiB of pages mapped behind them%s",
+             (unsigned long long)im->serial, im->d.width, im->d.height, im->layers, im->base, im->levels, im->base + im->levels, d->format, nsub, nzero, b->staged / 1048576.0, b->zeroed / 1048576.0, b->mapped / 1048576.0, all ? "" : " (changed since the last upload)");
+}
+
 int upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, uint64_t stamp, int all, int bind_only) {
-    extern int vka_ind_watch(void); sparse_seen seen = {.on = vka_ind_watch()};
+    extern int vka_ind_watch(void); sparse_upload b = {.seen.on = vka_ind_watch()};
     const nvn_texdesc *d = &im->d; const vka_fmt *f = &im->f; uint64_t mem = (uint64_t)(uintptr_t)im->mem;
-    uint8_t *part = NULL, *bst = NULL; uint64_t cap = 0, up = 0, mapped = 0, zeroed = 0, staged = 0, lvl_bb = 0; unsigned nsub = 0, nzero = 0; uint32_t bst_cap = 0;
+    uint64_t lvl_bb = 0; unsigned nsub = 0, nzero = 0;
+    uint8_t *bst = NULL; uint32_t bst_cap = 0;
     int complete = 0, tiles_ok = 1;
-    int is3d = d->target == NVN_TEXTURE_TARGET_3D;   // (staged: bytes through scratch memory, zero texels among them; lvl_bb: the finest level's band bytes, 0 = a whole level)
+    int is3d = d->target == NVN_TEXTURE_TARGET_3D;
     for (uint32_t i = 0; i < im->levels && cb; i++) {
         uint32_t lv = i + im->base, w = im->w >> i ? im->w >> i : 1, h = im->h >> i ? im->h >> i : 1;
         uint32_t bx = (w + f->bw - 1) / f->bw, by = (h + f->bh - 1) / f->bh;
@@ -57,6 +155,7 @@ int upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, uint64_t 
         if (nvn_deswizzle_block_rows(d, lv) != (int)by || (is3d ? nvn_deswizzle_bands3d(d, lv, &band_rows, &band_z, &band_bytes) : nvn_deswizzle_bands(d, lv, &band_rows, &band_bytes)) || !band_rows || !band_z)
             band_rows = by, band_z = dzl, band_bytes = 0;
         uint32_t bands_y = band_bytes ? (by + band_rows - 1) / band_rows : 1; if (!bands_y) bands_y = 1;
+        uint32_t cols = is3d && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? volume_cols(f, w, h, band_rows, band_z, band_bytes) : 0;
         if (!i) lvl_bb = band_bytes;
         uint64_t first, len; sub_range(d, &im->L, lv, 0, &first, &len);
         for (uint32_t ly = 0; ly < im->layers && cb; ly++) {
@@ -99,23 +198,31 @@ int upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, uint64_t 
                 if (!st) continue;
                 any = 1;
                 size_t sz = (size_t)(y1 - y0) * pitch * nz;
-                if (st == 1 && zero_rows(im, cb, i, ly, w, h, bx, pitch, y0, y1, z0, z1)) { zeroed += sz; continue; }
+                if (st == 1 && zero_rows(im, cb, i, ly, w, h, bx, pitch, y0, y1, z0, z1)) { b.zeroed += sz; continue; }
+                uint64_t so = off + BAND_OFF(k), sl = band_bytes ? BAND_OFF(k1) - BAND_OFF(k) : len;
+                uint8_t tiles[256];   // 16 MiB of 64 KiB tiles
+                int full = cols && st == 2 && nz == band_z && sl == sz && sl <= sizeof tiles * 65536 && BAND_OFF(k1) <= len;
+                if (full) {
+                    if (!gather_part(&b, im, mem + so, sl, tiles)) goto out;
+                    if (b.miss > sl / 2) {
+                        int packed = volume_tiles(im, cb, i, tiles, cols, band_rows, y0, y1, z0, nz, &b);
+                        if (packed < 0) { VRED("sparse texture serial %llu: volume upload failed", (unsigned long long)im->serial); goto out; }
+                        if (packed) { cb = vka_up_point(cb); continue; }
+                    }
+                }
                 vka_span s; if (!vka_scratch(sz, 16, &s)) { VRED("sparse texture serial %llu: no scratch memory for level %u layer %u (%zu bytes)", (unsigned long long)im->serial, lv, ly, sz); goto out; }
-                if (st == 1) { if (is_astc(f->vk)) for (size_t q = 0; q + 16 <= sz; q += 16) memcpy(s.ptr + q, k_astc_zero, 16); else memset(s.ptr, 0, sz); zeroed += sz; }
+                if (st == 1) { if (is_astc(f->vk)) for (size_t q = 0; q + 16 <= sz; q += 16) memcpy(s.ptr + q, k_astc_zero, 16); else memset(s.ptr, 0, sz); b.zeroed += sz; }
                 else {
-                    uint64_t so = off + BAND_OFF(k), sl = band_bytes ? BAND_OFF(k1) - BAND_OFF(k) : len;
                     if (so + sl > off + len) sl = off + len - so;
-                    if (sl > cap) { free(part); cap = sl; if (!(part = malloc(cap))) { VRED("sparse texture serial %llu: copy of %llu bytes not allocated", (unsigned long long)im->serial, (unsigned long long)sl); goto out; } }
-                    mapped += sl - nvn_sparse_copy(im->vpool, part, mem + so, sl);
-                    if (seen.on) sparse_look(&seen, part, mem + so, sl);
-                    if (is_astc(f->vk)) astc_zero_blocks(part, sl);
+                    if (!full && !gather_part(&b, im, mem + so, sl, NULL)) goto out;
+                    if (is_astc(f->vk)) astc_zero_blocks(b.part, sl);
                     // the deswizzler reads level lv of layer ly at its offset in the whole storage, and writes row y at y * pitch: part holds just this run's bytes
-                    const uint8_t *src = (const uint8_t *)((uintptr_t)part - (uintptr_t)so);
+                    const uint8_t *src = (const uint8_t *)((uintptr_t)b.part - (uintptr_t)so);
                     if (is3d ? nvn_deswizzle_box(d, lv, ly, src, s.ptr, pitch, y0, y1, z0, z1) : nvn_deswizzle_rows(d, lv, ly, src, s.ptr - (size_t)y0 * pitch, pitch, y0, y1)) {
                         VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)im->serial, d->format, d->target); goto out; }
-                    up += sz;
+                    b.up += sz;
                 }
-                staged += sz;
+                b.staged += sz;
                 uint32_t py0 = y0 * f->bh, py1 = y1 * f->bh > h ? h : y1 * f->bh;
                 VkBufferImageCopy c = {s.off, bx * f->bw, (y1 - y0) * f->bh, {im->aspect, i, ly, 1}, {0, (int32_t)py0, (int32_t)z0}, {w, py1 - py0, nz}};
                 if (rt) copy_bound(im, cb, &s, i, ly, w, h, pitch, band_rows, k, k1, y0);   // only the bound tiles (an unbound one takes no write)
@@ -131,19 +238,8 @@ int upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, uint64_t 
     }
     complete = cb && tiles_ok;
 out:
-    free(part); free(bst);
-    static _Atomic int nseen;
-    if (seen.bytes && atomic_fetch_add(&nseen, 1) < 20000)
-        VLOG("ind watch: frame %llu texture serial %llu %ux%u format %#x levels %u+%u at %#llx: %s, %llu KiB read, %llu KiB zero, %llu KiB still to be written by the GPU", (unsigned long long)vka_frame(), (unsigned long long)im->serial,
-             d->width, d->height, d->format, im->base, im->levels, (unsigned long long)mem, all ? "all of it" : "what changed", (unsigned long long)seen.bytes >> 10, (unsigned long long)seen.zero >> 10, (unsigned long long)seen.pending >> 10);
-    // Always logged (16 times): a call that staged more than 32 MiB, the cost of a sparse texture that goes by parts larger than what is mapped
-    static _Atomic int nbig; if (staged > (32u << 20) && atomic_fetch_add(&nbig, 1) < 16)
-        VLOG("sparse texture serial %llu %ux%ux%u layers %u levels %u+%u of %u format %#x target %d flags %#x: one upload staged %.1f MiB (%.1f deswizzled, %.1f MiB of pages mapped behind them; %.1f MiB of zero texels in all), bands of %llu bytes at its finest level (0: the whole level), %s, frame %llu",
-             (unsigned long long)im->serial, im->d.width, im->d.height, im->depth, im->layers, im->base, im->levels, im->base + im->levels, d->format, d->target, d->flags, staged / 1048576.0, up / 1048576.0, mapped / 1048576.0,
-             zeroed / 1048576.0, (unsigned long long)lvl_bb, all ? "all of it" : "the parts that changed", (unsigned long long)vka_frame());
-    static _Atomic int nl; if (nsub && atomic_fetch_add(&nl, 1) < 64)
-        VLOGQ(tex, "sparse texture serial %llu %ux%u layers %u levels %u+%u of %u format %#x: %u levels x layers uploaded (%u with nothing mapped), %.1f MiB through staging, %.1f MiB of zero texels, %.1f MiB of pages mapped behind them%s",
-             (unsigned long long)im->serial, im->d.width, im->d.height, im->layers, im->base, im->levels, im->base + im->levels, d->format, nsub, nzero, up / 1048576.0, zeroed / 1048576.0, mapped / 1048576.0, all ? "" : " (changed since the last upload)");
+    sparse_log(im, all, &b, lvl_bb, nsub, nzero);
+    free(b.part); free(bst);
     return complete;
 }
 // sparse_base found the complete tail common to all layers. Only a narrower

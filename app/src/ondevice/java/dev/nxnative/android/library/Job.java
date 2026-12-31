@@ -626,6 +626,7 @@ public final class Job {
         try {
             if (!state.equals(stepState(s))) JobHistory.add(o, s + " " + stepState(s) + " to " + state);
             JSONObject j = step0(s).put("state", state);
+            if ("done".equals(state)) j.remove("low_memory");
             if ("pack".equals(s) && !"done".equals(state)) o.remove("gpu_complete");
             if (state.equals("running")) {   // a step that starts again: what an earlier run of it last said is not what this one does
                 o.put("step", s);
@@ -636,9 +637,7 @@ public final class Job {
                         .put("total", s.equals("identify") ? 1 : 0).put("eta", -1);
                 rate = new PrepareProgress.Rate();
             }
-        } catch (JSONException e) {
-            throw new IllegalStateException(e);
-        }
+        } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
     /**
@@ -651,12 +650,13 @@ public final class Job {
             int n = j.optInt("starts", 0) + 1;
             j.put("starts", n);
             return n;
-        } catch (JSONException e) {
-            throw new IllegalStateException(e);
-        }
+        } catch (JSONException e) { throw new IllegalStateException(e); }
     }
 
     public synchronized int starts(String s) { return step(s).optInt("starts", 0); }
+    /** Unlike the attempt count, a memory limit survives progress and Retry until this step completes. */
+    public synchronized boolean memoryLimited(String s) { return step(s).optInt("low_memory") != 0; }
+    public synchronized void lowMemory(String s) { try { step0(s).put("low_memory", 1); } catch (JSONException e) { throw new IllegalStateException(e); } }
 
     /** The last crash inside the step, "" for an Android stop, null without a matching exit record (reportPackExit). */
     public synchronized String crash(String s) { return step(s).optString("crash", null); }

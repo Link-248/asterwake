@@ -40,22 +40,28 @@ class Policy(unittest.TestCase):
             pos = service.index(start)
             return service[pos:service.index(';', pos) + 1]
 
-        counters = job[job.index('synchronized int start(String s)'):job.index('/** A step\'s count')]
+        counters = job[job.index('synchronized String stepState(String s)'):job.index('/** A step\'s count')]
         gpu = job[job.index('synchronized int gpuStarts()'):job.index('private ComputeProgress.Pass pass;')]
         resume = next(line for line in job.splitlines() if 'synchronized void resumeGpuByUser()' in line)
         prepare = service[service.index('if (userStart)'):service.index('if (!receiptOnly || otherDone(j))')]
         report = service[service.index('private boolean reportPackExit('):service.index('private ApplicationExitInfo packExit(')]
+        returned = service.split('String why = tail.reason();', 1)[1].split('if (code == PackEngine.NO_SPACE', 1)[0]
         source = '''package dev.nxnative.android;
 import java.util.*;
 class Job {
     static final String ACTION_START = "start", ACTION_RESUME_QUEUE = "home", ACTION_GPU_RECHECK = "gpu", EXTRA_AUTOMATIC = "auto", EXTRA_RESUME_REPLY = "reply";
     static final String[] STEPS = {"split"};
     static class JSONException extends RuntimeException {}
+    static class JobHistory { static void add(JSONObject o, String line) {} }
+    static class SystemClock { static long elapsedRealtime() { return 1; } }
+    static class PrepareProgress { static class Rate {} }
+    PrepareProgress.Rate rate;
     static class JSONObject {
         Map<String,Object> values = new HashMap<>();
         int optInt(String k, int d) { return (int)values.getOrDefault(k,d); }
         int optInt(String k) { return optInt(k,0); }
         long optLong(String k) { return ((Number)values.getOrDefault(k, 0L)).longValue(); }
+        long getLong(String k) { return (long)values.get(k); }
         String optString(String k, String d) { return (String)values.getOrDefault(k,d); }
         JSONObject put(String k, Object v) { if (v == null) remove(k); else values.put(k,v); return this; } void remove(String k) { values.remove(k); }
     }
@@ -63,12 +69,15 @@ class Job {
     JSONObject step0(String s) { return step; } JSONObject step(String s) { return step; }
     ''' + counters + statement('private static final int MAX_STARTS') + '''
     boolean automatic, missing, updated, reply, graphics;
+    int reason = ApplicationExitInfo.REASON_CRASH_NATIVE;
     int next() { return graphics ? -1 : 0; }
     static long installed(Job j) { return j.updated ? 400L : 100L; }
-    static class ApplicationExitInfo {
-        static final int REASON_CRASH_NATIVE = 5, REASON_CRASH = 4, REASON_LOW_MEMORY = 3;
-        int getPid() { return 1; } int getStatus() { return 0; } String getDescription() { return ""; } long getRss() { return 0; } long getPss() { return 0; }
-        int getReason() { return REASON_CRASH_NATIVE; }
+    class ApplicationExitInfo {
+        static final int REASON_CRASH_NATIVE = 5, REASON_CRASH = 4, REASON_LOW_MEMORY = 3, REASON_SIGNALED = 2;
+        int getPid() { return 1; } int getStatus() { return reason == REASON_SIGNALED ? 9 : 0; }
+        String getDescription() { return reason == REASON_SIGNALED ? "lowmem" : ""; }
+        long getRss() { return 0; } long getPss() { return 0; }
+        int getReason() { return reason; }
     }
     ApplicationExitInfo packExit(Job j, long saved) { return missing ? null : new ApplicationExitInfo(); }
     void stepLog(Job j, String message) {}
@@ -91,8 +100,17 @@ class Job {
     boolean enqueued;
     int workers(String s) {
         Job j = this; int requestedSplitWorkers = 4;
-        ''' + statement('if (j.starts(s) > 1)') + '''
-        return requestedSplitWorkers;
+        PackPolicy.Budget budget = budget(8192, s);
+        ''' + statement('if (j.starts(s) > 1)') + statement('int count = Math.max(1, Math.min(budget.split') + '''
+        return count;
+    }
+    PackPolicy.Budget budget(long available, String s) {
+        return new PackPolicy.Budget(8, 0, available << 20, 512L << 20, false, memoryLimited(s));
+    }
+    void returned(String s, String why) {
+        Job j = this;
+        ''' + returned + '''
+        j.ended(s);
     }
     public static void main(String[] args) {
         List<String> failures = new ArrayList<>();
@@ -115,6 +133,33 @@ class Job {
                 j.recover(ACTION_START);
                 if (j.start(s) != 1 || j.workers(s) != 4) failures.add("Retry after the stop");
             }
+        }
+        for (int why : new int[]{ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_SIGNALED, 0}) {
+            Job j = new Job();
+            String s = "split";
+            PackPolicy.Budget first = j.budget(8192, s), tight = j.budget(1600, s);
+            if (first.shaders != 7 || first.batch != 64 || first.windowMiB != 64 || tight.shaders != 1 ||
+                    tight.windowMiB >= first.windowMiB || tight.batch >= first.batch) failures.add("free memory budget");
+            j.start(s);
+            if (why == 0) {
+                j.returned(s, "[RED] MemoryError.bin: short read");
+                if (j.memoryLimited(s)) failures.add("memory limit from a file name");
+                j.returned(s, "[RED] MemoryError (reader.py:1)");
+            } else {
+                j.reason = why;
+                j.recover(ACTION_RESUME_QUEUE);
+            }
+            j.start(s);
+            if (j.workers(s) != 1) failures.add("search after memory pressure");
+            j.ended(s);
+            j.missing = true;
+            j.recover(ACTION_START);
+            if (j.start(s) != 1 || j.workers(s) != 1) failures.add("Retry forgot the memory limit");
+            PackPolicy.Budget retry = j.budget(8192, s);
+            if (retry.shaders != 1 || retry.rewrite != 1 || retry.batch >= tight.batch || retry.windowMiB >= tight.windowMiB)
+                failures.add("Retry too large after memory recovered");
+            j.stepState(s, "done");
+            if (j.memoryLimited(s)) failures.add("completed step kept the memory limit");
         }
         for (String a : List.of("gpu", "home", "updated", "retry", "resume", "crash")) {
             Job j = new Job();

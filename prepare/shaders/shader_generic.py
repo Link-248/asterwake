@@ -738,7 +738,7 @@ def generic_file(path, rel):
     if split_config.IN_WORKER or _PROBE_WORKER.get(): raise ForParent   # hand it back before a traceback can keep a view of the mapping alive
     if not os.path.getsize(path): return [], None
     from romfs import mapped_bytes
-    with open(path, 'rb') as f, mapped_bytes(f, split_limit=split_config.WORKER_FILE) as d:
+    with open(path, 'rb') as f, mapped_bytes(f, split_limit=split_config.SPLIT_STAGE) as d:
         try: return generic_programs(d, '/' + rel, whole=True)
         except DecoderServiceError: raise
         except (Exception, SystemExit) as e: why = unreadable_why(e, rel)   # here, so the traceback's views of the map are gone before it closes

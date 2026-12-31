@@ -505,21 +505,20 @@ class ZipRecords(unittest.TestCase):
                 d = Path(tmp)
                 pkg = d / 'pkg'
                 shader_split.write_outputs(t, pkg, *(d / k for k in ('map', 'facts', 'pairs', 'extra')))
-                rows = {(row[0], row[1]): row for row in t['rows']}
+                rows = {(row[0], row[1]): row[3] for row in t['rows']}
                 self.assertEqual(set(prep.record_hashes(pkg, rows)), set(t['keys']))
                 files = {}
                 for path in pkg.glob('*.bin'):
                     files[path.name] = [b'BTCDBTCD' + r for r in path.read_bytes().split(b'BTCDBTCD')[1:]]
                 loc = {}
-                for (name, i), row in rows.items():
-                    key = row[3]
+                for (name, i), key in rows.items():
                     rec = files[name][i]
                     self.assertEqual(record_key(rec, borrowed), key)
                     self.assertEqual(shader_key.compute_key(base, rec[-len(ctl):]), key)
                     loc[key] = ('cs_wrong.bin', i)
                 found, bad = locate(list(loc), loc, files, borrowed)
                 self.assertEqual(bad, [])
-                self.assertEqual(found, {row[3]: off for off, row in rows.items()})
+                self.assertEqual(found, {key: off for off, key in rows.items()})
                 self.assertEqual(locate([base], {base: ('cs_wrong.bin', 0)}, files, borrowed)[0], {})
                 self.assertIn('"local":[1,1,1]', t['facts'])
                 self.assertIn('"local":[32,1,1]', t['facts'])
