@@ -262,6 +262,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Distinguish the absence of a module and diagnostic from a failed result. Keep the integer pass's own diagnostic for the normal failure report and Retry, including when the first pass succeeded.
 - **Check:** `test_vk_android_results.Results.test_integer_vertex_pass_keeps_its_own_failure` exercises both calls and reads back the failed result. The full-storage test covers a call without a diagnostic.
 
+### GPU preparation finishes and then starts again with the same driver
+
+- **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.
+- **Cause:** The final record was replaced after the cache checkpoint. A failed replacement other than a full disk went unreported, so the service accepted success while `ComputeProgress` still saw unfinished work.
+- **Fix:** Require the last record, even for an empty pass, before reporting success. Keep the earlier cache on an error. Check the reason for skipped parts before closing their count. A full disk still pauses preparation for storage.
+- **Check:** `t_android_partforms` blocks publication of the count and the low-space note. After access returns, the stored parts close the count without a compile. `test_android_hold` refuses the last write for recorded pipelines with and without workers.
+
 ### An interrupted copy loses its place when the source is offline
 
 - **Symptom:** After an interruption, opening Home without the original file or folder available makes Copy into the app start over on the next pick. The partial copy still takes space.

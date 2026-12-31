@@ -125,9 +125,10 @@ int main(void) {
 
     def test_only_a_full_disk_leaves_the_note_that_room_helps(self):
         """What the store's own limit leaves out stays out; what the disk had no room for is made later (ComputeProgress.partsRoom reads the note)"""
-        src = whole(SRC); body = ''.join(re.search(rf'^static {f}\(.*?(?:^}}|}}[^\n]*)\n', src, re.M | re.S).group(0) for f in ('int pt_full', 'int pt_room', 'void pt_short'))
+        src = whole(SRC); body = ''.join(re.search(rf'^static {f}\(.*?(?:^}}|}}[^\n]*)\n', src, re.M | re.S).group(0) for f in ('int pt_full', 'int pt_room', 'int pt_short'))
         code = r'''
 #include <assert.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,7 +139,7 @@ enum { PT_MB = 4096, PT_FREE_MB = 2048 };
 static uint64_t g_pt_end, free_mb, extra_blocks; static int g_pt_fd;
 #define VKA_ENV(n, d) (d)
 static int fstatvfs(int fd, struct statvfs *v) { v->f_frsize = 4096; v->f_bavail = (free_mb << 8) + extra_blocks; return 0; }
-static void vka_cache_replace(const char *p, const void *b, size_t n) { FILE *f = fopen(p, "w"); fwrite(b, 1, n, f); fclose(f); }
+static int vka_cache_replace(const char *p, const void *b, size_t n) { FILE *f = fopen(p, "w"); if (!f) return 0; fwrite(b, 1, n, f); return !fclose(f); }
 ''' + body + r'''
 static int noted(void) { return !access("r.parts.short", F_OK); }
 int main(void) {
