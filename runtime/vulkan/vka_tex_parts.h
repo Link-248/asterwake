@@ -322,10 +322,25 @@ extern treg_ent *g_treg;
 extern int g_ntreg;
 // Direct IDs beyond the dense tables have no GPU slot. Keep only pages reached by registration.
 enum { REG_PAGE = 256, REG_BUCKETS = 256, TEX_IDS = 1 << 20, SAMP_IDS = 4096 * 4 };
+// Walk registered groups in ID order. Reading every empty slot would fault
+// the unwritten pages into the first prune or image refresh after growth.
+extern uint8_t g_treg_gap[TEX_IDS / REG_PAGE];
+static inline int treg_range(int id, int *end) {
+    while (id < g_ntreg && g_treg_gap[id / REG_PAGE]) id += REG_PAGE;
+    int past = id;
+    while (past < g_ntreg && !g_treg_gap[past / REG_PAGE]) past += REG_PAGE;
+    *end = past < g_ntreg ? past : g_ntreg;
+    return id ? id : 1;   // slot zero is reserved
+}
+// Keep the plain loop over consecutive groups. A break leaves id short of its end.
+#define TREG_EACH(id) \
+    for (int id = 0, id##_end = 0; id == id##_end && id < g_ntreg; ) \
+        for (id = treg_range(id, &id##_end); id < id##_end; id++)
 typedef struct reg_page { int base; struct reg_page *next; void *entries; } reg_page;
 typedef struct { reg_page *bucket[REG_BUCKETS], **order; int count; } reg_pages;
 extern reg_pages g_high_tex, g_high_samp;
 void *page_entry(reg_pages *pages, int id, size_t size, int create);
+treg_ent *grow_texture_registry(int id);
 treg_ent *direct_texture(int id);
 void video_registrations(uint64_t serial, uint32_t stride);
 static inline void redirty_id(int id) {   // texture ID id written again at this submission (caller holds g_tmu)

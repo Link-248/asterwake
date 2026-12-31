@@ -780,6 +780,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
   3. Where the game takes 12288: `StaticSdwWidth` in `gsys/ModelSceneConfigParam/Main.gsys__ModelSceneConfigParam.bgyml` is 4096, so 12288 = 3 x 4096 is computed, not a data value; its code must be found before a data overlay can change it.
 - **Found on:** [Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game) (#355, #364, #393, #398; #396 has the same map, 9 `large image` lines, but its log has no kill evidence at it).
 
+### A high texture ID fills memory between descriptor pools (Android)
+
+- **Symptom:** Registering a few textures from a second pool makes tens of MiB of anonymous memory resident before any new image has been uploaded.
+- **Cause** The host ID is the pool base plus the local ID. A base advances by the previous pool's capacity even when it used very few slots. Growing the CPU registry cleared every slot up to the next power of two. A single registration at ID 131071 committed 20 MiB at 160 bytes per entry.
+- **Fix** Reserve the contiguous table once with zero-filled anonymous pages. Write only registered slots. Mark gaps in groups of 256 entries so the first cache walk or video update does not fault them in either. Walk consecutive populated groups in ID order. Direct indexing, pool generations and the bounds reported to capture stay the same. If the maximum address range is unavailable, keep the smaller growing allocation.
+- **Check** `test_rotating_direct_pools` in `runtime/tests/test_vka_texture_replay.py` checks the residency of a gap after a video update, fills part of it, and checks ID order, capture, re-registration and the two sides of the direct ID boundary.
+
 ### Shader-code pools placed though the GPU never reads them (Android)
 
 - **Symptom:** NVN `SHADER_CODE` pools sit in unswappable driver memory (`/dev/kgsl-3d0` mappings) though nothing on the GPU reads them, and the [file-backed pools](#pools-the-gpu-never-reads-cost-zram-android)' `shader` kind saves nothing: each such pool is punched out of its file right after the move. Anka Native measured 205 of them in The Legend of Zelda: Ocarina of Time, 345 MiB of driver memory (one pool 244 MiB).

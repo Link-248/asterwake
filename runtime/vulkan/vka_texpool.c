@@ -260,14 +260,8 @@ void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id) {
 static void treg(int id, const tex_t *t, const view_t *v, int img) {
     if (id < 0) return;
     pthread_mutex_lock(&g_tmu);
-    treg_ent *e;
-    if (id >= TEX_IDS) {
-        e = page_entry(&g_high_tex, id, sizeof *e, 1);
-        if (!e) { pthread_mutex_unlock(&g_tmu); VRED_ONCE("cannot allocate texture registry page for ID %d", id); return; }
-    } else {
-        if (id >= g_ntreg) { int n = g_ntreg ? g_ntreg : 1024; while (n <= id) n *= 2; g_treg = realloc(g_treg, (size_t)n * sizeof *g_treg); memset(g_treg + g_ntreg, 0, (size_t)(n - g_ntreg) * sizeof *g_treg); g_ntreg = n; }
-        e = &g_treg[id];
-    }
+    treg_ent *e = id < g_ntreg ? &g_treg[id] : grow_texture_registry(id);
+    if (!e) { pthread_mutex_unlock(&g_tmu); VRED_ONCE("cannot allocate texture registry entry for ID %d", id); return; }
     if (vka_grid_enabled) grid_register(id, &e->t, t);
     e->t = *t; e->has_v = v != NULL; if (v) e->v = *v; e->img = (uint8_t)img; e->pgen = nvn_pool_live(t->pool, NULL, NULL);
     if (vka_atlas_on()) atlas_event(t->serial, AO_REGISTER);
@@ -275,6 +269,7 @@ static void treg(int id, const tex_t *t, const view_t *v, int img) {
         VLOG("id log: frame %llu ID %d registered: serial %llu target %d format %#x %ux%ux%u storage %p size %#llx%s", (unsigned long long)vka_frame(), id, (unsigned long long)t->serial,
              t->d.target, t->d.format, t->d.width, t->d.height, t->d.depth, (void *)t->mem, (unsigned long long)t->L.size, img ? " (image table)" : ""); }
     if (id >= TEX_IDS) { pthread_mutex_unlock(&g_tmu); return; }
+    g_treg_gap[id / REG_PAGE] = 0;
     if (g_pfb_st && !img) g_pfb_st[id] |= PFB_NEW;   // (tex_ahead)
     dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
     if (!g_tver) g_tver = calloc(1 << 20, sizeof *g_tver);
@@ -552,7 +547,7 @@ int img_remake(vka_img *im, VkCommandBuffer cb, VkFormat need, int storage) {
     // Views made of the old image are gone with it: the recording memo (g_tgen) and the registered pool slots that name the image are made again
     memo_flush();
     int named = 0;
-    for (int id = 1; id < g_ntreg; id++) { smap_ent *e = g_treg[id].t.serial ? map_get(g_treg[id].t.serial) : NULL; if (e && e->im == im) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id); named++; } }
+    TREG_EACH(id) { smap_ent *e = g_treg[id].t.serial ? map_get(g_treg[id].t.serial) : NULL; if (e && e->im == im) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id); named++; } }
     static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16)
         VLOGQ(tex, "texture serial %llu %ux%u format %#x (VkFormat %d) flags %#x: %s, remade with storage use%s (content copied, %d texture IDs rewritten)",
              (unsigned long long)im->serial, im->w, im->h, im->d.format, im->f.vk, im->d.flags, !storage ? "viewed in another format" : listed ? "bound as a shader image without the image flag" : "bound as a shader image through a view in another format", listed ? "" : " and that format in its list", named);

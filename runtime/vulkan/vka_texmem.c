@@ -642,7 +642,7 @@ int prune_ids_gather(const prune_ent *c, int nc) {
     int ok = 1;
     for (int k = 0; k < nc; k++) c[k].im->pk = (uint32_t)k + 1;
     g_nrdp = 0;
-    for (int id = 1; id < g_ntreg && ok; id++) {
+    TREG_EACH(id) {
         if (!g_treg[id].t.serial) continue;
         smap_ent *e = map_get(g_treg[id].t.serial);
         if (!e || !e->im || !e->im->pk) continue;
@@ -1115,7 +1115,7 @@ void vka_tex_prune_locked(uint64_t request) {   // bytes about to be made, 0 at 
     // up to 187 MB of them in one frame every 301 frames in Zora's Domain (frames of 100-355 ms under the RAM saver)
     int eager = VKA_ENV("DM_VK_EAGER_TEX", 0), pool_keep = eager || (atlas_prefetch() && g_atlas_bytes), npool = 0;
     if (pool_keep)
-        for (int id = 1; id < g_ntreg; id++) {
+        TREG_EACH(id) {
             const treg_ent *te = &g_treg[id];
             if (!eager && !light_atlas(te)) continue;
             if (!te->t.serial || (te->t.pool && te->pgen && nvn_pool_live(te->t.pool, NULL, NULL) != te->pgen)) continue;   // (a finalized pool's slot has the null view: treg_dead)
