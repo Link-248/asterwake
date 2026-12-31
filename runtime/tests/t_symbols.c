@@ -60,7 +60,48 @@ static void expect_abort(int duplicate) {
     assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
 }
 
+// A module carrying its own SDK may have no separate sdk file. The symbol
+// must be a definition. A library's private version tag alone is not evidence.
+static void sdk_case(const char *name, int defines, const char *tag, const char *sdk, int major, int ounce) {
+    pid_t pid = fork(); assert(pid >= 0);
+    if (!pid) {
+        assert(!dm_sdk_major() && !dm_sdk_ounce());   // a lookup before loading must not stick
+        uint8_t images[2][160] = {{0}};
+        module_t mods[] = {{.name = "main"}, {.name = "sdk"}};
+        module_t *loaded[] = {mods, mods + 1};
+        Elf64_Sym syms[2] = {{0}, {.st_name = 1, .st_shndx = defines, .st_value = 8}};
+        g_mod = mods; g_loaded = loaded; g_nloaded = g_nmod = sdk ? 2 : 1;
+        strlcpy(mods[0].name, name, sizeof mods[0].name);
+        mods[0].nro = !strcmp(name, "nro0");
+        mods[0].symtab = syms; mods[0].strtab = "\0nnosInitialize"; mods[0].nsym = 2;
+        for (int i = 0; i < g_nmod; i++) {
+            mods[i].base = images[i]; mods[i].size = mods[i].key_page_off = sizeof images[i];
+            mods[i].ro_off = 16; mods[i].data_off = 128; mods[i].loaded = 1;
+            strlcpy((char *)images[i] + 16, i ? sdk : tag, 112);
+        }
+        if (!strcmp(name, "subsdk1")) assert(dm_sdk_ounce() == ounce);   // platform queried first
+        assert(dm_sdk_major() == major && dm_sdk_ounce() == ounce);
+        if (major) assert(g_sdk.image == &mods[sdk && *sdk ? 1 : 0]);   // NVN2 uses the same image
+        _exit(0);
+    }
+    int status; assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void sdk_modules(void) {
+    const char *old = "NintendoSDK_nnSdk-0_12_16-Release";
+    const char *newer = "NintendoSdk_nnSdk-Generic_20_5_19-Release spec: Ounce";
+    sdk_case("main", 0, old, newer, 20, 1);
+    sdk_case("main", 0, newer, old, 1, 0);
+    sdk_case("main", 0, newer, NULL, 0, 0);
+    sdk_case("nro0", 1, newer, NULL, 0, 0);
+    sdk_case("main", 1, old, NULL, 1, 0);
+    sdk_case("main", 1, newer, NULL, 20, 1);
+    sdk_case("subsdk1", 1, newer, "", 20, 1);
+}
+
 int main(void) {
+    sdk_modules();
     // Empty/missing sections must still give misses after lazy initialization.
     assert(!hle_implements("absent")); assert(!hle_implements("absent"));
     force_init(); assert(!force_lookup("absent")); reset_sections();

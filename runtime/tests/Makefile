@@ -197,6 +197,7 @@ $(B)/t_server_environment: t_server_environment.c ../services/hle_offline.c ../s
 .PHONY: server-environment
 server-environment: $(B)/t_server_environment
 	$(B)/t_server_environment
+$(addprefix $(B)/,t_symbols t_jit t_module_pages t_nro t_version_extras t_arm32_load t_arm32_draw): ../guest/module_sdk.h
 $(B)/t_symbols: t_symbols.c ../guest/hle.c ../guest/loader.c ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-deprecated-declarations $(GINC) -o $@ t_symbols.c
 .PHONY: symbols

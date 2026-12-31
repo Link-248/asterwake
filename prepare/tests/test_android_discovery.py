@@ -15,6 +15,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import android_profile
+import profile_guess
 import dmsh_chain
 import game
 import pack_android
@@ -90,6 +91,30 @@ class Discovery(unittest.TestCase):
         # The calls already resolve in a module the game needs. Leave the extra copy out.
         (self.exe / 'subsdk4').write_bytes(module('io', exports=('scene_io', '_init_libc0', 'nnosInitialize')))
         self.assertEqual(self.discover(self.root / 'other').get('modules'), 'main subsdk1 subsdk4 sdk')
+
+    def test_sdk_spec_in_the_module_that_starts_the_os(self):
+        # A separate middleware build stamp is not the SDK this program calls.
+        tag = b'NintendoSdk_nnSdk-Generic_20_5_19-Release spec: Ounce'
+        def image(exports):
+            img = module('program', exports=exports)
+            img[0x1900:0x1900 + len(tag)] = tag
+            return img
+        (self.exe / 'sdk').unlink()
+        (self.exe / 'main').write_bytes(image(('nnosInitialize',)))
+        facts = profile_guess.facts_of(self.exe, self.rom, npdm_info=(0, 0))
+        self.assertTrue(facts['ounce'])
+        self.assertEqual(facts['sdk'], 20)
+        self.assertEqual(profile_guess.guess(facts)['app_pool'][0], '0x240000000')
+        (self.exe / 'main').write_bytes(module('program'))
+        (self.exe / 'subsdk7').write_bytes(image(('plugin_entry',)))
+        facts = profile_guess.facts_of(self.exe, self.rom, npdm_info=(0, 0))
+        self.assertFalse(facts['ounce'])
+        self.assertEqual(facts['sdk'], 0)
+        old = module('old', exports=('nnosInitialize',))
+        old[0x1800:0x1818] = b'NintendoSDK_nnSdk-0_12_1'
+        (self.exe / 'sdk').write_bytes(old)
+        facts = profile_guess.facts_of(self.exe, self.rom, npdm_info=(0, 0))
+        self.assertEqual((facts['sdk'], facts['ounce']), (1, False))
 
     def test_control_beside_a_nested_program(self):
         # The console's layout keeps each content at program/0/, with the code in program/0/program/ when another content shares the index

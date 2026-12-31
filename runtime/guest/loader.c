@@ -9,6 +9,7 @@
 #include <limits.h>
 #include "hle.h"
 #include "arm32_hooks.h"
+#include "module_sdk.h"
 #if PLAT_ANDROID
 #include "fiber_entry.h"
 #endif
@@ -127,40 +128,21 @@ int dm_game_imports(const char *prefix) {
     return 0;
 }
 
-// SDK major version, from the version string the SDK's libraries keep in the sdk module's read-only data ("NintendoSDK_nnSdk-10_4_0"; SDK 12 spells it NintendoSdk_;
-// Switch 2 SDKs name a variant first: "NintendoSdk_nnSdk-Generic_20_5_19", Donkey Kong Bananza).
-// Behaviour that follows the SDK version is decided by it (the NVN API version, the shared-font layout), not by the game profile. 0 = no sdk module or no version string,
-// so the console's first games, built with SDK 0.12, count as 1
-int dm_sdk_major(void) {
-    static int major = -1;
-    if (major >= 0) return major;
-    major = 0;
-    for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-        const char *b = (const char *)g_mod[i].base + g_mod[i].ro_off, *e = (const char *)g_mod[i].base + g_mod[i].key_page_off;   // read-only data, data and bss
-        for (const char *p = b; (p = memmem(p, (size_t)(e - p), "_nnSdk-", 7)); p += 7) {
-            if (p - b < 11 || strncasecmp(p - 11, "NintendoSDK", 11)) continue;
-            const char *v = p + 7;
-            while (v < e && ((*v >= 'A' && *v <= 'Z') || (*v >= 'a' && *v <= 'z'))) v++;   // a variant name ("Generic") and its '_'
-            if (v > p + 7 && v < e && *v == '_') v++;
-            if (v < e && *v >= '0' && *v <= '9') { major = atoi(v); if (!major) major = 1; LOG("sdk: NintendoSDK nnSdk-%.20s (major %d)", p + 7, major); break; }
-        }
-    }
-    if (!major) LOG("[RED] sdk: no SDK version string in the sdk module; SDK-dependent behaviour takes the newer SDKs' side");
-    return major;
+// Resolved once at boot before the guest threads start. An earlier query from
+// the host has no program to identify yet, so do not remember that answer.
+static module_sdk_t g_sdk = {.major = -1, .ounce = -1};
+static void identify_sdk(void) {
+    g_sdk = module_sdk_find(g_mod, g_nmod);
+    if (!g_sdk.major) LOG("[RED] sdk: no SDK version string in the startup modules");
+    if (g_sdk.ounce) LOGQ(boot, "sdk: built for the Switch 2 (spec: Ounce)");
 }
-
-// Whether the sdk module was built for the Switch 2 ("Ounce"): its file system access log line names the build spec ("FS_ACCESS: { sdk_version: 20.5.19, spec: Ounce }";
-// Switch 1 SDKs say "spec: NX"). The Switch 2's NVN (NVN2) reports another API version (hle_nvn.c nvn_api)
+int dm_sdk_major(void) {
+    if (g_sdk.major < 0) { if (!g_nmod) return 0; identify_sdk(); }
+    return g_sdk.major;
+}
 int dm_sdk_ounce(void) {
-    static int ounce = -1;
-    if (ounce >= 0) return ounce;
-    ounce = 0;
-    for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-        const char *b = (const char *)g_mod[i].base + g_mod[i].ro_off, *e = (const char *)g_mod[i].base + g_mod[i].key_page_off;
-        if (memmem(b, (size_t)(e - b), "spec: Ounce", 11)) ounce = 1;
-    }
-    if (ounce) LOGQ(boot, "sdk: built for the Switch 2 (spec: Ounce)");
-    return ounce;
+    if (g_sdk.ounce < 0) { if (!g_nmod) return 0; identify_sdk(); }
+    return g_sdk.ounce;
 }
 
 // The constants NVN2's own nvnDeviceGetInteger answers: the driver is compiled into the game's sdk, and its API and GPU code versions move with the SDK (20.5.19: API 231.30, GPU code minor 17;
@@ -173,8 +155,10 @@ static pthread_once_t g_nvn2_once = PTHREAD_ONCE_INIT;
 static void nvn2_find_switch(void) {
     const uint8_t *table = NULL; const uint32_t *cases = NULL; unsigned last = 0; int found = 0;
     {
-        for (int i = 0; i < g_nmod && !found; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-            const uint32_t *t = (const uint32_t *)g_mod[i].base; size_t n = g_mod[i].ro_off / 4;
+        int ounce = dm_sdk_ounce();
+        module_t *m = g_sdk.image;
+        if (m) {
+            const uint32_t *t = (const uint32_t *)m->base; size_t n = m->ro_off / 4;
             for (size_t p = 8; p + 9 < n && !found; p++) if (t[p] == 0x52801CE0) {   // mov w0, #231
                 const uint8_t *tb = NULL; const uint32_t *adr = NULL; int lim = -1, ldrb = 0, br = 0;
                 for (size_t q = p - 8; q <= p + 8; q++) {
@@ -190,12 +174,12 @@ static void nvn2_find_switch(void) {
                     else if ((w & 0xFFFFFC1F) == 0xD61F0000) br = 1;       // br
                 }
                 if (!tb || !adr || lim <= 1 || !ldrb || !br) continue;
-                const char *ro = (const char *)g_mod[i].base + g_mod[i].ro_off, *ro_end = (const char *)g_mod[i].base + g_mod[i].key_page_off;
+                const char *ro = (const char *)m->base + m->ro_off, *ro_end = (const char *)m->base + m->key_page_off;
                 if ((const char *)tb < ro || (const char *)tb + lim >= ro_end) continue;
                 table = tb; cases = adr; last = (unsigned)lim; found = 1;
             }
         }
-        if (dm_sdk_ounce() && !found) LOG("[RED] sdk: NVN2's nvnDeviceGetInteger switch not found; the device answers the newest versions known");
+        if (ounce && !found) LOG("[RED] sdk: NVN2's nvnDeviceGetInteger switch not found; the device answers the newest versions known");
     }
     g_nvn2_table = table; g_nvn2_cases = cases; g_nvn2_last = last; g_nvn2_found = found;
 }

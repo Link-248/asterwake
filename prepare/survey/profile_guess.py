@@ -89,9 +89,20 @@ def aarch64(path):   # main.npdm's flags (META +0xc) bit 0, Is64BitInstruction; 
     return d[:4] != b'META' or bool(d[0xc] & 1)
 
 
+def startup_sdk(modules, stamps):
+    """The SDK image first, then the module supplying the OS entry point (guest/module_sdk.h)."""
+    sdk = stamps.get('sdk', (0, False))
+    if any(sdk): return sdk
+    for name in sorted(stamps, key=load_order):
+        m = modules[name]
+        if name != 'rtld' and m['kind'] not in GPU_DRIVERS and 'nnosInitialize' in m['exports']: return stamps[name]
+    return sdk
+
+
 def facts_of(exefs, romfs, npdm_info=None):
     """What the profile rules (and the survey report) need from a game's code modules and RomFS"""
     exefs = Path(exefs)
+    stamps = {}
     F = {'mods': {}, 'ounce': False, 'markers': {}, 'sdkver': set(), 'comps': set(), 'unity': set(), 'glslc': 0, 'glsl_src': 0, 'gl_names': 0, 'gl_src': 0, 'sysres': 0, 'program': None}
     for p in sorted(exefs.iterdir()):
         if not p.is_file(): continue
@@ -103,8 +114,12 @@ def facts_of(exefs, romfs, npdm_info=None):
         m = F['mods'][p.name] = {'bid': bid, 'sizes': szs, 'bss': bss, 'far': end > 0x7000000,   # far: the patch area goes before the base (patch_nso.py FAR), the bss counts as used memory (hle_svc.c big_bss_bytes)
                                  'imports': {s for s, defined, _ in syms if not defined}, 'exports': {s for s, defined, bind in syms if defined and bind in (1, 2)},
                                  'comps': {c.decode().rsplit('-', 1)[0] for c in re.findall(rb'NintendoSDK_(?!nnSdk)\w+-[0-9_]+', img)}}
-        F['sdkver'] |= {v.decode() for v in re.findall(rb'(?i)NintendoSDK_nnSdk-(?:[A-Za-z]+_)?([0-9][0-9_]*)', img)}   # SDK 12 spells it NintendoSdk_, SDK 16 NintendoSDK_; Switch 2 SDKs name a variant first (nnSdk-Generic_19_3_3, as loader.c dm_sdk_major)
-        if p.name == 'sdk': F['ounce'] = b'spec: Ounce' in img   # built for the Switch 2 (loader.c dm_sdk_ounce)
+        versions = re.findall(rb'(?i)NintendoSDK_nnSdk-(?:[A-Za-z]+_)?([0-9][0-9_]*)', img)
+        F['sdkver'].update(v.decode() for v in versions)
+        if p.name == 'sdk' or 'nnosInitialize' in m['exports']:
+            # SDK 0.12 uses the old ABI. Keep zero for a missing tag.
+            major = max(1, int(versions[0].split(b'_')[0])) if versions else 0
+            stamps[p.name] = (major, b'spec: Ounce' in img)
         F['comps'] |= {c.decode() for c in re.findall(rb'SDK MW\+Nintendo\+([\w]+-[0-9_]+)', img)}
         for pat, name in MARKERS:
             if pat in img: F['markers'].setdefault(name, []).append(p.name)
@@ -116,8 +131,7 @@ def facts_of(exefs, romfs, npdm_info=None):
         m['kind'] = {'main': 'the game', 'sdk': 'nnSdk', 'rtld': 'rtld'}.get(p.name) or kind(m)
         del img, syms   # release this module before decompressing the next
     F['sysres'], F['program'] = npdm_info if npdm_info else npdm(exefs / 'main.npdm')
-    major = {v.split('_')[0] for v in F['sdkver']}
-    F['sdk'] = min((int(v) for v in major if v.isdigit()), default=0)
+    F['sdk'], F['ounce'] = startup_sdk(F['mods'], stamps)
 
     # RomFS: counts by top level (two levels: Unity keeps everything under Data/), extension and header magic
     R = F['romfs'] = {'n': 0, 'bytes': 0, 'tops': collections.Counter(), 'topb': collections.Counter(), 'exts': collections.Counter(), 'extb': collections.Counter(), 'extc': collections.Counter(),

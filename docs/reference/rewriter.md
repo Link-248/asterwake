@@ -555,6 +555,19 @@ Where no padding lies within reach of both ends, `reach_via` takes two hops (202
 - **Cause:** an all-zero RELA entry has type `R_AARCH64_NONE`. It describes no change to the image. Treating it as a symbol relocation bound symbol zero and used the offset zero as a destination in the already sealed text.
 - **Fix:** `runtime/guest/loader.c` checks the relocation type before using the symbol or the slot, including when rebinding imports on an NRO load or unload and when computing `DM_LOADHASH`.
 - **Check:** `runtime/tests/t_nro.c` mixes empty entries and a named `NONE` with live imports. The header and data stay intact while the imports bind and rebind.
+### A startup SDK linked into another module
+
+- **Symptom:** the loader cannot identify the SDK despite a version string in main or a subsdk. An old SDK can get a new graphics structure size, or a Switch 2 SDK can get the Switch counter frequency and memory pool.
+- **Cause:** the host calls `nnosInitialize` by export, but the version and platform lookups searched only a file named `sdk`. The survey also took the oldest version from every library, including unused middleware.
+- **Fix:** `guest/module_sdk.h` and `prepare/survey/profile_guess.py` prefer a marked sdk module. With no such module they inspect the startup definition of `nnosInitialize`. An undefined import or an unrelated library's stamp is insufficient. The runtime uses the same image to find the NVN2 device constants. A lookup before loading no longer fixes the answer for the rest of the run.
+- **Check:** `t_symbols` checks both module layouts, an unused plugin and a version query before load. `test_android_discovery.py` checks the surveyed major and the Switch 2 memory pool without relying on a program ID.
+
+### Dynamic symbols separated from their strings
+
+- **Symptom:** the 64-bit loader hangs or faults while indexing a module's exports, or resolves a name that the module never defined. The symbol survey counts fewer entries.
+- **Cause:** the loader measured the distance from `.dynsym` to `.dynstr`. Another section between them became extra symbols. Strings before the symbols gave a negative distance converted to a very large count.
+- **Fix:** `module_dynamic64` reads the chain count in `DT_HASH` as the survey and 32-bit loader do. Only a module without that hash uses the old adjacent layout.
+- **Checked by:** `t_symbols` loads synthetic tables in both orders and checks a third module without a hash.
 
 ### Packed relative relocations (DT_RELR)
 
