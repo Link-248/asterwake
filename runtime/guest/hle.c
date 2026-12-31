@@ -81,7 +81,12 @@ uint64_t resolve_import(module_t *m, const char *name) {
 // The host implements this import (the swhle table), without allocating a stub for it
 int hle_implements(const char *name) { return hle_find(name) != NULL; }
 
-void stubs_report(void) { LOG("stubs=%u", g_nstub); }
+// The count and the first names: a game that stops at its start often misses a whole library, and its names say which
+void stubs_report(void) {
+    char names[1200] = ""; size_t q = 0;
+    for (unsigned i = 0; i < g_nstub && i < 16 && q < sizeof names - 1; i++) q += (size_t)snprintf(names + q, sizeof names - q, " %.72s", g_stub_name[i]);
+    LOG("stubs=%u%s%s", g_nstub, g_nstub ? ":" : "", names);
+}
 
 // ---------- Host gate dispatch ----------
 // The rewriter replaces every svc #n / mrs cntpct with a call to dm_gate; here we remember, by gate block return point (absolute address), what it originally was.

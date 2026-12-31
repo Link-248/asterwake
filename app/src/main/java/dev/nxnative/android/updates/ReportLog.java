@@ -35,11 +35,12 @@ final class ReportLog {
     private static final int CHUNK = 1024 * 1024;
     private static final int SCAN = 32 * CHUNK;
     private static final int MAX_LINE = 4096;
+    private static final String OMITTED = "[memory omitted]";
     private static final String GAP = "\n[log excerpt]\n";
     // crash.c prints the pointer targets and stack one word at a time. A kill can truncate
     // a row, and another logger can insert a record before the remaining indented words.
     private static final Pattern MEMORY = Pattern.compile(
-            "\\[dm\\]\\s+(?:\\*x\\d+:|fp=\\S+\\s+0x100 bytes below sp:)|"
+            "\\[dm\\]\\s+(?:\\*x\\d+:|fp=\\S+\\s+0x100 bytes below sp:|0x[0-9a-f]+ (?:stack sp\\+|x\\d+ \u2192 128 bytes from ))|"
             + "(?:\\[dm\\]\\s+| )[0-9a-fA-F]{1,16}(?: [0-9a-fA-F]{1,16}){0,3}(?=\\[|$)");
     private static final Pattern SECRET = Pattern.compile(
             "(?i)(?:dm_(?:user\\w*|nick|display_name|coop\\w*|keys|oodle_adb_serial)\\b|\\b(?:password|passwd|authorization|bearer|secret|token|cookie|private key)\\b|"
@@ -57,6 +58,7 @@ final class ReportLog {
             "(?i)(?:[: (]|^)(Permission denied|Operation not permitted|No space left on device|No such file or directory|"
             + "Read-only file system|Input/output error|Too many open files|File exists|Not a directory|Is a directory|"
             + "Invalid argument|Cannot allocate memory|ENOSPC|EACCES|EPERM|EROFS|EIO|ENOENT|ENOMEM|EMFILE)\\)?$");
+    private static final Pattern OTHER_APPS = Pattern.compile("(\\[nxlaunch\\] kept beside the game: ).*");
     private static final Pattern EMAIL = Pattern.compile("[^\\s<>]+@[^\\s<>]+");
     private static final String IPV4 = "(?:\\d{1,3}\\.){3}\\d{1,3}";
     private static final Pattern ADDRESS = Pattern.compile(
@@ -94,7 +96,7 @@ final class ReportLog {
         if (raw.length() > MAX_LINE) return "[long line removed]";
         String s = CONTROLS.matcher(raw).replaceAll(" ").replace("\\/", "/");
         if (override(s) || SECRET.matcher(s).find()) return "[sensitive line removed]";
-        s = maskPath(s);
+        s = OTHER_APPS.matcher(maskPath(s)).replaceAll("$1[app]");
         s = OWNER.matcher(s).replaceAll("[private]");
         if (s.contains("@")) s = EMAIL.matcher(s).replaceAll("[email]");
         Matcher address = ADDRESS.matcher(s);
@@ -114,12 +116,32 @@ final class ReportLog {
     String clean(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         StringBuilder out = new StringBuilder();
-        boolean dump = false;
+        boolean dump = false, omitted = false;
         for (String row : raw.split("\\r\\n?|\\n")) {
             dump = (dump && row.startsWith(" ")) || MEMORY.matcher(row).lookingAt();
-            out.append(dump ? "[memory omitted]" : line(row)).append('\n');
+            String kept = dump ? memory(row) : line(row);
+            if (!omitted || !kept.equals(OMITTED)) out.append(kept).append('\n');   // one mark for a block of them
+            omitted = kept.equals(OMITTED);
         }
         return out.toString().trim();
+    }
+
+    /** Code by module and offset: names no place in memory and nothing of the player's */
+    static final Pattern MODULE = Pattern.compile(
+            "\\b(?:[A-Za-z0-9_.-]{1,96}\\.so|main|sdk|subsdk\\d*|rtld)\\+0x[0-9a-fA-F]{1,16}\\b");
+
+    // A word of memory can be part of a name. One that points into a program says which class or function was there, and a zero that nothing was.
+    private static String memory(String row) {
+        StringBuilder out = new StringBuilder();
+        boolean code = false;
+        for (String word : row.trim().split("\\s+")) {
+            if (word.isEmpty() || word.equals("[dm]")) continue;
+            Matcher at = MODULE.matcher(word);
+            boolean known = at.find();
+            code |= known;
+            out.append(' ').append(known ? at.group() : word.matches("0(?:x0)?") ? "0" : word.matches("\\*x\\d{1,2}:") ? word : "?");
+        }
+        return code ? "[memory]" + out : OMITTED;
     }
 
     String field(String raw, int max) {

@@ -12,9 +12,14 @@ import dev.nxnative.android.ui.Ui;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -26,6 +31,7 @@ import android.widget.TextView;
 
 import org.json.JSONException;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -114,6 +120,21 @@ public final class ReportUi {
         load(() -> Reports.current(a, title, failure), R.string.report_error);
     }
 
+    /** From the running game: with the picture it shows now, which the player sees and can remove */
+    public void inGame(String title, SurfaceView screen) {
+        int w = screen.getWidth(), h = screen.getHeight();
+        if (w < 1 || h < 1 || !screen.getHolder().getSurface().isValid()) { current(title, null); return; }
+        double scale = Math.min(1, 1280.0 / Math.max(w, h));
+        Bitmap picture = Bitmap.createBitmap(Math.max(1, (int) (w * scale)), Math.max(1, (int) (h * scale)), Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(screen, picture, result -> {
+                shown = result == PixelCopy.SUCCESS ? picture : null;
+                current(title, null);
+            }, new Handler(Looper.getMainLooper()));
+        } catch (IllegalArgumentException e) { current(title, null); }   // the surface went meanwhile
+    }
+    private Bitmap shown;   // the game's picture for the next draft
+
     public void prepare(Job job) {
         if (job == null) return;
         // The live card can advance to a different job while the user reviews the snapshot.
@@ -150,6 +171,8 @@ public final class ReportUi {
     private interface Source { ReportData read() throws IOException; }
 
     private void load(Source source, int error) {
+        Bitmap screen = shown;
+        shown = null;
         if (!Reports.enabled() || busy != null) return;
         AlertDialog loading = Ui.sheet(a, Tx.s(R.string.report_preparing), new ProgressBar(a))
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).show();
@@ -159,11 +182,15 @@ public final class ReportUi {
             try { data = source.read(); }
             catch (IOException | RuntimeException e) { data = null; }
             ReportData result = data;
+            ReportPicture picture = null;
+            try { if (screen != null) picture = ReportPicture.of(screen, new ByteArrayOutputStream()); }
+            catch (IOException | RuntimeException e) { /* the report goes without it */ }
+            ReportPicture now = picture;
             a.runOnUiThread(() -> {
                 if (!alive() || !loading.isShowing()) return;
                 loading.dismiss();
                 if (result == null) message(Tx.s(error));
-                else new Draft(result).show();
+                else new Draft(result).show(now);
             });
         }, "report-preview");
         loading.setOnDismissListener(d -> {
@@ -194,13 +221,19 @@ public final class ReportUi {
         owner.pictureWorker.start();
     }
 
+    // In the order of ReportEvidence.GAME_PROBLEMS and PREPARE_PROBLEMS
+    private static final int[] GAME_PROBLEMS = {R.string.report_closed, R.string.report_froze, R.string.report_black, R.string.report_picture, R.string.report_slow,
+            R.string.report_sound, R.string.report_controls, R.string.report_save, R.string.report_other};
+    private static final int[] PREPARE_PROBLEMS = {R.string.report_stuck, R.string.report_again, R.string.report_stops, R.string.report_other};
+
     private final class Draft {
         final ReportData data;
         final Map<Button, byte[]> pictures = new LinkedHashMap<>();
         final LinearLayout box = box(), images = box();
         final EditText note = new EditText(a);
         final AlertDialog dialog;
-        final Button choose;
+        final Button choose, ask;
+        String problem = "";   // the player's answer, in English for the maintainers
         Thread pictureWorker;
 
         Draft(ReportData data) {
@@ -208,9 +241,10 @@ public final class ReportUi {
             Ui.add(box, Ui.body(a, Tx.s(R.string.report_privacy)), 8);
             Ui.add(box, Ui.small(a, session() + data.end + " · " + data.id), 8);
             boolean needsContext = data.what.equals("game") && ReportEvidence.needsContext(data.end);
+            ask = ReportEvidence.asks(data.what, data.end) ? button(box, R.string.report_ask, Ui.Kind.TONAL, () -> ask(() -> { })) : null;
             note.setHint(Tx.s(needsContext ? R.string.report_context : R.string.report_note));
             note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            note.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ReportData.MAX_NOTE)});
+            note.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ReportData.MAX_NOTE - 64)});
             note.setMinLines(3);
             note.setMaxLines(8);
             Ui.add(box, note, 12);
@@ -232,16 +266,36 @@ public final class ReportUi {
             return (data.game.isEmpty() || data.game.equals(data.title) ? "" : data.game + " ") + data.title + " · ";
         }
 
-        void show() {
+        /** What went wrong, one choice: most reports had no fault in the log and no word about it */
+        void ask(Runnable then) {
+            boolean game = data.what.equals("game");
+            int[] texts = game ? GAME_PROBLEMS : PREPARE_PROBLEMS;
+            String[] names = game ? ReportEvidence.GAME_PROBLEMS : ReportEvidence.PREPARE_PROBLEMS, rows = new String[texts.length];
+            for (int i = 0; i < rows.length; i++) rows[i] = Tx.s(texts[i]);
+            new PadFocus.Builder(a).setTitle(Tx.s(R.string.report_ask)).setItems(rows, (d, i) -> {
+                problem = names[i];
+                ask.setText(rows[i]);
+                then.run();
+            }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+        }
+
+        String note() {
+            String text = note.getText().toString();
+            return problem.isEmpty() ? text : "Problem: " + problem + (text.isBlank() ? "" : "\n" + text);
+        }
+
+        void show(ReportPicture screen) {
             dialog.show();
+            if (screen != null) add(screen);
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> preview());
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> send());
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> { if (ask != null && problem.isEmpty()) ask(this::send); else send(); });
         }
 
         void enabled(boolean on) {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(on);
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(on);
             choose.setEnabled(on);
+            if (ask != null) ask.setEnabled(on);
             for (Button remove : pictures.keySet()) remove.setEnabled(on);
         }
 
@@ -272,7 +326,7 @@ public final class ReportUi {
         }
 
         void preview() {
-            String comment = data.note(note.getText().toString());
+            String comment = data.note(note());
             String text = data.id + " · " + data.app + " · " + data.what + " · " + data.end
                     + "\n" + session() + data.played + " s"
                     + "\n" + data.model + " · " + data.chip + " · " + data.ram + " MiB · Android " + data.android
@@ -317,7 +371,7 @@ public final class ReportUi {
             dialog.setCancelable(false);
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
             note.setEnabled(false);
-            String raw = note.getText().toString();
+            String raw = note();
             List<byte[]> selected = new ArrayList<>(pictures.values());
             new Thread(() -> {
                 try {

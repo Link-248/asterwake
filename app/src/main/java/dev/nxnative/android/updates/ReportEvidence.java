@@ -102,16 +102,13 @@ public final class ReportEvidence {
         if (!value.isEmpty()) out.append(ReportLog.limit(marker + value, 300)).append('\n');
     }
 
-    private static final Pattern MODULE = Pattern.compile(
-            "\\b(?:[A-Za-z0-9_.-]{1,96}\\.so|main|sdk|subsdk\\d*|rtld)\\+0x[0-9a-fA-F]{1,16}\\b");
-
     // A stripped host or driver prints an absolute address followed by (library.so+offset).
     // Use just the stable offsets. A fault address or heuristic stack scan is not a frame.
     private static void frames(StringBuilder out, LogDigest.Crash crash) {
         if (crash == null) return;
         int pc = crash.text.indexOf(" pc=");
         String registers = pc < 0 ? "" : crash.text.substring(pc);
-        Matcher m = MODULE.matcher(registers + " " + crash.backtrace);
+        Matcher m = ReportLog.MODULE.matcher(registers + " " + crash.backtrace);
         LinkedHashSet<String> frames = new LinkedHashSet<>();
         while (frames.size() < 5 && m.find()) frames.add(m.group());
         if (!frames.isEmpty()) out.append("Native frames: ").append(String.join(" ", frames)).append('\n');
@@ -139,6 +136,19 @@ public final class ReportEvidence {
             return Integer.parseInt(record.get("pid")) > 0 && start > 0 && log.lastModified() >= start;
         } catch (NumberFormatException e) { return false; }
     }
+
+    /** Why a report comes without a log */
+    static String noLog(Map<String, String> record, File log) {
+        if (!record.containsKey("start")) return "no record of this start";
+        if (!record.containsKey("log")) return "the start ended before its log was named";
+        return log == null ? "the log file is gone or was never made" : log.length() == 0 ? "the log file is empty" : "the log file belongs to another start";
+    }
+
+    static final String[] GAME_PROBLEMS = {"closed by itself", "froze", "black screen", "picture wrong or parts missing", "slow or stuttering", "sound", "controls", "saves", "other"};
+    static final String[] PREPARE_PROBLEMS = {"stuck or very slow", "starts over again", "stops or closes", "other"};
+
+    /** The end alone does not say what the player saw */
+    static boolean asks(String what, String end) { return what.equals("game") ? needsContext(end) || end.equals("start failed") : !end.endsWith(" failed"); }
 
     static boolean needsContext(String end) {
         return switch (end) {

@@ -218,6 +218,8 @@ void dm_guest_frame_tick(void);        // Called on every present (hle_nvn.c): w
 uint64_t dm_nvn_frame_count(void);
 uint64_t dm_nvn_sub_cpu_ns(void);     // Cumulative CPU nanoseconds of submit (excluding present)
 void dm_backtrace(uint64_t fp);
+// A return address without the code that pointer authentication keeps in its high bits (XPACLRI; it does nothing on a CPU without the feature). Switch 2 games sign theirs
+static inline uint64_t dm_code_addr(uint64_t a) { register uint64_t x30 __asm__("x30") = a; __asm__("hint #7" : "+r"(x30)); return x30; }
 void crash_watch_progress(uint32_t tick, const char *stage);
 void crash_watch_frame(void);
 void crash_watch_stalls(uint64_t (*frame)(void), int (*dump)(void));   // configure before crash_install

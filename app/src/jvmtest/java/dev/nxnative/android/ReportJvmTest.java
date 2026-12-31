@@ -23,6 +23,7 @@ public final class ReportJvmTest {
         Path dir = Path.of(args[1]).toRealPath();
         switch (args[0]) {
             case "redact": redact(); break;
+            case "trace": trace(); break;
             case "scope": scope(dir); break;
             case "prepare": prepare(dir); break;
             case "large": large(dir); break;
@@ -88,6 +89,56 @@ public final class ReportJvmTest {
                 + "[dm]   1122334455667788 aabbccdd");
         check(interrupted.replace("[memory omitted]", "").trim().equals(trace), "interrupted raw memory dump");
         check(!f.clean("z".repeat(4097)).contains("zzz"), "overlong line");
+    }
+
+    /** One protobuf field: a number or a nested message */
+    private static byte[] field(int number, Object value) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] body = value instanceof byte[] b ? b : value instanceof String s ? s.getBytes(StandardCharsets.UTF_8) : null;
+        varint(out, (long) number << 3 | (body == null ? 0 : 2));
+        varint(out, body == null ? ((Number) value).longValue() : body.length);
+        if (body != null) out.writeBytes(body);
+        return out.toByteArray();
+    }
+
+    private static void varint(ByteArrayOutputStream out, long v) {
+        for (; (v & ~127L) != 0; v >>>= 7) out.write((int) (v & 127 | 128));
+        out.write((int) v);
+    }
+
+    private static byte[] join(byte[]... parts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] part : parts) out.writeBytes(part);
+        return out.toByteArray();
+    }
+
+    private static void trace() {
+        ReportLog f = new ReportLog();
+        String build = "0123456789abcdef".repeat(2) + "01234567";
+        byte[] frame = join(field(1, 0x3872f4), field(2, 1L << 60), field(4, "vkQueueSubmit"), field(5, 28),
+                field(6, "/data/app/~~private==/dev.asterwake.android-x==/lib/arm64/libnxhost.so"), field(8, build));
+        byte[] dump = join(field(5, 10), field(6, 77), field(9, "private command"), field(10, join(field(1, 11), field(2, "SIGSEGV"), field(4, "SEGV_MAPERR"))),
+                field(14, "assert failed"), field(16, join(field(1, 76), field(2, join(field(2, "other"), field(4, frame))))),
+                field(16, join(field(1, 77), field(2, join(field(1, 77), field(2, "vk-replay"), field(3, "x0"), field(4, frame))))));
+        String crash = f.clean(ExitTrace.nativeCrash(dump));
+        check(crash.equals("[android] signal SIGSEGV SEGV_MAPERR\n[android] abort message: assert failed\n[android] thread vk-replay\n"
+                + "[android] #0 libnxhost.so+0x3872f4 (vkQueueSubmit+28) (BuildId: 0123456789abcdef)"), "native trace: " + crash);
+        for (int n = 0; n < dump.length; n++) ExitTrace.nativeCrash(Arrays.copyOf(dump, n));   // a cut trace ends early and never throws
+        String anr = "Subject: Input dispatching timed out (dev.asterwake.android/x is not responding, com.other.private.app waits)\n\n"
+                + "\"main\" prio=5 tid=1 Blocked\n  | group=\"main\"\n  at dev.nxnative.android.GameActivity.end(GameActivity.java:510)\n"
+                + "  - waiting to lock <0x1> (a java.lang.Object) held by thread 12\n\n\"idle\" prio=5 tid=3 Waiting\n  at idle\n\n"
+                + "\"saver\" prio=5 tid=12 Native\n  native: #00 pc 00000000000a1b2c  /apex/com.android.runtime/lib64/bionic/libc.so (syscall+28) (BuildId: " + build + ")\n\n";
+        String wait = f.clean(ExitTrace.notResponding(anr));
+        check(wait.contains("GameActivity.java:510") && wait.contains("held by thread 12") && wait.contains("\"saver\"") && wait.contains("libc.so (syscall+28)")
+                && !wait.contains("idle") && !wait.contains("group") && !wait.contains("com.other") && !wait.contains("[sensitive") && !wait.contains("[path]"), "ANR trace: " + wait);
+        check(ExitTrace.notResponding("").isEmpty() && ExitTrace.nativeCrash(new byte[0]).isEmpty(), "no trace");
+        check(f.clean("[dm] *x19: 0x4142434445464748 main+0x1234 0x7c1c (libnxhost.so+0x38) 0x0").equals("[memory] *x19: ? main+0x1234 ? libnxhost.so+0x38 0"), "code pointers in memory");
+        String frozen = f.clean("[dm]   0x1054 stack sp+0x000: 4142434445464748 0000007c1c075a84\n[dm]   0x1054 stack sp+0x040: 4142434445464748\n"
+                + "[dm]   0x1054 x19 \u2192 128 bytes from 0x4059608860 (first 8 bytes = main+0x88): 41424344 45464748\n[dm]   0x1054 backtrace: main+0x99");
+        check(frozen.contains("main+0x88") && frozen.endsWith("backtrace: main+0x99") && !frozen.contains("4142") && frozen.lines().count() == 3, "frozen thread: " + frozen);
+        check(f.clean("[nxlaunch] kept beside the game: com.other.app held by com.other.app.x").endsWith(": [app]"), "another app's name");
+        check(ReportEvidence.asks("game", "in-game snapshot") && !ReportEvidence.asks("game", "crash")
+                && ReportEvidence.asks("prepare", "split running") && !ReportEvidence.asks("prepare", "split failed"), "the question");
     }
 
     private static final LogWindow LEGACY = new LogWindow(1, 0, 0);

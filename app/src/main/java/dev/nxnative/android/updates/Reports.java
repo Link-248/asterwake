@@ -126,7 +126,7 @@ public final class Reports {
         if (!validTitle(title)) throw new IOException();
         ReportLog f = filter(c);
         if (!gameName(title).equals(rec.get("name"))) f.hide(rec.get("name"));
-        String run = log == null ? "[report] No run log available" : f.game(LogProvider.dir(c), log, title);
+        String run = log == null ? "[report] No run log available: " + ReportEvidence.noLog(rec, ExitWatch.logOf(c, rec)) : f.game(LogProvider.dir(c), log, title);
         if (auto && run.isEmpty()) throw new IOException();
         if (failure != null) run = "[report] Start failed: " + f.field(failure, 1024) + "\n" + run;
         long start = number(rec.get("start"));
@@ -136,10 +136,10 @@ public final class Reports {
         String desc = end == null ? "" : end.desc;
         boolean bg = end != null && end.background;
         // A restored screen can report a run whose exit the launcher has already shown.
-        if (end == null && (source == Source.PREVIOUS || source == Source.EXIT_PROMPT)
-                && start > 0 && number(rec.get("pid")) != android.os.Process.myPid()) {
-            ApplicationExitInfo info = ExitWatch.exitInfo(c, (int) number(rec.get("pid")), start);
-            if (info != null) {
+        ApplicationExitInfo info = null;
+        if (source != Source.IN_GAME && source != Source.START_ERROR && start > 0 && number(rec.get("pid")) != android.os.Process.myPid()) {
+            info = ExitWatch.exitInfo(c, (int) number(rec.get("pid")), start);
+            if (end == null && info != null) {
                 reason = info.getReason();
                 status = info.getStatus();
                 rssKb = info.getRss();
@@ -153,9 +153,12 @@ public final class Reports {
                 + (reason == ExitNotice.NONE ? "" : " androidReason=" + reason + " status=" + status + " background=" + bg)
                 + ReportEvidence.sampledRss(rssKb)
                 + (log != null && start > 0 && log.lastModified() >= start ? " loggedSeconds=" + (log.lastModified() - start) / 1000 : "");
-        String text = ReportLog.snapshot(f.clean(reporter() + "\n" + exit) + "\n" + run);
+        String head = f.clean(reporter() + "\n" + exit) + "\n", android = f.clean(ExitWatch.androidFacts(info));
+        String text = ReportLog.snapshot(head + run);
         ReportEvidence.Game game = ReportEvidence.game(ExitWatch.newDigest(c), title, text, rec, reason, status, desc, bg, source);
-        return report(c, f, title, "game", text, game.digest, game.end, auto);
+        // Android's lines join after the verdict, whose rules read only what the game and the app wrote
+        if (!android.isEmpty()) text = ReportLog.snapshot(head + android + "\n" + run);
+        return report(c, f, title, "game", text, android.isEmpty() ? game.digest : ReportLog.limit(android, 700) + "\n" + game.digest, game.end, auto);
     }
 
     private static long number(String value) {

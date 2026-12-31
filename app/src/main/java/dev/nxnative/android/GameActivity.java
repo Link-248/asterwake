@@ -145,7 +145,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
         FrameLayout root = new FrameLayout(this);
         rootView = root;
-        SurfaceView surface = new SurfaceView(this);
+        SurfaceView surface = screen = new SurfaceView(this);
         if (ThorLowerScreen.supported()) thorGameSurface = surface;
         surface.getHolder().addCallback(this);
         root.addView(surface);
@@ -259,7 +259,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (Setting.FAST_CORES.get(this, titleId())) ui.postDelayed(pinRun, 2000);
     }
 
-    private FrameLayout rootView;
+    private FrameLayout rootView; private SurfaceView screen;
     private SurfaceView thorGameSurface;
     private long lastWindowPresent = -1, nextWindowSample;
     public void refreshThorWindow() {
@@ -501,7 +501,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (canReport) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> report.run());
     }
 
-    public void reportGame() { reports.current(titleId(), null); }
+    public void reportGame() { reports.inGame(titleId(), screen); }
 
     public void end() {
         trackPlayTime(false);

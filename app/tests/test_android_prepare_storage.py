@@ -213,6 +213,7 @@ class Check {
         static File playableLibrary(File dir, String title) { return new File(dir, "playable").isFile() ? dir : null; }
         String generatedKey() { return "build"; }
     }
+    static class JobHistory { static void add(JSONObject o, String change) {} static String lines(JSONObject o) { return ""; } }
     static class Job {
         ''' + part(j, 'static final int FORMAT', 'static String stepText(') + '''
         final File file;

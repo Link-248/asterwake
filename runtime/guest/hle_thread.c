@@ -882,10 +882,10 @@ static void hitch_grab(thr_t *t, hitch_t *h) {
         uint64_t pc = st.pc, fp = st.fp;
         h->have = 1; h->guest = module_of((void *)pc) != NULL;
         h->x[0] = st.x[0]; h->x[1] = st.x[1]; h->x[2] = st.x[2]; for (int i = 19; i <= 25; i++) h->x[3 + i - 19] = st.x[i];
-        h->pc[h->npc++] = pc; h->pc[h->npc++] = st.lr;
+        h->pc[h->npc++] = pc; h->pc[h->npc++] = dm_code_addr(st.lr);
         while (h->npc < 24) {
             uint64_t fr[2]; if (!fp || plat_mem_read(fp, fr, 16)) break;
-            h->pc[h->npc++] = fr[1]; fp = fr[0];
+            h->pc[h->npc++] = dm_code_addr(fr[1]); fp = fr[0];
         }
     }
     plat_thread_resume(t->mport);
@@ -1063,6 +1063,23 @@ static const char *thr_name(thr_t *t, char *nb, size_t n) {   // SDK ThreadType+
     nb[n - 1] = 0; return nb;
 }
 static const char *const g_wkname[] = {"", "mutex", "condvar", "address", "sync"};
+// A thread in an SVC: the guest code that called it, from its stack. Engines built without frame pointers (Batman: Arkham Knight's Unreal Engine 3) leave the frame-pointer backtrace
+// at the SVC wrapper, so the words of its stack that point into a module are listed, nearest first, with x19-x28. The gate block's sp (regs[99]) holds the x29 / x30 the block
+// pushed (x30 = the return address into the wrapper's caller, which the backtrace skips: the wrappers are leaf functions), the guest stack at the SVC follows at +16.
+// Read page by page up to the first unreadable one: a thread waiting near its stack top (a shallow worker) has PROT_NONE stack region above it, and one read would fail whole
+static int svc_frames(thr_t *t, char *out, size_t len) {
+    uint64_t *sr = atomic_load(&t->svc_regs), stk[160]; size_t got = 0, q = 0; int nfr = 0; if (!sr || !t->wkind) return 0;
+    for (uint64_t sa = sr[99], pg = plat_page_size(); got < sizeof stk;) {
+        size_t n = sizeof stk - got, room = pg - ((sa + got) & (pg - 1)); if (n > room) n = room;
+        if (plat_mem_read(sa + got, (uint8_t *)stk + got, n)) break; else got += n;
+    }
+    if (got < 16 || atomic_load(&t->svc_regs) != sr) return 0;   // no longer in that SVC: the words are a later frame's
+    for (int i = 0; i < (int)(got / 8) && nfr < 16 && q + 40 < len; i++) {
+        uint64_t a = dm_code_addr(stk[i]); module_t *m = module_of((void *)a);
+        if (m && a - (uint64_t)m->base < m->text_end) { q += (size_t)snprintf(out + q, len - q, " [%d]%s+%#llx", i * 8, m->name, a - (uint64_t)m->base); nfr++; }
+    }
+    return nfr;
+}
 // The game keeps running during a frame stall dump. CloseHandle and ExitThread
 // can reclaim a thread as soon as G is released. Keep only values for the log.
 int svc_thread_stall_dump(void) {
@@ -1070,8 +1087,7 @@ int svc_thread_stall_dump(void) {
         uint32_t handle;
         uint64_t id, addr, key, nsvc;
         int64_t cpu_us;
-        const char *state;
-        char name[48];
+        const char *state; char name[48], at[400];
     };
     if (pthread_mutex_trylock(&G)) return 0;   // the stalled thread may hold G
     size_t n = 0;
@@ -1090,17 +1106,16 @@ int svc_thread_stall_dump(void) {
             char nb[48];
             snprintf(r->name, sizeof r->name, "%s", thr_name(t, nb, sizeof nb));
             r->cpu_us = t->mport && !t->exited ? plat_thread_cpu_us(t->mport) : -1;
+            svc_frames(t, r->at, sizeof r->at);
             // The guest thread updates its counter outside G. Sample it through the kernel.
             plat_mem_read((uintptr_t)&t->nsvc, &r->nsvc, sizeof r->nsvc);
         }
     }
     pthread_mutex_unlock(&G);
     if (!rows && n) { LOG("stall: could not allocate thread snapshot"); return 1; }
-    for (size_t i = 0; i < n; i++) {
-        const struct row *r = &rows[i];
-        LOG("thread %#x '%s' id %llu %s addr=%#llx key=%#llx CPU %lld us svc %llu", r->handle, r->name,
-            (unsigned long long)r->id, r->state, (unsigned long long)r->addr, (unsigned long long)r->key,
-            (long long)r->cpu_us, (unsigned long long)r->nsvc);
+    for (const struct row *r = rows; r < rows + n; r++) {
+        LOG("thread %#x '%s' id %llu %s addr=%#llx key=%#llx CPU %lld us svc %llu%s%s", r->handle, r->name,
+            (unsigned long long)r->id, r->state, (unsigned long long)r->addr, (unsigned long long)r->key, (long long)r->cpu_us, (unsigned long long)r->nsvc, r->at[0] ? " from" : "", r->at);
     }
     free(rows);
     return 1;
@@ -1193,7 +1208,7 @@ static void thr_bt(thr_t *t) {
                 char hx[420]; int h = 0; for (int k = 0; k < 128; k += 4) h += snprintf(hx + h, sizeof hx - h, "%08x ", *(uint32_t *)(raw + k));
                 uint64_t vt = *(uint64_t *)raw; module_t *vm_ = module_of((void *)vt); char vs[64] = ""; if (vm_) snprintf(vs, sizeof vs, " (first 8 bytes = %s+%#llx)", vm_->name, vt - (uint64_t)vm_->base);
                 fprintf(stderr, "[dm]   %#x x%d → 128 bytes from %#llx%s: %s\n", t->handle, i, a, vs, hx); } }
-        uint64_t fp = st.fp, lr = st.lr;
+        uint64_t fp = st.fp, lr = dm_code_addr(st.lr);
         // Threads running guest code: print the 1 KiB above the stack top as is (the registers saved by the outer frames are in there, so the wait object and resource address can be recovered afterwards)
         if (t->wkind == 0 && module_of((void *)st.pc)) { uint64_t sp = st.sp, stk[128];   // Printed only if pc is inside a guest module: a thread in sleep / yield has its pc in a system library, and the stack is not worth looking at
             if (sp > 0x100000000ull && !plat_mem_read(sp, stk, sizeof stk))
@@ -1205,7 +1220,7 @@ static void thr_bt(thr_t *t) {
             if (m) { p += snprintf(line + p, sizeof line - p, " %s+%#llx", m->name, lr - (uint64_t)m->base); nf++; }
             uint64_t fr[2];
             if (plat_mem_read(fp, fr, 16) || fr[0] <= fp) break;
-            fp = fr[0]; lr = fr[1];
+            fp = fr[0]; lr = dm_code_addr(fr[1]);
         }
         fprintf(stderr, "%s\n", line);
     }
@@ -1264,21 +1279,9 @@ void svc_thread_dump(void) {
                 if (t->hist[k].svc == 0x11 || t->hist[k].svc == 0x1B || t->hist[k].svc == 0x1C || t->hist[k].svc == 0x1D || t->hist[k].svc == 0x35 || t->hist[k].n) q += snprintf(ln + q, sizeof ln - q, " made %u", t->hist[k].n); }
             if (q) fprintf(stderr, "[dm]   %#x history (age, svc(x0, x1) = result; of %u):%s\n", t->handle, t->nhist, ln);
         }
-        // A thread in an SVC: the guest code that called it, from its stack. Engines built without frame pointers (Batman: Arkham Knight's Unreal Engine 3) leave the frame-pointer backtrace
-        // at the SVC wrapper, so the words of its stack that point into a module are listed, nearest first, with x19-x28. The gate block's sp (regs[99]) holds the x29 / x30 the block
-        // pushed (x30 = the return address into the wrapper's caller, which the backtrace skips: the wrappers are leaf functions), the guest stack at the SVC follows at +16.
-        // Read page by page up to the first unreadable one: a thread waiting near its stack top (a shallow worker) has PROT_NONE stack region above it, and one read would fail whole
-        uint64_t *sr = atomic_load(&t->svc_regs);
-        if (sr && t->wkind) { uint64_t stk[160]; size_t got = 0; uint64_t sa = sr[99], pg = plat_page_size();
-            while (got < sizeof stk) { size_t n = sizeof stk - got, room = pg - ((sa + got) & (pg - 1)); if (n > room) n = room;
-                if (plat_mem_read(sa + got, (uint8_t *)stk + got, n)) break;
-                got += n; }
-            if (got >= 16 && atomic_load(&t->svc_regs) == sr) {   // still in that SVC: the words are its stack, not a later frame's
-                char sl[1100]; int q = snprintf(sl, sizeof sl, "[dm]   %#x guest stack:", t->handle), nfr = 0;
-                for (int i = 0; i < (int)(got / 8) && nfr < 16 && q < (int)sizeof sl - 40; i++) { module_t *m2 = module_of((void *)stk[i]);
-                    if (m2 && stk[i] - (uint64_t)m2->base < m2->text_end) { q += snprintf(sl + q, sizeof sl - q, " [%d]%s+%#llx", i * 8, m2->name, stk[i] - (uint64_t)m2->base); nfr++; } }
-                q += snprintf(sl + q, sizeof sl - q, " | x19=%#llx x20=%#llx x21=%#llx x22=%#llx x23=%#llx x24=%#llx x25=%#llx x26=%#llx x27=%#llx x28=%#llx", sr[19], sr[20], sr[21], sr[22], sr[23], sr[24], sr[25], sr[26], sr[27], sr[28]);
-                fprintf(stderr, "%s\n", sl); } }
+        char at[1100] = ""; const uint64_t *sr = atomic_load(&t->svc_regs);
+        if (svc_frames(t, at, sizeof at)) fprintf(stderr, "[dm]   %#x guest stack:%s | x19=%#llx x20=%#llx x21=%#llx x22=%#llx x23=%#llx x24=%#llx x25=%#llx x26=%#llx x27=%#llx x28=%#llx\n",
+                    t->handle, at, sr[19], sr[20], sr[21], sr[22], sr[23], sr[24], sr[25], sr[26], sr[27], sr[28]);
         thr_bt(t);
     }
     // Threads created by the host itself (graphics present, audio, movie decoding, etc.): not in the guest thread table, enumerated as mach threads, the first 12 frames symbolized with dladdr
@@ -1299,16 +1302,13 @@ void svc_thread_dump(void) {
                     uint64_t fp = st.fp, pc = st.pc;
                     for (int k = 0; k < 12 && p < (int)sizeof line - 80; k++) {
                         Dl_info di; module_t *m = module_of((void *)pc);
-#if defined(__ANDROID__)
-                        if (!m && pc >> 39) pc &= (1ull << 39) - 1;   // a return address signed by pointer authentication: its high bits are the code, not the address (39-bit user addresses)
-#endif
                         if (m) p += snprintf(line + p, sizeof line - p, " %s+%#llx", m->name, pc - (uint64_t)m->base);
                         else if (dladdr((void *)pc, &di) && di.dli_sname) p += snprintf(line + p, sizeof line - p, " %s+%#lx", di.dli_sname, (unsigned long)(pc - (uint64_t)di.dli_saddr));
                         else if (dladdr((void *)pc, &di) && di.dli_fname && di.dli_fbase) { const char *b = strrchr(di.dli_fname, '/'); p += snprintf(line + p, sizeof line - p, " %s+%#lx", b ? b + 1 : di.dli_fname, (unsigned long)(pc - (uint64_t)di.dli_fbase)); }   // a stripped library: its offset, for addr2line on the unstripped one
                         else p += snprintf(line + p, sizeof line - p, " %#llx", pc);
                         uint64_t fr[2];
                         if (!fp || plat_mem_read(fp, fr, 16) || fr[0] <= fp) break;
-                        fp = fr[0]; pc = fr[1];
+                        fp = fr[0]; pc = dm_code_addr(fr[1]);
                     }
                     fprintf(stderr, "%s\n", line);
                 }

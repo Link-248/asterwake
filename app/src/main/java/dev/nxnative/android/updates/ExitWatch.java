@@ -10,6 +10,7 @@ import dev.nxnative.android.base.LogDigest;
 import dev.nxnative.android.base.Logs;
 import dev.nxnative.android.base.Tx;
 import dev.nxnative.android.base.Words;
+import dev.nxnative.android.formats.Streams;
 import dev.nxnative.android.library.HomeScreen;
 import dev.nxnative.android.settings.FixFinder;
 import dev.nxnative.android.settings.Prefs;
@@ -42,6 +43,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * How the game's process ended, told to the player (platform/android/README.md, "When the game stops unexpectedly"). The game's process keeps the run's exit record,
@@ -174,6 +177,23 @@ public final class ExitWatch {
         } catch (RuntimeException ignored) { /* not available: the record alone */ }
         return null;
     }
+
+    /** What Android itself says about the end: its words, its finer reason, the importance and memory it saw, and the code its trace names. "" without anything */
+    static String androidFacts(ApplicationExitInfo e) {
+        if (e == null) return "";
+        Matcher sub = Pattern.compile("subreason=\\d+ \\(([A-Z ]+)\\)").matcher(e.toString());   // no getter
+        String facts = "[android] exit reason=" + e.getReason() + (sub.find() ? " subreason=" + sub.group(1).replace(' ', '-') : "")
+                + " importance=" + e.getImportance() + " pssMiB=" + (e.getPss() >> 10)
+                + (e.getDescription() == null ? "" : " description=" + ExitTrace.reason(e.getDescription())) + "\n";
+        boolean crash = e.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE;
+        if (!crash && e.getReason() != ApplicationExitInfo.REASON_ANR) return facts;
+        try (InputStream in = e.getTraceInputStream()) {
+            if (in == null) return facts + "[android] no trace\n";
+            byte[] trace = Streams.readUpTo(in, TRACE_BYTES);
+            return facts + (crash ? ExitTrace.nativeCrash(trace) : ExitTrace.notResponding(new String(trace, StandardCharsets.UTF_8)));
+        } catch (IOException | RuntimeException x) { return facts + "[android] trace not readable\n"; }
+    }
+    private static final int TRACE_BYTES = 8 << 20;
 
     public static File logOf(Context c, Map<String, String> rec) {
         String n = rec.get("log");
@@ -322,6 +342,7 @@ public final class ExitWatch {
             LogDigest.Verdict v = digest(a, log, rec, end);
             // Check the next launch's files off the UI thread. Keep this result in memory only.
             String id = rec.get("title");
+            if (v != null && v.kind.equals("driver_lost")) Prefs.gpuLost(a, id);
             boolean killed = ExitNotice.memoryKill(end.reason, end.status, end.desc);
             FixFinder.Advice advice = FixFinder.advice(killed, end.background, v == null ? null : v.kind);
             String tip = advice == FixFinder.Advice.MEMORY && id != null ? FixOffer.memoryTip(a, id) : "";
