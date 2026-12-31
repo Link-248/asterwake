@@ -2,6 +2,7 @@
 import re
 import struct
 
+import piece_lengths
 from decomp import LZ4_FRAME_MAGIC, ZSTD_MAGIC
 
 
@@ -17,54 +18,66 @@ def framed(d, pos, stored):
             or d[pos:pos + 2] in (b'x\x01', b'x\x5e', b'x\x9c', b'x\xda'))
 
 
-def directory(d, offset, count, stride):
+def directory(source, offset, count, stride):
     """Yield the start, stored length and expanded length. FZLC also names the absolute end."""
     start = offset + count * stride
-    if not count or start > len(d): raise ValueError('short piece directory')
+    if not count or start > source.size: raise ValueError('short piece directory')
     for at in range(offset, start, stride):
-        stored, raw = struct.unpack_from('<II', d, at)
-        if not (0 < stored <= MAX_BLOCK and 0 < raw <= MAX_BLOCK and start + stored <= len(d)):
+        stored, raw = source.words(at, 8)
+        if not (0 < stored <= MAX_BLOCK and 0 < raw <= MAX_BLOCK and start + stored <= source.size):
             raise ValueError(f'invalid piece sizes at {at:#x}')
-        if stride == 12 and struct.unpack_from('<I', d, at + 8)[0] != start + stored:
+        if stride == 12 and source.words(at + 8, 4)[0] != start + stored:
             raise ValueError(f'wrong piece end at {at:#x}')
         yield start, stored, raw
         start += stored
-    if start != len(d): raise ValueError(f'piece directory ends at {start:#x} of {len(d):#x}')
+    if start != source.size: raise ValueError(f'piece directory ends at {start:#x} of {source.size:#x}')
 
 
 def fzlc(d):
     if len(d) < 12: raise ValueError('short FZLC header')
     count, start = struct.unpack_from('<II', d, 4)
     if start != 12 + count * 12: raise ValueError('wrong FZLC data offset')
-    for _ in directory(d, 12, count, 12): pass
-    return directory(d, 12, count, 12)
+    source = piece_lengths.Source(d)
+    for _ in directory(source, 12, count, 12): pass
+    return directory(source, 12, count, 12)
 
 
-def frame_table(d, marker, accepts=framed):
-    """One exact table ending at EOF. Each compressed piece must fit the same reader."""
-    if len(d) < 20: return None
+def tables(source):
+    """Check the arithmetic before inspecting any payload bytes, even if they are far away."""
+    d = source.data
     left = 4096
-    for match in _COUNT.finditer(d, 3, min(PREFIX, len(d))):
+    for match in source.matches(_COUNT, min(PREFIX, len(d))):
         pos = match.end()
         count = struct.unpack_from('<I', d, pos - 4)[0]
-        if not 2 <= count <= 4096 or pos + count * 8 >= len(d): continue
-        seen = False
+        if not 2 <= count <= 4096 or pos + count * 8 >= source.size: continue
+        rows = []
         try:
-            for at, stored, raw in directory(d, pos, count, 8):
+            for row in directory(source, pos, count, 8):
                 left -= 1
-                if not left: return None
-                if stored != raw:
-                    if not accepts(d, at, stored): break
-                    seen = True
-            else:
-                if seen or d[pos + count * 8:pos + count * 8 + 4] == marker:
-                    return directory(d, pos, count, 8)
+                if not left: return
+                rows.append(row)
         except ValueError: pass
+        else: yield rows
+
+
+def frame_table(source, marker, accepts=framed):
+    """One exact table ending at EOF. Each compressed piece must fit the same reader."""
+    d = source.data
+    for rows in tables(source):
+        seen = False
+        for at, stored, raw in rows:
+            if stored == raw: continue
+            if not accepts(d, at, stored): break
+            seen = True
+        else:
+            start = rows[0][0]
+            if seen or d[start:start + len(marker)] == marker: return rows
     return None
 
 
-def plain_run(d, marker):
+def plain_run(source, marker):
     """Stored blocks with a length or two equal lengths. Require a shader header and account for every byte."""
+    d = source.data
     left = 4096
     # Locate the first literal in C and check the length's high byte before
     # unpacking a word. A stored piece cannot exceed 24 MiB.
@@ -74,22 +87,23 @@ def plain_run(d, marker):
         # piece can qualify without all four bytes right here.
         first = struct.unpack_from('<I', d, match.start() - 4)[0]
         n = min(first, len(marker))
-        if not n or d[match.start():match.start() + n] != marker[:n]: continue
+        if not n or source.read(match.start(), n) != marker[:n]: continue
         for stride in (8, 4):
             pos = match.start() - stride
             pieces = []
-            while 0 <= pos < len(d) - stride:
+            while 0 <= pos < source.size - stride:
                 left -= 1
                 if not left: return None
-                stored = struct.unpack_from('<I', d, pos)[0]
+                sizes = source.words(pos, stride)
+                stored = sizes[0]
                 if not 1 <= stored <= MAX_BLOCK: break
-                if stride == 8 and stored != struct.unpack_from('<I', d, pos + 4)[0]: break
+                if stride == 8 and stored != sizes[1]: break
                 pieces.append((pos + stride, stored, stored))
                 pos += stride + stored
-            if pos == len(d) and len(pieces) > 1:
+            if pos == source.size and len(pieces) > 1:
                 prefix = bytearray()
                 for at, size, _ in pieces:
-                    prefix += d[at:at + min(size, len(marker) - len(prefix))]
+                    prefix += source.read(at, min(size, len(marker) - len(prefix)))
                     if len(prefix) == len(marker): break
                 if prefix == marker: return pieces
     return None

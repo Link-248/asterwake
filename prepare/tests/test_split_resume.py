@@ -62,12 +62,14 @@ class Resume(unittest.TestCase):
 
     def test_both_caches_follow_native_readers(self):
         import prepare_split, split_reader
-        source = self.tmp / 'prepare/formats/cpk_crilayla.c'
-        source.parent.mkdir(parents=True)
-        lib = self.tmp / 'lib.so'
-        with mock.patch.object(split_reader, 'REPO', self.tmp), mock.patch.dict(os.environ, DM_CPK_LIB=str(lib)):
+        folder = self.tmp / 'prepare/formats'
+        folder.mkdir(parents=True)
+        for name, override in [('cpk_crilayla.c', 'DM_CPK_LIB'), ('piece_lengths.c', 'DM_AES_LIB')]:
+            source = folder / name
+            lib = self.tmp / (name + '.so')
             for read in (prepare_split.search_tools, lambda: scan_cache.scan_digest([], [])):
-                with self.subTest(read=read):
+                with (self.subTest(name=name, read=read), mock.patch.object(split_reader, 'REPO', self.tmp),
+                      mock.patch.dict(os.environ, {override: str(lib)})):
                     source.write_bytes(b'first')
                     lib.write_bytes(b'one')
                     before = read()

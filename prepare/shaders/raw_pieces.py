@@ -3,29 +3,45 @@ import re
 import struct
 
 import chunk_tables
+import piece_lengths
 import unmarked
 from decomp import lz4_append
 from shader_glslc import glslc_layout, glslc_section
 from shader_pieces import GLSLC
 
 
-# The high byte of two nonzero sizes, up to 16 MiB. Look only in the prefix.
-_PAIR = re.compile(rb'(?s)\0(?<!\0{4})(?=...\0)(?!\0{4})')
-_SIZE = re.compile(rb'\0(?<=[\0-\x3f]\0)(?<!\0{4})')
+def lengths(source, end, left):
+    return piece_lengths.Chains(source, end, left, unmarked.FILE_TRIES, unmarked.BLOCK_BYTES, unmarked.STREAM_BYTES)
 
 
-def possible(prefix, size):
-    """After a failed mapping, defer possible runs to the bounded trial reader."""
-    for match in _PAIR.finditer(prefix, 3, unmarked.BACK):
-        a, b = struct.unpack_from('<II', prefix, match.start() - 3)
-        if a != b and min(a, b) <= min(unmarked.BLOCK_BYTES, size - match.end() - 4): return True
-    for match in _SIZE.finditer(prefix, 3, unmarked.BACK):
-        start = match.end()
-        stored = struct.unpack_from('<I', prefix, start - 4)[0]
-        if start + stored > size: continue
-        if start + min(stored, 24) > len(prefix): return True
-        if maybe_deflate(memoryview(prefix)[start:start + stored]): return True
-    return False
+def possible(prefix, size, stream):
+    """Only defer for chains and tables whose lengths account for all bytes up to EOF."""
+    source = piece_lengths.Source(prefix, size, stream)
+    runs = lengths(source, min(len(prefix), unmarked.BACK), unmarked.FILE_LENGTHS)
+    try:
+        if len(prefix) == size and not source.possible(GLSLC, len(prefix)): return False
+        for blocks in runs.singles():
+            if all(header(source, block) for block in blocks): return True
+        for blocks in runs.pairs():
+            if header(source, blocks[0]): return True
+        return next(chunk_tables.tables(source), None) is not None or chunk_tables.plain_run(source, GLSLC) is not None
+    except EOFError:
+        return True  # a short read must reach the ordinary reader's error handling
+    finally:
+        stream.seek(len(prefix))
+
+
+def header(source, block):
+    at, stored, raw = block
+    if at + stored <= len(source.data):
+        if raw is not None: return plausible(source.data, at, stored)
+        return maybe_deflate(memoryview(source.data)[at:at + stored])
+    # A raw LZ4 token can name literals far beyond the prefix. The chain already
+    # reaches EOF. Do not read the literal payload here just to check its offset.
+    if raw is not None: return True
+    head = source.read(at, min(stored, 24))
+    if stored < 5: return maybe_deflate(head)
+    return unmarked.deflate_start(head, 0, stored)
 
 
 def maybe_deflate(block):
@@ -40,64 +56,35 @@ def plausible(d, start, stored):
                                               or maybe_deflate(memoryview(d)[start:start + stored]))
 
 
-def spans(d, start, reverse, remaining):
-    """Validate a whole run before trying a codec, including both possible size orders."""
-    blocks = []
-    while start + 8 < len(d) and len(blocks) < min(remaining, unmarked.FILE_TRIES):
-        raw, stored = struct.unpack_from('<II', d, start)
-        if reverse: raw, stored = stored, raw
-        start += 8
-        if not 0 < stored <= unmarked.BLOCK_BYTES or not 0 < raw <= unmarked.STREAM_BYTES: break
-        if start + stored > len(d) or not blocks and raw == stored: break
-        if not blocks and not plausible(d, start, stored): break
-        blocks.append((start, stored, raw))
-        start += stored
-        if start == len(d): return blocks, len(blocks)
-    return None, len(blocks) + 1
-
-
-def deflate_spans(d, end, left):
-    """No expanded sizes. Validate every stored extent before the first decode."""
-    for match in _SIZE.finditer(d, 3, end):
-        pos = match.end() - 4
-        blocks = []
-        while pos + 4 < len(d) and len(blocks) < unmarked.FILE_TRIES:
-            if left <= 0: return None, left
-            left -= 1
-            size = struct.unpack_from('<I', d, pos)[0]
-            pos += 4
-            if not 0 < size <= unmarked.BLOCK_BYTES or pos + size > len(d): break
-            if not maybe_deflate(memoryview(d)[pos:pos + size]): break
-            blocks.append((pos, size, None))
-            pos += size
-            if pos == len(d): return blocks, left
-    return None, left
+def framed_or_plain(d):
+    """Look for both kinds of length prefix once. The raw reader runs after ordinary formats."""
+    source = piece_lengths.Source(d)
+    if not source.possible(GLSLC, max(unmarked.BACK, chunk_tables.PREFIX)):
+        # Only keep an immutable small input, and only until this file's scan returns.
+        if type(d) is bytes and len(d) <= unmarked.BLOCK_BYTES: unmarked.current().no_lengths = d
+        return None
+    return chunk_tables.frame_table(source, GLSLC) or chunk_tables.plain_run(source, GLSLC)
 
 
 def candidates(d, budget):
+    if budget.no_lengths is d: return
     end = min(len(d), unmarked.BACK, budget.look)
-    single, left = deflate_spans(d, end, budget.lengths)
-    for match in _PAIR.finditer(d, 3, end):
-        pos = match.start() - 3
-        # A deflate block often ends with a zero. Its last bytes are not
-        # an expanded length for the next member of a one-word run.
-        if single and pos + 8 > single[0][0]: break
-        for reverse in (False, True):
-            if left <= 0: return
-            blocks, spent = spans(d, pos, reverse, left)
-            left -= spent
-            if not blocks: continue
+    source = piece_lengths.Source(d)
+    if not source.possible(GLSLC, max(unmarked.BACK, chunk_tables.PREFIX)): return
+    runs = lengths(source, end, budget.lengths)
+    single = next((blocks for blocks in runs.singles() if all(header(source, b) for b in blocks)), None)
+    for blocks in runs.pairs(single):
+        if header(source, blocks[0]):
             budget.marker(end)
-            budget.lengths = left
+            budget.lengths = runs.left
             yield blocks
             return
-    if left < budget.lengths:
-        table = chunk_tables.frame_table(d, GLSLC, plausible)
-        if table is not None:
+    if runs.left < budget.lengths:
+        blocks = chunk_tables.frame_table(source, GLSLC, plausible)
+        if blocks is not None:
             budget.marker(end)
-            blocks = list(table)
-            if len(blocks) > left: raise unmarked.FileLimit('file LZ4 lengths')
-            budget.lengths = left - len(blocks)
+            if len(blocks) > runs.left: raise unmarked.FileLimit('file LZ4 lengths')
+            budget.lengths = runs.left - len(blocks)
             yield blocks
             return
     # A raw size alone is meaningful only for a block ending at EOF. The literal
@@ -114,7 +101,7 @@ def candidates(d, budget):
             return
     if single:
         budget.marker(end)
-        budget.lengths = left
+        budget.lengths = runs.left
         yield single
 
 

@@ -218,7 +218,7 @@ def stream_empty(stream, head, path):
     if split_config.GENERIC and not texture:
         if len(prefix) < min(size, 64) or head[:4] in (b'HBH1', b'FZLC', b'TGP0') or next(unmarked.offsets(prefix, size), None) is not None: return False
         prefix += stream.read(unmarked.BACK - len(prefix))
-        if raw_pieces.possible(prefix, size): return False
+        if raw_pieces.possible(prefix, size, stream): return False
     # Read to EOF even for a texture so a short read or damaged frame still fails the scan.
     n, piece = len(prefix), prefix
     while True:

@@ -23,6 +23,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` verifies the directory, pairs stages only inside the same member and keeps other valid stages unpaired.
 - **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents.
 
+### Many small assets slow the search or force a whole-file allocation
+
+- **Symptom:** Preparation spends time on assets full of small integers. When a file cannot be mapped, the scan reads all of it into memory even though its apparent pieces end early.
+- **Cause:** Each plausible size started a decoder check. The streaming probe deferred the file on a single size without verifying the rest of the chain.
+- **Fix:** Follow sizes to the end first, remember failed suffixes and inspect block headers only for complete chains. A stream can seek to each next header and return to the prefix. The optional native filter checks lengths and stream signatures in bulk. Ambiguous results take the portable path.
+- **Check:** Compare mapped and streaming scans over dense lengths, valid chains beyond the prefix, split literals and truncated tails. They must agree on stages and pairs, and an incomplete chain alone must leave the file on the streaming path.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

@@ -1,5 +1,5 @@
 """Generic program search."""
-import collections, contextvars, decomp, heapq, io, raw_pieces, re, split_config, struct, unmarked, zlib
+import collections, contextvars, decomp, heapq, io, piece_lengths, raw_pieces, re, split_config, struct, unmarked, zlib
 from archive_fields import red, unreadable_why
 from bundle_members import PACX4, SUMO_MUX
 from decomp import LZ4_FRAME_MAGIC, ZSTD_MAGIC, _ZD, frame_size, lz4_frame, zs_dict_id, zs_frame_ok, zstd_mod
@@ -462,6 +462,9 @@ def gen_stream_starts(d):
     """Merge the four searches within each window so none reads pages the others have already given back.
     A stream magic is at most four bytes long and never overlaps itself. Count it where it starts."""
     for a, b in search_windows(d):
+        if (starts := piece_lengths.frame_starts(d, a, b)) is not None:
+            yield from starts
+            continue
         end = min(b + 3, len(d))
         for i in heapq.merge(*(map(re.Match.start, r.finditer(d, a, end)) for r in GEN_STREAMS)):
             if i >= b: break
