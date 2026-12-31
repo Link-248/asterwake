@@ -659,6 +659,17 @@ class PrepareShared(unittest.TestCase):
         self.assertEqual([r[1] for r in kept], ['cs'])
         self.assertRegex(log.getvalue(), r'Global: shader at 0x34.*frequency 8.*left out')
 
+    def test_sage_archive_pixel_and_compute_with_shifted_frequencies(self):
+        pixel_code = struct.pack('<I', 0x1462) + bytes(252)
+        rows = [(2, 5, sage(1, pixel_code)), (3, 7, sage(5)), (4, 7, sage(8)), (5, 5, sage(5))]
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            kept = list(shader_unreal.ue_entries('Global', rows))
+        self.assertEqual([(i, r[1]) for i, r in kept], [(2, 'ps'), (3, 'cs'), (5, 'cs')])
+        self.assertIn('ray miss', log.getvalue())
+        for fr, raw in [(5, sage(0, pixel_code)), (5, sage(1, struct.pack('<I', 0x461) + bytes(252))), (7, sage(5, b''))]:
+            with self.assertRaises(SystemExit):
+                shader_unreal.ue_record('Global', 1, fr, raw)
+
     def test_sage_ray_module_requires_consistent_frequency_and_control(self):
         # UE frequencies 1 and 2 use NVN2 stage bytes 7 and 6. Both remain required.
         self.assertEqual(shader_unreal.ue_record('Global', 1, 1, sage(7))[1], 'ms')

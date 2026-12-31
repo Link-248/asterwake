@@ -1725,6 +1725,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** `shader_job.py` supplies the stage bank or both compute lengths. Replay keeps the shared and stage blocks separate and reads pushed handles from the appropriate range. `vk_android_spv.py` converts only matched, discarded unsigned min or max pairs to a single 64-bit reduction. Vulkan requires 64-bit image atomics and a compatible storage view.
 - **Found on:** [PRAGMATA](../../titles/0400C76024710000/README.md). The reported failure classes have synthetic tests. Other translation failures may remain.
 
+### Pixel and compute shaders missing from an NVN2 Unreal archive
+
+- **Symptom:** preparation leaves out pixel and compute records. Draws and dispatches using those stages have to wait for the run-time layer and can be lost altogether.
+- **Cause:** some archives number pixel and compute 5 and 7. The reader expected compute and ray miss at those numbers. The archive frequency alone cannot tell these stages apart.
+- **Fix:** for a framed, nonempty NVN2 archive record, `shader_unreal.ue_record` checks the stage at control offset `0x56`. Stage 1 at frequency 5 also needs a pixel SPH. Stage 5 at frequency 7 is compute. The usual compute records and stage 8 ray modules keep their meanings.
+- **Check:** `test_sage_archive_pixel_and_compute_with_shifted_frequencies` covers both numberings, a ray module, inconsistent headers and empty code. A fresh scan should keep the two stages at their original archive indices.
+
 ### Ray modules in Unreal shader archives
 
 - **Symptom:** discovery stops on an unsupported shader frequency such as 8.
