@@ -159,7 +159,7 @@ runtime/files/hle_fs.c mount_ex 101
 runtime/files/nsp_toc.h nsp_toc_build 75
 runtime/files/nup_image.h nup_image_open 176
 runtime/files/nx_image.cpp Java_dev_nxnative_android_NxPlayback_validate 61
-runtime/gpu/nvn.h 1762
+runtime/gpu/nvn.h 1769  # six formats of newer SDKs
 runtime/gpu/nvn_capture.c cap_rec_fields 130
 runtime/gpu/nvn_dirty.c nvn_dirty_add_range 61
 runtime/gpu/nvn_dirty.c nvn_dirty_protect 65
@@ -180,7 +180,7 @@ runtime/media/hle_audren.c render_main 61
 runtime/media/hle_audren_svc.c 845
 runtime/media/hle_audren_svc.c stage_update 70
 runtime/media/hle_codec_video.c 1167
-runtime/media/hle_movie.c 1148  # its size on 2026-12-30, when the limits became exact
+runtime/media/hle_movie.c 1149  # a field for films with a luma-only buffer
 runtime/media/hle_movie.c md_rgba 80
 runtime/nvn/hle_nvncmd.c 1211  # its size on 2026-12-30, when the limits became exact
 runtime/nvn/hle_nvncmd.c write_texels 65
@@ -196,7 +196,7 @@ runtime/services/hle_sf.c sf_send_locked 72
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1113  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka.h 1114  # the calls for buffer textures read through the pool
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -206,8 +206,8 @@ runtime/vulkan/vka_copy.c copy_t2t 187
 runtime/vulkan/vka_crumbs.c crumb_sources 85
 runtime/vulkan/vka_crumbs.c prefix_history 82
 runtime/vulkan/vka_crumbs.c prefix_report 67
-runtime/vulkan/vka_dev.c 2219  # its size on 2026-12-30, when the limits became exact
-runtime/vulkan/vka_dev.c init_once 574
+runtime/vulkan/vka_dev.c 2218  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_dev.c init_once 573
 runtime/vulkan/vka_dispatch.c vka_dispatch 260
 runtime/vulkan/vka_dlss.c vka_dlss_run 96
 runtime/vulkan/vka_draw.c 2552
@@ -271,7 +271,6 @@ runtime/vulkan/vka_psolib.c lib_make 72
 runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
-runtime/vulkan/vka_readiness.c placed_memory_probe 62
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
 runtime/vulkan/vka_shader.c 2678
 runtime/vulkan/vka_shader.c lib_load 76
@@ -310,7 +309,7 @@ runtime/vulkan/vka_texmem.c 1254
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1311
+runtime/vulkan/vka_texpool.c 1312  # buffer textures read through the pool
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74
