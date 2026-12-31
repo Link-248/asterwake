@@ -955,6 +955,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** whether a smaller texture cache (`DM_VK_IMG_LIMIT_MB`) or a smaller 3D scene (the pack's `scene_res` overlays) makes Ocarina of Time's 3D world fit in 12 GB with no swap: not tried.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md) 2.0 (v131072), a pack made by the Android app 0.3.26, aarch64 Linux build of the host on an AYN Odin 2 Pro (2026-11-16).
 
+### A small shader constant takes another static buffer (Android)
+
+- **Symptom:** Static Vulkan memory grows by 4 MiB for a small allocation just after a buffer that took its whole block.
+- **Cause** Static spans live for the process. The allocator can append only to its current block. A whole-block request such as a shared-memory spill buffer left no space in its new block and hid the unused end of the old one.
+- **Fix** Return the whole buffer's span at offset zero and keep the preceding block open. Subsequent small spans still start after the last used byte at the requested alignment. No bound buffer is moved or released.
+- **Check** The static block case in `runtime/tests/test_vka_texture_replay.py` checks the handle, offset and allocation count after a whole-block request and checks cleanup at each failure point.
+
 ### Pipeline cache of earlier shader libraries (Android)
 
 - **Symptom:** on Turnip (`DM_VK_DRIVER`), the game process vanishes 35-53 s after launch, before the first 3D frames, with no error line in the log; on Qualcomm's driver the same run plays. `dumpsys activity exit-info dev.nxnative.android` gives `reason=3 (LOW_MEMORY)`, logcat `lowmemorykiller: Kill 'dev.nxnative.android:game' … device is low on swap … thrashing`. `dumpsys meminfo <pid>` of the game shows `GL mtrack` at about 5.2 GB from the first seconds (Qualcomm's driver: under 1 MB), and `MemAvailable` drops by as much while the pipeline cache line (`[vk] pipeline cache …: N bytes read`) is logged.

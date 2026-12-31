@@ -1485,7 +1485,7 @@ static uint8_t data[128];
 #define vka_mem_type(...) (fail == 2 ? UINT32_MAX : 0u)
 // Failed calls may overwrite output handles. A handle is owned only on success.
 static VkResult create(VkDevice d, const VkBufferCreateInfo *b, const VkAllocationCallbacks *a, VkBuffer *out) {
-    *out = (VkBuffer)(uintptr_t)9;
+    *out = (VkBuffer)(uintptr_t)(9 + buffers);
     if (fail == 1) return VK_ERROR_OUT_OF_HOST_MEMORY;
     ++buffers; return VK_SUCCESS;
 }
@@ -1523,7 +1523,12 @@ int main(void) {
         assert(vka_static(16, 16, &span) && span.ptr == data + fail * 16);
     }
     fail = 0;
+    VkBuffer first = span.buf;
     assert(vka_static(4u<<20, 16, &span) && buffers == 2 && allocations == 2);
+    assert(!span.off && span.buf != first);
+    // A buffer used in full has no room for the next shader constant.
+    assert(vka_static(16, 32, &span) && span.buf == first && span.off == 96);
+    assert(buffers == 2 && allocations == 2);
 }
 """)
 

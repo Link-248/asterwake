@@ -318,9 +318,9 @@ int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
             VRED("static block of %llu bytes not allocated", (unsigned long long)b.size);
             return 0;
         }
-        b.ptr = p; g_st = b; o = 0;   // the old block stays (its buffers are still bound by shaders)
-    }
-    g_st.used = o + n; *out = (vka_span){g_st.buf, g_st.ptr + o, o};
+        *out = (vka_span){b.buf, p, 0};
+        if (n < b.size) { b.ptr = p; b.used = n; g_st = b; }   // a full buffer leaves the previous tail available
+    } else { g_st.used = o + n; *out = (vka_span){g_st.buf, g_st.ptr + o, o}; }
     pthread_mutex_unlock(&g_mu);
     return 1;
 }
