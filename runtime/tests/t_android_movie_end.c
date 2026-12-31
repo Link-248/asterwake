@@ -3,8 +3,20 @@
 #include "guest/hle.h"
 #undef HLE_FORCE
 #define HLE_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)
+#undef PLAT_APPLE
+#define PLAT_APPLE 0
+#include "media/aac_android.h"
+static int refuse_once;
+static maac *test_maac_new(int *rate, int *ch, const uint8_t *asc, int n) {
+    if (refuse_once) { refuse_once = 0; return NULL; }
+    return maac_new(rate, ch, asc, n);
+}
+#define maac_new test_maac_new
 #include "media/hle_movie.c"
+#undef maac_new
 #include "media/hle_codec_video.c"
+#undef PLAT_ANDROID
+#define PLAT_ANDROID 1
 #include "media/hle_movie_av1.c"
 #include <assert.h>
 
@@ -79,13 +91,24 @@ static void audio_restart(void *self) {
     assert(!h_movie_Configure(self, &(track){"csd-0", lc, sizeof lc}));
     check_format(self, 24000, 2, 4096);
 }
-static void audio(int with_data) {
+static void audio(int with_data, int (*restart)(void *)) {
     mdec_t d = {.incap = 8, .type = MD_TYPE_AAC, .fmt = MD_FMT_PCM16, .rate = 48000, .ch = 2, .nout = 1, .started = 1, .ninfree = MD_NIN};
     uint8_t packets[MD_NIN][8];
     for (int i = 0; i < MD_NIN; i++) { d.in[i] = packets[i]; d.infree[i] = i; }
     pthread_mutex_init(&d.mu, NULL); pthread_mutex_init(&d.dmu, NULL); pthread_mutex_init(&d.wmu, NULL); pthread_cond_init(&d.wcv, NULL);
     assert(!pthread_create(&d.wk, NULL, md_worker, &d));
     void *self[2] = {NULL, &d}; int idx, left, count = 0, ends = 0; int64_t pts, first = -1; uint32_t flags;
+    if (restart) {
+        // Only the initial open fails. Another packet in the same stream must not try again.
+        refuse_once = 1;
+        for (int i = 0; i < 2; i++) {
+            assert(!h_movie_AcqIn(self, &idx, &left));
+            d.in[idx][0] = 9;
+            assert(!h_movie_SendIn(self, idx, 0, 1, 99000, 0));
+        }
+        assert(!refuse_once && !d.aac);
+        assert(!restart(self) && !h_movie_Start(self));
+    }
     for (int i = 1; i <= 4; i++) {
         assert(!h_movie_AcqIn(self, &idx, &left));
         d.in[idx][0] = (uint8_t)i;
@@ -103,9 +126,11 @@ static void audio(int with_data) {
         if (flags & 4) { ends++; if (pts != 84000 || d.out[idx].pic != with_data) fails++; }
         assert(!h_movie_RelOut(self, idx));
     }
+    if (restart) printf("After refusal and %s: ", restart == h_movie_Flush ? "Flush" : restart == h_movie_Reset ? "Reset" : "Stop");
     printf("AAC (%s end packet): first time %lld, %d of %d frames, %d end flags\n", with_data ? "data" : "empty", (long long)first, count, 3 + with_data, ends);
     if (count != 3 + with_data || ends != 1 || d.ninfree != MD_NIN) fails++;
-    if (with_data) audio_restart(self);
+    if (restart) assert(!h_movie_Stop(self));
+    else if (with_data) audio_restart(self);
     md_job(&d, MDJ_QUIT); pthread_join(d.wk, NULL); free(d.out[0].frm); free(d.vhdr[0]);
     pthread_mutex_destroy(&d.mu); pthread_mutex_destroy(&d.dmu); pthread_mutex_destroy(&d.wmu); pthread_cond_destroy(&d.wcv);
 }
@@ -151,7 +176,10 @@ static void video(int codec, int threaded, int with_data, int frames) {
 int main(void) {
     setenv("DM_AV1_DAV1D_FP", "0", 1);
     for (int data = 0; data <= 1; data++) {
-        audio(data);
+        audio(data, NULL);
+        audio(data, h_movie_Flush);
+        audio(data, h_movie_Reset);
+        audio(data, h_movie_Stop);
         for (int codec = CV_H264; codec <= CV_AV1; codec++)
             for (int thread = 0; thread <= 1; thread++) {
                 video(codec, thread, data, CV_HOLD);

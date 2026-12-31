@@ -800,6 +800,8 @@ static void md_reset(mdec_t *d, int close) {
         // one newly constructed page per packet, so reopen from csd instead.
         if (d->vb) { stb_vorbis_close(d->vb); d->vb = NULL; }
     }
+    // Android suppresses further AAC opens after a refusal. The next stream gets its own first attempt.
+    if (!PLAT_APPLE && d->type == MD_TYPE_AAC) d->red_vb = 0;
     if (d->avc) mavc_drop(d->avc);   // H.264 pictures waiting for their turn belong to the old position
     dm_host_mutex_lock(&d->mu);
     // Every input goes back to the free list, as with MediaCodec, but one the client holds may still be sent: Big Brain Academy: Brain vs. Brain's event thread acquires inputs while its

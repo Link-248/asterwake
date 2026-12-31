@@ -395,6 +395,13 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Found on:** Kirby Air Riders, by Lichii (84a8aea2b2), through 3decker-NX (623f0e2b8, a key of that game's profile there).
 - **Check:** `t_codec_video`. Not run on a device.
 
+### Android refuses the first AAC decoder
+
+- **Symptom:** after the phone refused to open an AAC decoder once, the player received no audio frames even after restarting playback.
+- **Cause:** `md_aac` suppresses further opens after an initial failure. The refusal flag survived even when the player discarded the stream.
+- **Fix:** `Flush`, `Reset` and `Stop` clear the flag. The next stream gets one attempt at opening its decoder. A second packet in the failed stream still skips the open.
+- **Found on:** `t_android_movie_end` simulates one refusal and checks the output samples, timestamps and end flag after restarting.
+
 ### Android takes the decoder away in the background (H.264 and AAC)
 
 - **Symptom:** after a trip to another app during a movie, the picture stands still or the sound is gone for the rest of the movie.
