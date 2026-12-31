@@ -16,6 +16,10 @@ enum { VKA_DRV_RADV = 3, VKA_DRV_QCOM = 8, VKA_DRV_TURNIP = 18 };   // VK_DRIVER
 static inline int vka_auto_mesh_off(int driver_id) { return driver_id == VKA_DRV_QCOM || driver_id == VKA_DRV_RADV; }   // mesh draws through compute although the driver has mesh shaders
 static inline int vka_auto_a740(unsigned device_id) { return device_id >> 12 == 0x43050; }   // an Adreno 740 (0x43050a01 the Snapdragon 8 Gen 2's, 0x43050b00 the XR2 Gen 2's), as Turnip names it
 static inline int vka_auto_a8xx(unsigned device_id) { return device_id >> 24 == 0x44 || device_id >> 24 == 8; }        // an Adreno 8xx, by VkPhysicalDeviceProperties.deviceID
+// Turnip hangs the GPU of an Adreno 8xx now and then in games that bind sparse memory: tiles of large textures (vka_sparse.c; suspected on the Adreno 740 too) and one block of
+// zeros behind a whole image (vka_tex.c img_zero_bound). There such textures leave out levels past DM_VK_SPARSE_DENSE_MB, and zeros take memory
+static inline int vka_auto_sparse_tiles(int driver_id, unsigned device_id) { return !(driver_id == VKA_DRV_TURNIP && (device_id == 0x43050a01 || vka_auto_a8xx(device_id))); }
+static inline int vka_auto_zero_bind_mb(int driver_id, unsigned device_id) { return driver_id == VKA_DRV_TURNIP && !vka_auto_a8xx(device_id) ? 32 : 0; }
 // The model an Adreno's device name gives ("Adreno (TM) 830v1": 830), 0 for another GPU or a name without a number
 static inline int vka_auto_adreno(const char *device) { int m = 0; return device && (device = strstr(device, "Adreno (TM) ")) && sscanf(device + 12, "%d", &m) == 1 ? m : 0; }
 // Turnip on an Adreno 845 or 850 hangs in the first scene whose render conditions the GPU decides (Ocarina of Time; games without such conditions run)
@@ -53,7 +57,7 @@ static inline int vka_auto_rules(const vka_auto_in *in, vka_auto_rule *o, int ma
     VKA_AUTO_ADD(t, "DM_VK_RAWGROUP", 1, NULL);                                                              // vka_shader.c csm_rl
     VKA_AUTO_ADD(t, "DM_VK_RAWLOAD", 1, NULL);                                                               // vka_shader.c csm_rl
     VKA_AUTO_ADD(t, "DM_VK_ZSHARE_MAX_MB", 0, NULL);                                                         // vka_tex.c, vka_zshare.h vkz_max
-    VKA_AUTO_ADD(t, "DM_VK_ZSHARE_BIND_MB", 32, NULL);                                                       // vka_tex.c img_zero_bound
+    VKA_AUTO_ADD(t, "DM_VK_ZSHARE_BIND_MB", in->a8xx ? 0 : 32, in->a8xx ? "Adreno 8xx" : NULL);                                                       // vka_tex.c img_zero_bound
     VKA_AUTO_ADD(t, "DM_VK_SHADING_RATE", 1, "Switch 2 games");                                              // vka_dev.c x_rate
     VKA_AUTO_ADD(t, "DM_VK_FSR3_WAVE", 1, NULL);                                                             // vka_fsr3.c
     VKA_AUTO_ADD(t, "DM_VK_SUBGROUP_GS", 0, NULL);                                                           // vka_shader.c sg_plan

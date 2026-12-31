@@ -46,17 +46,6 @@ class SparseStrong(unittest.TestCase):
             subprocess.run(['cc', '-std=gnu11', '-w', str(f), '-o', 't'], cwd=tmp, check=True)
             subprocess.run(['./t'], cwd=tmp, check=True)
 
-    def test_off_by_default_on_the_adreno_740_with_turnip(self):
-        s = (GFX / 'vulkan/vka_sparse.c').read_text()
-        line = next(l for l in s.splitlines() if l.startswith('static int vks_default('))
-        code = ('#include <assert.h>\n#include <stdint.h>\ntypedef int VkDriverId; enum { VK_DRIVER_ID_QUALCOMM_PROPRIETARY = 8, VK_DRIVER_ID_MESA_TURNIP = 18 };\n' + line +
-                '\nint main(void) { assert(!vks_default(VK_DRIVER_ID_MESA_TURNIP, 0x43050a01)); assert(vks_default(VK_DRIVER_ID_MESA_TURNIP, 0x43051401));'
-                ' assert(vks_default(VK_DRIVER_ID_QUALCOMM_PROPRIETARY, 0x43050a01)); }\n')
-        with tempfile.TemporaryDirectory() as d:
-            c, exe = Path(d, 't.c'), Path(d, 't'); c.write_text(code)
-            subprocess.run(['cc', '-Werror', '-o', exe, c], check=True)
-            subprocess.run([exe], check=True)
-
 
 if __name__ == '__main__':
     unittest.main()

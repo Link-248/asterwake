@@ -76,6 +76,13 @@ int main(void) {
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .a8xx = 1}, r, 24);
     CHECK(!val(r, n, "DM_VK_KGSL_PRIO"), "Qualcomm's driver names its own priority");
 
+    // Sparse memory hangs Turnip on an Adreno 8xx, its tiles on a 740 too
+    CHECK(!vka_auto_sparse_tiles(VKA_DRV_TURNIP, 0x43050a01u) && !vka_auto_sparse_tiles(VKA_DRV_TURNIP, 0x44050001u) && vka_auto_sparse_tiles(VKA_DRV_TURNIP, 0x43051401u) &&
+          vka_auto_sparse_tiles(VKA_DRV_QCOM, 0x44050001u), "sparse tiles by driver and chip");
+    CHECK(vka_auto_zero_bind_mb(VKA_DRV_TURNIP, 0x43050a01u) == 32 && !vka_auto_zero_bind_mb(VKA_DRV_TURNIP, 0x44050001u) && !vka_auto_zero_bind_mb(VKA_DRV_QCOM, 0x43050a01u), "one block of zeros by driver and chip");
+    n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .a8xx = 1}, r, 24);
+    CHECK((v = val(r, n, "DM_VK_ZSHARE_BIND_MB")) && !strcmp(v, "0"), "Turnip on Adreno 8xx: zeros take memory");
+
     // Render conditions on the GPU hang Turnip's Adreno 845 and 850
     CHECK(vka_auto_adreno("Adreno (TM) 830v1") == 830 && vka_auto_adreno("Turnip Adreno (TM) 740") == 740 && !vka_auto_adreno("Mali-G720 MC7") && !vka_auto_adreno(""), "the model in a device name");
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .a8xx = 1, .adreno = 850}, r, 24);
