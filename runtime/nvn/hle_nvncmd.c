@@ -36,7 +36,7 @@ void cs_dump(void) {   // Called once per frame (at present)
         (unsigned long long)f, g_cs.bytes / n / 1024.0, g_cs.recs / n, g_cs.grants / n, g_cs.grants ? g_cs.grant_bytes / (double)g_cs.grants / 1024.0 : 0, g_cs.grant_min / 1024.0, g_cs.grant_max / 1024.0, g_cs.cbs / n, g_cs.hostseg / n, g_cs.waste / n / 1024.0, top);
     int on = g_cs.on; memset(&g_cs, 0, sizeof g_cs); g_cs.on = on; g_cs.frame0 = f; pthread_mutex_unlock(&g_cs_mu);
 }
-static void put_hdr(uint8_t *p, uint32_t op, uint32_t size) { op_hdr h = {op, size}; memcpy(p, &h, sizeof h); if (op) cs_op(op, size); }
+static void put_hdr(uint8_t *p, uint32_t op, uint32_t size) { op_hdr h = {(uint16_t)op, 0, size}; memcpy(p, &h, sizeof h); if (op) cs_op(op, size); }
 // New segment: if the recording in progress has records, write a JUMP at the end of the old segment to link it. A recording with none yet starts in the new segment
 // (its first record is its handle), and the bytes at the old write position are not its own: after an END that took the last bytes there is no room there at all
 static void cmd_new_segment(cmd_t *o, uint8_t *mem, size_t n) {
@@ -315,6 +315,12 @@ void *rec(NVNcommandBuffer *c, uint32_t op, size_t payload) {
     memset(p + 8, 0, sz - 8);
     return p + 8;
 }
+// A packed record (nvn_obj.h op_hdr): arg in its header, n bytes behind it
+static void rec_packed(NVNcommandBuffer *c, uint32_t op, unsigned arg, const void *a, size_t n) {
+    uint8_t *r = rec(c, op, n); uint16_t g = (uint16_t)(REC_PACKED | arg);
+    memcpy(r - sizeof(op_hdr) + offsetof(op_hdr, arg), &g, 2); memcpy(r, a, n);
+}
+static void rec_packed_buf(NVNcommandBuffer *c, uint32_t op, unsigned arg, uint64_t addr, uint64_t size) { uint64_t w = addr | size << 48; rec_packed(c, op, arg, &w, 8); }
 // Draws carry the indirect / multi-draw fields (ind onwards) only when they use them: a plain indexed draw record is 0x28 bytes instead of 0x40 (nvn_obj.h draw_rec)
 // Consecutive multi-draw records share one count and one span. Place both at the first record.
 static inline void bind_indirect(uint64_t ind, uint64_t cnt, int i, int n, int stride, int size) {
@@ -469,14 +475,14 @@ NVN(nvnCommandBufferBindDepthStencilState, void, NVNcommandBuffer *c, const NVNd
 NVN(nvnCommandBufferBindVertexAttribState, void, NVNcommandBuffer *c, int n, const NVNvertexAttribState *st) {
     // NVN2 has 32 attributes (the X1 16): Fast Fusion binds all 32 with every state; dropping the bind left its draws with no vertex formats (a black frame on Vulkan)
     if (n < 0 || n > 32) { LOG("[RED] BindVertexAttribState n=%d", n); return; }
-    p_bind_vattr *r = RECN(c, OP_BIND_VATTR, p_bind_vattr, st, n); r->first = 0; r->n = n; memcpy(r->st, st, 4 * n);
+    rec_packed(c, OP_BIND_VATTR, (unsigned)n, st, 4 * (size_t)n);
 }
 NVN(nvnCommandBufferBindVertexStreamState, void, NVNcommandBuffer *c, int n, const NVNvertexStreamState *st) {
     if (n < 0 || n > 16) { LOG("[RED] BindVertexStreamState n=%d", n); return; }
     const vs_st *v = (const vs_st *)st; int small = 1; for (int i = 0; i < n; i++) if (v[i].stride > UINT16_MAX || v[i].divisor > UINT16_MAX) small = 0;
     if (small) {
-        p_bind_vstream *s = rec(c, OP_BIND_VSTREAM, offsetof(p_bind_vstream, st) + 4 * (size_t)n); s->first = BIND_VSTREAM_SMALL; s->n = n;
-        uint16_t *e = (uint16_t *)s->st; for (int i = 0; i < n; i++) { e[2 * i] = (uint16_t)v[i].stride; e[2 * i + 1] = (uint16_t)v[i].divisor; }
+        uint16_t e[32]; for (int i = 0; i < n; i++) { e[2 * i] = (uint16_t)v[i].stride; e[2 * i + 1] = (uint16_t)v[i].divisor; }
+        rec_packed(c, OP_BIND_VSTREAM, (unsigned)n, e, 4 * (size_t)n);
         return;
     }
     p_bind_vstream *r = RECN(c, OP_BIND_VSTREAM, p_bind_vstream, st, n); r->first = 0; r->n = n; memcpy(r->st, st, 8 * n);
@@ -501,13 +507,18 @@ NVN(nvnCommandBufferBindVertexBuffers, void, NVNcommandBuffer *c, int first, int
             pages == sparse_gen() && fin == pool_fin()) sparse_buffer_need(a, bytes);
     }
 #endif
+    if (n == 1 && (unsigned)first < 16 && rec_packs(rg[0].address, rg[0].size, VBUF1_SIZE_BITS)) {
+        rec_packed_buf(c, OP_BIND_VBUF1, (unsigned)first | (unsigned)(rg[0].size >> 16) << 4, rg[0].address, rg[0].size); return;
+    }
     if (n == 1 && (unsigned)first < 16 && rg[0].size <= UINT32_MAX) {
         *REC(c, OP_BIND_VBUF1, p_bind_vbuf1) = (p_bind_vbuf1){(uint32_t)first, (uint32_t)rg[0].size, rg[0].address}; return;
     }
     p_bind_vbuf *r = RECN(c, OP_BIND_VBUF, p_bind_vbuf, r, n); r->first = first; r->n = n; memcpy(r->r, rg, sizeof *rg * n);
 }
+#define BUF_ARG(st, i, n) ((unsigned)(st) | (unsigned)(i) << 3 | (unsigned)((n) >> 16) << 7)
 NVN(nvnCommandBufferBindUniformBuffer, void, NVNcommandBuffer *c, NVNshaderStage st, int i, NVNbufferAddress a, size_t n) {
     shp_bind(SHK_UBO, a, n);
+    if ((unsigned)st < 6 && (unsigned)i < 16 && rec_packs(a, n, BUF_SIZE_BITS)) { rec_packed_buf(c, OP_BIND_UBO_SMALL, BUF_ARG(st, i, n), a, n); return; }
     if ((unsigned)st < 6 && (unsigned)i < 16 && n <= UINT32_MAX) {
         *REC(c, OP_BIND_UBO_SMALL, p_bind_ubo_small) = (p_bind_ubo_small){(uint16_t)st, (uint16_t)i, (uint32_t)n, a}; return;
     }
@@ -518,6 +529,7 @@ NVN(nvnCommandBufferBindUniformBuffers, void, NVNcommandBuffer *c, NVNshaderStag
 }
 static void rec_ssbo(NVNcommandBuffer *c, int st, int i, uint64_t a, uint64_t n) {
     if ((unsigned)st > 7) return;   // no such stage: the replay binds nothing there, and its bits would read as a short record's mark
+    if ((unsigned)st < 6 && (unsigned)i < 16 && rec_packs(a, n, BUF_SIZE_BITS)) { rec_packed_buf(c, OP_BIND_SSBO, BUF_ARG(st, i, n), a, n); return; }
     if ((unsigned)st < 6 && (unsigned)i < 16 && n <= UINT32_MAX) *(p_bind_ubo_small *)rec(c, OP_BIND_SSBO, sizeof(p_bind_ubo_small)) = (p_bind_ubo_small){(uint16_t)(st | BIND_SSBO_SMALL), (uint16_t)i, (uint32_t)n, a};
     else *REC(c, OP_BIND_SSBO, p_bind_buf) = (p_bind_buf){st, i, a, n};
 }

@@ -34,6 +34,8 @@ static void *rec(NVNcommandBuffer *c, uint32_t op, size_t size) {
     ops[count] = op;
     return &records[count++];
 }
+static void rec_packed_buf(NVNcommandBuffer *c, uint32_t op, unsigned arg, uint64_t addr, uint64_t size) { rec(c, op, 8); }
+#define BUF_ARG(st, i, n) ((unsigned)(st) | (unsigned)(i) << 3)
 """ + function("static void rec_ssbo(") + function("NVN(nvnCommandBufferBindTexture,") + r"""
 int main(void) {
     NVNcommandBuffer c = {0};

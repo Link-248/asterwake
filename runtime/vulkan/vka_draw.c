@@ -250,7 +250,7 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
         }
         }
         break; }
-    case OP_BIND_VATTR: { const p_bind_vattr *b = a; d->s_vfmt = vka_stamp();
+    case OP_BIND_VATTR: { p_bind_vattr tmp; const p_bind_vattr *b = vattr_rec(a, &tmp); d->s_vfmt = vka_stamp();
         // The bind replaces the attribute state: shader inputs past its count read NVN's default attribute (vin_build).
         // Merging kept the attributes past the count from earlier binds, so such an input read another mesh's format and offset from this mesh's stream.
         if (b->first >= 0 && b->first + b->n <= 32) {   // NVN2: 32 attributes

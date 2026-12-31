@@ -15,7 +15,7 @@ static uint8_t *pool_a, *pool_b; static uint64_t heap_handles[4] = {0x100001, 0x
 static tex_t game_tex; static prog_t game_prog; static dpool_t game_dpool; static sync_t game_sync; static pool_t game_pool;
 typedef struct { uint8_t p[4096]; size_t n; } seg;
 static void *emit(seg *s, uint32_t op, size_t payload) {   // as hle_nvn.c rec(): header, zeroed payload, 8-byte aligned
-    uint32_t sz = (uint32_t)((8 + payload + 7) & ~(size_t)7); op_hdr h = {op, sz};
+    uint32_t sz = (uint32_t)((8 + payload + 7) & ~(size_t)7); op_hdr h = {(uint16_t)op, 0, sz};
     memcpy(s->p + s->n, &h, 8); memset(s->p + s->n + 8, 0, sz - 8); void *r = s->p + s->n + 8; s->n += sz; return r;
 }
 

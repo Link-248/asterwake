@@ -171,7 +171,13 @@ typedef struct { uint32_t fmt : 8, offset : 19, stream : 5; } va_st;            
 typedef struct { uint32_t stride, divisor; } vs_st;                                          FITS(vs_st, NVNvertexStreamState);
 
 // ---------- Command records: {op, size (including header, aligned to 8)} + payload ----------
-typedef struct { uint32_t op, size; } op_hdr;
+// arg: 0, or REC_PACKED and what a packed record keeps in its header. Games size heaps by the bytes a recording takes (see draw_rec below), so the binds every mesh repeats take
+// 16 bytes: a buffer's address in the low 48 bits of the one payload word, its size's low 16 above it, the rest in arg. What does not fit takes the long record.
+// A capture holds the long ones (nvn_capture.c cap_widen)
+typedef struct { uint16_t op, arg; uint32_t size; } op_hdr;
+#define REC_PACKED 0x8000
+static inline unsigned rec_arg(const void *a) { op_hdr h; memcpy(&h, (const uint8_t *)a - sizeof h, sizeof h); return h.arg & REC_PACKED ? h.arg : 0; }
+static inline int rec_packs(uint64_t addr, uint64_t size, int size_bits) { return !(addr >> 48) && !(size >> size_bits); }
 enum {
     OP_END, OP_JUMP, OP_BEGIN, OP_CALL,                                             // OP_BEGIN is no longer recorded (hle_nvn.c BeginRecording)
     OP_SIGNAL_EVENT, OP_REPORT_COUNTER, OP_COPY_B2B, OP_UPDATE_UB,                 // CPU-visible side effects
@@ -283,33 +289,39 @@ static inline unsigned nvn_coarse_rate(const shading_st *s) {
     return s->pal.on && s->mode == 1 && !s->image ? log2wh[s->pal.rate[0] & 15] : 0;
 }
 typedef struct { uint32_t slot, x, y; } p_exclusive;   // slot 0..15 has packed [lo,hi) endpoints, slot 16 sets the enable in x
-typedef struct { int32_t first, n; uint32_t st[32]; } p_bind_vattr;   // NVN2 (Ampere) has 32 vertex attributes, the X1 16; the record holds n of them (RECN)
+typedef struct { int32_t first, n; uint32_t st[32]; } p_bind_vattr;   // NVN2 (Ampere) has 32 vertex attributes, the X1 16; a capture's record holds n of them
+static inline const p_bind_vattr *vattr_rec(const void *a, p_bind_vattr *t) {   // packed: the count in the header, the states alone behind it
+    unsigned g = rec_arg(a); if (!g) return a;
+    t->first = 0; t->n = (int32_t)(g & 63); memcpy(t->st, a, 4 * (size_t)t->n); return t;
+}
 typedef struct { int32_t first, n; vs_st st[16]; } p_bind_vstream;
 // Strides and divisors that fit 16 bits (all real ones) take 4 bytes a stream, as in the driver's command: first carries BIND_VSTREAM_SMALL and the entries are {stride, divisor} halves.
 // Read it with vstream_rec
 #define BIND_VSTREAM_SMALL (1 << 8)
 static inline const p_bind_vstream *vstream_rec(const void *a, p_bind_vstream *t) {
-    const p_bind_vstream *b = a; if (b->first != BIND_VSTREAM_SMALL) return b;
-    const uint16_t *e = (const uint16_t *)b->st; t->first = 0; t->n = b->n >= 0 && b->n <= 16 ? b->n : 0;
+    const p_bind_vstream *b = a; unsigned g = rec_arg(a); if (!g && b->first != BIND_VSTREAM_SMALL) return b;
+    const uint16_t *e = g ? a : (const uint16_t *)b->st; int32_t n = g ? (int32_t)(g & 31) : b->n; t->first = 0; t->n = n >= 0 && n <= 16 ? n : 0;
     for (int i = 0; i < t->n; i++) t->st[i] = (vs_st){e[2 * i], e[2 * i + 1]};
     return t;
 }
 typedef struct { int32_t first, n; NVNbufferRange r[16]; } p_bind_vbuf;
-// Games measure scratch recordings to size resource heaps. Keep a single bounded binding at 24 bytes including its header (the native vertex-buffer command is 24 bytes).
-// Larger ranges retain the full record; replay expands compact records to the same state, with the full 64-bit GPU address.
+// A single bounded binding: 16 bytes packed (the native vertex-buffer command takes 24), 24 with an address or size that does not fit. Replay expands both to the same state.
+enum { VBUF1_SIZE_BITS = 27, BUF_SIZE_BITS = 24 };
 typedef struct { uint32_t index, size; uint64_t addr; } p_bind_vbuf1;
 static inline const p_bind_vbuf *vbuf_rec(uint32_t op, const void *a, p_bind_vbuf *t) {
     if (op != OP_BIND_VBUF1) return a;
-    const p_bind_vbuf1 *b = a;
+    const p_bind_vbuf1 *b = a; unsigned g = rec_arg(a);
+    if (g) { uint64_t w = *(const uint64_t *)a; t->first = g & 15; t->n = 1; t->r[0] = (NVNbufferRange){w << 16 >> 16, w >> 48 | (uint64_t)(g >> 4 & 0x7ff) << 16}; return t; }
     t->first = (int32_t)b->index; t->n = 1; t->r[0] = (NVNbufferRange){b->addr, b->size}; return t;
 }
 typedef struct { int32_t stage, index; uint64_t addr, size; } p_bind_buf;  // UBO / SSBO
-// Uniform bindings likewise take 24 bytes instead of 32 (the native inline command takes 20). See memory.md, model heaps sized by command records.
-// So do storage bindings (the native command takes 20 too): the same short record under OP_BIND_SSBO, marked in its stage. Read both with bind_buf_rec
+// Uniform bindings likewise take 16 or 24 bytes instead of 32 (the native inline command takes 20). See memory.md, model heaps sized by command records.
+// So do storage bindings (the native command takes 20 too): the same short records under OP_BIND_SSBO, the 24-byte one marked in its stage. Read both with bind_buf_rec
 typedef struct { uint16_t stage, index; uint32_t size; uint64_t addr; } p_bind_ubo_small;
 #define BIND_SSBO_SMALL 0x8000
 static inline const p_bind_buf *bind_buf_rec(uint32_t op, const void *a, p_bind_buf *t) {
-    const p_bind_ubo_small *b = a;
+    const p_bind_ubo_small *b = a; unsigned g = op == OP_BIND_UBO ? 0 : rec_arg(a);
+    if (g) { uint64_t w = *(const uint64_t *)a; *t = (p_bind_buf){g & 7, g >> 3 & 15, w << 16 >> 16, w >> 48 | (uint64_t)(g >> 7 & 0xff) << 16}; return t; }
     if (op != OP_BIND_UBO_SMALL && !(op == OP_BIND_SSBO && b->stage & BIND_SSBO_SMALL)) return a;
     *t = (p_bind_buf){b->stage & ~BIND_SSBO_SMALL, b->index, b->addr, b->size}; return t;
 }

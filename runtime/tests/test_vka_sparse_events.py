@@ -164,8 +164,8 @@ int main(int argc, char **argv) {
     volatile uint32_t *hole = va + 1024;
     *pa = 3;
     g_qs.run = run; g_qs.now = g_qs.done = zero; g_qs.note = qs_note_cb; g_evlog = 10;
-    cmd end = {{OP_END, 8}}, sig[] = {signal_cmd(va, 0, 42), end};
-    cmd wait[] = {{{OP_WAIT_EVENT, sizeof(cmd)}, {va, 0, 42}}, end};
+    cmd end = {{OP_END, .size = 8}}, sig[] = {signal_cmd(va, 0, 42), end};
+    cmd wait[] = {{{OP_WAIT_EVENT, .size = sizeof(cmd)}, {va, 0, 42}}, end};
     if (IS("signal") || IS("last") || IS("report") || IS("add")) {
         if (IS("report")) nvnCommandBufferReportValue((NVNcommandBuffer *)sig, 42, (uintptr_t)va);
         if (IS("add")) sig[0] = signal_cmd(va, NVN_EVENT_SIGNAL_MODE_ADD, 39);
@@ -190,7 +190,7 @@ int main(int argc, char **argv) {
         assert(ran == 1 && !g_qs.n_park && walks == 1);
     } else if (IS("backlog")) {
         uint32_t gate = 0;
-        cmd first[] = {{{OP_WAIT_EVENT, sizeof(cmd)}, {&gate, 0, 1}}, end};
+        cmd first[] = {{{OP_WAIT_EVENT, .size = sizeof(cmd)}, {&gate, 0, 1}}, end};
         qs_submit(&g_qs, submission(first, 1, 1));
         qs_submit(&g_qs, submission(wait, 1, 2));
         assert(!ran && !walks);
@@ -208,7 +208,7 @@ int main(int argc, char **argv) {
     } else if (IS("ordinary") || IS("unplaced")) {
         placed = IS("ordinary");
         g_vp_lo = 0; g_vp_hi = UINTPTR_MAX;   // exercise both paths inside the broad candidate bounds
-        cmd list[] = {signal_cmd(pa, 1, 39), {{OP_WAIT_EVENT, sizeof(cmd)}, {pa, 0, 42}}, end};
+        cmd list[] = {signal_cmd(pa, 1, 39), {{OP_WAIT_EVENT, .size = sizeof(cmd)}, {pa, 0, 42}}, end};
         qs_submit(&g_qs, submission(list, 1, 1));
         complete();
         assert(*pa == 42 && !walks && (!placed || !aliases));

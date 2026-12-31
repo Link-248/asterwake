@@ -586,11 +586,11 @@ static void vka_state_op(vka_dstate *d, uint32_t op, const void *a) { if (op == 
 static int resolve(const prog_t *p, int st, vka_shader **out, unsigned *bad) { (void)bad; *out = p ? p->sh[st] : 0; return 1; }
 """ + writer + stops + walk + r"""
 typedef struct { op_hdr h; uint64_t a; } rec;
-#define PROG(p) {{OP_BIND_PROGRAM, 16}, (uint64_t)(uintptr_t)(p)}
-#define DRAW(prim) {{OP_DRAW, 16}, (prim)}
-#define BAR {{OP_BARRIER, 16}, 0}
-#define COND(m) {{OP_RENDER_COND, 16}, (m)}
-#define STOP {{OP_SET_RT, 16}, 0}
+#define PROG(p) {{OP_BIND_PROGRAM, .size = 16}, (uint64_t)(uintptr_t)(p)}
+#define DRAW(prim) {{OP_DRAW, .size = 16}, (prim)}
+#define BAR {{OP_BARRIER, .size = 16}, 0}
+#define COND(m) {{OP_RENDER_COND, .size = 16}, (m)}
+#define STOP {{OP_SET_RT, .size = 16}, 0}
 static int scan(const rec *r) { added = 0; return g_memu_take = memu_walk((const uint8_t *)r, MEMU_ADD); }
 int main(void) {
     static const ent one = {1};
@@ -641,7 +641,7 @@ int main(void) {
     vka_dstate_reset(&d);
     NVNbufferRange live[2] = {{128, 16}, {256, (1ull << 32) + 32}};
     struct { op_hdr h; p_deferred_ranges r; } packet = {
-        {OP_BIND_RANGES, 56}, {.stage=7, .first=14, .n=2, .src=(uintptr_t)live}};
+        {OP_BIND_RANGES, .size = 56}, {.stage=7, .first=14, .n=2, .src=(uintptr_t)live}};
     p_deferred_ranges *r = &packet.r;
     d.ubo_dirty[7] = 1;
     d.bind_gen = UINT32_MAX;
@@ -759,7 +759,7 @@ static void apply(int op, const void *a) {
     }
 }
 int main(void) {
-    struct { op_hdr header; p_bind_handles b; } rec = {{OP_BIND_SAMP, sizeof rec}, {.n=32, .first=96}};
+    struct { op_hdr header; p_bind_handles b; } rec = {{OP_BIND_SAMP, .size = sizeof rec}, {.n=32, .first=96}};
     rec.b.h[31] = 17;
     apply(OP_BIND_SAMP, &rec.b);
     assert(changes == 1 && state.b.samp[0][127] == 17);
@@ -770,7 +770,7 @@ int main(void) {
     rec.b.n = 1; rec.b.h[0] = 19;
     apply(OP_BIND_SAMP, &rec.b); assert(changes == 2 && state.b.samp[0][0] == 19);
     rec.b.first = INT_MAX; apply(OP_BIND_SAMP, &rec.b); assert(changes == 2);
-    op_hdr empty = {OP_BIND_SAMP, sizeof empty};
+    op_hdr empty = {OP_BIND_SAMP, .size = sizeof empty};
     apply(OP_BIND_SAMP, &empty + 1); assert(changes == 2);
 }
 """

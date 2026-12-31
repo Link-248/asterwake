@@ -166,10 +166,10 @@ int main(void) {
     for (int split = 0; split <= 1; split++) for (int same = 0; same <= 1; same++) {
         int prim = q ? NVN_DRAW_PRIMITIVE_QUADS : NVN_PRIM_MESH;
         cmd cmds[] = {
-            {{OP_DRAW, sizeof(cmd)}, {.prim=prim, .ind=16}},
-            {{OP_BARRIER, sizeof(cmd)}},
-            {{OP_DRAW, sizeof(cmd)}, {.prim=prim, .ind=same ? 16 : 32}},
-            {{OP_END, 8}}
+            {{OP_DRAW, .size = sizeof(cmd)}, {.prim=prim, .ind=16}},
+            {{OP_BARRIER, .size = sizeof(cmd)}},
+            {{OP_DRAW, .size = sizeof(cmd)}, {.prim=prim, .ind=same ? 16 : 32}},
+            {{OP_END, .size = 8}}
         };
         g_n_sub++; g_cb = 1; inside = next = writes = 0; V.memu = emu;
         argument = 4;
@@ -200,9 +200,9 @@ int main(void) {
     for (int q = 0; q <= 1; q++) for (int writable = 0; writable <= 1; writable++) {
         int prim = q ? NVN_DRAW_PRIMITIVE_QUADS : NVN_PRIM_MESH;
         cmd cmds[] = {
-            {{OP_DRAW, sizeof(cmd)}, {.prim=prim, .ind=16}},
-            {{OP_DRAW, sizeof(cmd)}, {.prim=prim, .ind=32}},
-            {{OP_END, 8}}
+            {{OP_DRAW, .size = sizeof(cmd)}, {.prim=prim, .ind=16}},
+            {{OP_DRAW, .size = sizeof(cmd)}, {.prim=prim, .ind=32}},
+            {{OP_END, .size = 8}}
         };
         g_n_sub++; g_cb = 1; inside = next = writes = 0; argument = 4;
         before(q, cmds);
@@ -258,7 +258,7 @@ int main(void) {
     int failed=0;
     for (int q=0;q<2;q++) {
         int hits=0; inside=next=writes=0; g_n_sub++;
-        for (int i=0;i<N;i++) cmds[i]=(struct cmd){{OP_DRAW,sizeof(struct cmd)},
+        for (int i=0;i<N;i++) cmds[i]=(struct cmd){{OP_DRAW, .size = sizeof(struct cmd)},
             {.prim=q?NVN_DRAW_PRIMITIVE_QUADS:NVN_PRIM_MESH,.ind=16ull*(i+1)}};
         cmds[N].h.op=OP_END;
         for (int i=0;i<N;i++) {

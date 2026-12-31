@@ -16,5 +16,5 @@ CUTS = {
 BINDING = [
     {'what': 'resource heap size +16 KB (ExpHeap create size, main+0x130514)', 'now': 'build', 'goal': 'host', 'purpose': 'memory',
      'why': "the shortfall comes from the host's NVN2 command-memory accounting (nxnative #1580); a correct host representation would make the cut unnecessary for every build",
-     'blocked': 'the draw records have the native size since 2026-12-25 (24 bytes for DrawElements, 40 before; docs/reference/memory.md): a run through New Game without the cut is open'},
+     'blocked': 'the draw records have the native size since 2026-12-25 (24 bytes for DrawElements, 40 before; docs/reference/memory.md): players without this profile still ran out, so the buffer binds are packed below the native size since 2026-12-30; a run through New Game without the cut is open'},
 ]

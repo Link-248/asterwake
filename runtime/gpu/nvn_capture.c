@@ -100,6 +100,23 @@ int cap_tex_fields(tex_t *t, const cap_ops *ops, void *ctx) {
     return ops->obj(ctx, CAP_K_POOL, pool, NULL, 0) && ok;
 }
 
+void cap_widen(uint8_t *dst, const uint8_t *src) {
+    op_hdr h; memcpy(&h, src, sizeof h); const uint8_t *a = src + sizeof h;
+    if (!(h.arg & REC_PACKED)) { memcpy(dst, src, h.size); return; }
+    union { p_bind_vbuf1 vb; p_bind_ubo_small buf; p_bind_vattr at; p_bind_vstream st; } u; size_t n = 0; memset(&u, 0, sizeof u);
+    switch (h.op) {
+        case OP_BIND_VBUF1: { p_bind_vbuf t; const p_bind_vbuf *b = vbuf_rec(h.op, a, &t); u.vb = (p_bind_vbuf1){(uint32_t)b->first, (uint32_t)b->r[0].size, b->r[0].address}; n = sizeof u.vb; break; }
+        case OP_BIND_UBO_SMALL: case OP_BIND_SSBO: {
+            p_bind_buf t; const p_bind_buf *b = bind_buf_rec(h.op, a, &t); int mark = h.op == OP_BIND_SSBO ? BIND_SSBO_SMALL : 0;
+            u.buf = (p_bind_ubo_small){(uint16_t)(b->stage | mark), (uint16_t)b->index, (uint32_t)b->size, b->addr}; n = sizeof u.buf; break;
+        }
+        case OP_BIND_VATTR: vattr_rec(a, &u.at); n = offsetof(p_bind_vattr, st) + 4 * (size_t)u.at.n; break;
+        case OP_BIND_VSTREAM: u.st.first = BIND_VSTREAM_SMALL; u.st.n = h.arg & 31; n = offsetof(p_bind_vstream, st) + 4 * (size_t)u.st.n; memcpy(u.st.st, a, 4 * (size_t)u.st.n); break;
+    }
+    op_hdr w = {h.op, 0, (uint32_t)((sizeof w + n + 7) & ~(size_t)7)};
+    memset(dst, 0, w.size); memcpy(dst, &w, sizeof w); memcpy(dst + sizeof w, &u, n);
+}
+
 int cap_rec_fields(uint32_t op, uint8_t *payload, uint32_t size, const cap_ops *ops, void *ctx) {
     uint64_t plen = size >= 8 ? size - 8 : 0; int ok = 1;
     switch (op) {

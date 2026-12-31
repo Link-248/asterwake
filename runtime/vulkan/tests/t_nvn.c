@@ -1671,9 +1671,9 @@ int main(void) {
         EXPECT("its handle is the draw record", 1, (const uint8_t *)hd == m && rh.op == OP_DRAW_IDX);
         EXPECT("draw read back: count, base vertex, no indirect address", 1, d->count == 36 && d->base_vertex == 5 && d->ibuf == 0x10000 && !d->ind && !d->mdi_cnt);
         // No record of a common call may be longer than the driver's own command (its functions of SDK 21 run in an emulator): games size heaps by them
-        {   struct { const char *what; size_t max; } own[8] = {{"DrawElements", 24}, {"DrawArrays", 16}, {"DrawArraysInstanced", 24}, {"DrawArraysInstanced with a base instance", 28}, {"DrawElementsInstanced", 44}, {"BindVertexStreamState of 4", 32}, {"BindTexture on a Switch 2", 16}, {"BindStorageBuffer", 24}};
-            NVNvertexStreamState vs4[4]; for (int i = 0; i < 4; i++) { P(nvnVertexStreamStateSetDefaults)(&vs4[i]); P(nvnVertexStreamStateSetStride)(&vs4[i], 12 + 4 * i); P(nvnVertexStreamStateSetDivisor)(&vs4[i], i == 3 ? 2 : 0); }
-            for (int k = 0; k < 8; k++) {
+        {   struct { const char *what; size_t max; } own[11] = {{"DrawElements", 24}, {"DrawArrays", 16}, {"DrawArraysInstanced", 24}, {"DrawArraysInstanced with a base instance", 28}, {"DrawElementsInstanced", 44}, {"BindVertexStreamState of 4", 24}, {"BindTexture on a Switch 2", 16}, {"BindStorageBuffer", 16}, {"BindUniformBuffer", 16}, {"BindVertexBuffer", 16}, {"BindVertexAttribState of 3", 24}};
+            uint32_t at3[3] = {0x11, 0x2200, 0x33000000}; NVNvertexStreamState vs4[4]; for (int i = 0; i < 4; i++) { P(nvnVertexStreamStateSetDefaults)(&vs4[i]); P(nvnVertexStreamStateSetStride)(&vs4[i], 12 + 4 * i); P(nvnVertexStreamStateSetDivisor)(&vs4[i], i == 3 ? 2 : 0); }
+            for (int k = 0; k < 11; k++) {
                 P(nvnCommandBufferAddCommandMemory)(&c2, &mp, 0, sizeof m); P(nvnCommandBufferBeginRecording)(&c2);
                 int sw2 = g_nvn2_calls;
                 switch (k) {
@@ -1685,6 +1685,9 @@ int main(void) {
                 case 5: P(nvnCommandBufferBindVertexStreamState)(&c2, 4, vs4); break;
                 case 6: g_nvn2_calls = 1; P(nvnCommandBufferBindTexture)(&c2, NVN_SHADER_STAGE_FRAGMENT, 3, (NVNtextureHandle)(0x1ff00000u | 1234)); g_nvn2_calls = sw2; break;
                 case 7: P(nvnCommandBufferBindStorageBuffer)(&c2, NVN_SHADER_STAGE_FRAGMENT, 5, 0x7f0000020000, 1 << 20); break;
+                case 8: P(nvnCommandBufferBindUniformBuffer)(&c2, NVN_SHADER_STAGE_COMPUTE, 13, 0xffff12345600, 65536); break;
+                case 9: P(nvnCommandBufferBindVertexBuffer)(&c2, 15, 0xfffffffffffc, (1u << 27) - 1); break;
+                case 10: P(nvnCommandBufferBindVertexAttribState)(&c2, 3, (const NVNvertexAttribState *)at3); break;
                 }
                 size_t used = P(nvnCommandBufferGetCommandMemoryUsed)(&c2); P(nvnCommandBufferEndRecording)(&c2);
                 printf("  %s: %zu bytes, at most %zu\n", own[k].what, used, own[k].max); EXPECT("record no longer than allowed", 1, used <= own[k].max);
@@ -1696,6 +1699,16 @@ int main(void) {
                 if (k == 5) { const p_bind_vstream *r = vstream_rec(a, &t3); ok = r->first == 0 && r->n == 4 && !memcmp(r->st, vs4, sizeof vs4); }
                 if (k == 6) { uint32_t w = 0x1ff00000u | 1235; memcpy(m + 12, &w, 4); const p_bind_handles *r = bind_rec(h.op, a, &t4); ok = h.op == OP_BIND_TEX1 && r->first == 3 && r->n == 1 && r->stage == NVN_SHADER_STAGE_FRAGMENT && r->h[0] == w; }   // (patched where the driver keeps it)
                 if (k == 7) { const p_bind_buf *r = bind_buf_rec(h.op, a, &t5); ok = h.op == OP_BIND_SSBO && r->stage == NVN_SHADER_STAGE_FRAGMENT && r->index == 5 && r->addr == 0x7f0000020000 && r->size == 1 << 20; }
+                if (k == 8) { const p_bind_buf *r = bind_buf_rec(h.op, a, &t5); ok = h.op == OP_BIND_UBO_SMALL && r->stage == NVN_SHADER_STAGE_COMPUTE && r->index == 13 && r->addr == 0xffff12345600 && r->size == 65536; }
+                if (k == 9) { p_bind_vbuf t6; const p_bind_vbuf *r = vbuf_rec(h.op, a, &t6); ok = h.op == OP_BIND_VBUF1 && r->first == 15 && r->n == 1 && r->r[0].address == 0xfffffffffffc && r->r[0].size == (1u << 27) - 1; }
+                if (k == 10) { p_bind_vattr t7; const p_bind_vattr *r = vattr_rec(a, &t7); ok = h.op == OP_BIND_VATTR && r->first == 0 && r->n == 3 && !memcmp(r->st, at3, sizeof at3); }
+                if (h.arg) {   // what a capture writes for it reads back the same
+                    _Alignas(8) uint8_t w[CAP_WIDEN_MAX(64)], w2[64]; op_hdr l; cap_widen(w, m); memcpy(&l, w, sizeof l); memcpy(w2, m, h.size); ok &= !l.arg && l.op == h.op && l.size > h.size && l.size <= CAP_WIDEN_MAX(h.size);
+                    if (k == 5) { p_bind_vstream x, y; ok &= !memcmp(vstream_rec(w + 8, &x)->st, vstream_rec(w2 + 8, &y)->st, sizeof vs4); }
+                    if (k == 7 || k == 8) { p_bind_buf x, y; ok &= !memcmp(bind_buf_rec(l.op, w + 8, &x), bind_buf_rec(h.op, w2 + 8, &y), sizeof x); }
+                    if (k == 9) { p_bind_vbuf x, y; ok &= !memcmp(vbuf_rec(l.op, w + 8, &x)->r, vbuf_rec(h.op, w2 + 8, &y)->r, sizeof *x.r); }
+                    if (k == 10) ok &= !memcmp(((const p_bind_vattr *)(w + 8))->st, at3, sizeof at3) && ((const p_bind_vattr *)(w + 8))->n == 3;
+                }
                 EXPECT("record read back as it was given", 1, ok);
             }
             p_draw far = {.prim = 4, .first = 1 << 20, .count = 3, .instances = 1}; p_draw_small ds; EXPECT("a first vertex past 20 bits takes the long record", 0, draw_small(&far, &ds));
@@ -1883,7 +1896,7 @@ int main(void) {
         }
         printf("(first broken slot size %d)\n", first_bad);
         EXPECT("slotted lists replay whole after the next slot is recorded", 0, broken);
-        EXPECT("lists of 56..504 bytes stay in their 512 (no host segment)", (504 - 56) / 8 + 1, jumps_fit);
+        EXPECT("lists of 48..504 bytes stay in their 512 (no host segment)", (504 - 48) / 8 + 1, jumps_fit);
         P(nvnCommandBufferFinalize)(&c3); P(nvnMemoryPoolFinalize)(&mp);
     }
     // 5b''. Host segment sizes (hostseg_size), as Super Mario Odyssey grants 512 bytes from an empty pool before recording: such a grant gets a HOSTSEG_SMALL segment; a recording

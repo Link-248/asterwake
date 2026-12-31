@@ -437,10 +437,12 @@ static void cap_seg_write(uint32_t idx) {
         if (h.op == OP_END || h.op == OP_JUMP) break;
         if (n > (256u << 20)) { cap_fail("a segment longer than 256 MiB without END"); break; }
     }
-    uint8_t *b = malloc(8 + n); uint32_t hd[2] = {idx, (uint32_t)n}; memcpy(b, hd, 8); memcpy(b + 8, p, n);
-    for (size_t o = 0; o < n;) {
-        op_hdr h; memcpy(&h, b + 8 + o, 8);
-        g_cap_orig = p + o + 8; CAP_WHERE(b + 8 + o + 8, "op %u (%u bytes) at +%zu of segment %u", h.op, h.size, o, idx);
+    uint8_t *b = malloc(8 + CAP_WIDEN_MAX(n));
+    size_t o = 0;
+    for (size_t from = 0; from < n;) {
+        op_hdr h; memcpy(&h, p + from, 8);
+        const uint8_t *orig = p + from; from += h.size; cap_widen(b + 8 + o, orig); memcpy(&h, b + 8 + o, 8);
+        g_cap_orig = orig + 8; CAP_WHERE(b + 8 + o + 8, "op %u (%u bytes) at +%zu of segment %u", h.op, h.size, o, idx);
         // Resolve on the capture copy. The original may be submitted again.
         if (h.op == OP_MESSAGE_RESET && (h.size != 8 + sizeof(p_msg_reset) ||
             !nvn_resolve_message_reset((p_msg_reset *)(b + 8 + o + 8)))) {
@@ -473,7 +475,8 @@ static void cap_seg_write(uint32_t idx) {
         o += h.size;
     }
     g_cap_orig = NULL; CAP_WHERE(NULL, "-");
-    cap_put(&g_cap_w, CAP_SEGM, g_cap_cur_submit, b, 8 + n, 0); free(b); g_cap_segs++;
+    uint32_t hd[2] = {idx, (uint32_t)o}; memcpy(b, hd, 8);
+    cap_put(&g_cap_w, CAP_SEGM, g_cap_cur_submit, b, 8 + o, 0); free(b); g_cap_segs++;
 }
 
 // ---------- Images whose content only the GPU has ----------

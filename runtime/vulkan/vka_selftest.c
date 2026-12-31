@@ -17,7 +17,7 @@
 
 void mtl_pso_line(char *out, size_t n);   // vka_pso.c
 static uint8_t *rec(uint8_t *p, uint32_t op, const void *a, uint32_t n) {
-    op_hdr h = {op, (8 + n + 7) & ~7u}; memcpy(p, &h, 8); if (n) memcpy(p + 8, a, n); memset(p + 8 + n, 0, h.size - 8 - n); return p + h.size;
+    op_hdr h = {(uint16_t)op, 0, (8 + n + 7) & ~7u}; memcpy(p, &h, 8); if (n) memcpy(p + 8, a, n); memset(p + 8 + n, 0, h.size - 8 - n); return p + h.size;
 }
 static void hue(double h, float c[4]) {
     double k[3] = {fmod(5 + h * 6, 6), fmod(3 + h * 6, 6), fmod(1 + h * 6, 6)};

@@ -82,6 +82,9 @@ typedef struct {
     int (*addr)(void *ctx, uint64_t *field, uint64_t len, int writable);
     int (*obj)(void *ctx, int kind, uint64_t *field, uint8_t *payload, uint32_t size);
 } cap_ops;
+// Copies the record at src to dst; a packed one (nvn_obj.h op_hdr) comes out as its long form, whose addresses have room for the capture's encoding. At most CAP_WIDEN_MAX bytes
+#define CAP_WIDEN_MAX(size) (2 * (size_t)(size))
+void cap_widen(uint8_t *dst, const uint8_t *src);
 // Walks one record (op, payload of size - 8 bytes); 0 = an op the walk does not know (the capture fails rather than write host pointers)
 int cap_rec_fields(uint32_t op, uint8_t *payload, uint32_t size, const cap_ops *ops, void *ctx);
 // The pointers inside a tex_t snapshot: mem (an address) and pool (a pool object)

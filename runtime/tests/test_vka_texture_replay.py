@@ -628,7 +628,7 @@ int vka_counter_source(uint64_t);
     + take('runtime/vulkan/vka_exec.c', 'rc_store_slot g_rc_slots g_rc_used g_rc_mu g_rc_live g_rc_store_lo g_rc_pages g_rc_unlogged vka_rc_unlogged vka_counter_source rc_touched rc_reserve '
           'vka_rc_transfer rc_store')
     + take('runtime/vulkan/vka_exec.c', 'rc_known')
-    + obj[obj.index("typedef struct { uint32_t op, size; } op_hdr;"):obj.index("// Payload (immediately follows op_hdr)")]
+    + obj[obj.index("typedef struct { uint16_t op, arg; uint32_t size; } op_hdr;"):obj.index("// Payload (immediately follows op_hdr)")]
     + next(line.split("//")[0] for line in obj.splitlines() if "} p_render_cond;" in line)
     + take('runtime/vulkan/vka_exec.c', 'memu_allowed')
     + take('runtime/vulkan/vka_exec.c', 'rc_side rc_block_ok')
@@ -646,16 +646,16 @@ int main(void) {
     rc_note(rc.addr + 16, RCK_TS, 0, 0, 0);
     gpu = G.buf = 1;
     g_rcg_copied = g_oq_head = 4;
-    op_hdr ops[] = {{OP_DRAW, 8}, {OP_BARRIER, 8}, {OP_RENDER_COND, 8}};
+    op_hdr ops[] = {{OP_DRAW, .size = 8}, {OP_BARRIER, .size = 8}, {OP_RENDER_COND, .size = 8}};
     assert(!rc_cond(&rc, (const uint8_t *)ops) && S.rc_cat == RCG_GPU && S.rc_slot == 3);
     S.rc_gpu = 0;
     ops[1].op = OP_RESOLVE_DEPTH;
     assert(!memu_allowed(ops[1].op));
     assert(!rc_cond(&rc, (const uint8_t *)ops) && S.rc_cat == RCG_GPU && S.rc_gpu);
     assert(S.rc_slot == 3 && !S.rc_inv);
-    op_hdr sub[] = {{OP_RESOLVE_DEPTH, 8}, {OP_END, 8}};
+    op_hdr sub[] = {{OP_RESOLVE_DEPTH, .size = 8}, {OP_END, .size = 8}};
     struct { op_hdr call; const op_hdr *addr; op_hdr next; } list =
-        {{OP_CALL, 16}, sub, {OP_RENDER_COND, 8}};
+        {{OP_CALL, .size = 16}, sub, {OP_RENDER_COND, .size = 8}};
     rc.mode = 0;
     assert(!rc_cond(&rc, (const uint8_t *)&list) && S.rc_cat == RCG_GPU && S.rc_inv);
     unsigned reject[] = {OP_CLEAR_DS, OP_DISPATCH, OP_COPY_B2B, OP_SET_RT};
@@ -1885,9 +1885,9 @@ typedef struct { op_hdr h; union { p_copy_b2t copy; p_wait_event event; const vo
 static uint8_t src;
 static tex_t texture;
 static uint32_t signal_word;
-#define COPY {{OP_COPY_B2T, sizeof(cmd)}, .copy = {.tex = &texture, .src = (uintptr_t)&src}}
-#define WAIT {{OP_WAIT_EVENT, sizeof(cmd)}, .event = {&signal_word, 0, 1}}
-#define END {{OP_END, 8}}
+#define COPY {{OP_COPY_B2T, .size = sizeof(cmd)}, .copy = {.tex = &texture, .src = (uintptr_t)&src}}
+#define WAIT {{OP_WAIT_EVENT, .size = sizeof(cmd)}, .event = {&signal_word, 0, 1}}
+#define END {{OP_END, .size = 8}}
 static void submit(const cmd *list) {
     job_t j = {J_SUB};
     int cap = 0, sq = stg_queue(1);
@@ -1950,7 +1950,7 @@ int main(int argc, char **argv) {
 int main(void) {
     setenv("DM_VK_STAGING_KEEP", "1", 1);
     cmd sub[] = {COPY, END};
-    cmd call = {{OP_CALL, sizeof(cmd)}, .call = sub};
+    cmd call = {{OP_CALL, .size = sizeof(cmd)}, .call = sub};
     cmd list[] = {call, WAIT, call, END};
     submit(list);
     src = 1;
@@ -1967,7 +1967,7 @@ int main(void) {
         run_fixture(self.staging_fixture() + r"""
 int main(int argc, char **argv) {
     setenv("DM_VK_STAGING_KEEP", argv[1], 1);
-    cmd plain[] = {{{OP_WAIT_SYNC, sizeof(cmd)}}, COPY, END};
+    cmd plain[] = {{{OP_WAIT_SYNC, .size = sizeof(cmd)}}, COPY, END};
     cmd waited[] = {WAIT, COPY, END};
     for (int i = 0; i < VKS_LEARN; i++) {
         g_stg_bytes = VKS_CAP;  // no room for the automatic copy in mode 2
