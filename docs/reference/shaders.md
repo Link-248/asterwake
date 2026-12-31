@@ -9,6 +9,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** `shader_rdhs.py` checks the record boundaries, both lengths and the number of three-byte metadata entries in versions 5, 8 and 10. Compressed records must end with the zlib stream. Loose programs keep their usual checks.
 - **Check:** `prepare/tests/test_split_rdhs.py` verifies stage order, exact bytes and keys, generation filtering and rejection of inconsistent records.
 
+### A length before each NVN section
+
+- **Symptom:** The search skips a single NVN program when four bytes separate the control section from its code.
+- **Cause:** The file gives the size of each section immediately before it. Searching only for adjacent code misses the second length.
+- **Fix:** The section table in `shader_generic.py` checks that both sizes fill the file and agree with the control section, including any declared trailing data.
+- **Check:** `prepare/tests/test_split_sized.py` covers bare and compressed records, missing or extra bytes and ordinary adjacent code.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

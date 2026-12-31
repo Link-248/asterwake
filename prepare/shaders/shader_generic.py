@@ -94,6 +94,13 @@ def gen_index(d):
     No search of gaps, and no candidate data copied here."""
     if len(d) < 16: return [] if d[:4] == b'HBH1' else None
     a, b, x, y = struct.unpack_from('<4I', d)
+    if d[4:8] == CTL_MAGIC and x == 1 and 0x760 <= a < 0x10000:   # a length before each NVN section
+        info = gen_ctl(d, 4)
+        if info and d[4 + info[0]:8 + info[0]] in (GFX_MAGIC, CS_MAGIC): return None   # ordinary adjacent code
+        k = 8 + a
+        if k > len(d): return []
+        n, = struct.unpack_from('<I', d, k - 4)
+        return [(4, a, k, n, None)] if k + n == len(d) else []
     if d[:4] == b'HBH1':   # the embedded NXGL offsets are relative to the block
         if len(d) < 0x40: return []
         start, size = struct.unpack_from('<II', d, 0x24)
@@ -139,7 +146,8 @@ def gen_indexed(d, ranges, label, budget, charged=()):
         ctl, code = view[c:c + own], view[k:k + n]
         if ctl[:4] != CTL_MAGIC or struct.unpack_from('<I', ctl, 4)[0] not in (0, 1): return []
         c1 = struct.unpack_from('<I', ctl, 0x700)[0]   # start of the constants within the code area
-        if struct.unpack_from('<I', ctl, 0x20)[0] != own or c1 and not 0x80 <= c1 <= n: return []
+        if c1 and not 0x80 <= c1 <= n: return []
+        if struct.unpack_from('<I', ctl, 0x20)[0] != own and gen_ctl(ctl, 0) != (own, n): return []
         st = gen_stage(ctl, code, False)   # includes the code length at control +0x704
         if not st or want and st != want: return []
         # In a tightly packed four-offset table the vertex code touches the pixel control.

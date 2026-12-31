@@ -1053,6 +1053,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 ## Shaders
 
 - The search reports a control section without code in an RDHS cache and skips compute work needed on the first frame. → [Compute records followed by metadata](../reference/shaders.md#compute-records-followed-by-metadata)
+- The search skips a single NVN program when four bytes separate the control section from its code. → [A length before each NVN section](../reference/shaders.md#a-length-before-each-nvn-section)
 - The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect. → [A program crosses a compressed block boundary](../reference/shaders.md#a-program-crosses-a-compressed-block-boundary)
 - A fresh scan finds shaders that a resumed scan misses. → [A resumed search skips a file the new reader can open](../reference/shaders.md#a-resumed-search-skips-a-file-the-new-reader-can-open)
 - the split finds no shaders, and the RomFS is one huge file with a short name (`42`) whose bytes look random past a table at its start (magic `CRA.`). → [One scrambled archive indexed by the NRO](../reference/shaders.md#one-scrambled-archive-indexed-by-the-nro)
