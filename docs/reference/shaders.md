@@ -16,6 +16,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** The section table in `shader_generic.py` checks that both sizes fill the file and agree with the control section, including any declared trailing data.
 - **Check:** `prepare/tests/test_split_sized.py` covers bare and compressed records, missing or extra bytes and ordinary adjacent code.
 
+### Pixel variations in a shared LZ4 block
+
+- **Symptom:** A TGP0 archive yields no shader programs and loose NHSHD members lack vertex and pixel pairs.
+- **Cause:** The directory addresses uncompressed bytes in one block. A loose search cannot associate several pixel stages with a single vertex stage.
+- **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` verifies the directory, pairs stages only inside the same member and keeps other valid stages unpaired.
+- **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

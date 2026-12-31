@@ -28,6 +28,7 @@ from shader_rdhs import rdhs
 from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_shaders, heaps_file, idrk_shaders, iga_shaders,
                               kt_file, linkdata_shaders, nlg_shaders, pdat_shaders, snowdrop_file, vbf_shaders, vfs3_shaders)
 from shader_retro import retro_file
+from shader_tgp import tgp
 from shader_unity import unity_shaders
 from shader_unreal import UE_IO, UE_LEGACY, _PAKS, close_paks, ue3_file, ue_io_shaders, ue_legacy_shaders
 from shader_zip import zip_shaders
@@ -215,7 +216,7 @@ def stream_empty(stream, head, path):
     # gen_loose also probes indexed data, gen_unmarked raw deflate at offsets named in the first 64 bytes.
     # Defer any possible probe to the original scan, with its file and search budgets intact.
     if split_config.GENERIC and not texture:
-        if len(prefix) < min(size, 64) or head[:4] in (b'HBH1', b'FZLC') or next(unmarked.offsets(prefix, size), None) is not None: return False
+        if len(prefix) < min(size, 64) or head[:4] in (b'HBH1', b'FZLC', b'TGP0') or next(unmarked.offsets(prefix, size), None) is not None: return False
         prefix += stream.read(unmarked.BACK - len(prefix))
         if raw_pieces.possible(prefix, size): return False
     # Read to EOF even for a texture so a short read or damaged frame still fails the scan.
@@ -263,6 +264,7 @@ def scan_partition(path, rel, head, found, trees):
 
 CONTAINERS = (
     rdhs,
+    tgp,
     chunked,
 )
 

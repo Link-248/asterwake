@@ -20,6 +20,8 @@ def read_container(d, label, found, readers):
     for reader in readers:
         lost = Lost()
         with lost.part(label):
-            if reader(d, label, found) is NotImplemented: continue
+            extra = reader(d, label, found)
+            if extra is NotImplemented: continue
+            return extra
         return lost.extra()
     return NotImplemented
