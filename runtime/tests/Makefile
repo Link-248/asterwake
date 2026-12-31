@@ -63,6 +63,7 @@ run: $(B)/t_android_share $(B)/t_android_used $(B)/t_oodle_stream $(B)/t_languag
 	$(B)/t_nifm online
 	$(B)/t_unopened
 	$(B)/t_altstack
+	$(B)/t_crash_stack
 	$(B)/t_bigstack
 	$(B)/t_condvar
 	$(B)/t_arbitrate_lock
@@ -379,6 +380,9 @@ $(B)/t_bigstack: t_bigstack.c ../guest/hle_bigstack.c ../guest/hle.h ../base/dm.
 	$(CLANG) -O1 -Wall -Wno-unused-function $(GINC) -o $@ t_bigstack.c ../guest/hle_bigstack.c
 $(B)/t_altstack: t_altstack.c t_altstack_stub.c ../guest/crash.c ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -Wno-unused-function $(GINC) -o $@ t_altstack.c t_altstack_stub.c ../guest/crash.c
+run: $(B)/t_crash_stack
+$(B)/t_crash_stack: t_crash_stack.c t_altstack_stub.c ../guest/crash.c ../base/dm.h $(GAME_H) | $(B)
+	$(CLANG) -O1 $(GINC) -o $@ t_crash_stack.c t_altstack_stub.c
 $(B)/t_stall_dump: t_stall_dump.c t_altstack_stub.c ../guest/crash.c ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 $(GINC) -o $@ t_stall_dump.c t_altstack_stub.c
 $(B)/t_svc_dump: t_svc_dump.c t_condvar_stub.c ../guest/hle_thread.c ../base/dm.h $(GAME_H) | $(B)
