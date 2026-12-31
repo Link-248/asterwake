@@ -1,4 +1,4 @@
-# kind: evidence  Kirby and the Forgotten Land - Nintendo Switch 2 Edition shaders: the Star-Crossed World add-on's and program 0's (both in the RomFS it reads) (BNSH / BAHS in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Kirby and the Forgotten Land - Nintendo Switch 2 Edition shaders: the Star-Crossed World add-on's and program 0's (both in the RomFS it reads) (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 vs_gfx.bin	0	vertex	8e527b35495c6051	/aoc/romfs/gfx/Actor/Chara/Alligator/FigureModel.bfres.cmp#BNSH@0x64000#var0

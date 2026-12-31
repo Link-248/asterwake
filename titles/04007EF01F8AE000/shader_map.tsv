@@ -1,4 +1,4 @@
-# kind: evidence  Fire Emblem Fortune's Weave shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Fire Emblem Fortune's Weave shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 ps_effect.bin	0	pixel	0e53c2c12e736df0	/Effect/Particle/ArtsBmapAna.ptcl.zst#BNSH@0x31d000#var0

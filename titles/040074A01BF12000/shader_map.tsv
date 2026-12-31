@@ -1,4 +1,4 @@
-# kind: evidence  Donkey Kong Bananza shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Donkey Kong Bananza shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 cs_effect.bin	0	compute	56493833ce173d1b	/Effect/AmiiboNPCParts.Nin_Ounce_NVN2.esetb.byml.zs#BNSH@0x26000#var0

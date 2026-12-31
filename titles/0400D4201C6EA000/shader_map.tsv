@@ -1,4 +1,4 @@
-# kind: evidence  Mario Tennis Fever shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Mario Tennis Fever shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 ps_effect.bin	0	pixel	35a3f7f3ae63b3fd	/42/effect/nxt/add/ring.nptl/0#BNSH@0x17c000#var0

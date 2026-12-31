@@ -1,4 +1,4 @@
-# kind: evidence  Pokemon Pokopia shaders (GLSLC in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Pokemon Pokopia shaders (GLSLC in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 cs_main.bin	0	compute	3332bcb8ccf33d21	main#GLSLC@0x283f009

@@ -1,4 +1,4 @@
-# kind: evidence  Ocarina of Time shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Ocarina of Time shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 ps_effect.bin	0	pixel	22a72da0d0862466	/Effect/1668363661_3949112793_1261539663_C3C4_TT.Nin_Ounce_NVN2.vsetb.byml.zs#BNSH@0x15000#var0
