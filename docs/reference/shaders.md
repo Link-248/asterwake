@@ -212,6 +212,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Check both uniform tables, ranges and counts in physical order. Require the declared stage and lengths to agree with the record.
 - **Check:** `test_split_dbx` reverses the directory, mixes versions and breaks references, ranges and stage tags.
 
+### A BPAK shader archive has no visible records
+
+- **Symptom:** The scan misses the programs of a compressed SBC library.
+- **Cause:** Raw LZ4 blocks have no markers. Their sizes and offsets are stored after the payload.
+- **Fix:** Check the directory before loading any block. Decode one member at a time and check the stage number and both lengths against its program.
+- **Check:** `test_split_bpak` exercises graphics and compute, stage mismatches, bad dimensions, truncated headers and overlapping members.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
