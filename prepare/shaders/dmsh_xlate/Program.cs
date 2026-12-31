@@ -80,6 +80,7 @@ static class SwshXlate
         // c1 constant segment (the 0x100 bytes before the control segment in the shader package): the jump table of indirect jump BRX lives here (LDC c[1]); without it the translator cannot resolve jump targets and control flow goes wrong (particle shaders loop forever)
         public int QueryConstantBuffer1Size() => _c1.Length;
         public int[] QueryAmpereComputeC0Layout() => _job["nvn2_cs"] is JsonArray l ? l.Select(v => (int)v).ToArray() : null;
+        public int[] QueryAmpereComputePushBlocks() => _job["push_blocks"] is JsonArray l ? l.Select(v => (int)v).ToArray() : null;   // blocks 2 to 7, named only where a shader has any
         // A task / mesh program's layout (job "mesh", see the file header) and its GL depth constant
         public int[] QueryMeshShaderLayout() => _job["mesh"] is JsonArray m ? m.Select(v => (int)v).ToArray() : null;
         public int QueryMeshShaderTopology() => _job["mesh_topology"] is JsonNode mt ? (int)mt : 3;

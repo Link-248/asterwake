@@ -248,6 +248,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     // As AMapC0: push blocks, then 16-byte uniform/storage descriptors, then 8-byte combined and separate texture handles. Both canonical tables use 8-byte rows.
                     int push0 = (computeLayout[4] + 15) & ~15;
                     int push1 = computeLayout.Length > 7 ? (computeLayout[7] + 15) & ~15 : 0;
+                    foreach (int bytes in gpuAccessor.QueryAmpereComputePushBlocks() ?? [])
+                    {
+                        push1 += (bytes + 15) & ~15;
+                    }
+
                     int combinedBase = 0x10 + push0 + push1 + 0x10 * (computeLayout[0] + computeLayout[1]);
                     int separateBase = combinedBase + 8 * computeLayout[2];
                     Operand combined = Local();

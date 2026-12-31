@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 from test_dmsh_ampere_rules import EXIT, F, alu, cbuf, inst, load, fixture, spirv
 from test_dmsh_maxwell_rules import MASK, PT, RZ, signed
 import test_dmsh_maxwell_run as run
+from spv_caps import wide_image_atomics
 from test_dmsh_maxwell_run import HANDLE, HANDLE_WORD, OFFSETS, TEXEL, c3, to_half
 
 BACKGROUND = 0xaaaaaaaa
@@ -293,6 +294,23 @@ class Memory(unittest.TestCase):
                 if kind == 'load': self.assertEqual([shared[run.SINK + i] for i in range(n // 4)], [memory[at + i] for i in range(n // 4)])
                 elif kind == 'store': self.assertEqual(storage, memory | {at + i: words[i] for i in range(n // 4)})
                 else: self.assertEqual((shared[run.SINK], storage), (words[0], before | {at: words[1]}))
+
+    def test_push_blocks(self):
+        # Compute's c0: 4 bytes of block 0, 8 of block 1, 8 of block 2 and 20 of block 7, each from a 16-byte boundary, then one uniform slot. Block k is c24 + 0x100 k
+        layout = dict(nvn2_cs=[1, 0, 0, 0x70, 4, 0, 0, 8], push_blocks=[8, 0, 0, 0, 0, 20])
+        read = {0x10: ('c24', 0), 0x24: ('c24', 0x104 // 4), 0x34: ('c24', 0x204 // 4), 0x40: ('c24', 0x700 // 4), 0x50: ('c24', 0x710 // 4), 0x60: ('c0', 0x210 // 4)}
+        code = b''.join(inst(0xa02, i, 0, [*cbuf(at // 4, 0), (72, 4, 15)]) + shared_store(i, run.SINK + i) for i, at in enumerate(read)) + EXIT
+        ((mod, _),), _ = run.translate([code], arch='sm86', **layout)
+        shared, *_ = run.execute(mod, {word: 100 + i for i, word in enumerate(read.values())})
+        self.assertEqual([shared[run.SINK + i] for i in range(len(read))], [100 + i for i in range(len(read))])
+
+    def test_wide_image_maximum_through_a_register(self):
+        # SURED.D.MAX.U64 with its handle in a register that a constant fills: the same image as with the handle in the instruction
+        load_handle = inst(0xa02, 12, 0, [*cbuf(run.IMAGE, 2), (72, 4, 15)])
+        code = b''.join([*load(8), load_handle, inst(0x3a0, 0, 4, [(32, 8, 8), (64, 8, 12), (77, 3, 7), (84, 1, 1), (61, 3, 3), (73, 3, 2), (87, 4, 2)]), EXIT])
+        ((_, asm),), _ = run.translate_jobs([(code, 'cs', dict(arch='sm86'))], rewrite=wide_image_atomics)
+        self.assertRegex(asm, r'OpTypeImage %\d+ 2D .*R64ui')
+        self.assertEqual(asm.count('OpAtomicUMax'), 1)
 
     def test_uniform_global(self):
         # LDCG: one or two uniform registers from the address in a uniform pair plus a signed offset, and 0 where the uniform predicate says to skip it

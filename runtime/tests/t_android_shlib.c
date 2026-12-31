@@ -406,15 +406,15 @@ static void test_walk(void) {
     memcpy(&w, d + DMSH_C2_SAMP + 40, 4); CHECK(w == 11u << 20, "c2 sampler slot 5");
     s.tex[1][1] = 107 | 203u << 20;
     vka_drv_fill(&s, 1, 2, 1, d); memcpy(&w, d + DMSH_C2_TEX + 8, 4); CHECK(w == (7 | 3u << 20), "c2 of a pool reader holds the game's own IDs: %#x", w);
-    s.push.graphics[4] = 0x5a; vka_drv_fill(&s, 0, DMSH_PUSH_BANK, 0, d); CHECK(d[4] == 0x5a && vka_drv_size(0, DMSH_PUSH_BANK) == 6 * DMSH_PUSH_SIZE && !d[5 * DMSH_PUSH_SIZE], "push block");
+    s.push.graphics[4] = 0x5a; vka_drv_fill(&s, 0, DMSH_PUSH_BANK, 0, d); CHECK(d[4] == 0x5a && vka_drv_size(0, DMSH_PUSH_BANK) == 8 * DMSH_PUSH_SIZE && !d[5 * DMSH_PUSH_SIZE], "push block");
     uint32_t handle = 17;
     CHECK(nvn_push_write(&s.push, 0, 5 * DMSH_PUSH_SIZE, &handle, 4) && nvn_push_write(&s.push, 1, DMSH_PUSH_SIZE, &handle, 4), "push tables");
-    CHECK(!nvn_push_range(0, 6, 0, 4) && !nvn_push_range(1, 2, 0, 4) && !nvn_push_range(1, 1, UINT64_MAX, 4) &&
+    CHECK(nvn_push_range(0, 7, 0, 8) && nvn_push_range(1, 7, 0, 8) && !nvn_push_range(0, 8, 0, 4) && !nvn_push_range(1, 8, 0, 4) && !nvn_push_range(1, 1, UINT64_MAX, 4) &&
           !nvn_push_write(&s.push, 0, DMSH_PUSH_SIZE - 1, &handle, 4), "invalid push ranges");
     vka_drv_fill(&s, 1, DMSH_PUSH_BANK, 0, d);
-    CHECK(vka_drv_size(1, DMSH_PUSH_BANK) == 6 * DMSH_PUSH_SIZE && d[4] == 0x5a && !d[DMSH_PUSH_SIZE] && d[5 * DMSH_PUSH_SIZE] == 17, "pixel table");
+    CHECK(vka_drv_size(1, DMSH_PUSH_BANK) == 8 * DMSH_PUSH_SIZE && d[4] == 0x5a && !d[DMSH_PUSH_SIZE] && d[5 * DMSH_PUSH_SIZE] == 17, "pixel table");
     vka_drv_fill(&s, 5, DMSH_PUSH_BANK, 0, d);
-    CHECK(vka_drv_size(5, DMSH_PUSH_BANK) == 2 * DMSH_PUSH_SIZE && !d[4] && d[DMSH_PUSH_SIZE] == 17, "compute table");
+    CHECK(vka_drv_size(5, DMSH_PUSH_BANK) == 8 * DMSH_PUSH_SIZE && !d[4] && d[DMSH_PUSH_SIZE] == 17, "compute table");
     dmsh_vk_bind pushed = {.kind = DMSH_VK_KIND_IMG_UBO, .desc = 3, .count = 1, .reg = DMSH_PUSH_BANK - 3, .off = DMSH_PUSH_SIZE};
     n = vka_walk(&s, 5, &ec, &pushed, 0, 16, NULL, NULL, r, 32, NULL, why, sizeof why);
     CHECK(n == 1 && r[0].tid == 17 + s.tex_base, "compute image in second push block");

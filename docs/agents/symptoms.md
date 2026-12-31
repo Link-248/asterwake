@@ -1217,6 +1217,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android, Prepare) Metroid Prime 4: Beyond has 267,893 shaders to translate, about 1 h 45 min on the Thor by the rate of its first 21,000. → [The same program translated once for each of its names](../reference/shaders.md#the-same-program-translated-once-for-each-of-its-names)
 - (Android, Prepare) a game whose files name the same shader program many times (Metroid Prime 4: Beyond, 267,893 names of 77,226 programs) gets a library with a copy for each name, and the drawing parts step compiles each copy again. → [One drawing part and one stored copy for all names of a program](../reference/shaders.md#one-drawing-part-and-one-stored-copy-for-all-names-of-a-program)
 - (Android, Prepare, Turnip) Graphics advances very slowly. The same large pixel shader can take seconds to compile in each of several forms. → [Repeated pool searches in large pixel shaders](../reference/shaders.md#repeated-pool-searches-in-large-pixel-shaders)
+- (Switch 2) `[RED] invalid push constants block 7 at 0 + 0x8`, thousands of shaders not translated ("constant bank c[31], which is not this stage's buffer bank"), and graphics missing or a loading screen that never ends. → [Push constant blocks past the sixth, or compute's second](../reference/shaders.md#push-constant-blocks-past-the-sixth-or-computes-second)
 
 ## Game state
 
