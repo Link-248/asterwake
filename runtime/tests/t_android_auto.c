@@ -90,6 +90,17 @@ int main(void) {
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .a8xx = 1, .adreno = 840}, r, 24);
     CHECK((v = val(r, n, "DM_VK_RC_GPU")) && !strcmp(v, "1"), "Turnip on an Adreno 840: render conditions on the GPU");
 
+    // Mesh draws through compute lose geometry on the Adreno 850: the faster forms are off there with both drivers
+    static const char *const forms[] = {"DM_VK_MEMU_PAIR", "DM_VK_EARLY_OUT", "DM_VK_MEMU_MANY"};
+    CHECK(vka_auto_mesh_forms(740) && vka_auto_mesh_forms(840) && vka_auto_mesh_forms(0) && !vka_auto_mesh_forms(845) && !vka_auto_mesh_forms(850), "the faster mesh forms by chip");
+    for (int i = 0; i < 3; i++) for (int q = 0; q < 2; q++) {
+        int drv = q ? VKA_DRV_QCOM : VKA_DRV_TURNIP;
+        n = vka_auto_rules(&(vka_auto_in){.driver_id = drv, .a8xx = 1, .memu = 1, .adreno = 850}, r, 24);
+        CHECK((v = val(r, n, forms[i])) && !strcmp(v, "0"), "%s off on an Adreno 850, driver %d", forms[i], drv);
+        n = vka_auto_rules(&(vka_auto_in){.driver_id = drv, .a8xx = 1, .memu = 1, .adreno = 830}, r, 24);
+        CHECK(!val(r, n, forms[i]), "%s as elsewhere on an Adreno 830, driver %d", forms[i], drv);
+    }
+
     // Whole-number textures through one shader version drew dark noise in PRAGMATA: on nowhere
     CHECK(vka_auto_a740(0x43050a01u) && vka_auto_a740(0x43050b00u) && !vka_auto_a740(0x43051401u) && !vka_auto_a740(0x44050001u), "Adreno 740 by device ID");
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .a740 = 1}, r, 24);

@@ -12,6 +12,7 @@
 #include "vka_memu.h"
 #include "vka_memu_abi.h"
 #include "vka_memu_size.h"
+#include "vka_auto.h"
 #include "vka_memu_helpers_spv.h"
 #include "vka_spvpatch.h"
 #include "vka_pwlist.h"
@@ -98,15 +99,15 @@ static int many_fits(const vka_shader *s) {
     return ub * most <= l->maxPerStageDescriptorUniformBuffers && ub * most <= l->maxDescriptorSetUniformBuffers &&
            sb * most + 4 <= l->maxPerStageDescriptorStorageBuffers && sb * most + 4 <= l->maxDescriptorSetStorageBuffers && (ub + sb) * most + 4 <= l->maxPerStageResources;
 }
-int vka_memu_many_now(void) { return V.memu_many_can ? VKA_ENV("DM_VK_MEMU_MANY", 1) : 0; }
+int vka_memu_many_now(void) { return V.memu_many_can ? VKA_ENV("DM_VK_MEMU_MANY", vka_auto_mesh_forms(V.adreno)) : 0; }
 static vka_shader *memu_make_cs(vka_shader *s, int gl, int soa, int many, int trial) {
     if (many && !many_fits(s)) return NULL;
     char err[256] = ""; size_t nb = 0, fn = 0, on = 0;
     uint32_t *w = vka_shader_memu_words(s, &nb, err, sizeof err);
-    size_t en = 0; uint32_t *ew = w && VKA_ENV("DM_VK_EARLY_OUT", 1) && !vka_shader_cs_short() && (V.subgroup_ops & VK_SUBGROUP_FEATURE_VOTE_BIT) ? vka_spv_early(w, nb / 4, &en) : NULL;   // before the conversion: after it nothing says where the shader gives up (not with vka_spv_lanes32: half a workgroup must not leave before its barriers)
+    size_t en = 0; uint32_t *ew = w && VKA_ENV("DM_VK_EARLY_OUT", vka_auto_mesh_forms(V.adreno)) && !vka_shader_cs_short() && (V.subgroup_ops & VK_SUBGROUP_FEATURE_VOTE_BIT) ? vka_spv_early(w, nb / 4, &en) : NULL;   // before the conversion: after it nothing says where the shader gives up (not with vka_spv_lanes32: half a workgroup must not leave before its barriers)
     size_t vn = 0; uint32_t *vw = w && VKA_ENV("DM_VK_MEMU_VSTORE", 1) ? vka_spv_vstore(ew ? ew : w, ew ? en : nb / 4, &vn) : NULL;
     const struct { const uint32_t *w; size_t n; } form[3] = { { vw, vn }, { ew, en }, { w, nb / 4 } };
-    int may_pair = VKA_ENV("DM_VK_MEMU_PAIR", 1) && vka_shader_cs_64() && V.props.limits.maxComputeWorkGroupInvocations >= 64, paired = 0;
+    int may_pair = VKA_ENV("DM_VK_MEMU_PAIR", vka_auto_mesh_forms(V.adreno)) && vka_shader_cs_64() && V.props.limits.maxComputeWorkGroupInvocations >= 64, paired = 0;
     uint32_t *fz = NULL, *o = NULL;
     for (int i = 0; i < 3 && !o; i++) {   // (a rewrite that does not convert: the form before it)
         const uint32_t *x = form[i].w; size_t xn = form[i].n; if (!x) continue;

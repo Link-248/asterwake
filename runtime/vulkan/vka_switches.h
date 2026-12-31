@@ -139,7 +139,7 @@
     X(DM_VK_DS_FIRST_HERE,       1, live, tex, "", 0, "=0: a depth / stencil target's first content (its zero clear, a zero-shared image's new memory) goes through...") \
     X(DM_VK_DYN_FILTER,          1, live, draw, "", 0, "0 / 2: 1 skips dynamic state and pipeline binds equal to the last ones; 0 sets them at every draw; 2 sets...") \
     X(DM_VK_EAGER_TEX,           0, live, tex, "", 0, "1: a texture pool slot makes and uploads its texture when the slot is written, and the image cache keeps...") \
-    X(DM_VK_EARLY_OUT,           1, restart, shader, "", 0, "0: a mesh or task shader run through compute finishes a workgroup that draws nothing as the game wrote it") \
+    X(DM_VK_EARLY_OUT,           VKS_AT_USE, restart, shader, "", 0, "0: a mesh or task shader run through compute finishes a workgroup that draws nothing as the game wrote it") \
     X(DM_VK_EDGE_LATE_SKIP,      1, live, tex, "", 0, "1: skip the first late edge hashes of tracked compressed CPU textures under pressure or with block tracking on Strong or reduced detail on Normal") \
     X(DM_VK_FIRST_GROUP,         0, live, draw, "", 0, "1: a compute dispatch whose first workgroup resets what the others add to runs that workgroup before them (docs/reference/shaders.md, A counter that the first workgroup resets...)") \
     X(DM_VK_HALF_EVEN,           0, restart, shader, "", 0, "1: half floats are rounded to the nearest as on the consoles, where the driver would cut them off; 2: whole numbers made floats; 3: both") \
@@ -335,8 +335,8 @@
     X(DM_VK_MEMU_BENCH,          VKS_AT_USE, restart, shader, "", 0, "1: runs a compute benchmark once the Vulkan device is made and logs mesh bench: lines: first the invocations...") \
     X(DM_VK_MEMU_LIB,            VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dmsh_vk.lib> t_android_memu: converts every task and mesh module of that library to compute (both GL depth...") \
     X(DM_VK_MEMU_OUT,            VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dir>: with DM_VK_MEMU_LIB, t_android_memu writes each module (folded) and its converted forms there (keep...") \
-    X(DM_VK_MEMU_MANY,           1, live, shader, "", 0, "1: up to 32 draws of one mesh or task shader share one compute dispatch, each workgroup picking its draw's buffers, once its pipeline is made. 2: makes the pipeline at once (tests)") \
-    X(DM_VK_MEMU_PAIR,           1, restart, shader, "", 0, "0: a mesh or task shader run through compute has one of its 32-lane workgroups in a 64-lane one, half of it empty") \
+    X(DM_VK_MEMU_MANY,           VKS_AT_USE, live, shader, "", 0, "1: up to 32 draws of one mesh or task shader share one compute dispatch, each workgroup picking its draw's buffers, once its pipeline is made. 2: makes the pipeline at once (tests)") \
+    X(DM_VK_MEMU_PAIR,           VKS_AT_USE, restart, shader, "", 0, "0: a mesh or task shader run through compute has one of its 32-lane workgroups in a 64-lane one, half of it empty") \
     X(DM_VK_MEMU_PRODUCERS,     1, live, shader, "", 0, "Skip distribution, mesh work and draws missing a required dispatch. 0 restores the previous recording path.") \
     X(DM_VK_MEMU_SHARE,          0, restart, shader, "", 0, "1: a mesh shader that writes the primitive's number is drawn with shared vertices where the pixel shader does not read it") \
     X(DM_VK_MEMU_SINK,           VKS_AT_USE, env, shader, "", 0, "0 disables moving guest memory loads closer to their uses during task and mesh conversion.") \
