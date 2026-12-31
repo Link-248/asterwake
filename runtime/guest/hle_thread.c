@@ -662,7 +662,7 @@ static void thread_exit(thr_t *t) {
     t->exit_ns = now_ns(); t->exit_tick = dm_thread_tick_fn ? dm_thread_tick_fn() : 0;
     // No logging here: the exit happens on the guest thread's own stack (some are only a dozen or so KiB), and a printf with floating point would blow the stack (real-device smoke test: SIGBUS when LibcurlResolver exits, backtrace fprintf → __dtoa). Only the time is recorded, and it is printed later in the state dump
     pthread_mutex_lock(&G);
-    t->exited = 1;
+    t->exited = 1; t->paused = 0; atomic_store(&t->svc_regs, NULL);   // ExitThread never calls thr_svc_leave. Its gate frame dies with the pthread.
     if (t->pause_req) pthread_cond_broadcast(&t->pcv);
     wake_sync_waiters(t);
     pthread_setspecific(g_keythr, NULL);

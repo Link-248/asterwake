@@ -80,6 +80,12 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Cause:** a thread entered a blocking SVC after the dump saw no gate frame. The stack scan found the new frame but the register print still read x19 through the old null pointer. A frame could also disappear before the print.
 - **Fix:** `svc_frames` in `hle_thread.c` copies the stack pointer and registers from the same frame through the kernel and checks that the wait still owns that frame. The print uses only the copy.
 - **Check:** `t_svc_dump` enters a wait between reads, checks a stable frame and supplies an unreadable frame.
+### A pause inside ExitThread
+
+- **Symptom:** a collector reading registers after a worker exits can get stale registers or fault in `ctx_fill`.
+- **Cause:** `SetThreadActivity` can acknowledge a pause in the gate for `ExitThread`. That call never returns through `thr_svc_leave`. The thread handle stayed open with its paused flag set and its frame pointing into a retired pthread stack.
+- **Fix:** `thread_exit` clears the paused flag and frame under the scheduler lock before signalling waiters. `GetThreadContext3` then returns InvalidState for the ended thread.
+- **Check:** `t_thread_activity` reads a known register during the pause, joins the worker and tries again through the same open handle.
 
 ### SVCs leave the stack below sp untouched
 
