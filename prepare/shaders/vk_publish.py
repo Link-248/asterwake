@@ -48,6 +48,14 @@ def reflection_counts(results):
 # Take the summary before releasing results. A retry after the write needs only the library.
 
 
+def write_status(results):
+    try:
+        with open(os.path.join(out, '_vk_build.json'), 'w') as f: f.write(json.dumps([{'key': k, 'st': st, 'err': e} for k, st, e, _ in results]))
+    except PermissionError as e:
+        if not os.environ.get('DMSH_VK_REQUIRE_ALL'): raise   # shader_layer.py reads it: without it every shader made during play would count as failed
+        print(f'the list of results was not written: {e}', flush=True)
+
+
 def publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release):
     progress('library')
     _bad = [r for r in results if r[1] != 'ok']
@@ -89,7 +97,8 @@ def publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release
         for key, st, _, r in results:
             if st == 'ok':
                 for variant, _, _, _, data in r[1]: open(os.path.join(out, 'spv', key + (f'_{variant}' if variant else '') + '.spv'), 'wb').write(data)
-    if not release:   # the temporary split is packed from the binary and its stamp, never the tools' reflection index
+    # index.json is for a computer's tools: a phone has none, and one with its games on a memory card could not write it (EPERM)
+    if not release and sys.platform != 'android':   # the temporary split is packed from the binary and its stamp, never the tools' reflection index
         stage('writing the shader library\'s index')
         def index_item(k, v):
             """'"<key>":<reflection>' as json.dumps of the whole index writes it; a shader kept from an older library has its stage and that library's version, not its whole reflection"""
@@ -105,7 +114,7 @@ def publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release
             for k, st, _, r in results:
                 if st == 'ok': f.write(_sep + index_item(k, refl_of(r[0]))); _sep = ','
             f.write('}}')
-    with open(os.path.join(out, '_vk_build.json'), 'w') as f: f.write(json.dumps([{'key': k, 'st': st, 'err': e} for k, st, e, _ in results]))
+    write_status(results)
     # The new library read back and every entry hashed (prepare_shaders.py keeps the hashes)
     progress('check')
     stage(f'checking the shader library ({len(results):,} shaders)')
