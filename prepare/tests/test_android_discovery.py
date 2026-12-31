@@ -266,7 +266,14 @@ class Discovery(unittest.TestCase):
                 args = [stand, '--out', out, mode, '--in-process', '--no-shaders', '--program', '1', '--version', '0']
                 rc = pack_android.run_in_process(REPO / 'prepare/pack/pack_android.py', args, {'DM_GAME': f'{EDITION:016X}'}, log)
                 self.assertEqual(rc, 0, log.read_text()[-1500:])
+            raw = (gamedump.program_dir(stand, 1)[1] / 'exefs/main').read_bytes()   # its code mods, from the same survey
+            patch = self.root / (raw[0x40:0x60].hex() + '.ips'); patch.write_bytes(b'PATCH' + bytes.fromhex('002100 0001 ff') + b'EOF')
+            args = [stand, '--out', self.root / 'modded', '--in-process', '--no-shaders', '--program', '1', '--version', '0', '--mod-patches', f'main={patch}']
+            rc = pack_android.run_in_process(REPO / 'prepare/pack/pack_android.py', args, {'DM_GAME': f'{EDITION:016X}'}, log)
+            self.assertEqual(rc, 0, log.read_text()[-1500:])
         rows = (out / 'pack.tsv').read_text().splitlines()
+        self.assertEqual((self.root / 'modded/pack.tsv').read_text().splitlines(), rows)
+        self.assertNotEqual((self.root / 'modded/main.patched.bin').read_bytes(), (out / 'main.patched.bin').read_bytes())
         for row in (f'application\t{SWITCH:016X}', 'program\t1', f'title_id\t{EDITION:016X}',
                     f'romfs_program\t0\tgame.nup:update/{VER}/romfs', 'romfs_program\t1\tgame.nup:program/1/romfs',
                     f'aoc\t1\tgame.nup:addon/{SWITCH + 0x1001:016x}/romfs'):
