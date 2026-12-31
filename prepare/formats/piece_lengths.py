@@ -52,11 +52,12 @@ def search(find, data, *args):
 
 
 def frame_starts(data, start, end):
-    """All GEN_STREAMS offsets in a window, or None for the ordinary merged searches."""
+    """Offsets and the next unsearched byte, or None for the portable search."""
     if not (lib := native()): return None
     starts = (ctypes.c_size_t * 256)()
     n = search(lib.nx_piece_frames, data, start, end, starts, len(starts))
-    return starts[:n] if n >= 0 else None
+    if n == -2: return starts[:], starts[-1] + 1   # full batch, resume after its last match
+    return (starts[:n], end) if n >= 0 else None
 
 
 class Source:

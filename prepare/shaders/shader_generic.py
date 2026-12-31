@@ -442,9 +442,10 @@ def gen_stream_starts(d):
     """Merge the four searches within each window so none reads pages the others have already given back.
     A stream magic is at most four bytes long and never overlaps itself. Count it where it starts."""
     for a, b in search_windows(d):
-        if (starts := piece_lengths.frame_starts(d, a, b)) is not None:
+        while a < b and (batch := piece_lengths.frame_starts(d, a, b)) is not None:
+            starts, a = batch
             yield from starts
-            continue
+        if a == b: continue
         end = min(b + 3, len(d))
         for i in heapq.merge(*(map(re.Match.start, r.finditer(d, a, end)) for r in GEN_STREAMS)):
             if i >= b: break

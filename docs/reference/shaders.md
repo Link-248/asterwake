@@ -23,6 +23,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` verifies the directory, pairs stages only inside the same member and keeps other valid stages unpaired.
 - **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents.
 
+### Large archives repeat the search for compressed data
+
+- **Symptom:** Scanning large files slows down when they contain many apparent stream headers, including chance matches in unrelated data.
+- **Cause:** Once the offset buffer filled, the native search discarded its matches. The portable search then repeated the work from the start of the window.
+- **Fix:** Return each full batch in order. Resume one byte after the last match, keeping both the buffer size and the mapped window unchanged.
+- **Check:** Compare every offset with the portable search at 255, 256 and 257 matches and over several batches. If the native helper becomes unavailable, the portable search must cover only the remaining bytes.
+
 ### Many small assets slow the search or force a whole-file allocation
 
 - **Symptom:** Preparation spends time on assets full of small integers. When a file cannot be mapped, the scan reads all of it into memory even though its apparent pieces end early.

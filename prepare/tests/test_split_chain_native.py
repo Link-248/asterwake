@@ -98,6 +98,41 @@ class NativeChains(unittest.TestCase):
             self.assertEqual(len(list(shader_generic.gen_stream_starts(b''.join(frames)))), len(frames))
             self.assertFalse(merge.called)
 
+    def test_sparse_streams_do_not_search_an_entire_file_twice(self):
+        # About one chance zlib prefix per 16 KiB. More than the native result
+        # array in total, with unaligned frame signatures among them.
+        data = bytearray(8 << 20)
+        for i in range(0, len(data), 16384):
+            data[i + 5:i + 7] = b'x\xda'
+        for i in range(1, 4):
+            pos = (i << 21) - i
+            data[pos:pos + 4] = b'\x28\xb5\x2f\xfd'
+        expected = sorted(m.start() for rx in shader_generic.GEN_STREAMS for m in rx.finditer(data))
+        with patch.object(shader_generic.heapq, 'merge', wraps=shader_generic.heapq.merge) as merge:
+            self.assertEqual(list(shader_generic.gen_stream_starts(data)), expected)
+            self.assertFalse(merge.called)
+
+    def test_dense_streams_continue_without_skips_or_duplicates(self):
+        markers = (b'x\x01', b'\x04\x22\x4d\x18', b'\x1f\x8b\x08', b'\x28\xb5\x2f\xfd')
+        for count in (255, 256, 257, 512, 513, 2049):
+            data = b''.join(markers[i % 4] for i in range(count))
+            with patch.object(piece_lengths, 'native', return_value=None):
+                expected = list(shader_generic.gen_stream_starts(data))
+            with patch.object(shader_generic.heapq, 'merge', wraps=shader_generic.heapq.merge) as merge:
+                self.assertEqual(list(shader_generic.gen_stream_starts(data)), expected)
+                self.assertFalse(merge.called)
+
+    def test_native_search_stops_after_the_first_batch(self):
+        data = b'x\x9c' * 513
+        # The portable reader must resume at the first unsearched byte, even
+        # if the helper disappears between batches or an old one reports -1.
+        original = piece_lengths.search
+        def first(find, data, start, *args):
+            return original(find, data, start, *args) if start == 0 else -1
+        with patch.object(piece_lengths, 'search', side_effect=first) as call:
+            self.assertEqual(list(shader_generic.gen_stream_starts(data)), list(range(0, len(data), 2)))
+            self.assertEqual([item.args[2] for item in call.call_args_list], [0, 511])
+
     def test_unaligned_tables_and_runs(self):
         rng = random.Random(51)
         parts = [raw_pieces.GLSLC[:1], raw_pieces.GLSLC[1:] + b'z' * 70, rng.randbytes(321)]
