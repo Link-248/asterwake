@@ -667,7 +667,7 @@ static void swap_destroy(int surface_too) {
     if (!V.dev) return;
     int idle = vka_queue_idle();
     if (surface_too) for (unsigned k = 0; k < NFRAME; k++) fsr_free(k);   // the window is gone (the queue is idle); a new one makes them at its own size
-    for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
+    for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { g_fr[i].held->presented--; vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
     for (uint32_t i = 0; i < g_nimg; i++) {
         vk.vkDestroySemaphore(V.dev, g_sdone[i], NULL); g_sdone[i] = VK_NULL_HANDLE;
         if (g_sview[i]) { vk.vkDestroyImageView(V.dev, g_sview[i], NULL); g_sview[i] = VK_NULL_HANDLE; }
@@ -952,7 +952,7 @@ static int present_one(const pq_item *it, int generated) {
         vka_tex_drop(im); return 0;
     }
     if (vka_hung()) { VRED_ONCE("GPU hang: nothing more is presented"); vka_tex_drop(im); return 0; }
-    if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
+    if (g_fr[k].held) { g_fr[k].held->presented--; vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (g_fsr.mid[k] && !fsr_wanted()) fsr_free(k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
     uint32_t idx; uint64_t t0 = now_ns();
     VkResult r = vk.vkAcquireNextImageKHR(V.dev, g_swap, 1000000000ull, g_fr[k].acq, VK_NULL_HANDLE, &idx);
@@ -1141,7 +1141,7 @@ static int present_one(const pq_item *it, int generated) {
                  (unsigned long long)it->ticket, gw_left, (unsigned long long)(gw_wait / 1000),
                  (unsigned long long)it->fence, (unsigned long long)wv[1], gw_restore);
     }
-    g_fr[k].held = im; g_fr[k].submitted = !r;
+    g_fr[k].held = im; g_fr[k].submitted = !r; if (im) im->presented++;   // no further CPU reads through this hold
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("present submission %d: a new swapchain for the next present", r);

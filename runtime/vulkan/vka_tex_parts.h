@@ -526,6 +526,12 @@ static inline uint64_t fb_bit(VkImage img) {
 VkImageAspectFlags view_aspect(const treg_ent *e, const vka_img *im);
 VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, VkFormat ovr, VkFormat *actual);
 int storage_able(const vka_img *im, VkFormat need);
+// The present thread publishes a slot only after it stops reading img and
+// views. Those holds still pin zold through the fence. Any other reader
+// blocks remaking the image in place. The caller already holds it once.
+static inline int storage_busy(const vka_img *im) {
+    return im->holds > 1 && im->holds - 1 > atomic_load_explicit(&im->presented, memory_order_acquire);
+}
 static inline int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) { return img_remake(im, cb, need, 1); }
 VkFormat img_view_learn_fmt(VkFormat need, vka_img *im);
 vka_fmt view_fmt(const treg_ent *e, const vka_img *im);

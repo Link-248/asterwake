@@ -271,3 +271,52 @@ static void region_writes(void) {
     #undef write_one
     free(g_reg_writes);
 }
+
+// A game can reacquire its first window texture before the third present slot
+// is reused. A submitted blit still owns the old image until its fence.
+static VkImage screen_source;
+static void screen_copy(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl,
+                        uint32_t n, const VkImageCopy *regions) {
+    assert(cb && src == screen_source && src != dst && n == 1 && regions->extent.width == 64);
+    assert(sl == VK_IMAGE_LAYOUT_GENERAL && dl == VK_IMAGE_LAYOUT_GENERAL);
+    screen_source = VK_NULL_HANDLE;
+}
+static VkResult screen_view(VkDevice dev, const VkImageViewCreateInfo *ci, const VkAllocationCallbacks *alloc, VkImageView *view) {
+    *view = (VkImageView)ci->image;
+    return VK_SUCCESS;
+}
+static void screen_reuse(void) {
+    sparse_setup();
+    vk.vkGetPhysicalDeviceImageFormatProperties = format_dense;
+    vk.vkCmdCopyImage = screen_copy;
+    vk.vkCreateImageView = screen_view;
+    tex_t t = {.serial = 42, .d = {.target = NVN_TEXTURE_TARGET_2D, .format = NVN_FORMAT_RGBA8,
+                                   .levels = 1, .width = 64, .height = 32, .depth = 1, .samples = 1}};
+    nvn_tex_layout(&t.d, &t.L);
+    vka_fmt f;
+    assert(vka_fmt_of(t.d.format, &f));
+    vka_img *im = img_create(&t, &f, 0);
+    assert(im && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT));
+    im->gpu_owned = im->inited = 1;
+    mtl_reg_tex(1, &t, NULL);
+    assert(vksm_put(&g_smap, t.serial, im));
+    VkImage first = screen_source = im->img;
+    vka_tex_ref(im);   // the reference held by the present slot
+    im->presented++;
+    vka_tex_ref(im);   // an additional CPU reader still blocks the remake
+    im->holds++;
+    assert(!img_storage_upgrade(im, vka_rp_cb(), VK_FORMAT_UNDEFINED) && im->img == first);
+    im->holds--;
+    vka_tex_drop(im);
+    assert(vka_tex_id_storage_pending(1));
+    VkImageView v = vka_tex_id_view(1, vka_rp_cb(), 1, VKA_VIEW_STORAGE, NULL);
+    assert(v && im->img != first && !screen_source && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT));
+    assert(im->holds == 1 && im->zold && im->zold->img == first && !destroyed);
+    vka_img *retired = NULL;
+    capture_retire = &retired;
+    im->presented--;
+    vka_tex_drop(im);
+    assert(!im->holds && !im->zold && retired && retired->img == first);
+    img_destroy(retired);
+    assert(destroyed == 1);
+}

@@ -232,6 +232,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "mip_exclusive")) mip_exclusive();
     else if (!strcmp(argv[1], "park_contents")) park_contents();
     else if (!strcmp(argv[1], "placed_update")) placed_update();
+    else if (!strcmp(argv[1], "screen_reuse")) screen_reuse();
     else if (!strcmp(argv[1], "buffer_log")) buffer_log();
     else if (!strcmp(argv[1], "buffer_expired")) buffer_expired(atoi(argv[2]));
     else if (!strcmp(argv[1], "pending_ids")) pending_ids();

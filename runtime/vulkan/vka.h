@@ -470,7 +470,7 @@ typedef struct vka_img {
     uint8_t store_named;     // a slot of the image table (binding 2) was written with a view of it: kept as long as a pool-named one after its release, then the slot is cleared
     int no_view;             // tries to remake it with another view format (sampled_need); VIEW_TRIES: refused, not tried again
     int no_storage;          // remaking it with storage use was refused (img_storage_upgrade): not tried again
-    int holds;               // references taken from outside the recording thread (vka_tex_acquire / vka_tex_ref: the present, frame generation, capture), which read img unlocked: the image is not remade while held (img_storage_upgrade)
+    int holds;               // readers outside the recording thread, including the present slots (vka_tex_acquire / vka_tex_ref)
     // Content from guest storage (vka_tex.c storage_mode): track = re-uploaded when the CPU writes its pages (write-protected after each upload, nvn_dirty.c),
     // stamp = the dirty-page generation taken before the last upload, span = the tracked pool range that holds the storage
     // (with the other fields of the prepare's scan, above)
@@ -518,7 +518,7 @@ typedef struct vka_img {
     uint32_t nsamp, novl; uint64_t ovl[4];
     uint8_t sup_again;       // made again for a texture whose image went as overwritten (vka_texover.c), and not drawn yet: sampled now, the rule was wrong (sup_regret)
     uint8_t gpu_again, gpu_pfb;   // the prune opener until redraw, then for delayed pool feedback only
-    _Atomic uint8_t gpu_history;  // ever read before a frame's first write (DM_VK_IMG_LOAD_GPU)
+    _Atomic uint8_t gpu_history, presented;   // read before a frame's first write; holds in present slots past the last CPU read
     // A soft texture's image (vka_soft.h, profile tex_soft): base counts the omitted levels, soft_saved their storage bytes (the stats' soft line)
     uint8_t soft; uint64_t soft_saved;
     uint8_t age_back;       // made again after it went by its age with RAM to spare (vktl_aged): it stays now

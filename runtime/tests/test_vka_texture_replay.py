@@ -2053,6 +2053,9 @@ int main(void) {
 """
         run_fixture(code, DM / "runtime/gpu/nvn_tex.c")
 
+    def test_screen_image_reused_during_present(self):
+        run_texture("screen_reuse")
+
     def test_buffer_pool_log(self):
         self.assertIn("ID 5 slot write", run_texture("buffer_log", capture=True))
 

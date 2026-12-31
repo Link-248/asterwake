@@ -525,7 +525,7 @@ int img_remake(vka_img *im, VkCommandBuffer cb, VkFormat need, int storage) {
     if ((!storage || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) && listed) return 1;
     if (!storage && (im->par || im->nkids)) return 0;
     if (im->par || im->nkids) { VRED_ONCE("texture serial %llu: a level child or its parent bound as a shader image needs remaking with storage use, which they do not take (vka_tex.c level_child): the binding reads as unbound", (unsigned long long)im->serial); return 0; }
-    if (!cb || (storage ? !storage_able(im, need) : im->no_view >= VIEW_TRIES || im->rs) || im->holds > 1) return 0;
+    if (!cb || (storage ? !storage_able(im, need) : im->no_view >= VIEW_TRIES || im->rs) || (storage ? storage_busy(im) : im->holds > 1)) return 0;
     tex_t t = {0}; t.serial = im->serial; t.mem = (uint8_t *)im->mem; t.d = im->d; if (storage || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE; t.L = im->L;
     g_imkind = im->gpu_owned || im->mode == ST_ZERO;
     vka_img *n = img_create(&t, &im->f, im->base);
