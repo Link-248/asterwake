@@ -28,7 +28,12 @@ def inputs(g):
     h = hashlib.sha256()
     for f in INPUT_TABLES:
         p = g.table(f)
-        h.update(f'game/{f}'.encode() + b'\0' + (p.read_bytes() if p.exists() else b'missing') + b'\0')
+        h.update(f'game/{f}'.encode() + b'\0')
+        if p.exists():
+            with p.open('rb') as table:
+                while block := table.read(1 << 20): h.update(block)
+        else: h.update(b'missing')
+        h.update(b'\0')
     h.update(profile_rows(g))
     return h.hexdigest()[:12]
 

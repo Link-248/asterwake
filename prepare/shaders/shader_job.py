@@ -4,12 +4,45 @@ import collections, mmap, os, re, struct, sys
 import dmsh_abi as abi, dmsh_ampere
 
 
+RECORD_LIMIT = 16 << 20   # largest record eligible for a reuse proof
+MARKER = re.compile(b'BTCDBTCD')
+
+
+def record_windows(fd, size):
+    """One mapped window with its base and local record offsets, including an end.
+    Look seven bytes ahead for split markers. Map back to the last marker too if
+    that record can still qualify for a proof. For larger records its local offset
+    can be negative. The absolute offsets still count them in the package index."""
+    window = int(os.environ.get('DM_PREPARE_WINDOW_MIB') or 64) << 20
+    last = None
+    for start in range(0, size, window):
+        end = min(size, start + window)
+        left = last if last is not None and start - last <= RECORD_LIMIT else start
+        base = left - left % mmap.ALLOCATIONGRANULARITY
+        pos = start if last is None else max(start, last + 8)
+        with mmap.mmap(fd, min(end + 7, size) - base, access=mmap.ACCESS_READ, offset=base) as data:
+            offsets = [m.start() for m in MARKER.finditer(data, pos - base)]
+            if last is not None: offsets.insert(0, last - base)
+            if not offsets: continue
+            last = base + offsets[-1]
+            if end == size: offsets.append(size - base)
+            if len(offsets) > 1: yield base, data, offsets
+
+
 def record_index(path):   # → (an open descriptor, the offsets of the package's records and its end): record k is bytes offsets[k]..offsets[k + 1]
-    # Scanned through a read-only mapping that is closed again, so no package stays in this process. Pokopia's ps_rdb.bin (4.25 GB) read and cut into its 105,118
-    # records left the process at 8.7 GB, and each fork then took 75 ms instead of 3 with the GIL held: one shader worker at a time (GitHub issue #1036)
-    fd = os.open(path, os.O_RDONLY); n = os.fstat(fd).st_size
-    if not n: return fd, [0]
-    with mmap.mmap(fd, n, access=mmap.ACCESS_READ) as m: return fd, [x.start() for x in re.finditer(b'BTCDBTCD', m)] + [n]
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        n = os.fstat(fd).st_size
+        offsets = []
+        for base, _, starts in record_windows(fd, n):
+            starts.pop()
+            if base: offsets.extend(base + a for a in starts)
+            else: offsets.extend(starts)
+        offsets.append(n)
+        return fd, offsets
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def load_pairs(game, package):

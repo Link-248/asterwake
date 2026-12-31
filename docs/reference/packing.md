@@ -289,6 +289,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Compare the proof tables before listing files and release the duplicate on a match. Leave an identical pending receipt in place after checking each result and any inherited checksum. Still sync the directory. Keep the keys and which came from an older library. A full build reads pixel inputs for the remaining vertex shaders from the checked results as before. Only a live build keeps the input lists for immediate use. Release the index once the work list is known.
 - **Check:** `test_prepare_reuse.Prepare.test_resume_releases_duplicate_proofs_before_listing_results` checks the first peak. `test_prepare_split_space.LibraryCheck.test_resuming_keeps_keys_without_result_headers` checks the second, older library keys and live pixel inputs.
 
+### Large shader packages fill memory before translation
+
+- **Symptom:** The progress count has yet to move, or remains at the number of saved results while the package is opened.
+- **Cause:** Checking the records and indexing them each touched a whole mapping, keeping gigabytes resident until it closed. The proof pass also kept the full shader map and each row’s source string.
+- **Fix:** Use the same bounded mapping for both passes. Include the seven bytes needed to recognize a split delimiter and the previous record while it can still qualify for a proof. Every delimiter counts, including an empty record. Stream the tables and retain only the key at each map location. Hash exactly the same table bytes and missing-file markers.
+- **Check:** `test_prepare_reuse.Prepare.test_package_index_and_proofs_use_the_same_bounded_windows` checks the mapping sizes, record numbering and proof across window boundaries. `test_split_generic.ZipRecords.test_structured_layout_package_reorder` checks layout keys when the package order changes.
+
 ### GPU preparation finishes and then starts again with the same driver
 
 - **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.

@@ -65,7 +65,7 @@ class Prepare(unittest.TestCase):
         with patch.object(split_config, 'KEY_SKIP', (0x770, 4)):
             key = shader_program.skey(bytes(ctl), code)
             path = self.root / 'ps_test.bin'
-            rows = {(path.name, 0): [path.name, '0', 'pixel', key, '/source']}
+            rows = {(path.name, 0): key}
             path.write_bytes(shader_program.package_record(ctl, code))
             first = shaders.record_hashes(self.root, rows)
             self.assertIn(key, first)
@@ -75,6 +75,28 @@ class Prepare(unittest.TestCase):
             self.assertNotEqual(shaders.record_hashes(self.root, rows)[key], first[key])
             path.write_bytes(shader_program.EMPTY_RECORD)
             self.assertFalse(shaders.record_hashes(self.root, rows))
+
+    def test_package_index_and_proofs_use_the_same_bounded_windows(self):
+        import mmap, shader_job
+        window = 1 << 20
+        ctl = bytearray(0x880)
+        struct.pack_into('<I', ctl, 0x20, len(ctl))
+        code = bytes(window + 9)
+        key = shader_program.skey(bytes(ctl), code)
+        record = shader_program.package_record(ctl, code)
+        path = self.root / 'ps_test.bin'
+        # The first delimiter straddles a window. The next record spans another one.
+        start = window - 3
+        at = start + len(shader_program.EMPTY_RECORD)
+        end = at + len(record)
+        path.write_bytes(bytes(start) + shader_program.EMPTY_RECORD + record + shader_program.EMPTY_RECORD + bytes(window))
+        rows = {(path.name, 1): key}
+        with patch.dict(os.environ, DM_PREPARE_WINDOW_MIB='1'), patch.object(mmap, 'mmap', wraps=mmap.mmap) as mapped:
+            fd, offsets = shader_job.record_index(path)
+            os.close(fd)
+            self.assertEqual(offsets, [start, at, end, path.stat().st_size])
+            self.assertEqual(shaders.record_hashes(self.root, rows), {key: shaders.signature(['ps', shaders.digest(record)])})
+            self.assertTrue(all(0 < c.args[1] <= 2 * window + mmap.ALLOCATIONGRANULARITY + 7 for c in mapped.call_args_list))
 
     def result(self, key):
         h = json.dumps(dict(key=key, inputs='old', st='ok', modules=[[0, 3, 3, 0]])).encode()
