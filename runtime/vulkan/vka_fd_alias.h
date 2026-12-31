@@ -16,6 +16,11 @@ static VkBufferUsageFlags vka_guest_usage(int bda) {
 }
 
 typedef struct { VkBuffer buf; VkDeviceMemory mem; void *mapped; int fd; } vka_fd_memory;
+// vka_ahb_alias.c: the same memory made as an Android shared buffer, where the probe chose that
+int vka_ahb_on(void);
+void vka_ahb_off(void);
+VkResult vka_ahb_create(vka_fns *f, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, VkDeviceSize n, int bda, vka_fd_memory *out);
+int vka_ahb_probe(vka_fns *f, VkDevice dev, uint32_t qf, const VkPhysicalDeviceMemoryProperties *mp, int bda, char *why, size_t whyn);
 
 static void vka_fd_destroy(vka_fns *f, VkDevice dev, vka_fd_memory *m) {
     if (m->fd >= 0) close(m->fd);
@@ -27,6 +32,7 @@ static void vka_fd_destroy(vka_fns *f, VkDevice dev, vka_fd_memory *m) {
 
 static VkResult vka_fd_create(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp,
                               VkDeviceSize n, int bda, vka_fd_memory *out) {
+    if (vka_ahb_on()) return vka_ahb_create(f, dev, mp, n, bda, out);
     *out = (vka_fd_memory){.fd = -1};
     if (!f->vkGetMemoryFdKHR || !f->vkGetPhysicalDeviceExternalBufferProperties) return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkPhysicalDeviceExternalBufferInfo qi = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO, .usage = vka_guest_usage(bda),
@@ -75,4 +81,11 @@ static int vka_fd_probe(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, const VkP
         munmap(at, n);
     } else snprintf(why, whyn, "alias reservation failed (errno %d)", errno);
     vka_fd_destroy(f, dev, &m); return ok;
+}
+// Exported memory where the driver has it (fd), else Android's shared buffers (ahb); why says what each answered
+static int vka_alias_probe(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, uint32_t qf, const VkPhysicalDeviceMemoryProperties *mp, int bda, int fd, int ahb, char *why, size_t whyn) {
+    vka_ahb_off(); snprintf(why, whyn, "no exported memory");
+    if (fd && vka_fd_probe(f, pd, dev, mp, bda, why, whyn)) return 1;
+    size_t at = strlen(why); if (!ahb || at + 3 > whyn) return 0;
+    memcpy(why + at, "; ", 3); return vka_ahb_probe(f, dev, qf, mp, bda, why + at + 2, whyn - at - 2);
 }
