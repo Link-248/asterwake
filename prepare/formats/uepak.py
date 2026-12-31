@@ -215,7 +215,7 @@ def city64(s):
 def nso_image(path):
     """A decompressed NSO image (prepare/formats/nso.py) and its (read-only start, data end); nso.Error (a ValueError) on a damaged file"""
     import nso
-    with open(path, 'rb') as f: m = nso.load(f.read(), path)
+    m = nso.read(path, open)
     return bytes(m.image), m.segments[1][0], len(m.image)
 
 class OodleHost:

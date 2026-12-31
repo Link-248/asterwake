@@ -275,6 +275,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Keep fixed-width tables packed and decode a range when a reader requests it. Index only the requested chunk type in mount order. Select stored blocks in the requested partition before sorting them.
 - **Check:** `test_uepak_iostore.py` reads a mixed library and a chunk above 4 GiB under a memory limit. The base and patch cases check that unchanged groups still come from the right supplier.
 
+### The survey runs out of memory loading a large program
+
+- **Symptom:** The process ends while reading the main module or an SDK library, before the survey can save its result.
+- **Cause:** The survey and shader readers kept the entire stored file, a slice of one segment, the decompressed segment and the memory image live together. A package reader may also allocate a buffer as large as each read.
+- **Fix:** Read the header and check all file ranges against the member length first. Read plain segments directly into their place in the image. Read a compressed segment in bounded pieces and release it before starting the next. Keep the same Horizon page, length and digest checks.
+- **Check:** `test_nso.Load.test_survey_streams_segments_into_the_image` bounds the extra memory above a plain image, compares a mixed LZ4 image and rejects a bad segment digest.
+
 ### GPU preparation finishes and then starts again with the same driver
 
 - **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.

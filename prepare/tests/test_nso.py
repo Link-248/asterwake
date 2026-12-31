@@ -59,6 +59,29 @@ def flags(d, set_=0, clear=0):
 
 
 class Load(unittest.TestCase):
+    def test_survey_streams_segments_into_the_image(self):
+        import profile_guess
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'main'
+            payload = bytes(range(256)) * 4096
+            segs = (payload, payload[::-1], payload)
+            path.write_bytes(make_nso(segs, (0, 0, 0)))
+            if not tracemalloc.is_tracing():
+                tracemalloc.start()
+                self.addCleanup(tracemalloc.stop)
+            tracemalloc.reset_peak()
+            before = tracemalloc.get_traced_memory()[0]
+            image, bid, sizes, bss = profile_guess.nso(path)
+            self.assertLess(tracemalloc.get_traced_memory()[1] - before, len(image) + (512 << 10))
+            path.write_bytes(make_nso(segs))
+            self.assertEqual(profile_guess.nso(path), (image, bid, sizes, bss))
+            self.assertEqual(image, b''.join(segs))
+            with path.open('r+b') as f:
+                f.seek(0xa0)
+                f.write(bytes(32))
+            with self.assertRaisesRegex(nso.Error, 'text segment.*SHA-256'):
+                profile_guess.nso(path)
+
     def test_nso(self):
         m = nso.load(make_nso())
         ro, data = page(len(TEXT)), page(page(len(TEXT)) + len(RO))

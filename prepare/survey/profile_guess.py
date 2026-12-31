@@ -44,7 +44,7 @@ def glsl_sources(img):
 def nso(path):
     """An NSO module: its three segments decompressed (the image without bss, prepare/formats/nso.py), build ID, segment sizes and bss size; nso.Error (a ValueError) on a damaged file"""
     import nso
-    m = nso.load(Path(path).read_bytes(), str(path))
+    m = nso.read(path, open)
     return m.image, m.build_id[:0x10].hex(), [sz for _, sz in m.segments], m.bss
 
 

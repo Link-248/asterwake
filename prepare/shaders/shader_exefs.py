@@ -155,4 +155,4 @@ def glslc_module(exefs):   # a module of the profile's that defines glslcCompile
 
 def nso_image(path):   # an NSO's image (prepare/formats/nso.py); nso.Error (a ValueError) on a damaged file
     import nso
-    with open(path, 'rb') as f: return bytes(nso.load(f.read(), path).image)
+    return bytes(nso.read(path, open).image)
