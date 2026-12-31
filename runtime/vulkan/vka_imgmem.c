@@ -192,8 +192,24 @@ static int spare_free(enum spare_action action) {
     if (drop) n += ahead_free(0, 0);
     return n + spare_free_tab(&g_sp, drop) + spare_free_tab(&g_sps, drop);
 }
+// Pressure can arrive during a slow driver free. Either this worker sees the
+// request before it goes idle, or the requester starts the next worker.
+enum { SP_WORKER = 1, SP_DROP = 2 };
 static _Atomic int g_sp_freeing;
-static void *spare_free_main(void *drop) { spare_free(drop ? SPARE_PRESSURE : SPARE_AGE); atomic_store(&g_sp_freeing, 0); return NULL; }
+static void *spare_free_main(void *arg) {
+    for (;;) {
+        int flags = atomic_exchange(&g_sp_freeing, SP_WORKER);
+        spare_free(flags & SP_DROP ? SPARE_PRESSURE : SPARE_AGE);
+        int busy = SP_WORKER;
+        if (atomic_compare_exchange_strong(&g_sp_freeing, &busy, 0)) return NULL;
+    }
+}
+static void spare_schedule(int drop) {
+    pthread_t th;
+    if (atomic_fetch_or(&g_sp_freeing, SP_WORKER | (drop ? SP_DROP : 0))) return;
+    if (pthread_create(&th, NULL, spare_free_main, NULL)) atomic_store(&g_sp_freeing, 0);   // (tried again at the next prune)
+    else pthread_detach(th);
+}
 // Called at each prune. drop: the system is short of memory. Freed on a thread of its own: giving back hundreds of MiB takes tens of ms
 void vka_imem_spare_tick(int drop, uint64_t room) {
     uint64_t now = now_ns();
@@ -202,10 +218,7 @@ void vka_imem_spare_tick(int drop, uint64_t room) {
     if (drop) due |= ready_held() || g_ba.n;
     atomic_store_explicit(&g_sp_room, !drop && (g_sp.n || g_sps.n) ? room : UINT64_MAX, memory_order_relaxed);
     pthread_mutex_unlock(&g_imu);
-    pthread_t th;
-    if (!due || atomic_exchange(&g_sp_freeing, 1)) return;
-    if (pthread_create(&th, NULL, spare_free_main, drop ? (void *)&g_sp_freeing : NULL)) atomic_store(&g_sp_freeing, 0);   // (tried again at the next prune)
-    else pthread_detach(th);
+    if (due) spare_schedule(drop);
 }
 // Include completed allocations made ahead of a draw. Outstanding requests own no memory yet.
 static uint64_t spare_bytes_locked(uint64_t *count) {

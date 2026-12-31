@@ -1889,6 +1889,9 @@ int main(void) {
     def test_empty_block_on_allocation_failure(self):
         run_replay("imem", "oom")
 
+    def test_pressure_during_spare_release(self):
+        run_replay("imem", "spare_pressure")
+
     def staging_fixture(self):
         worker = (DM / "runtime/vulkan/vka_worker.c").read_text()
         replay = whole(DM / "runtime/vulkan/vka_exec.c")

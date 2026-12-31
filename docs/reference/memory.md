@@ -749,6 +749,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** Pragmata, the third game with images of 32 MiB and more (depth images, which the switch leaves alone). Whether Kart's three allocations are read at all in a scene is not known.
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md), from the first-play logs of 2026-12-22.
 
+### A busy image release worker misses memory pressure (Android)
+
+- **Symptom:** The host asks for idle image memory back under pressure, but young spares stay until another prune.
+- **Cause** An age sweep can spend tens of milliseconds inside the driver freeing an old allocation. The busy flag suppressed a second worker and lost the request to release all ages. The first worker finished checking ages and went idle.
+- **Fix** Record a pending pressure request in the same atomic word that owns the worker. The worker consumes the request or hands off to a new worker when going idle. Ordinary age sweeps cannot clear it. Only memory already returned to the spare lists and unused allocations made ahead of a draw can be taken.
+- **Check** `test_pressure_during_spare_release` in `runtime/tests/test_vka_texture_replay.py` requests pressure and then ordinary aging from inside a driver free. The fresh spare survives the control sweep and goes during the overlapping request.
+
 ### Complete memory stalls during area loads (Android)
 
 - **Symptom:** Android ends the foreground game with "device is not responding" as new images arrive. The worst second can have hundreds of milliseconds of full memory stalls even while PSI `some avg10` stays below the image cache's shrink threshold.
