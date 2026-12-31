@@ -1,4 +1,4 @@
-# kind: evidence  Splatoon Raiders shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Splatoon Raiders shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 vs_effect.bin	0	vertex	35f9aa6d44679569	/Effect/AerialRing.Nin_Ounce_NVN2.esetb.byml.zs#BNSH@0x27000#var0

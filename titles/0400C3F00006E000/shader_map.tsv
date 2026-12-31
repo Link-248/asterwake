@@ -1,4 +1,4 @@
-# kind: evidence  Mario Kart World shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Mario Kart World shaders (BNSH / BAHS in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 ps_effect.bin	0	pixel	424fdf49a1c21f12	/Effect/static.Nin_Ounce_NVN2.esetb.byml.zs#BNSH@0x4e1d000#var0

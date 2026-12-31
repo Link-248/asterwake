@@ -1,4 +1,4 @@
-# kind: evidence  Fast Fusion shaders (Unity Shader in RomFS + main) → control section + code area keys (prepare/shaders/shader_split.py)
+# kind: evidence  Fast Fusion shaders (Unity Shader in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears, a copy in the game before one in an add-on; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 ps_materials.bin	0	pixel	1dc232a2b7f7bf73	/materials/flag.w3d#SHN@0x1a30#var0
