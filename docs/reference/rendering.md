@@ -1224,6 +1224,20 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Fix:** Convert plain task-body stores to that fixed word into relaxed workgroup atomic stores. Keep the wrapper initialization, both barriers and the per-lane payload stores. A fixed writer would lose the count when that invocation returns early.
 - **Found on:** [Ocarina of Time](../../titles/0400486024DEC000/README.md). The race is visible in the converted module. Its connection to a GPU hang remains unconfirmed.
 
+### A compute program Qualcomm's compiler gives up on
+
+- **Symptom:** (Android, Qualcomm's driver) `[RED] vk: compute pipeline <key>: -13; its dispatches are skipped`, and what the program computes is missing for the whole run.
+- **Cause:** the driver answers `VK_ERROR_UNKNOWN` for a few large programs. Its compiler, not the module, is at fault: the same module is valid and runs on Turnip.
+- **Fix:** the host asks once more without optimization (`cs_compile`, `vka_psocs.c`), which skips the passes these compilers fail in, and logs both results. Test: `test_vk_compute_lanes.py`. Not run on such a phone yet.
+- **Found on:** three players' logs (Adreno 830).
+
+### Sampler IDs past the pool's table
+
+- **Symptom:** `[RED] vk: sampler ID 4352 beyond the table (4096)`: a shader that picks its sampler by number reads textures with none.
+- **Cause:** the sampler table had 4,096 places for every game; four games register more. Its length is part of every pipeline layout, so a longer one for all would make every game's programs compile again.
+- **Fix:** the host keeps the length such a game needs (8,192 or 16,384) in `$DM_TEMP/vk_sampler_ids.txt` (`vka_samptable.h`) and makes the table that long from the next start on. Only that game's programs compile again, once.
+- **Found on:** seven players' logs of four games.
+
 ### Tracing mipmapped textures across storage changes
 
 - **Symptom:** A texture first sampled from storage has empty mip levels even with GPU image retention enabled.
@@ -1248,6 +1262,7 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Symptom:** (Android) the whole picture one flat purple (lilac) colour in Donkey Kong Bananza's opening area, on the system driver and on Turnip, with frame generation on or off; `[RED] vk: shader 5e0110401b4a3d8f binding 2: texture ID 1663 has no view of shape 0x1 (storage): it reads as unbound (… format 0x3f 1536x864x1 levels 1 flags 0; … usage 0x17)`. A save past the opening (the test seed, in the first level) never shows it.
 - **Cause:** the replay gave an image storage use only when its texture had NVN's `IMAGE` flag (`img_create`, `vka_tex.c`). The game makes the 1,536×864 R11G11B10 target with flags 0, renders into it, then binds it in a compute shader's image slot; the Vulkan replay bound nothing, so the compute pass's writes went nowhere and the passes after it composed the frame from an image that never held the scene.
 - **Fix:** a storage binding (and an image registration) is image intent: an image made from then on takes storage use, and one already made without it is remade with it on the spot (`img_storage_upgrade`, `vka_tex.c`): a new image with the same shape plus storage, every level copied, swapped into the same `vka_img` so every serial and view sharing it follows, the old image destroyed once the submissions that may use it complete, the pool slots naming it rewritten. A draw ends its render pass first (`make_images` asks `vka_tex_id_storage_pending`). An image a thread outside recording holds (the present, frame generation, capture: `holds`) is not remade then; that binding stays unbound and the next one tries again. `DM_VK_IMG_UPGRADE=0` (live) brings back the old behaviour, for A/B. The log says `bound as a shader image without the image flag, remade with storage use` once per image (16 at most).
+- **An image the screen shows (2026-12-30):** a game whose compute pass writes the window's texture itself met the present's hold on it at every frame, so the image never got storage use and the pass drew nothing (`flags 0x9`, one player's log). The binding now waits for the present to let go, 100 ms at most, and gives up after four waits in vain (`storage_wait_locked`, `vka_texdraw.c`). Not run in the game yet.
 - **Check:** PNM-N49, 2026-11-02, a save holding only `config.sav` (the opening), the same APK: `DM_VK_IMG_UPGRADE=0` purple with the 8 red lines; on: one remake (serial 4471, about 1,950 pool slots rewritten), no red line, the scene drawn, on the system driver with frame generation off and on, and on Turnip v32 with it on.
 - **Resolved:** the opening's picture was then smeared in blocks of about 8 pixels, and the level's 3D picture pixelated: with the remake the upscaler network's output reached its image, and the network computed wrong tiles in 64-lane subgroups ([Warp gathers of the Ampere tensor instructions in a 64-lane subgroup](shaders.md#warp-gathers-of-the-ampere-tensor-instructions-in-a-64-lane-subgroup)).
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md) on the Honor PNM-N49 (the play app on a new game).
