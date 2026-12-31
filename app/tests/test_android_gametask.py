@@ -159,6 +159,7 @@ class Screen extends Activity {
     static class Prefs {
     }
     ''' + launcher_src.settings('static class', PAUSE_ON_RETURN='Boolean false', VOLUME='Integer 0') + '''    static class AppVolume { static int gain(int n) { return n; } }
+    static class ScreenRecording { static void watch(Object a) {} static void unwatch(Object a) {} }
     static class GameHold { static void start(Screen s) {} static void stop() {} }
     static class GameReturn { static void homeInRecents(Screen s, boolean b) {} }
     static class GameUpscaler { static void shown(Screen s, String id) {} }
