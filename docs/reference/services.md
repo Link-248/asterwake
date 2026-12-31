@@ -1758,6 +1758,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** implement eventfd counters (descriptors 512..575) directly in `runtime/services/hle_net.c`: tracking counts, nonblocking modes and semaphore semantics with `pthread_cond_timedwait` for poll/select. Poll and select wait in 100 ms slices but run a timeout over 100 ms to its end, as a console's poll does: until 2026-12-01 they stopped after the first quiet slice, so a 2000 ms poll returned 0 at 100 ms and missed a later write (`t_net_eventfd`). A wait of -1 is still one 100 ms idle slice, as with no eventfd.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md).
 
+### Reusing a descriptor during an eventfd wait
+
+- **Symptom:** a new poller loses its wake-up or receives an extra one after another thread closes a busy eventfd.
+- **Cause:** a blocked read or write looked up the descriptor number again after releasing the counter lock. A replacement counter could occupy the same slot before the waiter resumed. An old reader then drained the replacement or an old writer added to it.
+- **Fix:** `runtime/services/hle_net.c` tracks the lifetime of each slot under the counter lock. Close wakes blocked calls. They see the same bad descriptor result even if the slot has already reopened.
+- **Check:** `t_net_eventfd` closes and reopens the descriptor during both an empty read and a full write. The new counter keeps its initial value in both cases.
+
 ### An asynchronous play report opens prepo:u
 
 - **Symptom:** crash or abort at the first gameplay transition when sending an asynchronous play report (`nn::prepo::PlayReport::Send`).

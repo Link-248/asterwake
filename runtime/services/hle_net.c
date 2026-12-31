@@ -89,7 +89,7 @@ static int sk_idle(int64_t ms) { sk_sleep_ns((ms < 0 ? 100 : ms) * 1000000); ret
 enum { EFD_BASE = 512, EFD_MAX = 64, EFD_SEMAPHORE = 1, EFD_NONBLOCK = 4, SK_O_NONBLOCK = 4, SK_F_GETFD = 1, SK_F_SETFD = 2, SK_F_GETFL = 3, SK_F_SETFL = 4 };
 enum { SK_EBADF = 9, SK_EAGAIN = 35, SK_EINVAL = 22, LIBC_EBADF = 9, LIBC_EAGAIN = 11, LIBC_EINVAL = 22 };
 enum { SK_POLLIN = 1, SK_POLLOUT = 4, SK_POLLNVAL = 0x20, SK_POLLRDNORM = 0x40, SK_POLLWRNORM = 4 };
-static struct { int used, nonblock, sem; uint64_t count; } g_efd[EFD_MAX];
+static struct { int used, nonblock, sem, waiters; uint64_t count, generation; } g_efd[EFD_MAX];
 static pthread_mutex_t g_efd_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_efd_cv = PTHREAD_COND_INITIALIZER;   // broadcast on every change of a counter
 static int efd_slot(int fd) { int i = fd - EFD_BASE; return i >= 0 && i < EFD_MAX && g_efd[i].used ? i : -1; }   // caller holds g_efd_mu
@@ -108,7 +108,12 @@ static int efd_wait(int64_t ms) {   // waits for a change of any counter, at mos
     return r != ETIMEDOUT;
 }
 static int efd_close(int fd) {   // 1 when fd was an eventfd (now closed)
-    pthread_mutex_lock(&g_efd_mu); int i = efd_slot(fd); if (i >= 0) g_efd[i].used = 0; pthread_mutex_unlock(&g_efd_mu);
+    pthread_mutex_lock(&g_efd_mu); int i = efd_slot(fd);
+    if (i >= 0) {
+        g_efd[i].used = 0; g_efd[i].generation++;
+        if (g_efd[i].waiters) pthread_cond_broadcast(&g_efd_cv);
+    }
+    pthread_mutex_unlock(&g_efd_mu);
     return i >= 0;
 }
 static int efd_fcntl(int fd, int cmd, long arg, int *out) {   // 1 when fd was an eventfd (*out: the result)
@@ -140,10 +145,20 @@ static int efd_take(int i, uint64_t *v) {
     return r;
 }
 static int efd_empty(int i) { return i >= 0 && !g_efd[i].count && !g_efd[i].nonblock; }
+static int efd_full(int i, uint64_t v) { return i >= 0 && g_efd[i].count > UINT64_MAX - 1 - v && !g_efd[i].nonblock; }
+// The caller still holds the lock from the readiness check. A close can
+// reuse the slot while we sleep, even before we see its broadcast.
+static int efd_wait_io(int fd, int writing, uint64_t v) {
+    int i = fd - EFD_BASE;
+    uint64_t generation = g_efd[i].generation;
+    g_efd[i].waiters++;
+    do efd_wait(-1); while (g_efd[i].generation == generation && (writing ? efd_full(i, v) : efd_empty(i)));
+    g_efd[i].waiters--;
+    return g_efd[i].generation == generation ? i : -1;
+}
 HLE_WAIT(efd_read_wait, int, int fd, uint64_t *v) {
-    int i;
     hle_wait_enter(regs);
-    do efd_wait(-1); while (efd_empty(i = efd_slot((int)regs[0])));
+    int i = efd_wait_io((int)regs[0], 0, 0);
     int r = efd_take(i, (uint64_t *)regs[1]);
     thr_svc_leave();
     return efd_result(r);
@@ -159,11 +174,9 @@ static int efd_add(int i, uint64_t v) {
     pthread_mutex_unlock(&g_efd_mu);
     return r;
 }
-static int efd_full(int i, uint64_t v) { return i >= 0 && g_efd[i].count > UINT64_MAX - 1 - v && !g_efd[i].nonblock; }
 HLE_WAIT(efd_write_wait, int, int fd, uint64_t v) {
-    int i;
     hle_wait_enter(regs);
-    do efd_wait(-1); while (efd_full(i = efd_slot((int)regs[0]), regs[1]));
+    int i = efd_wait_io((int)regs[0], 1, regs[1]);
     int r = efd_add(i, regs[1]);
     thr_svc_leave();
     return efd_result(r);

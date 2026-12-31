@@ -26,13 +26,31 @@ static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC,
 static int g_wfd;
 static void *late_write(void *p) { (void)p; dm_guest_sleep_ns(150000000); h_sk_EventFdWrite(g_wfd, 3); return NULL; }   // after the poll's first 100 ms slice
 
+// Schedule Close and EventFd after the wait drops the lock and before
+// the original reader or writer can inspect the counter again.
+static int replace_fd = -1;
 static int counter_wait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *ts) {
     if (back) {
         uint64_t dl = (uint64_t)ts->tv_sec * 1000 + ts->tv_nsec / 1000000;
         CHECK(dl <= now_ms() + 100, "a wall clock change cannot lengthen the polling slice");
         return ETIMEDOUT;
     }
-    return dm_cond_wait_until(cv, mu, ts);
+    int fd = replace_fd;
+    if (fd < 0) return dm_cond_wait_until(cv, mu, ts);
+    replace_fd = -1;
+    pthread_mutex_unlock(mu);
+    CHECK(h_sk_Close(fd) == 0 && h_sk_EventFd(7, EFD_NONBLOCK) == fd, "reuse the sleeping caller's descriptor");
+    pthread_mutex_lock(mu);
+    return 0;
+}
+static void close_while_waiting(int writing) {
+    uint64_t v = 0;
+    int fd = h_sk_EventFd(writing ? UINT64_MAX - 1 : 0, 0);
+    replace_fd = fd;
+    int r = writing ? h_sk_EventFdWrite(fd, 1) : h_sk_EventFdRead(fd, &v);
+    CHECK(r == -1 && t_skerr == SK_EBADF && g_errno == LIBC_EBADF, "the blocked operation sees the close");
+    CHECK(h_sk_EventFdRead(fd, &v) == 0 && v == 7, "the new counter keeps its own wake-up");
+    h_sk_Close(fd);
 }
 
 int main(void) {
@@ -40,6 +58,8 @@ int main(void) {
     pthread_mutex_lock(&g_efd_mu);
     back = 1; efd_wait(-1); back = 0;
     pthread_mutex_unlock(&g_efd_mu);
+    close_while_waiting(0);
+    close_while_waiting(1);
     // gRPC's availability check: EventFd(0, 0), then close
     int a = h_sk_EventFd(0, 0);
     CHECK(a >= 512 && a < 1024, "EventFd(0, 0) gives a descriptor below select's 1024");
