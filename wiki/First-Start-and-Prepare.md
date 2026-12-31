@@ -28,15 +28,15 @@ What to expect while it prepares:
 
 A Mac prepares Donkey Kong Bananza (`040074A01BF12000`) in about 10-15 minutes. The Mac packer is tested; the Windows one is new and not yet tested on a real PC, so please report how it goes.
 
-1. Get the project's repository from the [official site](https://github.com/Link-248/asterwake) (clone or download). Double-click `scripts\bananative.bat` (Windows) or `scripts/bananative.command` (Mac).
+1. Get the project's repository from the [official site](https://github.com/Link-248/asterwake) (clone or download). Double-click `prepare\pack\bananative.bat` (Windows) or `prepare/pack/bananative.command` (Mac).
 2. The first time, it asks for a folder for its tools and installs them there (Python, the shader tools and the .NET runtime, about 400 MB).
 3. In the window, pick the game (**.nup file...** or **Dump folder...**) and click **Prepare**. **Stop** ends it; the next run goes on from where it stopped.
 4. The pack ends up in `<title ID>-work/android-pack` next to the game folder (about 250-400 MB). **Show pack** opens it.
 5. Copy the game folder or `.nup` to the phone. With **All files access** on, put `<title ID>-work/android-pack` beside it, then add the game as above. You can also choose **Import pack…** > **A pack folder (with pack.tsv and shaders/)** at the Prepare prompt.
 
-The window prepares the original game. For a [Switch 2 Edition](Settings-Game#switch-2-edition) with a bundled profile, make a second pack from the same dump. In the packer's environment, run `python3 scripts/pack_android.py Game.nup --program 1`, replacing `Game.nup` with your NUP or dump folder path. Copy `<edition title ID>-work/android-pack` beside the game too. The phone can also prepare the edition and may prepare it first. Switch under **Options** > **Picture** > **Switch 2 Edition**.
+The window prepares the original game. For a [Switch 2 Edition](Settings-Game#switch-2-edition) with a bundled profile, make a second pack from the same dump. In the packer's environment, run `python3 prepare/pack/pack_android.py Game.nup --program 1`, replacing `Game.nup` with your NUP or dump folder path. Copy `<edition title ID>-work/android-pack` beside the game too. The phone can also prepare the edition and may prepare it first. Switch under **Options** > **Picture** > **Switch 2 Edition**.
 
-If it fails, the window's log and tool check say what is missing; `scripts/bananative.command check` (or `scripts\bananative.bat check`) checks the tools again.
+If it fails, the window's log and tool check say what is missing; `prepare/pack/bananative.command check` (or `prepare\pack\bananative.bat check`) checks the tools again.
 
 ## Moving a pack between phones
 

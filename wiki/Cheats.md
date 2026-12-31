@@ -46,4 +46,4 @@ The app runs the same kind of cheat program a Switch with Atmosphère runs: a sh
 
 ## Sources
 
-`CheatsUi.java`, `Cheats.java`, `SidePanel.java` (`cheatRows`), `res/values/strings.xml`, `dm/games/0400486024DEC000/README.md` and `dm/games/04007EF01F8AE000/README.md` (Cheats sections), `dm/games/*/cheats/*.txt`, `docs/reference/cheats.md`.
+`CheatsUi.java`, `Cheats.java`, `SidePanel.java` (`cheatRows`), `res/values/strings.xml`, `titles/0400486024DEC000/README.md` and `titles/04007EF01F8AE000/README.md` (Cheats sections), `titles/*/cheats/*.txt`, `docs/reference/cheats.md`.

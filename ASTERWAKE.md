@@ -1,6 +1,6 @@
 # Asterwake
 
-Asterwake is an Android player fork of [Banana Native v0.3.51](https://git.eden-emu.dev/moceure/BananaNative). The default APK includes the Android game profiles listed in [gradle.properties](android/app/gradle.properties). Fresh setups of Ocarina of Time, Mario Kart World and Kirby Air Riders use the general settings. Older packs can keep their own profiles. The fork installs alongside upstream as `dev.asterwake.android` and keeps its own saves and caches.
+Asterwake is an Android player fork of [Banana Native v0.3.51](https://git.eden-emu.dev/moceure/BananaNative). The default APK includes the Android game profiles listed in [gradle.properties](app/gradle.properties). Fresh setups of Ocarina of Time, Mario Kart World and Kirby Air Riders use the general settings. Older packs can keep their own profiles. The fork installs alongside upstream as `dev.asterwake.android` and keeps its own saves and caches.
 
 [**Asterwake 1.3.4**](https://github.com/Link-248/asterwake/releases/tag/v1.3.4) is the signed Android release
 `asterwake-1.3.4.apk` (version code 608), built from `v1.3.4`. The [manifest](https://github.com/Link-248/asterwake/releases/download/v1.3.4/asterwake-1.3.4-manifest.json)
@@ -43,21 +43,21 @@ Actual frame rates vary by scene. Per-game driver selections take priority. See 
 
 ## Build
 
-Follow the [Android build prerequisites](android/README.md#build-the-apk). For a local test installation on a Mac,
+Follow the [Android build prerequisites](platform/android/README.md#build-the-apk). For a local test installation on a Mac,
 run these commands from the repository root. Set `WORK` to the absolute path of a dedicated, disposable build
 directory outside the checkout. The script deletes its `src`, `py`, `stage` and `build` subdirectories.
 
 ```sh
-zsh android/ondevice/build.sh "$WORK" all
-cd android/app
+zsh platform/android/ondevice/build.sh "$WORK" all
+cd app
 ./gradlew -PnxApp=local -PnxPackStage="$WORK/stage" apk
 ```
 
-This produces `android/app/out/nxnative-android-local.apk` with its own app ID and data. It does not update
+This produces `app/out/nxnative-android-local.apk` with its own app ID and data. It does not update
 the signed app. For a test with the pinned Universal v3 driver, set `NX_THOR_DRIVER` to the ZIP built with
-[build-universal.sh](android/tools/thor-turnip/universal/build-universal.sh) before running Gradle.
+[build-universal.sh](platform/android/tools/thor-turnip/universal/build-universal.sh) before running Gradle.
 Gradle verifies the driver digest. Games that draw with OpenGL need Mesa in the APK: set `NX_MESA_GL` (or
-`-PnxMesaGl`) to the ZIP built with [mesa-gl/build.sh](android/tools/mesa-gl/build.sh).
+`-PnxMesaGl`) to the ZIP built with [mesa-gl/build.sh](platform/android/tools/mesa-gl/build.sh).
 See [Mesa licensing](https://docs.mesa3d.org/license.html).
 
 ### Official release inputs
@@ -66,7 +66,7 @@ The 1.3.4 build uses `-PnxLive=true -PnxVersion=1.3.4 -PnxVersionCode=608 -PnxRe
 the on-device stage, LSFG and the pinned Universal v3, backup and R3 archives (`-PnxThorDriver`,
 `-PnxThorDriverOq` and `-PnxThorDriverR3`). Builds since OpenGL games need `-PnxMesaGl` too. NPU support also uses `-PnxHexagon`, `-PnxFsr4Files`,
 `-PnxNpuSupport`, `-PnxNpuSupportUrl`, `-PnxNpuKit` and `-PnxMlfgArch=auto`. See the
-[build configuration](android/app/build.gradle) and [Android notices](android/NOTICE.md).
+[build configuration](app/build.gradle) and [Android notices](platform/android/NOTICE.md).
 
 The release build requires `NX_SIGN_STORE`, `NX_SIGN_ALIAS` and `NX_SIGN_PASS` and checks the signing
 certificate against SHA-256 `86c2e8eda842acc227dd09b954921f5f6fdd52f66935470636e8d0b2d280f6b0`.

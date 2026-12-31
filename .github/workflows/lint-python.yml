@@ -1,15 +1,15 @@
-# Python lint over scripts/ and the tools under dm/: ruff (lint rules for bugs, never formatting), configured in pyproject.toml.
-# A ratchet: the findings the code had when this came in are in dm/tools/lint_python_baseline.tsv, so the job fails only on a new finding, and on a fixed one still
-# listed there (`python3 dm/tools/lint_python.py --update` shrinks it). On a pull request the baseline may not grow over the base branch's either.
+# Python lint: ruff (lint rules for bugs, never formatting), configured in pyproject.toml.
+# A ratchet: the findings the code had when this came in are in tools/lint_python_baseline.tsv, so the job fails only on a new finding, and on a fixed one still
+# listed there (`python3 tools/lint_python.py --update` shrinks it). On a pull request the baseline may not grow over the base branch's either.
 # The tool versions are pinned in .github/requirements/lint.txt; docs/development.md has the commands.
 name: lint-python
 
 on:
   pull_request:
-    paths: ['**.py', pyproject.toml, .github/requirements/lint.txt, .github/workflows/lint-python.yml, dm/tools/lint_python_baseline.tsv]
+    paths: ['**.py', pyproject.toml, .github/requirements/lint.txt, .github/workflows/lint-python.yml, tools/lint_python_baseline.tsv]
   push:
     branches: [main]
-    paths: ['**.py', pyproject.toml, .github/requirements/lint.txt, .github/workflows/lint-python.yml, dm/tools/lint_python_baseline.tsv]
+    paths: ['**.py', pyproject.toml, .github/requirements/lint.txt, .github/workflows/lint-python.yml, tools/lint_python_baseline.tsv]
   workflow_dispatch:
 
 permissions:
@@ -44,4 +44,4 @@ jobs:
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
       - name: ruff against the baseline
-        run: python dm/tools/lint_python.py ${{ github.event_name == 'pull_request' && '--against FETCH_HEAD' || '' }}
+        run: python tools/lint_python.py ${{ github.event_name == 'pull_request' && '--against FETCH_HEAD' || '' }}

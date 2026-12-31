@@ -1,0 +1,327 @@
+app/src/main/cpp/nxlaunch.c 914
+app/src/main/java/dev/nxnative/android/GameActivity.java 962
+app/src/main/java/dev/nxnative/android/GameActivity.java onCreate 120
+app/src/main/java/dev/nxnative/android/GameActivity.java start 72
+app/src/main/java/dev/nxnative/android/MainActivity.java 834
+app/src/main/java/dev/nxnative/android/MainActivity.java manage 88
+app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 64
+app/src/main/java/dev/nxnative/android/NxPlayback.java publish 71
+app/src/main/java/dev/nxnative/android/base/LogDigest.java render 66
+app/src/main/java/dev/nxnative/android/devices/NpuSetup.java refresh 87
+app/src/main/java/dev/nxnative/android/devices/ReadinessActivity.java collect 73
+app/src/main/java/dev/nxnative/android/devices/ReadinessActivity.java phoneChecks 61
+app/src/main/java/dev/nxnative/android/formats/Ncz.java restore 106
+app/src/main/java/dev/nxnative/android/formats/Nsp.java 966
+app/src/main/java/dev/nxnative/android/formats/Nsp.java addPackage 90
+app/src/main/java/dev/nxnative/android/formats/Nsp.java build0 117
+app/src/main/java/dev/nxnative/android/formats/Nsp.java nca 76
+app/src/main/java/dev/nxnative/android/formats/Nsp.java writeNup 90
+app/src/main/java/dev/nxnative/android/formats/Nup.java 1025
+app/src/main/java/dev/nxnative/android/formats/Nup.java read 73
+app/src/main/java/dev/nxnative/android/home/AddGames.java added 82
+app/src/main/java/dev/nxnative/android/home/GameChecks.java check 143
+app/src/main/java/dev/nxnative/android/home/GameChecks.java problem 75
+app/src/main/java/dev/nxnative/android/home/GameFilesPage.java gameTab 75
+app/src/main/java/dev/nxnative/android/home/GameSettings.java 1497
+app/src/main/java/dev/nxnative/android/home/GameSettings.java build 328
+app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1060
+app/src/main/java/dev/nxnative/android/home/GroupsHome.java buildInfo 63
+app/src/main/java/dev/nxnative/android/home/GroupsHome.java sorted 63
+app/src/main/java/dev/nxnative/android/home/HomeDock.java dock 63
+app/src/main/java/dev/nxnative/android/home/SettingsPage.java buildSettingsInto 251
+app/src/main/java/dev/nxnative/android/home/StartGame.java launch 115
+app/src/main/java/dev/nxnative/android/library/DumpLayout.java 909
+app/src/main/java/dev/nxnative/android/library/DumpLayout.java DumpLayout 94
+app/src/main/java/dev/nxnative/android/library/DumpLayout.java find 141
+app/src/main/java/dev/nxnative/android/library/GameCopy.java start 122
+app/src/main/java/dev/nxnative/android/library/PackZip.java module 63
+app/src/main/java/dev/nxnative/android/library/SaveStore.java 923
+app/src/main/java/dev/nxnative/android/library/StorageScan.java scan 84
+app/src/main/java/dev/nxnative/android/play/GameEnv.java addLaunchNote 217
+app/src/main/java/dev/nxnative/android/play/GameEnv.java settingsEnv 107
+app/src/main/java/dev/nxnative/android/play/LowerStats.java LowerStats 76
+app/src/main/java/dev/nxnative/android/play/Overlay.java tick 64
+app/src/main/java/dev/nxnative/android/play/SidePanel.java 1351
+app/src/main/java/dev/nxnative/android/play/SidePanel.java SidePanel 61
+app/src/main/java/dev/nxnative/android/play/SidePanel.java build 110
+app/src/main/java/dev/nxnative/android/play/SidePanel.java resolutionRow 85
+app/src/main/java/dev/nxnative/android/play/TextInput.java show 81
+app/src/main/java/dev/nxnative/android/play/TouchControls.java layout 71
+app/src/main/java/dev/nxnative/android/play/TouchControls.java onToggle 65
+app/src/main/java/dev/nxnative/android/play/WebPage.java open 103
+app/src/main/java/dev/nxnative/android/saves/UsersUi.java players 86
+app/src/main/java/dev/nxnative/android/settings/AdvancedTable.java AdvancedTable 83
+app/src/main/java/dev/nxnative/android/settings/Profile.java 959
+app/src/main/java/dev/nxnative/android/ui/Ui.java 1244
+app/src/main/java/dev/nxnative/android/updates/ReleaseNotes.java inline 64
+app/src/main/java/dev/nxnative/android/updates/ReportLog.java compact 65
+app/src/ondevice/java/dev/nxnative/android/NxConvertService.java run 86
+app/src/ondevice/java/dev/nxnative/android/PackService.java 2412
+app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
+app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
+app/src/ondevice/java/dev/nxnative/android/PackService.java step 400
+app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
+app/src/ondevice/java/dev/nxnative/android/library/Job.java 1384
+app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
+app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2217
+platform/android/ondevice/spv_words.c drop 61
+platform/android/ondevice/spv_words.c promote 145
+platform/android/tools/thor-turnip/universal/patches/android/aimapper/u_gralloc_aimapper.c aimapper_get_buffer_basic_info 212
+platform/android/tools/thor-turnip/universal/patches/android/aimapper/u_gralloc_aimapper.c aimapper_get_buffer_color_info 63
+prepare/formats/cpk_crilayla.c cpk_crilayla 85
+prepare/formats/decomp.py decompress 111
+prepare/formats/game_archives.py vfs3_members 65
+prepare/formats/nro_collect.py main 68
+prepare/formats/nsp.py _packages 61
+prepare/formats/nup.py 1025
+prepare/formats/nup_pack.py main 112
+prepare/formats/uepak.py 1489
+prepare/formats/uepak.py _index 74
+prepare/pack/android_profile.py discover 99
+prepare/pack/pack_android.py 1503
+prepare/pack/pack_android.py main 230
+prepare/pack/pack_android.py pack_shaders 86
+prepare/pack/pack_android.py rewrite 68
+prepare/rewrite/arm32_thumb.h thumb16 64
+prepare/rewrite/arm32_types.py parse_mangled_params 65
+prepare/rewrite/arm32_xlate.c 2371
+prepare/rewrite/arm32_xlate.c emit_shift_reg 141
+prepare/rewrite/arm32_xlate.c translate_insn 663
+prepare/rewrite/arm32_xlate.c translate_module 83
+prepare/rewrite/arm32_xlate.c translate_text 63
+prepare/rewrite/arm32_xlate.c translate_uncond_simd 642
+prepare/rewrite/arm32_xlate.c translate_vfp 336
+prepare/rewrite/jump_solver.py data 92
+prepare/rewrite/rewrite_engines.py patch_engines 126
+prepare/rewrite/rewrite_functions.py analyze_functions 123
+prepare/rewrite/rewrite_functions.py tail_call 86
+prepare/rewrite/rewrite_gates.py place_gates 72
+prepare/rewrite/rewrite_output.py write_files 80
+prepare/rewrite/rewrite_rules.py apply_rules 67
+prepare/rewrite/rewrite_spin.py spin_region1 91
+prepare/rewrite/ue_malloc.py find 79
+prepare/rewrite/ue_malloc.py find_fixed_ptrs 72
+prepare/shaders/prepare_shaders.py retained_results 64
+prepare/shaders/scan_files.py scan_open 81
+prepare/shaders/scan_pool.py pooled 72
+prepare/shaders/shader_blob.py scan_blob 64
+prepare/shaders/shader_generic.py gen_loose 91
+prepare/shaders/shader_generic.py gen_unmarked 81
+prepare/shaders/shader_layer.py main 138
+prepare/shaders/shader_objects.py mgfx_effect 67
+prepare/shaders/shader_program.py mesh_facts 65
+prepare/shaders/shader_shared.py _shared_shaders 122
+prepare/shaders/shader_split.py split 174
+prepare/shaders/shader_split.py split_tables 169
+prepare/shaders/shader_unreal.py ue_inline_shaders 173
+prepare/shaders/shader_unreal.py ue_legacy_jobs 88
+prepare/shaders/spv_bindless.py nonuniform_arrays 109
+prepare/shaders/spv_bindless.py pool_ubo_textures 162
+prepare/shaders/spv_caps.py wide_image_atomics 70
+prepare/shaders/spv_direct.py direct_raw_loads 257
+prepare/shaders/spv_gmem.py loop_pool_search 77
+prepare/shaders/spv_gmem.py simplify_helpers 112
+prepare/shaders/spv_images.py lower_sample_offsets 69
+prepare/shaders/spv_lds.py hmma_lds 111
+prepare/shaders/spv_lds.py shuffle_lds 123
+prepare/shaders/spv_loads.py _buffer_fns 97
+prepare/shaders/spv_loads.py _cached_load_fn 87
+prepare/shaders/spv_loads.py _raw_load_helper 63
+prepare/shaders/spv_loads.py buffer_loads 116
+prepare/shaders/spv_loads.py cache_raw_loads 106
+prepare/shaders/spv_locals.py _promote_function 74
+prepare/shaders/spv_reduce.py warp_reduces 87
+prepare/shaders/vk_finish.py finish 89
+prepare/shaders/vk_publish.py publish 106
+prepare/shaders/vk_resume.py resume 62
+prepare/shaders/vk_workers.py run_worker 62
+prepare/survey/game.py header 347
+runtime/base/generic_profile.c parse 75
+runtime/extras/dkb_wide.c layout_built 92
+runtime/extras/fps_profile_memory.h fpw_apply_context_storage 92
+runtime/extras/fps_profile_memory.h fpw_parse 117
+runtime/extras/fps_profile_plan.h fpw_plan_parse 76
+runtime/extras/hle_cheats.c 2045
+runtime/extras/hle_cheats.c ins_dec 155
+runtime/extras/hle_cheats.c load_all 75
+runtime/extras/hle_cheats.c meta_load 72
+runtime/extras/hle_cheats.c parse_file 115
+runtime/extras/hle_cheats.c vm_run 162
+runtime/extras/hle_fpslock.c 1414
+runtime/extras/hle_fpslock.c dm_fps_lock_tick 117
+runtime/extras/pkp_aspect.c pane_rules 89
+runtime/extras/pkp_aspect.c proj_done 66
+runtime/extras/pkp_ui43.c 830
+runtime/extras/pkp_ui43.c ext2 226
+runtime/files/hle_fs.c 2429
+runtime/files/hle_fs.c HLE_FORCE 72
+runtime/files/hle_fs.c mount_ex 101
+runtime/files/nsp_toc.h nsp_toc_build 75
+runtime/files/nup_image.h nup_image_open 176
+runtime/files/nx_image.cpp Java_dev_nxnative_android_NxPlayback_validate 61
+runtime/gpu/nvn.h 1762
+runtime/gpu/nvn_capture.c cap_rec_fields 130
+runtime/gpu/nvn_dirty.c nvn_dirty_add_range 61
+runtime/gpu/nvn_dirty.c nvn_dirty_protect 65
+runtime/guest/arm32_svc.c dispatch 213
+runtime/guest/crash.c on_crash 126
+runtime/guest/hle_svc.c 1326
+runtime/guest/hle_svc.c svc_dispatch 382
+runtime/guest/hle_thread.c 1980
+runtime/guest/hle_thread.c svc_thread_dump 106
+runtime/guest/hle_thread.c svc_thread_impl 305
+runtime/guest/loader.c 1111
+runtime/guest/loader.c read_layout 73
+runtime/input/hle_hid.c 1670
+runtime/media/hle_audio.c 980
+runtime/media/hle_audren.c ar_open 71
+runtime/media/hle_audren.c capture 97
+runtime/media/hle_audren.c render_main 61
+runtime/media/hle_audren_svc.c 845
+runtime/media/hle_audren_svc.c stage_update 70
+runtime/media/hle_codec_video.c 1167
+runtime/media/hle_movie.c 1140
+runtime/media/hle_movie.c md_rgba 80
+runtime/nvn/hle_nvncmd.c 1199
+runtime/nvn/hle_nvncmd.c write_texels 65
+runtime/nvn/hle_nvnpool.c 830
+runtime/nvn/hle_nvnpool.c NVN_NOPROTO 69
+runtime/nvn/hle_nvnpool.c message_text 70
+runtime/nvn/hle_nvnstate.c 994
+runtime/nvn/hle_nvnwindow.c NVN 179
+runtime/nvn/hle_nvnwindow.c fstep_tick 61
+runtime/nvn/nvn_fstep.h nvn_fstep_next 78
+runtime/services/hle_oe.c 822
+runtime/services/hle_sf.c sf_send_locked 72
+runtime/shell/main.c host_preload 75
+runtime/shell/probe.c 819
+runtime/shell/probe.c watch_fault 69
+runtime/vulkan/vka.h 1110
+runtime/vulkan/vka_bind.c __attribute__ 77
+runtime/vulkan/vka_compute_lanes.c compute_lanes 69
+runtime/vulkan/vka_compute_lanes.c lc_plan 73
+runtime/vulkan/vka_copy.c 1249
+runtime/vulkan/vka_copy.c copy_bt 119
+runtime/vulkan/vka_copy.c copy_t2t 187
+runtime/vulkan/vka_crumbs.c crumb_sources 85
+runtime/vulkan/vka_crumbs.c prefix_history 82
+runtime/vulkan/vka_crumbs.c prefix_report 67
+runtime/vulkan/vka_dev.c 2218
+runtime/vulkan/vka_dev.c init_once 574
+runtime/vulkan/vka_dispatch.c vka_dispatch 260
+runtime/vulkan/vka_dlss.c vka_dlss_run 96
+runtime/vulkan/vka_draw.c 2557
+runtime/vulkan/vka_draw.c draw_body 884
+runtime/vulkan/vka_draw.c vin_bind 69
+runtime/vulkan/vka_draw.c vka_state_op 162
+runtime/vulkan/vka_drawbind.c 1802
+runtime/vulkan/vka_drawbind.c __attribute__ 161
+runtime/vulkan/vka_drawbind.c geometry_gather 75
+runtime/vulkan/vka_drawmesh.c vka_memu_batch 134
+runtime/vulkan/vka_enc.c run 70
+runtime/vulkan/vka_exec.c 1476
+runtime/vulkan/vka_exec.c dlss_eval 138
+runtime/vulkan/vka_exec.c exec 216
+runtime/vulkan/vka_exec.c sub_commit 100
+runtime/vulkan/vka_exec.c vka_rp_sub_begin 73
+runtime/vulkan/vka_framegen.c lsfg_frame 276
+runtime/vulkan/vka_fsr3.c vka_dlss_fsr3 156
+runtime/vulkan/vka_fsr4_fg.c 1028
+runtime/vulkan/vka_fsr4_fg.c init_now 142
+runtime/vulkan/vka_fsr4_fg.c vka_mlfg_frame 67
+runtime/vulkan/vka_fsr4_qnn.c apply_power_profile 63
+runtime/vulkan/vka_fsr4_qnn.c graph_load_locked 129
+runtime/vulkan/vka_fsr4_qnn.c rt_acquire_locked 81
+runtime/vulkan/vka_later.c vka_later_run 61
+runtime/vulkan/vka_mem.c 1511
+runtime/vulkan/vka_mem.c join 64
+runtime/vulkan/vka_mem.c place 104
+runtime/vulkan/vka_mem.c pool_need 91
+runtime/vulkan/vka_mem.c unplace_after 126
+runtime/vulkan/vka_mem.c vka_mem_join_due 100
+runtime/vulkan/vka_memfile.c dm_gfx_pool_fileback 80
+runtime/vulkan/vka_memgeo.c geo_create 67
+runtime/vulkan/vka_memu.c vka_memu_bench 71
+runtime/vulkan/vka_memu_lanes.c lanes32 114
+runtime/vulkan/vka_memu_many.c vka_memu_many 63
+runtime/vulkan/vka_memu_pair.c pair_lanes 63
+runtime/vulkan/vka_memu_spv.c 919
+runtime/vulkan/vka_memu_spv.c layout_read 104
+runtime/vulkan/vka_memu_spv.c vka_memu_cs2 402
+runtime/vulkan/vka_memu_spv.c vka_memu_vs 88
+runtime/vulkan/vka_ndsr.c ndsr_fsr4 84
+runtime/vulkan/vka_ndsr.c vka_dlss_fsr4 63
+runtime/vulkan/vka_pass.c 858
+runtime/vulkan/vka_pass.c rp_begin 247
+runtime/vulkan/vka_present.c 1331
+runtime/vulkan/vka_present.c fsr_copy 76
+runtime/vulkan/vka_present.c ovl_draw 70
+runtime/vulkan/vka_present.c present_one 229
+runtime/vulkan/vka_present.c swap_create 67
+runtime/vulkan/vka_pso.c 984
+runtime/vulkan/vka_pso.c gfx_build 64
+runtime/vulkan/vka_pso.c gfx_obtain 75
+runtime/vulkan/vka_pso.c layout_make 86
+runtime/vulkan/vka_pso.c pstate_fill_parts 182
+runtime/vulkan/vka_psocache.c pc_open_once 91
+runtime/vulkan/vka_psocache.c save_now 77
+runtime/vulkan/vka_psohold.c pw_main 159
+runtime/vulkan/vka_psolib.c 994
+runtime/vulkan/vka_psolib.c lib_make 72
+runtime/vulkan/vka_psopartjobs.c pt_forms 72
+runtime/vulkan/vka_psopartjobs.c pt_jobs 65
+runtime/vulkan/vka_psopartjobs.c pt_queue 71
+runtime/vulkan/vka_readiness.c placed_memory_probe 62
+runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
+runtime/vulkan/vka_shader.c 2684
+runtime/vulkan/vka_shader.c lib_load 76
+runtime/vulkan/vka_shader.c vka_prog_shaders 90
+runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66
+runtime/vulkan/vka_spv_demote.c vka_spv_kill_demote 143
+runtime/vulkan/vka_spv_early.c es_function 112
+runtime/vulkan/vka_spv_flat.c fl_range 71
+runtime/vulkan/vka_spv_flat.c vka_spv_flat_cs 87
+runtime/vulkan/vka_spv_geometry.c claim_pass 116
+runtime/vulkan/vka_spv_geometry.c vka_spv_gs_fill 104
+runtime/vulkan/vka_spv_geometry.c vka_spv_gs_link 107
+runtime/vulkan/vka_spv_poolfb.c pf_pass 176
+runtime/vulkan/vka_spv_rawload.c rl_analyse 81
+runtime/vulkan/vka_spv_rawload.c vka_spv_rawload 116
+runtime/vulkan/vka_spv_rawpages.c vka_spv_rawpages 64
+runtime/vulkan/vka_spv_types.c iu_uses 92
+runtime/vulkan/vka_spv_types.c vka_spv_fout_finite 105
+runtime/vulkan/vka_spv_types.c vka_spv_fout_retype 108
+runtime/vulkan/vka_spv_types.c vka_spv_img_retype 178
+runtime/vulkan/vka_spv_types.c vka_spv_vin_retype 103
+runtime/vulkan/vka_spvpatch.c vka_spv_input_remap 106
+runtime/vulkan/vka_spvpatch.c vka_spv_instance 89
+runtime/vulkan/vka_spvpatch.c vka_spv_sink 63
+runtime/vulkan/vka_spvpatch.c vka_spv_subgroup_single 77
+runtime/vulkan/vka_tess_default.h vka_default_control 96
+runtime/vulkan/vka_tess_default.h vt_reflect 100
+runtime/vulkan/vka_tex.c 2675
+runtime/vulkan/vka_tex.c img_create_ 156
+runtime/vulkan/vka_tex.c mtl_tex_write_region 90
+runtime/vulkan/vka_tex.c vka_tex_get 160
+runtime/vulkan/vka_texdraw.c id_view_ex 89
+runtime/vulkan/vka_texgw.c 817
+runtime/vulkan/vka_texgw.c mip_store 102
+runtime/vulkan/vka_texmem.c 1309
+runtime/vulkan/vka_texmem.c img_drain_blocks 180
+runtime/vulkan/vka_texmem.c img_limit_update 172
+runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
+runtime/vulkan/vka_texpool.c 1312
+runtime/vulkan/vka_texpool.c slot_late_locked 62
+runtime/vulkan/vka_texpool.c view_of 66
+runtime/vulkan/vka_texpool.c write_tex 74
+runtime/vulkan/vka_texsparse.c upload_sparse_parts 105
+runtime/vulkan/vka_texup.c 1018
+runtime/vulkan/vka_texup.c upload_mt 86
+runtime/vulkan/vka_texup.c vka_tex_prepare 310
+runtime/vulkan/vka_tf.c variant 62
+runtime/vulkan/vka_tf.c vka_tf_prepare 92
+runtime/vulkan/vka_tf_spv.c rewrite 267
+runtime/vulkan/vka_worker.c worker_main 68
+tools/docs_patches.py page 175
+tools/log_digest.py 1142
+tools/log_digest.py render 71

@@ -74,4 +74,4 @@ Which games recommend what is on each game's page in [Games](Games).
 
 ## Sources
 
-`GameSettings.java`, `SettingsPage.java`, `Prefs.java`, `Recommend.java`, `android/README.md` (Recommended settings).
+`GameSettings.java`, `SettingsPage.java`, `Prefs.java`, `Recommend.java`, `platform/android/README.md` (Recommended settings).

@@ -2,14 +2,14 @@
 .DS_Store
 __pycache__/
 # Made from each shader build's Mac outputs (c1_guard.py, cb_extent.py; the NSP script makes them), not committed
-dm/games/*/c1_full.tsv
-dm/games/*/shader_priority.tsv
-dm/games/*/cb_extent.tsv
+titles/*/c1_full.tsv
+titles/*/shader_priority.tsv
+titles/*/cb_extent.tsv
 # coverage.py data and its JSON report (pyproject.toml, [tool.coverage.run])
 .coverage
 .coverage.*
 /coverage.json
-# The packer environment scripts/bananative.command / .bat uses (a local path)
+# The packer environment prepare/pack/bananative.command / .bat uses (a local path)
 /.bananative-env
 
 # Local Android release signing material
@@ -27,16 +27,26 @@ ONDEVICE*.md
 STUTTER-TEST*.md
 *.internal.md
 
-# aarch64 Linux host (linux/README.md): build output and the SDL3 headers and library copied from the device
-linux/build/
-linux/sysroot/
-dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate-linux
-dm/tools/libnxarm32.dylib
+# aarch64 Linux host (platform/linux/README.md): build output and the SDL3 headers and library copied from the device
+platform/linux/build/
+platform/linux/sysroot/
+prepare/shaders/dmsh_xlate_bin/dmsh_xlate-linux
+prepare/rewrite/libnxarm32.dylib
 
 # Local report endpoint and Worker configuration
-/android/app/url.txt
-/android/reports/.wrangler/
-/android/reports/.dev.vars*
-/android/reports/.env*
-/android/reports/wrangler.local.jsonc
-/android/reports/node_modules/
+/app/url.txt
+/platform/android/reports/.wrangler/
+/platform/android/reports/.dev.vars*
+/platform/android/reports/.env*
+/platform/android/reports/wrangler.local.jsonc
+/platform/android/reports/node_modules/
+
+# Build output and tables made from a player's own game
+*.pkl
+*.h.tmp
+*.inc.tmp
+/runtime/gen/
+/prepare/shaders/dmsh_xlate/obj/
+/prepare/shaders/dmsh_xlate/bin/
+/third_party/ryujinx/**/obj/
+/third_party/ryujinx/**/bin/

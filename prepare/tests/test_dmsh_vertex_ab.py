@@ -1,0 +1,81 @@
+"""Check the two Maxwell VertexA/B constant layouts without game data."""
+from pathlib import Path
+import struct
+import sys
+import unittest
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
+from shader_job import vertex_ab   # noqa: E402
+
+
+def paired_shader(c1_offset, trailing):
+    code = bytearray(0x190)
+    code[:4] = bytes.fromhex('78563412')
+    struct.pack_into('<I', code, 0x30, 0x61)
+    struct.pack_into('<I', code, 0x120, 0x461)
+    struct.pack_into('<Q', code, 0x88, 0xe30 << 52 | 0xf)
+    control = bytearray(0x880)
+    struct.pack_into('<I', control, 0x700, c1_offset)
+    struct.pack_into('<6I', control, 0x748, 0x30, 0x70, 0, 0x120, 0x70, 0)
+    return code + trailing, control
+
+
+class VertexABTests(unittest.TestCase):
+    def test_catherine_keeps_c1_after_b(self):
+        trailing = bytes(range(0x10))
+        code, ctl = paired_shader(0xf0, trailing)
+        _, c1 = vertex_ab('synthetic', bytes(code), ctl)
+        self.assertEqual(c1, trailing)
+
+    def test_borderlands_reads_c1_between_a_and_b(self):
+        code, ctl = paired_shader(0xa0, bytes(0x10))
+        constants = struct.pack('<2f', 0.01, 0.001) + bytes(0x78)
+        code[0xa0:0x120] = constants
+        merged, c1 = vertex_ab('synthetic', bytes(code), ctl)
+        self.assertEqual(c1, constants)
+        self.assertEqual(len(merged), 0xc0)
+        self.assertEqual(struct.unpack_from('<Q', merged, 0x88)[0], 0xe24 << 52 | 0x10 << 20 | 0xf)
+        code[-1] = 1
+        with self.assertRaisesRegex(SystemExit, 'part B carries constants'):
+            vertex_ab('synthetic', bytes(code), ctl)
+
+    def test_rejects_a_part_shorter_than_its_sph(self):
+        code, ctl = paired_shader(0xf0, bytes(0x10))
+        struct.pack_into('<I', ctl, 0x758, 0x30)
+        with self.assertRaisesRegex(SystemExit, 'without a VertexB part'):
+            vertex_ab('synthetic', bytes(code), ctl)
+
+    def test_pair_with_padding_before_constants(self):
+        # Both offset/length pairs in Asterwake #22. The log omits the
+        # constant offset and contents, so use a synthetic block in each gap.
+        for a_len, b_sph, b_len in ((0x210, 0x430, 0x11d0), (0x490, 0x630, 0x1310)):
+            with self.subTest(b_sph=b_sph):
+                code = bytearray(b_sph + b_len)
+                code[:4] = bytes.fromhex('78563412')
+                struct.pack_into('<I', code, 0x30, 0x61)
+                struct.pack_into('<I', code, b_sph, 0x461)
+                control = bytearray(0x880)
+                c1_offset = b_sph - 0x130
+                struct.pack_into('<2I', control, 0x700, c1_offset, len(code))
+                struct.pack_into('<6I', control, 0x748, 0x30, a_len, 0, b_sph, b_len, 0)
+                code[c1_offset:c1_offset + 0x100] = bytes(range(256))
+                merged, c1 = vertex_ab('synthetic', bytes(code), control)
+                self.assertEqual(c1, code[c1_offset:b_sph])
+                self.assertEqual(len(merged), 0x30 + a_len + b_len - 0x50)
+                self.assertEqual(struct.unpack_from('<I', merged, 0x30)[0], 0x461)
+
+    def test_invalid_pair_boundaries_and_type(self):
+        for reason in ('offset inside A', 'offset past B start', 'truncated B', 'bad B type'):
+            with self.subTest(reason=reason):
+                code, ctl = paired_shader(0xa0, b'')
+                if reason == 'offset inside A':
+                    struct.pack_into('<I', ctl, 0x700, 0x90)
+                elif reason == 'offset past B start':
+                    struct.pack_into('<I', ctl, 0x700, 0x130)
+                elif reason == 'truncated B':
+                    code = code[:-1]
+                else:
+                    struct.pack_into('<I', code, 0x120, 0x61)
+                with self.assertRaisesRegex(SystemExit, 'without a VertexB part'):
+                    vertex_ab('synthetic', bytes(code), ctl)

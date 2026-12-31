@@ -1,0 +1,93 @@
+// The GPU half of an acceleration structure build (vka_accel.c). The memory layouts it writes and the vertex formats follow nxnative 319ec4b's accel.metal (MIT).
+// glslangValidator -V --target-env vulkan1.2 -Os -g0 --vn accel_spv -o accel.tmp vka_accel.comp
+// { echo "// Generated from vka_accel.comp"; echo "#pragma once"; sed -n '/^const /,$p' accel.tmp | sed '1s/^/static /'; } > vka_accel_spv.h
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Words { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Floats { float f[]; };
+layout(push_constant) uniform Params {
+    uint64_t src;      // triangles: vertices. instances: the game's instances
+    uint64_t indices;  // instances: the instances Vulkan builds from
+    uint64_t other;    // the transform, or the map from a structure's game address to its Vulkan address, sorted
+    uint64_t dst;      // the structure in the game's memory
+    uint instances, first, count, base, vertices, stride, format, indexType, hasTransform, indexTable, blocks;
+} p;
+
+uint word(uint64_t a) { return Words(a & ~uint64_t(3)).w[0]; }
+uint half16(uint64_t a) { return bitfieldExtract(word(a), int(uint(a) & 2u) * 8, 16); }
+uint byte8(uint64_t a) { return bitfieldExtract(word(a), int(uint(a) & 3u) * 8, 8); }
+
+vec3 vertex(uint i) {
+    if (i >= p.vertices) return vec3(uintBitsToFloat(0x7fc00000u));   // no such vertex: the triangle is left out
+    uint64_t a = p.src + uint64_t(i) * p.stride;
+    uint x, y, z;
+    switch (p.format) {
+    case 0: return vec3(uintBitsToFloat(word(a)), uintBitsToFloat(word(a + 4)), 0.0);
+    case 1: return vec3(uintBitsToFloat(word(a)), uintBitsToFloat(word(a + 4)), uintBitsToFloat(word(a + 8)));
+    case 8: x = word(a); return vec3(x & 1023u, x >> 10 & 1023u, x >> 20 & 1023u) / 1023.0;
+    case 9: { int s = int(word(a)); return max(vec3(bitfieldExtract(s, 0, 10), bitfieldExtract(s, 10, 10), bitfieldExtract(s, 20, 10)) / 511.0, -1.0); }
+    }
+    x = half16(a); y = half16(a + 2); z = (p.format & 1u) != 0u ? half16(a + 4) : 0u;
+    if (p.format < 4u) return vec3(unpackHalf2x16(x | y << 16), unpackHalf2x16(z).x);
+    if (p.format < 6u) return vec3(x, y, z) / 65535.0;
+    return max(vec3(bitfieldExtract(int(x), 0, 16), bitfieldExtract(int(y), 0, 16), bitfieldExtract(int(z), 0, 16)) / 32767.0, -1.0);
+}
+uint corner(uint i) {
+    switch (p.indexType) {
+    case 0: return byte8(p.indices + i);
+    case 1: return half16(p.indices + uint64_t(i) * 2);
+    case 2: return word(p.indices + uint64_t(i) * 4);
+    }
+    return i;
+}
+void triangle(uint t) {
+    uint k = p.base + t, block = k / 3u, lane = k % 3u;
+    Words(p.dst + p.indexTable + uint64_t(k) * 4).w[0] = block << 4 | lane;
+    Floats o = Floats(p.dst + p.blocks + uint64_t(block) * 128 + lane * 36u);
+    Floats m = Floats(p.other);
+    for (uint c = 0u; c < 3u; c++) {
+        vec3 v = vertex(corner(t * 3u + c));
+        if (p.hasTransform != 0u) {
+            vec4 h = vec4(v, 1.0);
+            v = vec3(dot(vec4(m.f[0], m.f[1], m.f[2], m.f[3]), h), dot(vec4(m.f[4], m.f[5], m.f[6], m.f[7]), h), dot(vec4(m.f[8], m.f[9], m.f[10], m.f[11]), h));
+        }
+        o.f[c * 3u] = v.x; o.f[c * 3u + 1u] = v.y; o.f[c * 3u + 2u] = v.z;
+    }
+}
+// A game shader reads an instance back from the structure: forward records {structure, custom index, distance to the inverse record, object to world}, then the inverse ones
+void instance(uint i) {
+    Words s = Words(p.src + uint64_t(i) * 64), o = Words(p.indices + uint64_t(i) * 64), map = Words(p.other);
+    Words fwd = Words(p.dst + 0x180 + uint64_t(i) * 64), inv = Words(p.dst + 0x180 + uint64_t(p.count + i) * 64);
+    uint w[16];
+    for (uint j = 0u; j < 16u; j++) w[j] = s.w[j];
+    uint lo = 0u, hi = p.base;
+    uint64_t child = packUint2x32(uvec2(w[14], w[15]));
+    while (lo < hi) {
+        uint m = (lo + hi) / 2u;
+        if (packUint2x32(uvec2(map.w[4u * m], map.w[4u * m + 1u])) < child) lo = m + 1u; else hi = m;
+    }
+    bool built = lo < p.base && map.w[4u * lo] == w[14] && map.w[4u * lo + 1u] == w[15];
+    for (uint j = 0u; j < 14u; j++) o.w[j] = w[j];
+    o.w[13] = w[13] & 0x0fffffffu;   // Vulkan's four instance flags; NVIDIA's others ask for opacity maps, which no structure here has
+    o.w[14] = built ? map.w[4u * lo + 2u] : 0u;   // address 0: an inactive instance
+    o.w[15] = built ? map.w[4u * lo + 3u] : 0u;
+    fwd.w[0] = w[14]; fwd.w[1] = w[15]; fwd.w[2] = w[12] & 0xffffffu; fwd.w[3] = p.count;
+    for (uint j = 0u; j < 12u; j++) fwd.w[4u + j] = w[j];
+    vec3 r0 = uintBitsToFloat(uvec3(w[0], w[1], w[2])), r1 = uintBitsToFloat(uvec3(w[4], w[5], w[6])), r2 = uintBitsToFloat(uvec3(w[8], w[9], w[10]));
+    vec3 at = uintBitsToFloat(uvec3(w[3], w[7], w[11]));
+    vec3 c0 = cross(r1, r2), c1 = cross(r2, r0), c2 = cross(r0, r1);
+    float det = dot(r0, c0), scale = det != 0.0 ? 1.0 / det : 0.0;
+    for (uint j = 0u; j < 4u; j++) inv.w[j] = 0u;
+    for (uint r = 0u; r < 3u; r++) {
+        vec3 row = vec3(c0[r], c1[r], c2[r]) * scale;
+        for (uint c = 0u; c < 3u; c++) inv.w[4u + 4u * r + c] = floatBitsToUint(row[c]);
+        inv.w[7u + 4u * r] = floatBitsToUint(-dot(row, at));
+    }
+}
+void main() {
+    uint i = p.first + gl_GlobalInvocationID.x;
+    if (i >= p.count) return;
+    if (p.instances != 0u) instance(i); else triangle(i);
+}

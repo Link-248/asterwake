@@ -1,0 +1,210 @@
+"""The launcher's game page (app GameSettings.java with GameFilesPage.gameTab, Ui.java: ⋯ on a card opens it; tabs Performance, Saves, Storage): every per-game setting still has its row and its
+picker or switch, rows keep their titles short enough for one line on a phone, and the page's parts (Recommended / Custom, the sections, the wide window's rail)
+are there. The texture controls also run on the JVM. The look is checked on the phone (platform/android/README.md, The launcher)."""
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+import javatext
+import launcher_src
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = launcher_src.APP / 'main/java/dev/nxnative/android'
+
+# A row's title, one line at the normal font scale on a 1080-wide phone (about 22 characters with a switch at its end)
+
+
+def titles(src):   # the page's own rows and those of the list (Setting.java)
+    listed = dict(re.findall(r'Setting<\w+> (\w+) = [^;]*?\.row\("[^"]+", R\.string\.(\w+)\)', (SRC / 'Setting.java').read_text(encoding='utf-8')))
+    english = dict(re.findall(r'<string name="(\w+)">([^<]*)', (launcher_src.APP / 'main/res/values/strings.xml').read_text(encoding='utf-8')))
+    return re.findall(r'new Ui\.Setting\((?:a|this), "[^"]+", "([^"]+)"', src) + [english[listed[k]] for k in re.findall(r'Setting\.(\w+)\.(?:row|toggle)\(', src)]
+
+
+class GameSettingsPage(unittest.TestCase):
+    def setUp(self):
+        self.gs = (SRC / 'GameSettings.java').read_text(encoding='utf-8')
+
+    def test_reset_clears_every_choice(self):   # the settings of a game reset themselves (Setting.reset); a key beside the list is in RESET_TOO, or here because it is no choice in the game's settings
+        prefs, setting = (SRC / 'Prefs.java').read_text(encoding='utf-8'), (SRC / 'Setting.java').read_text(encoding='utf-8')
+        cleared = set(re.findall(r'"(\w+)"', prefs.split('RESET_TOO = {')[1].split('};')[0]))
+        kept = {'lp_mode', 'opt_', 'ndsr_seen', 'layer_explained', 'big_pages', 'save_migrated', 'shader_update_dismissed',   # reset by a line of its own, or a note of the app's
+                'save_initialized', 'own_rate', 'cheats_on', 'mods_off', 'edition_program1', 'lp_'}
+        self.assertEqual(sorted(set(re.findall(r'gameKey\("(\w+)"', prefs)) - cleared - kept), [])
+        stays = [m[1] for m in re.finditer(r'= (?:game|both)\("(\w+)".*?;\n', setting, re.S) if '.kept()' in m[0]]
+        self.assertEqual(sorted(stays), ['companion_screen', 'env', 'layer_build'])
+
+    def test_ram_saver_and_texture_detail(self):   # RAM saver is one switch; Texture detail (soft textures) is its own Picture row; old Strong moves to both, once
+        prefs = (SRC / 'Prefs.java').read_text(encoding='utf-8')
+        self.assertIn('if (p.contains(gameKey("ram_saver2", titleId))) return p.getBoolean(gameKey("ram_saver2", titleId), false) ? 1 : 0;', prefs, 'a stored switch is On or Off, never Strong')
+        self.assertIn('Profile.switch2(titleId), memoryNote(c, titleId), m.totalMem);', prefs, 'never set: by the device and what the game needs, no profile (test_android_exitnotice.py test_ram_saver_start)')
+        self.assertRegex(prefs, r'static int ramSaverLevel\(.*\n(.*\n){2}.*Setting.RAM_SAVER.chosen.*\n.*return level.*\n.*"ram_saver2".*\n.*return ramSaverDefault', 'the player\'s own choice comes first')
+        self.assertIn('memoryFile(c, titleId).delete();', prefs, 'Reset to defaults forgets what was measured')
+        self.assertIn('if (strong && !ownTexDetail(c, titleId)) editTexDetail(e, titleId, 2);', prefs, 'Strong starts Texture detail at Softest')
+        self.assertRegex(prefs, r'RESET_TOO = \{[^}]*"ram_saver_strong", "ram_saver2"', 'Reset to defaults clears the old and new keys')
+        act = (SRC / 'GameActivity.java').read_text(encoding='utf-8') + (SRC / 'GameEnv.java').read_text(encoding='utf-8')
+        self.assertIn('if (Prefs.ramSaver(act, id) || Prefs.ownRamSaver(act, id)) env.add("DM_VK_RAM_SAVER=" + Prefs.ramSaverLevel(act, id));', act, 'On passes 1, Strong 2, a chosen Off 0')
+        self.assertNotIn('env.add("DM_VK_TEX_SOFT', act, 'Texture detail is the Advanced rows: they come with the Advanced lines, once')
+        self.assertIn('editTexDetail(e, titleId, null);   // (kept in its Advanced rows', prefs, 'Reset to defaults resets Texture detail')
+        self.assertIn('v -> texDetail(a, g, again))', self.gs, 'a Picture row for every game')
+        self.assertIn('return p != null && p.texSoft ? 1 : 0;', prefs, 'the default is Full unless the profile says tex_soft on')
+        self.assertIn('return ownTexDetail(c, titleId) ? v + 1 : 0;', prefs, 'nothing chosen shows as Automatic, the first choice')
+        self.assertIn('v == null || v == 0 ? null : v - 1', self.gs, 'Automatic clears the stored choice')
+        for g in (REPO / 'titles').glob('*/game.tsv'):
+            self.assertNotRegex(g.read_text(encoding='utf-8'), r'(?m)^tex_soft\s+on', f'{g}: no game needs softer textures set for it')
+
+    @unittest.skipUnless(shutil.which('java'), 'no JDK')
+    def test_texture_and_reset_at_first_commit(self):
+        """End each action at its first durable edit. Texture settings must agree and a reset must clear this game's picture choices together."""
+        p = (SRC / 'Prefs.java').read_text()
+        a = (SRC / 'AdvancedSettings.java').read_text()
+        code = '''import java.util.*;
+class Prefs {
+    static class Context {}
+    static class Profile {
+        boolean texSoft; static Profile of(String id) { return null; }
+        static class Option { String env; } Option[] options;
+    }
+    static class Setting { static void reset(Context c, String id, SharedPreferences.Editor e) { for (String k : new String[] {"scene_hold", "op_mode", "dlss_mode"}) e.remove(gameKey(k, id)); } }
+    static java.io.File memoryFile(Context c, String id) { return new java.io.File("note"); }
+    static String gameKey(String k, String id) { return k + "@" + id; }
+    static final SharedPreferences prefs = new SharedPreferences();
+    static SharedPreferences of(Context c) { return prefs; }
+    static int saver;
+    static int ramSaverLevel(Context c, String id) { strongMoved(c, id); return saver; }
+    static final Error stop = new Error();
+    static class SharedPreferences {
+        Map<String,Object> disk = new HashMap<>();
+        String getString(String k, String d) { return (String)disk.getOrDefault(k, d); }
+        boolean getBoolean(String k, boolean d) { return (boolean)disk.getOrDefault(k, d); }
+        boolean contains(String k) { return disk.containsKey(k); }
+        Editor edit() { return new Editor(); }
+        class Editor {
+            Map<String,Object> next = new HashMap<>(disk);
+            Editor putString(String k, String v) { next.put(k, v); return this; }
+            Editor putBoolean(String k, boolean v) { next.put(k, v); return this; }
+            Editor remove(String k) { next.remove(k); return this; }
+            boolean commit() { disk = next; throw stop; }
+        }
+    }
+    static class AdvancedSettings {
+        private static final String PREFIX = "adv:";
+        @advanced@
+    }
+    @texture@
+    @reset@
+    static void cut(Runnable action, String on, String levels) {
+        try { action.run(); throw new AssertionError("no commit"); }
+        catch (Error e) { if (e != stop) throw e; }
+        if (!Objects.equals(on, AdvancedSettings.own(null, "DM_VK_TEX_SOFT", "g"))
+                || !Objects.equals(levels, AdvancedSettings.own(null, "DM_VK_TEX_SOFT_LEVELS", "g")))
+            throw new AssertionError("partial texture choice " + prefs.disk);
+    }
+    static void advice(int recommended, boolean changeSaver, boolean changeDetail, String... extra) {
+        Map<String,Object> before = new HashMap<>(prefs.disk);
+        MemoryDefaults tip = memoryDefaults(null, "g", recommended, List.of(extra));
+        if ((tip != null) != (changeSaver || changeDetail)
+                || tip != null && (tip.saver != changeSaver || tip.detail != changeDetail) || !prefs.disk.equals(before))
+            throw new AssertionError("memory advice " + saver + " " + recommended + " " + before);
+    }
+    public static void main(String[] args) {
+        if (texDetail(null, "g") != 0) throw new AssertionError("automatic full");
+        saver = 2;
+        if (texDetail(null, "g") != 2 || ownTexDetail(null, "g")) throw new AssertionError("automatic Strong");
+        advice(2, false, false);
+        if (texDetail("g", 2, "0", null) != 0 || texDetail("g", 2, null, "1") != 1 ||
+                texDetail("g", 2, "1", null) != 2 || texDetail("g", 1, null, "2") != 0 ||
+                texDetail("g", 1, "0.0", null) != 0 || texDetail("g", 2, null, "1.0") != 1 ||
+                texDetail("g", textureNumber("2 # strong"), null, null) != 2 ||
+                texDetail("g", 0, "", "") != 0 || texDetail("g", 2, "", "0") != 1)
+            throw new AssertionError("run overrides");
+        if (!softOfferBlocked("g", 1, List.of("DM_VK_TEX_SOFT=0")) ||
+                !softOfferBlocked("g", 0, List.of("DM_VK_RAM_SAVER=2")) ||
+                softOfferBlocked("g", 2, List.of("DM_VK_RAM_SAVER=2", "DM_VK_RAM_SAVER=1")))
+            throw new AssertionError("next launch overrides");
+        saver = 1;
+        if (texDetail(null, "g") != 0) throw new AssertionError("ordinary saver");
+        advice(1, false, false);
+        advice(2, true, false);
+        advice(2, false, false, "DM_VK_RAM_SAVER=1");
+        cut(() -> texDetail(null, "g", 0), "0", null);
+        advice(2, true, true);
+        advice(1, false, false);
+        advice(2, false, false, "DM_VK_TEX_SOFT=0");
+        prefs.disk.put("adv:DM_VK_TEX_SOFT", "0");
+        advice(2, false, false);
+        prefs.disk.remove("adv:DM_VK_TEX_SOFT");
+        saver = 2;
+        advice(2, false, true);
+        cut(() -> texDetail(null, "g", 1), "1", "1");
+        advice(2, false, true);
+        saver = 1;
+        cut(() -> texDetail(null, "g", 2), "1", "2");
+        advice(2, true, false);
+        cut(() -> texDetail(null, "g", null), null, null);
+        prefs.disk.put("ram_saver_strong@g", true);
+        cut(() -> strongMoved(null, "g"), "1", "2");
+        if (prefs.contains("ram_saver_strong@g") || !prefs.getBoolean("ram_saver2@g", false)) throw new AssertionError("migration");
+        advice(2, true, false);
+        for (int hold : new int[]{0, 1}) {
+            prefs.disk.put("scene_hold@g", hold);
+            prefs.disk.put("scene_hold@other", 1 - hold);
+            prefs.disk.put("op_mode@g", hold + 1);
+            prefs.disk.put("dlss_mode@g", 2);
+            cut(() -> resetGame(null, "g"), null, null);
+            if (prefs.contains("scene_hold@g") || prefs.contains("op_mode@g") || prefs.contains("dlss_mode@g") ||
+                    !Objects.equals(prefs.disk.get("scene_hold@other"), 1 - hold))
+                throw new AssertionError("picture after reset " + prefs.disk);
+        }
+        if (prefs.contains("ram_saver2@g")) throw new AssertionError("reset");
+        cut(() -> texDetail(null, "g", 0), "0", null);
+        saver = 2;
+        if (texDetail(null, "g") != 0) throw new AssertionError("explicit full on Strong");
+        prefs.disk.put("ram_saver_strong@g", true);
+        cut(() -> strongMoved(null, "g"), "0", null);
+    }
+}'''
+        code = code.replace('@advanced@', a[a.index('private static String key('):a.index('/** Auto again')])
+        code = code.replace('@texture@', p[p.index('private static void strongMoved('):p.index("/** The dialog's choices: Automatic")])
+        code = code.replace('@reset@', p[p.index('private static final String[] RESET_TOO'):p.index('// ---- Recommended settings')])
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'Prefs.java').write_text(code)
+            subprocess.run(['java', 'Prefs.java'], cwd=d, check=True)
+
+    def test_ui_helpers(self):
+        ui = (SRC / 'Ui.java').read_text(encoding='utf-8')
+        for h in ('static final class Segmented', 'static TextView navItem(', 'static TextView statusChip(', 'Setting says(CharSequence on, CharSequence off)', 'static LinearLayout tabs(',
+                  'Setting badge(CharSequence s)', 'Setting sub()'):
+            self.assertIn(h, ui)
+
+    def test_upscaler_for_every_game(self):   # a game with Resolution presets (Ocarina of Time) has the Upscaler too, not only testers (Prefs.simpleRes hides the resolution rows alone)
+        code = lambda s: re.sub(r'//.*', '', s)
+        rows = self.gs.split('renderRows(a, g, prof, picture, again);')[1].split('v -> display(a, g, again)')[0]
+        self.assertIn('Recommend.UPSCALER', rows)
+        self.assertNotRegex(code(rows), r'\bsimple\b', 'Game settings: the Upscaler rows hang on simpleRes again')
+        sp = (SRC / 'SidePanel.java').read_text(encoding='utf-8')
+        for call in ('GameUpscaler.rows(act, game(), box, this::restyle);', 'GameUpscaler.screenRows(act, game(), box, gameScaler);'):
+            self.assertIn(call, sp)
+            gate = code(sp.split(call)[0].rstrip().rsplit('\n', 1)[1])
+            self.assertNotRegex(gate, r'\bsimple|simpleRes', f'the in-game panel: {call} hangs on simpleRes again')
+
+    def test_option_descriptions_for_players(self):   # game.tsv option rows: plain sentences for the player, no developer wording
+        rows = [l.split('\t') for p in sorted((REPO / 'titles').glob('*/game.tsv')) for l in p.read_text(encoding='utf-8').splitlines() if l.startswith('option\t')]
+        self.assertGreater(len(rows), 2)
+        for r in rows:
+            d = r[3]
+            self.assertGreater(len(d), 40, r[2]); self.assertLess(len(d), 260, r[2])
+            for word in ('guest memory', 'allocation', 'update step', 'capped at', ';', '|'): self.assertNotIn(word, d, f'{r[2]}: {word}')
+
+
+def setUpModule():
+    javatext.install()   # the launcher text is in strings.xml: this module reads the Java source with its English
+
+
+def tearDownModule():
+    javatext.uninstall()
+
+
+if __name__ == '__main__':
+    unittest.main()

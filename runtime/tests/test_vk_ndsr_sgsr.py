@@ -1,0 +1,205 @@
+"""Packed UNORM SGSR and Lite eligibility and the embedded shader's RGB/alpha store."""
+from pathlib import Path
+import math
+import operator
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
+
+
+DM = Path(__file__).resolve().parents[2]
+VK = DM / 'runtime/vulkan'
+
+
+class PackedUnormSgsr(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cc"), "C compiler needed")
+    def test_geometry_formats_and_device_features(self):
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <vulkan/vulkan_core.h>
+#include "gpu/nvn.h"
+
+typedef struct {
+    VkImage img;
+    struct { VkFormat vk; } f;
+    struct { int target; } d;
+    VkImageAspectFlags aspect;
+    VkImageUsageFlags usage;
+    uint32_t samples, levels, layers, w, h;
+} vka_img;
+#include "vulkan/vka_ndsr_sgsr_format.h"
+
+int main(void) {
+    const VkFormat rgb10a2 = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    vka_img src = {.img = (VkImage)(uintptr_t)1, .f = {rgb10a2}, .d = {NVN_TEXTURE_TARGET_2D},
+                   .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+                   .samples = 1, .levels = 1, .layers = 1, .w = 1536, .h = 864};
+    vka_img dst = src;
+    dst.img = (VkImage)(uintptr_t)2;
+    dst.w = 1920;
+    dst.h = 1080;
+    assert(vka_ndsr_rgb10a2_pair(&src, &dst, rgb10a2, rgb10a2));
+    assert(!vka_ndsr_rgb10a2_pair(&src, &src, rgb10a2, rgb10a2));
+    assert(!vka_ndsr_rgb10a2_pair(&src, &dst, rgb10a2, VK_FORMAT_A2R10G10B10_UNORM_PACK32));
+    assert(!vka_ndsr_rgb10a2_pair(&src, &dst, VK_FORMAT_B10G11R11_UFLOAT_PACK32, rgb10a2));
+    dst.f.vk = VK_FORMAT_R32_UINT;
+    assert(!vka_ndsr_rgb10a2_pair(&src, &dst, rgb10a2, rgb10a2));
+
+    assert(vka_ndsr_sgsr_unorm_geometry(&src, &dst, 0));
+    assert(!vka_ndsr_sgsr_unorm_geometry(&src, &dst, 1));
+    assert(!vka_ndsr_sgsr_unorm_geometry(&dst, &src, 0));
+    assert(!vka_ndsr_sgsr_unorm_geometry(&src, &src, 0));
+    dst.samples = 2;
+    assert(!vka_ndsr_sgsr_unorm_geometry(&src, &dst, 0));
+    dst.samples = 1;
+    dst.levels = 2;
+    assert(!vka_ndsr_sgsr_unorm_geometry(&src, &dst, 0));
+    dst.levels = 1;
+    src.layers = 2;
+    assert(!vka_ndsr_sgsr_unorm_geometry(&src, &dst, 0));
+
+    const VkFormatFeatureFlags all = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                     VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                     VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+    assert(vka_ndsr_sgsr_unorm_support(all, VK_TRUE, 1));
+    assert(!vka_ndsr_sgsr_unorm_support(all, VK_FALSE, 1));
+    assert(!vka_ndsr_sgsr_unorm_support(all, VK_TRUE, 0));
+    for (VkFormatFeatureFlags bits = all; bits; bits &= bits - 1)
+        assert(!vka_ndsr_sgsr_unorm_support(all ^ (bits & -bits), VK_TRUE, 1));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "formats"
+            subprocess.run([
+                "cc", "-std=c11", "-Wall", "-Werror", "-x", "c", "-", *INCLUDES,
+                "-I", str(DM / "third_party/vulkan-headers/include"),
+                "-I", str(DM / 'runtime/gpu'), "-I", str(VK), "-o", str(exe),
+            ], input=harness, text=True, check=True)
+            subprocess.run([str(exe)], check=True)
+
+    @unittest.skipUnless(shutil.which("cc") and shutil.which("spirv-as"), "C compiler and SPIRV-Tools needed")
+    def test_srgb_decode_into_opaque_texels_is_read_from_the_module(self):
+        decode = [0.0404499993, 0.0773993805, 0.947867334, 2.4000001]   # as Kirby Air Riders' networks have them
+        cases = {   # name: (the module's float constants, the fourth component of its two writes) -> found
+            "decode, opaque": (decode, ("one", "one"), 1),
+            "one write with another alpha": (decode, ("one", "c0"), 0),
+            "no 2.4": (decode[:3] + [2.2], ("one", "one"), 0),
+            "encodes as well": (decode + [0.0031308], ("one", "one"), 0),
+            "no write": (decode, (), 0),
+        }
+        main = '''
+#include "vulkan/vka_spvpatch.h"
+#include <stdio.h>
+#include <stdlib.h>
+int main(int n, char **v) {
+    for (int i = 1; i < n; i++) {
+        FILE *f = fopen(v[i], "rb"); if (!f) return 1;
+        fseek(f, 0, SEEK_END); size_t len = (size_t)ftell(f); rewind(f);
+        uint32_t *w = malloc(len); if (!w || fread(w, 1, len, f) != len) return 1;
+        printf("%d", vka_spv_srgb_opaque(w, len / 4)); fclose(f); free(w);
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            exe, files = Path(tmp) / "scan", []
+            for i, (floats, alphas, _) in enumerate(cases.values()):
+                asm = ["OpCapability Shader", "OpMemoryModel Logical GLSL450", 'OpEntryPoint GLCompute %main "main"', "OpExecutionMode %main LocalSize 1 1 1",
+                       "OpDecorate %img DescriptorSet 0", "OpDecorate %img Binding 0", "%void = OpTypeVoid", "%fn = OpTypeFunction %void", "%float = OpTypeFloat 32",
+                       "%int = OpTypeInt 32 1", "%v2 = OpTypeVector %int 2", "%v4 = OpTypeVector %float 4", "%t = OpTypeImage %float 2D 0 0 0 2 Rgba8",
+                       "%p = OpTypePointer UniformConstant %t", "%img = OpVariable %p UniformConstant", "%zero = OpConstant %int 0", "%at = OpConstantComposite %v2 %zero %zero",
+                       "%one = OpConstant %float 1", "%bits = OpConstant %int 1065353216"]
+                asm += [f"%c{k} = OpConstant %float {v!r}" for k, v in enumerate(floats)]
+                asm += ["%main = OpFunction %void None %fn", "%l = OpLabel", "%im = OpLoad %t %img"]
+                for k, a in enumerate(alphas): asm += [f"%x{k} = OpCompositeConstruct %v4 %c1 %c2 %c3 %{a}", f"OpImageWrite %im %at %x{k}"]
+                files.append(Path(tmp) / f"{i}.spv")
+                subprocess.run(["spirv-as", "--target-env", "vulkan1.1", "-", "-o", str(files[-1])], input="\n".join(asm + ["OpReturn", "OpFunctionEnd", ""]), text=True, check=True)
+                subprocess.run(["spirv-val", "--target-env", "vulkan1.1", str(files[-1])], check=True)
+            subprocess.run(["cc", "-std=c11", "-O1", "-fsanitize=address", "-x", "c", "-", *map(str, VK.glob("vka_spv*.c")), *INCLUDES, "-I", str(VK), "-o", str(exe)], input=main, text=True, check=True)
+            files += [Path(tmp) / "cut.spv", Path(tmp) / "empty.spv"]   # a module cut inside an instruction, and no module
+            files[-2].write_bytes(files[0].read_bytes()[:-16]); files[-1].write_bytes(b"\0" * 8)
+            found = subprocess.check_output([str(exe), *map(str, files)], text=True)
+        self.assertEqual(dict(zip([*cases, "cut", "empty"], map(int, found))), {**{k: v[2] for k, v in cases.items()}, "cut": 0, "empty": 0})
+
+    @unittest.skipUnless(shutil.which("spirv-val") and shutil.which("spirv-dis"), "SPIRV-Tools needed")
+    def test_embedded_shaders_decode_once_and_store_opaque_alpha(self):
+        self.check_shader("sgsr", "sgsr_unorm", 2)
+        self.check_shader("fsr", "rcas_unorm", 1)
+        for transfer in (0, 1, 2):
+            self.check_shader("fsr4in", "fsr4in", 1, transfer)
+
+    def check_shader(self, header, name, count, transfer=None):
+        source = (VK / f"vka_ndsr_{header}.h").read_text()
+        array = source.split(f"vka_ndsr_{name}[] = {{", 1)[1].split("};", 1)[0]
+        words = [int(word, 16) for word in re.findall(r"0x[0-9a-f]{8}", array)]
+        with tempfile.TemporaryDirectory() as tmp:
+            spv = Path(tmp) / "unorm.spv"
+            spv.write_bytes(struct.pack(f"<{len(words)}I", *words))
+            subprocess.run(["spirv-val", "--target-env", "vulkan1.1", str(spv)], check=True)
+            asm = subprocess.check_output(["spirv-dis", str(spv)], text=True)
+
+        if transfer is None:
+            self.assertIn("OpCapability StorageImageExtendedFormats", asm)
+            self.assertRegex(asm, r"OpTypeImage %float 2D 0 0 0 2 Rgb10A2\b")
+        else:
+            self.assertRegex(asm, r"OpTypeImage %float 2D 0 0 0 2 Rgba16f\b")
+        # Evaluate shipped stores. Lite decodes before reconstruction and
+        # writes linear values. SGSR decodes after reconstruction.
+        defs = {result: expr.split() for result, expr in
+                re.findall(r"^\s*(%\w+) = (.+)$", asm, flags=re.M)}
+        stores = re.findall(r"OpImageWrite %\w+ %\w+ (%\w+)", asm)
+        self.assertEqual(len(stores), count)
+        fixture = (
+            ((0.0, 0.5, 1.0), (0.0, 0.21404114, 1.0)),
+            ((0.02, 0.04044, 0.04046), (0.001547988, 0.003130031, 0.003131595)),
+            ((-0.2, 1.2, float("nan")), (0.0, 1.0, 0.0)),
+        )
+        if name == "rcas_unorm":
+            fixture = ((fixture[0][0], fixture[0][0]), fixture[2])
+        elif transfer is not None:
+            fixture = fixture[:2]  # UNORM samples are finite and in range
+            if transfer != 2:
+                fixture = [(rgb, tuple(x ** (transfer + 1) for x in rgb)) for rgb, _ in fixture]
+        operations = {"FMax": max, "FMin": min, "OpFMul": operator.mul, "OpFAdd": operator.add,
+                      "OpFOrdGreaterThanEqual": operator.ge, "Pow": operator.pow,
+                      "OpIsNan": math.isnan, "FClamp": lambda x, lo, hi: min(max(x, lo), hi),
+                      "OpSelect": lambda flag, yes, no: yes if flag else no}
+
+        if transfer is not None:
+            # Identify the selected incoming block for each transfer branch.
+            branches = {yes: cond for cond, yes in re.findall(r"OpBranchConditional (%\w+) (%\w+)", asm)}
+
+        for rgb, expected in fixture:
+            values = {expr[4]: rgb for expr in defs.values()
+                      if expr[:2] == ["OpExtInst", "%v3float"] and expr[3] == ("FClamp" if transfer is None else "FMax")}
+
+            def evaluate(result):
+                if result in values:
+                    return values[result]
+                op, _, *args = defs[result]
+                if op == "OpPhi":
+                    unchanged, _, converted, block = args
+                    condition = defs[branches[block]]
+                    self.assertEqual(condition[0], "OpIEqual")
+                    return evaluate(converted if transfer == evaluate(condition[-1]) else unchanged)
+                if op == "OpConstant":
+                    return float(args[0])
+                if op in ("OpConstantComposite", "OpCompositeConstruct"):
+                    return tuple(map(evaluate, args))
+                if op == "OpCompositeExtract":
+                    return evaluate(args[0])[int(args[1])]
+                if op == "OpExtInst":
+                    _, op, *args = args
+                return tuple(map(operations[op], *map(evaluate, args)))
+
+            for store in stores:
+                actual = evaluate(store)
+                for x, want in zip(actual[:3], expected):
+                    self.assertAlmostEqual(x, want, delta=1e-6)
+                self.assertEqual(actual[3], 1.0)

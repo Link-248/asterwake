@@ -1,0 +1,17 @@
+// The input of FSR 4.1 Lite in place of a game's neural upscaler (vka_draw.c ndsr_fsr4, DM_VK_NDSR=5): the upscaler's input texture as linear colour in an RGBA16F
+// image of the same size (transfer: 0 linear, 1 sqrt(colour), 2 sRGB). GPL-3.0-or-later with the rest of runtime/vulkan/fsr4npu.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D src;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dst;
+layout(push_constant) uniform P { uint w; uint h; uint transfer; } p;
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (id.x >= p.w || id.y >= p.h) return;
+    vec3 c = max(texelFetch(src, ivec2(id), 0).rgb, vec3(0.0));
+    if (p.transfer == 1u) c *= c;
+    // Unlike SGSR, Lite consumes linear light. Decode the verified UNORM pair here, once.
+    if (p.transfer == 2u)
+        c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThanEqual(c, vec3(0.04045)));
+    imageStore(dst, ivec2(id), vec4(min(c, vec3(65000.0)), 1.0));
+}

@@ -62,4 +62,4 @@ See [Settings: Controls](Settings-Controls).
 
 ## Sources
 
-`SidePanel.java`, `PadPanel.java`, `TouchControls.java`, `PanelLook.java`, `Overlay.java`, `Lsfg.java`, `GameUpscaler.java`, `android/README.md` (In-game panel, Pause).
+`SidePanel.java`, `PadPanel.java`, `TouchControls.java`, `PanelLook.java`, `Overlay.java`, `Lsfg.java`, `GameUpscaler.java`, `platform/android/README.md` (In-game panel, Pause).

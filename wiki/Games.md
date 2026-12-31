@@ -13,7 +13,7 @@ You don’t need to add a game profile. Some games use settings or fixes that co
 
 ## The games
 
-<!-- games-table:begin (scripts/wiki_games_table.py) -->
+<!-- games-table:begin (prepare/pack/wiki_games_table.py) -->
 | Game | Title ID | Status | Update | Frame rate and notes | Game-specific settings |
 |---|---|---|---|---|---|
 | [Donkey Kong Bananza](Game-Donkey-Kong-Bananza) | `040074A01BF12000` | Supported | update 458752 | 30 fps | Aspect ratio |

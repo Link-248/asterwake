@@ -34,25 +34,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Host unit tests (dm/host/tests)
+      - name: Host unit tests (runtime/tests)
         run: |
           mkdir -p logs
-          make -C dm/host/tests GAME="$GAME" -j3 run 2>&1 | tee logs/host-tests.log
+          make -C runtime/tests GAME="$GAME" -j3 run 2>&1 | tee logs/host-tests.log
       - name: ThreadSanitizer (audio, HID and guest memory)
         run: |
-          make -C dm/host/tests GAME="$GAME" -j3 tsan memory-tsan 2>&1 | tee logs/tsan.log
-      - name: Thermal cap and ThreadSanitizer (concurrent frame-cap readers)
-        run: |
-          make -C dm/gfx/tests GAME="$GAME" -j3 check_t_thermal thermal-tsan 2>&1 | tee logs/thermal.log
+          make -C runtime/tests GAME="$GAME" -j3 tsan memory-tsan 2>&1 | tee logs/tsan.log
       - name: CPU texture layout and deswizzle tests
         run: |
-          make -C dm/gfx/tex/tests t_tex 2>&1 | tee logs/texture-build.log
-          dm/gfx/tex/tests/t_tex 2>&1 | tee logs/texture-tests.log
-      - name: Graphics tests (dm/gfx/tests)
+          make -C runtime/gpu/tests t_tex 2>&1 | tee logs/texture-build.log
+          runtime/gpu/tests/t_tex 2>&1 | tee logs/texture-tests.log
+      - name: Graphics tests (runtime/vulkan/tests)
         run: |
-          make -C dm/gfx/tests GAME="$GAME" -j3 run perf-order-tsan 2>&1 | tee logs/gfx-tests.log
+          make -C runtime/vulkan/tests GAME="$GAME" -j3 run 2>&1 | tee logs/gfx-tests.log
       - name: Direct OpenGL imports and EGL lookup (no GPU)
-        run: make -C dm/gfx/tests GAME="$GAME" gl-imports 2>&1 | tee logs/gl-imports.log
+        run: make -C runtime/vulkan/tests GAME="$GAME" gl-imports 2>&1 | tee logs/gl-imports.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -60,7 +57,7 @@ jobs:
           path: logs
           retention-days: 7
 
-  # Documented fixture/framework exceptions live in dm/sanitizers; new host findings fail the job and are fixed.
+  # Documented fixture/framework exceptions live in tools/sanitizers; new host findings fail the job and are fixed.
   # A job of its own, so its time shows beside the plain tests'.
   sanitizers:
     name: Sanitizers (ASan, UBSan and TSan over the host and CPU texture tests)
@@ -70,14 +67,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: ASan and UBSan, every host unit test (dm/host/tests)
+      - name: ASan and UBSan, every host unit test (runtime/tests)
         run: |
           mkdir -p logs
-          make -C dm/host/tests GAME="$GAME" -j3 asan 2>&1 | tee logs/host-asan.log
-      - name: ASan and UBSan, CPU texture layout and deswizzle test (dm/gfx/tex/tests)
-        run: make -C dm/gfx/tex/tests asan 2>&1 | tee logs/texture-asan.log
-      - name: ThreadSanitizer, the host tests that start threads (dm/host/tests)
-        run: make -C dm/host/tests GAME="$GAME" -j3 tsan-threads 2>&1 | tee logs/host-tsan-threads.log
+          make -C runtime/tests GAME="$GAME" -j3 asan 2>&1 | tee logs/host-asan.log
+      - name: ASan and UBSan, CPU texture layout and deswizzle test (runtime/gpu/tests)
+        run: make -C runtime/gpu/tests asan 2>&1 | tee logs/texture-asan.log
+      - name: ThreadSanitizer, the host tests that start threads (runtime/tests)
+        run: make -C runtime/tests GAME="$GAME" -j3 tsan-threads 2>&1 | tee logs/host-tsan-threads.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -103,34 +100,13 @@ jobs:
       # The shader translator's tests run the committed translator on made-up shaders, then spirv-val: one translator serves every game, so these check a change on games its author does not own
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
-          dotnet-version: '10.0.x'   # dm/gfx/tools/dmsh_xlate_bin targets net10.0
+          dotnet-version: '10.0.x'   # prepare/shaders/dmsh_xlate_bin targets net10.0
       - name: Install spirv-val
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: brew install spirv-tools
       - name: Run the test files
-        env:
-          DM_GAME: ${{ env.GAME }}
-          DMSH_TEST_XLATE: ${{ github.workspace }}/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate
-        run: |
-          mkdir -p logs
-          run_files() {
-            local f failed=0
-            for f in "$@"; do
-              echo "::group::$f"
-              python -m unittest -v "$f" 2>&1 | tee "logs/$(basename "$f").log" || { echo "::error::$f failed"; failed=1; }
-              echo "::endgroup::"
-            done
-            return "$failed"
-          }
-          # Run two groups in parallel. Buffer one stream so each file's log stays together.
-          run_files dm/gfx/tests/test_*.py > "$RUNNER_TEMP/gfx.log" 2>&1 &
-          gfx=$!
-          failed=0
-          run_files dm/tools/tests/test_*.py || failed=1
-          wait "$gfx" || failed=1
-          cat "$RUNNER_TEMP/gfx.log"
-          exit "$failed"
+        run: python tools/run_tests.py -j 3 --logs logs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Everything that has to hold before a push to main. Quick first: a failure stops the run.
-#   ./check         the module rules, Python names nothing defines, the whole Android host compiled, every C and Python test
-#   ./check quick   the first three only (under a minute)
-# A change to how games are prepared also needs tools/prepared.py with one of your games: it says which number of dm/versions.h to raise.
+#   ./check         the module rules, file and function sizes, Python names nothing defines, the Python lint, the whole Android host compiled, every C and Python test
+#   ./check quick   the first five only (under a minute)
+# A change to how games are prepared also needs tools/prepared.py with one of your games: it says which number of versions.h to raise.
 # Needs: the Android NDK (ANDROID_NDK_HOME or the SDK's newest), a JDK 17, and the packages of .github/requirements/coverage.txt for $PYTHON (default python3).
 set -eu
 cd "$(dirname "$0")"
@@ -11,9 +11,12 @@ GAME=${GAME:-010015100B514000}; export GAME DM_GAME="$GAME" PYTHONDONTWRITEBYTEC
 objects=$(mktemp -d); trap 'rm -rf "$objects"' EXIT
 
 "$PYTHON" tools/arch.py
+"$PYTHON" tools/sizes.py
 "$PYTHON" tools/names.py
+if "$PYTHON" -m ruff --version > /dev/null 2>&1; then "$PYTHON" tools/lint_python.py; else echo "Python lint skipped: $PYTHON has no ruff (.github/requirements/lint.txt)"; fi
 "$PYTHON" tools/android_objects.py "$objects" > /dev/null
 [ "${1:-}" = quick ] && exit 0
-make -C dm/host/tests GAME="$GAME" -j"$JOBS" run
-make -C dm/gfx/tests GAME="$GAME" -j"$JOBS" run
-"$PYTHON" -m unittest discover -s dm/tools/tests
+make -C runtime/tests GAME="$GAME" -j"$JOBS" run
+make -C runtime/vulkan/tests GAME="$GAME" -j"$JOBS" run
+make -C runtime/gpu/tests run
+"$PYTHON" tools/run_tests.py -j "$JOBS"

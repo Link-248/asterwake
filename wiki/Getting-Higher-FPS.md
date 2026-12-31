@@ -72,4 +72,4 @@ A game that is "GPU heavy" at 20 fps on one phone may simply be too much for it.
 
 ## Sources
 
-`dm/games/0400486024DEC000/README.md` (Recommended settings on Qualcomm phones), `dm/games/0400486024DEC000/game.tsv` (recommend rows), `docs/guides/gpu-drivers.md`, `docs/guides/experimental-games.md`, `dm/games/040074A01BF12000/README.md`, `android/README.md`, `GameSettings.java`, `Prefs.java`.
+`titles/0400486024DEC000/README.md` (Recommended settings on Qualcomm phones), `titles/0400486024DEC000/game.tsv` (recommend rows), `docs/guides/gpu-drivers.md`, `docs/guides/experimental-games.md`, `titles/040074A01BF12000/README.md`, `platform/android/README.md`, `GameSettings.java`, `Prefs.java`.

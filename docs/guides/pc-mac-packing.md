@@ -8,8 +8,8 @@ the game's **pack**. A computer does this much faster than the phone: a Mac prep
 
 Get this repository from [GitHub](https://github.com/Link-248/asterwake) (clone it, or download it). The packer is in its `scripts` folder:
 
-- **Windows:** `scripts\bananative.bat`. New and not yet tested on a real PC — please report how it goes.
-- **Mac:** `scripts/bananative.command`. Tested.
+- **Windows:** `prepare\pack\bananative.bat`. New and not yet tested on a real PC — please report how it goes.
+- **Mac:** `prepare/pack/bananative.command`. Tested.
 
 ## 2. First start
 
@@ -29,13 +29,13 @@ place. If you already have a working environment, it uses that one. Later starts
 The same from the command line:
 
 ```sh
-scripts/bananative.command pack /path/to/Switch2/DonkeyKongBananza     # Mac
-scripts\bananative.bat pack D:\Switch2\DonkeyKongBananza               # Windows
+prepare/pack/bananative.command pack /path/to/Switch2/DonkeyKongBananza     # Mac
+prepare\pack\bananative.bat pack D:\Switch2\DonkeyKongBananza               # Windows
 ```
 
-The window prepares the original game. If your dump folder or [paired NUP](../../android/NUP.md#choosing-an-edition)
+The window prepares the original game. If your dump folder or [paired NUP](../../platform/android/NUP.md#choosing-an-edition)
 also holds a Switch 2 Edition with a bundled profile, run the same pack command with `--program 1` after the game path.
-For example, use `python3 scripts/pack_android.py Game.nup --program 1` in the packer's environment. Keep both packs.
+For example, use `python3 prepare/pack/pack_android.py Game.nup --program 1` in the packer's environment. Keep both packs.
 You can also let the phone prepare the edition. It may prepare it first. To switch, use **Options** › **Picture** › **Switch 2 Edition**.
 
 ## 4. Get the pack onto the phone
@@ -111,18 +111,18 @@ To use your own decrypted `.nx` archive, install the NXConvert CLI (1.0.4 or lat
 Keep enough free space for the extracted game. [NXConvert releases](https://github.com/fab918/nxformat/releases)
 
 ```sh
-python3 scripts/import_nx.py /path/to/Game.nx /path/to/Game
+python3 prepare/pack/import_nx.py /path/to/Game.nx /path/to/Game
 ```
 
 Use a new output folder. An archive with several applications produces one dump folder for each application under it.
 Select the dump in the desktop packer, or copy it to the phone and pick a file inside it with **Add game**.
 
-The command-line packer also takes the archive itself, for example `scripts/bananative.command pack /path/to/Game.nx`
-or `linux/tools/linux-pack.sh /path/to/Game.nx`. It extracts the archive to `/path/to/Game` first, packs from there and
+The command-line packer also takes the archive itself, for example `prepare/pack/bananative.command pack /path/to/Game.nx`
+or `platform/linux/tools/linux-pack.sh /path/to/Game.nx`. It extracts the archive to `/path/to/Game` first, packs from there and
 uses the same folder the next time. If the archive has several applications, it names their folders so you can pack one.
 
 ## If it fails
 
-- The window's log and its tool check say what is missing. `scripts/bananative.command check` (or
-  `scripts\bananative.bat check`) checks the tools again.
+- The window's log and its tool check say what is missing. `prepare/pack/bananative.command check` (or
+  `prepare\pack\bananative.bat check`) checks the tools again.
 - Open an issue as described in [Troubleshooting](troubleshooting.md), with the packer's log.

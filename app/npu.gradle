@@ -1,0 +1,197 @@
+// All inputs are local. The optional GPL host and DSP must match lsfg-hexagon v0.2.1.
+ext.nxHexagon = providers.gradleProperty('nxHexagon').orNull?.with { file(it) }
+def assets = providers.gradleProperty('nxFsr4Files').orNull?.with { file(it) }
+ext.nxFsr4 = assets != null
+def runtime = providers.gradleProperty('nxFsr4Jni').orNull?.with { file(it) }
+// Optional signed worker. An HTTPS build pins the exact same file as an offline build.
+def support = providers.gradleProperty('nxNpuSupport').orNull?.with { file(it) }
+def endpoint = providers.gradleProperty('nxNpuSupportUrl').getOrElse('')
+if (support && (!assets || runtime || !support.isFile()))
+    throw new GradleException('nxNpuSupport requires Lite assets and replaces nxFsr4Jni')
+if (endpoint && (!support || !(endpoint ==~ /https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._\/-]+/)))
+    throw new GradleException('Provide a signed support APK and its HTTPS release address')
+ext.nxNpuSupport = support != null
+def supportHash = ''
+def supportVersion = 0
+if (support) {
+    // A layout or protocol change must advance the companion's Android version code.
+    def aapt = new File(android.sdkDirectory, 'build-tools/36.0.0/aapt')
+    def info = providers.exec { commandLine aapt, 'dump', 'badging', support }.standardOutput.asText.get()
+    def m = info =~ /^package: name='dev\.asterwake\.support' versionCode='([1-9][0-9]*)'/
+    if (!m.find()) throw new GradleException('Expected a versioned Asterwake NPU APK')
+    supportVersion = m.group(1).toInteger()
+    def md = java.security.MessageDigest.getInstance('SHA-256')
+    support.withInputStream { stream ->
+        byte[] buffer = new byte[65536]
+        int n
+        while ((n = stream.read(buffer)) > 0) md.update(buffer, 0, n)
+    }
+    supportHash = md.digest().encodeHex().toString()
+}
+// Pin the two 1080p W8A16 contexts for each target. Other resolutions and
+// fused variants have a different tensor layout even when filenames match.
+def mlfg = [
+    73: [
+        s1: 'c52dedf64178e3dea9db9c2ac6854892f674b627b3181bf15a28c16e95685149',
+        s3: '0747e9cf4bbf499e31a1e6c6d9a8fd1922018cd091bd845ea89a7770948107c8',
+    ],
+    79: [
+        s1: '6d460dc9d8404e72878330671d5ab27a8e32aed9d8360039276124f7b9fd344a',
+        s3: 'f8bdf4349ba450dd12d0dc68e5b65b1f20eeaf082be81c99b54585d89d6d86fb',
+    ],
+    81: [
+        s1: '2ba9014a09b00b0623c57330e82b834326c6ef887bb2e8cbd3a04b4d5a0858db',
+        s3: '521df2d04ede7d40bf8f0cafff1eb0cca0502f575b216455b40dc24df7ff27b2',
+    ],
+]
+def generation = providers.gradleProperty('nxLsfg').orNull != 'false'
+def selection = providers.gradleProperty('nxMlfgArch').orElse(generation ? 'auto' : '0').get()
+if (!(selection in ['auto','0','73','79','81']))
+    throw new GradleException('nxMlfgArch must be auto, 0, 73, 79 or 81')
+ext.nxMlfgArches = mlfg.keySet().findAll { arch ->
+    selection == 'auto' ? (runtime || support) && assets && new File(assets, "fsr4/v${arch}").isDirectory() : selection == arch.toString()
+}.toList().sort()
+if (nxMlfgArches && !generation) throw new GradleException('ML frame generation requires the frame generation build')
+if (nxMlfgArches && !runtime && !support) throw new GradleException('ML frame generation requires NPU support')
+def verify = { File dir, String name ->
+    File f = new File(dir, name)
+    if (!f.isFile() || f.length() == 0) throw new GradleException("Missing accelerator file $name under $dir")
+    f
+}
+def inputs = []
+if (nxHexagon) {
+    if (providers.gradleProperty('nxLsfg').orNull == 'false') throw new GradleException('nxHexagon requires LSFG')
+    verify(nxHexagon, 'host/lsfg_npu_local.c')
+    def dsp = verify(nxHexagon, 'out/libthorflow_skel.so')
+    if (java.security.MessageDigest.getInstance('SHA-256').digest(dsp.bytes).encodeHex().toString() !=
+            '322352027749be92af69bfefffbb0fcade318864ebf58d6eaecd1e28fa96413d')
+        throw new GradleException('Expected the lsfg-hexagon v0.2.1 release DSP')
+    inputs.add(dsp)
+}
+if (assets) {
+    def lite = 'fsr4/fsr412_lite/'
+    ( (0..10).toList() + [13] ).each { inputs.add(verify(assets, lite + String.format(Locale.ROOT, '%04d.spv', it))) }
+    def weights = verify(assets, lite + 'weights.bin')
+    if (weights.length() != 27392) throw new GradleException('Expected the 27392-byte FSR 4.1 Lite weights')
+    inputs.add(weights)
+    // One inseparable shader/graph ABI. A 1080p module would address beyond
+    // the smaller allocation. Hash in file-name order as in fsr4_lite_720.py.
+    def tier = fileTree(assets) { include 'fsr4/fsr412_lite/720_*.spv', 'fsr4/fsr412_lite/720_*.wpack' }.files
+    if (support && !tier) throw new GradleException('The support package requires the 720p tier')
+    if ((support || runtime) && tier) {
+        def sha = java.security.MessageDigest.getInstance('SHA-256')
+        tier.sort { it.name }.each { sha.update(it.bytes) }
+        if (tier.size() != 14 || sha.digest().encodeHex().toString() !=
+                'bbc15e3da4f53acb467e13469447fdc75a57eef220149caf40fc6430eb797485')
+            throw new GradleException('Regenerate the complete 720p set with fsr4_lite_720.py')
+        inputs.addAll(tier)
+    }
+}
+if (support) {
+    new java.util.zip.ZipFile(support).withCloseable { zip ->
+        def check = { name, expected ->
+            def entry = zip.getEntry(name)
+            if (!entry || zip.getInputStream(entry).withCloseable { java.security.MessageDigest.getInstance('SHA-256').digest(it.bytes).encodeHex().toString() } != expected)
+                throw new GradleException("Mismatched worker payload: $name")
+        }
+        nxMlfgArches.each { arch ->
+            mlfg[arch].each { stage, hash -> check("assets/fsr4/v${arch}/mlfi_${stage}.bin", hash) }
+        }
+        ['','720_'].each { prefix ->
+            ['s8','i8'].each { dtype ->
+                def name = "fsr4/fsr412_lite/${prefix}fsr412_lite_zc_${dtype}.wpack"
+                check("assets/" + name, java.security.MessageDigest.getInstance('SHA-256').digest(verify(assets, name).bytes).encodeHex().toString())
+            }
+        }
+    }
+}
+if (runtime) {
+    if (!assets) throw new GradleException('nxFsr4Jni requires nxFsr4Files')
+    ['LICENSE.pdf', 'NOTICE.txt'].each { verify(assets, 'notices/qnn/' + it) }
+    if (nxMlfgArches) ['SOURCE.txt', 'package-30.txt', 'FidelityFX-SDK-2.4.0.md'].each { verify(assets, 'notices/mlfg/' + it) }
+    ['System','Htp','HtpPrepare'].each { inputs.add(verify(runtime, "arm64-v8a/libQnn${it}.so")) }
+    nxMlfgArches.each { arch ->
+        verify(runtime, "arm64-v8a/libQnnHtpV${arch}Stub.so")
+        mlfg[arch].each { stage, expected ->
+            def graph = verify(assets, "fsr4/v${arch}/mlfi_${stage}.bin")
+            if (java.security.MessageDigest.getInstance('SHA-256').digest(graph.bytes).encodeHex().toString() != expected)
+                throw new GradleException("Unexpected ML frame generation graph v${arch}/${graph.name}")
+            inputs.add(graph)
+        }
+    }
+    def stubs = fileTree(runtime) { include 'arm64-v8a/libQnnHtpV*Stub.so' }.files
+    if (!stubs) throw new GradleException('Provide at least one HTP stub and matching DSP skeleton')
+    stubs.each { inputs.add(verify(assets, 'fsr4/adsp/' + it.name.replace('Stub.so','Skel.so'))) }
+    def packs = fileTree(assets) { include 'fsr4/fsr412_lite/fsr412_lite_zc_s8.wpack', 'fsr4/fsr412_lite/fsr412_lite_zc_i8.wpack' }.files
+    if (!packs) throw new GradleException('Provide the S8 or I8 FSR 4.1 Lite graph pack')
+    inputs.addAll(packs)
+    def unexpected = fileTree(runtime) { exclude 'arm64-v8a/libQnn*.so' }.files
+    if (unexpected) throw new GradleException('nxFsr4Jni must contain only arm64-v8a/libQnn*.so')
+    inputs.addAll(fileTree(runtime) { include 'arm64-v8a/libQnn*.so' }.files)
+    android.sourceSets.main.jniLibs.srcDir(runtime)
+}
+// Personal builds can carry the unmodified, signed companion for an offline, user-initiated install.
+def kit = providers.gradleProperty('nxNpuKit').orNull?.with { file(it) }
+def kitHash = 'b062c93fc1c64ce4ec826ce3e051da9d400c4c15de5c616f62aaf0290671479c'
+if (kit && (!kit.isFile() || java.security.MessageDigest.getInstance('SHA-256').digest(kit.bytes).encodeHex().toString() != kitHash))
+    throw new GradleException('nxNpuKit requires the official Thor NPU Kit 0.10.0 APK')
+// Invalidate compiled graphs when the network, Vulkan shaders, DSP or runtime changes.
+def digest = java.security.MessageDigest.getInstance('SHA-256')
+def inputName = { f -> f.parentFile.name + '/' + f.name }
+inputs.unique().sort { inputName(it) }.each { f ->
+    digest.update(inputName(f).getBytes('UTF-8'))
+    digest.update(java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes))
+}
+android.defaultConfig {
+    buildConfigField 'int[]', 'NX_MLFG_ARCHES', 'new int[]{' + nxMlfgArches.join(',') + '}'
+    buildConfigField 'String', 'NX_NPU_KIT_SHA256', '"' + (kit ? kitHash : '') + '"'
+    buildConfigField 'boolean', 'NX_HEXAGON', "${nxHexagon != null}"
+    buildConfigField 'boolean', 'NX_FSR4', "${nxFsr4}"
+    buildConfigField 'boolean', 'NX_HTP', "${runtime != null || nxNpuSupport}"
+    buildConfigField 'int', 'NX_SUPPORT_VERSION', supportVersion.toString()
+    buildConfigField 'String', 'NX_SUPPORT_SHA256', '"' + supportHash + '"'
+    buildConfigField 'String', 'NX_SUPPORT_URL', '"' + endpoint + '"'
+    buildConfigField 'long', 'NX_SUPPORT_SIZE', (support ? support.length() : 0).toString() + 'L'
+    buildConfigField 'String', 'NX_NPU_HASH', '"' + digest.digest().encodeHex().toString() + '"'
+}
+def npuAssets = tasks.register('nxNpuAssets', Sync) {
+    if (support && !endpoint) from(support) { into 'npu'; rename { 'support.apk' } }
+    if (kit) from(kit.parentFile) { include kit.name; into 'npu'; rename { 'helper.apk' } }
+    if (assets || nxHexagon || kit) from(file('../platform/android/NOTICE.md')) { into 'notices' }
+    from(file('../platform/android/notices')) { into 'notices' }   // texts of parts that are not in this repository
+    from(file('..')) {
+        into 'notices'
+        include 'LICENSE', 'LICENSE-MIT'
+        include 'runtime/vulkan/gsr2/LICENSE'
+        include 'platform/android/tools/thor-turnip/universal/CREDITS.md'
+        include 'third_party/ankerl/LICENSE', 'third_party/astc/COPYING.GPL-2.0'
+        include 'third_party/bc_decoder/LICENSE', 'third_party/bitcount/OFL.txt', 'third_party/dav1d/COPYING'
+        include 'third_party/dav1d/THANKS.md', 'third_party/fidelityfx-fsr1/LICENSE.txt'
+        include 'third_party/fidelityfx-fsr3/LICENSE.txt', 'third_party/libadrenotools/LICENSE'
+        include 'third_party/libvpx/AUTHORS', 'third_party/libvpx/LICENSE', 'third_party/libvpx/PATENTS'
+        include 'third_party/macnativegames/LICENSE', 'third_party/nlohmann/LICENSE'
+        include 'third_party/nlohmann/LICENSE.Apache-2.0', 'third_party/nxnative/LICENSE'
+        include 'third_party/ryujinx/LICENSE.txt', 'third_party/ryujinx/src/Spv.Generator/LICENSE'
+        include 'third_party/stb_vorbis/LICENSE', 'third_party/vulkan-headers/LICENSE.md'
+        include 'third_party/zstd/LICENSE'
+    }
+    if (assets) from(file('../runtime/vulkan/fsr4npu/LICENSE.GPL-3.0')) { into 'notices/fsr4' }
+    if (assets) from(assets) {
+        if (runtime) nxMlfgArches.each { arch ->
+            include "fsr4/v${arch}/mlfi_s1.bin", "fsr4/v${arch}/mlfi_s3.bin"
+        }
+        if (runtime && nxMlfgArches) include 'notices/mlfg/*'
+        if (support) include 'fsr4/fsr412_lite/720_*.spv'
+        include 'fsr4/fsr412_lite/????.spv', 'fsr4/fsr412_lite/weights.bin'
+        if (runtime) include 'fsr4/fsr412_lite/720_*.spv', 'fsr4/fsr412_lite/*.wpack', 'fsr4/adsp/libQnnHtpV*Skel.so', 'notices/qnn/*'
+    }
+    if (nxHexagon) {
+        from(new File(nxHexagon, 'out')) { include 'libthorflow_skel.so'; into 'fsr4/adsp' }
+        from(nxHexagon) { include 'LICENSE','LICENSES/*','THIRD_PARTY_NOTICES.md'; into 'notices/lsfg-hexagon' }
+    }
+    into layout.buildDirectory.dir('generated/nxNpu/assets')
+}
+if (assets || nxHexagon || kit) {
+    android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/nxNpu/assets'))
+    tasks.named('preBuild').configure { dependsOn npuAssets }
+}

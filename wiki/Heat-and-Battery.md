@@ -48,4 +48,4 @@ These are single runs on single phones; they show what is possible, not what to 
 
 ## Sources
 
-`Overlay.java` (throttle dot, items), `docs/reference/packing.md` (Prepare pause), `docs/reference/frame-rate.md` (thermal cap for iPhone, GPU clock floor), `dm/games/040074A01BF12000/README.md`, `dm/games/0400C3F00006E000/README.md`, `dm/games/0400486024DEC000/README.md`, `dm/games/0400A3A01EE4C000/README.md`, `android/README.md` (Pause), `dm/games/README.md` (`fps_limit`).
+`Overlay.java` (throttle dot, items), `docs/reference/packing.md` (Prepare pause), `docs/reference/frame-rate.md` (thermal cap for iPhone, GPU clock floor), `titles/040074A01BF12000/README.md`, `titles/0400C3F00006E000/README.md`, `titles/0400486024DEC000/README.md`, `titles/0400A3A01EE4C000/README.md`, `platform/android/README.md` (Pause), `titles/README.md` (`fps_limit`).

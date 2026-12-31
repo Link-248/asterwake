@@ -15,14 +15,14 @@ SPIR-V ahead of time.
               translates shaders to SPIR-V         NVN on Vulkan
 ```
 
-- `dm/tools/patch_nso.py --target android` rewrites a copy of the game's modules so they run as an Android process.
-- `dm/gfx/tools` translates the shaders to SPIR-V ahead of time, with Ryujinx's shader translator.
-- `dm/gfx/vk_android` replays the game's NVN command buffers on Vulkan.
-- `dm/host` and `android/host` implement the system services the game calls; `android/app` is the launcher.
-- `scripts/bananative.bat` (Windows) and `scripts/bananative.command` (Mac) set up the tools and open the packer's
-  window, `scripts/pack_gui.py`, which runs `scripts/pack_android.py`.
+- `prepare/rewrite/patch_nso.py --target android` rewrites a copy of the game's modules so they run as an Android process.
+- `prepare/shaders` translates the shaders to SPIR-V ahead of time, with Ryujinx's shader translator.
+- `runtime/vulkan` replays the game's NVN command buffers on Vulkan.
+- `runtime` and `platform/android/host` implement the system services the game calls; `app` is the launcher.
+- `prepare/pack/bananative.bat` (Windows) and `prepare/pack/bananative.command` (Mac) set up the tools and open the packer's
+  window, `prepare/pack/pack_gui.py`, which runs `prepare/pack/pack_android.py`.
 
 Asterwake grew from an Android port of [nxnative](https://github.com/seedds/nxnative) by seedds, which does the same on
 the Mac, iPhone and iPad.
 
-Building it yourself: [android/README.md](../../android/README.md). Working on the code: [AGENTS.md](../../AGENTS.md).
+Building it yourself: [platform/android/README.md](../../platform/android/README.md). Working on the code: [AGENTS.md](../../AGENTS.md).

@@ -63,7 +63,7 @@ These entries come from the project's symptom index; a fix may already be in you
 
 When a game stops the way a row below says, the notice "The game stopped unexpectedly" (and its **What it means** page) shows a button **Try:** with the setting's name. A tap sets that row for this game only; it applies at the next start, and **Undo** puts it back to **Auto**. The button shows only while the row is still **Auto** for the game, and once per setting and game. You can set the same rows by hand ([Settings: Advanced](Settings-Advanced)).
 
-<!-- fix-table:begin (dm/tools/advanced_fix.py) -->
+<!-- fix-table:begin (tools/advanced_fix.py) -->
 | What you see | Game setting | What it does |
 |---|---|---|
 | "The game stopped unexpectedly", likely cause: Android's low-memory killer ended the game: the phone ran out of memory | Options > Advanced > All switches > search for **Soft textures**: On | Keeps large textures without their finest level: less memory, textures look a little softer. |

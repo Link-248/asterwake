@@ -44,7 +44,7 @@ If a game draws wrongly or crashes on one driver, try the other one and say whic
 
 Settings › **Help** › **Can this phone run it?** tests the default driver. If a game uses a different driver, Asterwake checks that
 driver when you start the game. For developer details, see
-[android/README.md, Custom GPU drivers](../../android/README.md#custom-gpu-drivers).
+[platform/android/README.md, Custom GPU drivers](../../platform/android/README.md#custom-gpu-drivers).
 
 ## Visibility settings
 
@@ -78,6 +78,6 @@ GPU hang can write a **GPU state** line. Compare **done** with **queued** to see
 identify the stalled draw. A process killed by the system may leave no final line.
 
 To check query ordering on the host, run
-`python3 android/tools/thor-turnip/universal/test-query-waits.py <patched-source-tree>`
+`python3 platform/android/tools/thor-turnip/universal/test-query-waits.py <patched-source-tree>`
 after applying the driver build patches. The test uses a C++17 compiler and checks primary and secondary command
 buffers, ordering before conditional draws, and the extra barrier on Adreno 8xx.

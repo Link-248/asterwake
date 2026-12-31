@@ -131,4 +131,4 @@ Rumble, Button layout, Motion aiming and Xbox button letters are described in [S
 
 ## Sources
 
-`GameSettings.java`, `CheatsUi.java`, `LinkPlay.java`, `GameLanguage.java`, `TimeOfDay.java`, `Edition.java`, `dm/games/0400486024DEC000/game.tsv` (`option` rows), `Profile.java`.
+`GameSettings.java`, `CheatsUi.java`, `LinkPlay.java`, `GameLanguage.java`, `TimeOfDay.java`, `Edition.java`, `titles/0400486024DEC000/game.tsv` (`option` rows), `Profile.java`.

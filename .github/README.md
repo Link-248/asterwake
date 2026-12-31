@@ -1,4 +1,4 @@
-<p align="center"><img src="../android/images/asterwake-icon.png" alt="Asterwake's drone on a starfield" width="144"></p>
+<p align="center"><img src="../platform/android/images/asterwake-icon.png" alt="Asterwake's drone on a starfield" width="144"></p>
 
 <h1 align="center">Asterwake</h1>
 
@@ -135,7 +135,7 @@ Most of these games still use settings that come with the app, because we couldn
 | Super Mario Bros. Wonder - Switch 2 Edition | update 327680 (1.2.1) | Reached a first course at 30 fps |
 
 Your game isn't here? It may work, we just haven't tested it yet. Try it and
-[tell us](https://github.com/Link-248/asterwake/issues/new/choose). [Notes for each known game](../dm/games/README.md#games) ·
+[tell us](https://github.com/Link-248/asterwake/issues/new/choose). [Notes for each known game](../titles/README.md#games) ·
 [Experimental games](../docs/guides/experimental-games.md)
 
 ### Known problems
@@ -170,9 +170,6 @@ devices with 12 GB or less. On phones with 8 GB, demanding games can stutter and
    charging. You can leave the app or turn the screen off.
 4. Tap **Play**.
 
-You can also prepare games [on a PC or Mac](../docs/guides/pc-mac-packing.md) and copy the result over. The Mac version is tested.
-The Windows version is not.
-
 ### Updating from 1.3.4
 
 1. Save and close your game, and let any preparation finish or pause it.
@@ -199,7 +196,6 @@ If two versions of a game are prepared, Home shows the newer one. To go back, re
 ## Guides
 
 [Getting started](../docs/guides/getting-started.md) ·
-[PC or Mac](../docs/guides/pc-mac-packing.md) ·
 [Storage access](../docs/guides/storage-access.md) ·
 [Saves](../docs/guides/saves.md) ·
 [Packs and app updates](../docs/guides/packs-and-updates.md) ·
@@ -219,15 +215,15 @@ Every earlier version is on the [release page](https://github.com/Link-248/aster
 
 ## Contributing
 
-Each game's note says what is known and what is open ([games table](../dm/games/README.md#games)). Working on the code:
-[docs/agents](../docs/agents/README.md), [android/README.md](../android/README.md), and [ASTERWAKE.md](../ASTERWAKE.md) for
+Each game's note says what is known and what is open ([games table](../titles/README.md#games)). Working on the code:
+[docs/agents](../docs/agents/README.md), [platform/android/README.md](../platform/android/README.md), and [ASTERWAKE.md](../ASTERWAKE.md) for
 building and maintaining Asterwake. Report problems and send pull requests on
 [Asterwake's issues](https://github.com/Link-248/asterwake/issues).
 
 ## Licence and credits
 
-The Android app is **GPL-3.0-or-later** as a whole; the full notices are in [android/NOTICE.md](../android/NOTICE.md) and
-[dm/third_party](../dm/third_party/README.md), and the GPL text in [LICENSE](../LICENSE). nxnative's own files keep their MIT
+The Android app is **GPL-3.0-or-later** as a whole; the full notices are in [platform/android/NOTICE.md](../platform/android/NOTICE.md) and
+[third_party](../third_party/README.md), and the GPL text in [LICENSE](../LICENSE). nxnative's own files keep their MIT
 licence ([LICENSE-MIT](../LICENSE-MIT)), and other
 third-party code keeps its own. Each release's source is tagged with its version.
 
@@ -249,7 +245,7 @@ by igawa6 (with the [companion packages](https://github.com/igawa6/eden-duo-comp
 [dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp), [Recompia](https://github.com/Dittobyte/Recompia),
 Qualcomm's [Snapdragon GSR](https://github.com/SnapdragonStudios/snapdragon-gsr), AMD's
 [FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and [Mesa](https://gitlab.freedesktop.org/mesa/mesa)
-(the bundled Turnip is Asterwake's own [build](../android/tools/thor-turnip/universal/build-universal.sh)).
+(the bundled Turnip is Asterwake's own [build](../platform/android/tools/thor-turnip/universal/build-universal.sh)).
 
 **Bundled libraries:** CPython, Capstone, LZ4, Zstandard, SPIRV-Tools, the .NET runtime, libvpx, dav1d, stb, JSON for
 Modern C++, unordered_dense, BC and ASTC decoders, Noto Sans, the Vulkan headers and the

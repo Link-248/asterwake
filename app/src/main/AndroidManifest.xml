@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- All files access: the host opens the game folder and the pack folder by their /storage paths (POSIX open, not the Storage Access Framework) -->
+    <!-- Vibrate: the game's rumble on the phone's motor when the controller has none (Rumble.java) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Internet: the launcher's driver download (DriverFetch), on the user's tap, and the release app's update check (Updater) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Retry reports the player agreed to send when a network is available. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The in-app updater installs a newer release's APK through PackageInstaller (Updater); the optional NPU helper uses the same Android approval flow -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="dev.asterwake.support.CONNECT" />
+    <!-- GameHold: a suspended game stays while its screen is away; Android 14+ wants the type's own permission -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- The player's apps, to list them for the Thor's lower screen (LowerApps) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- HomeKeeper -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
+        <package android:name="com.google.android.gms" />
+    </queries>
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x402000" android:required="false" />
+    <queries>
+        <package android:name="dev.asterwake.support" />
+        <package android:name="io.github.daniel_h_0.thornpukit" />
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent>
+        <intent><action android:name="dev.asterwake.action.REQUEST_NPU" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="asterwake-npu" android:host="activate" /></intent>
+    </queries>
+    <!-- allowNativeHeapPointerTagging off: the host hands malloc'd blocks to guest code, which must see untagged pointers (also turned off in nxhost_main) -->
+    <!-- hasFragileUserData: the app's storage holds the saves and the packs (AppStorage); uninstalling asks whether to keep it -->
+    <!-- NxApp: every process opens a .nup picked in place (PickedNup) -->
+    <!-- dataExtractionRules: Android's backup and phone-to-phone transfer take only the settings and the saves (res/xml/backup_rules.xml) -->
+    <application
+        android:name=".home.NxApp"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@android:style/Theme.DeviceDefault"
+        android:extractNativeLibs="false"
+        android:allowNativeHeapPointerTagging="false"
+        android:largeHeap="true"
+        android:appCategory="game"
+        android:supportsRtl="true"
+        android:localeConfig="@xml/locales_config"
+        android:dataExtractionRules="@xml/backup_rules"
+        android:hasFragileUserData="true">
+        <!-- FSR 4.1 Lite on the NPU: Qualcomm's FastRPC library (a vendor public library) that the QNN stub loads; an app of Android 12+ sees it only when it says so -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <service
+            android:name=".ReportService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <activity
+            android:name=".devices.NpuSetup"
+            android:exported="false"
+            android:theme="@style/Theme.Banana.Setup"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+        <activity
+            android:name=".MainActivity"
+            android:theme="@style/Theme.Banana"
+            android:launchMode="singleTask"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Emulator frontends (FRONTENDS.md): reached only by the exported alias <application ID>.Launch (dev.asterwake.android/.Launch); draws nothing of its own -->
+        <activity
+            android:name=".FrontendLaunch"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- No intent filters: Android 15 checks an explicit intent against an exported component's filters when it has any (and never matches one with no
+             action, Daijisho's -e game {file.path}), so the frontends' alias has none and takes every form (FRONTENDS.md) -->
+        <activity-alias
+            android:name="${applicationId}.Launch"
+            android:targetActivity=".FrontendLaunch"
+            android:exported="true" />
+        <activity-alias
+            android:name="${applicationId}.RecentGame"
+            android:targetActivity=".FrontendLaunch"
+            android:exported="false" />
+        <!-- A .nup a file manager opens ("Open with"): its own alias, so the filter never restricts the frontends' one -->
+        <activity-alias
+            android:name="${applicationId}.Open"
+            android:targetActivity=".FrontendLaunch"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.nup" />
+            </intent-filter>
+        </activity-alias>
+        <!-- Before a game on a phone with 16 KiB memory pages, once per game (BigPages); in the game's process, so that GameActivity knows the answer at once -->
+        <activity
+            android:name=".play.BigPagesAsk"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:process=":game"
+            android:theme="@style/Theme.Asterwake.Game"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- After a game, and between two programs of one (Programs): waits for the game's process to end, then shows Home or starts the other program in a new one -->
+        <activity
+            android:name=".play.ProgramLaunch"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- The Thor's lower screen for as long -->
+        <activity
+            android:name=".play.LowerEnd"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- The game runs in a process of its own: the host starts once per process and ends it when it stops, the launcher stays. sensorLandscape is for a phone: GameActivity.fitOrientation drops the request on a large screen (GameOrientation), where it would letterbox the window -->
+        <!-- Its own task (taskAffinity), whoever starts it: never stacked on Home's task, so the launcher's icon (which brings Home's task forward) cannot close the
+             game's screen while its process runs on, and Recents has the game's card; the card goes when the screen finishes (autoRemoveFromRecents), and the
+             screen's finish ends the process (GameActivity.endProcess). platform/android/README.md, "The game's task" -->
+        <activity
+            android:name=".GameActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.game"
+            android:autoRemoveFromRecents="true"
+            android:process=":game"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Asterwake.Game"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- In the game's own process: its foreground service is what keeps that process (GameHold) -->
+        <service
+            android:name=".play.GameHold"
+            android:exported="false"
+            android:process=":game"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a suspended game in memory while the player uses another app, so that it goes on where it was. The game does not run meanwhile." />
+        </service>
+        <!-- No stateNotNeeded: with it Android kept this screen when the game crashed and started :game again for it alone -->
+        <activity
+            android:name=".play.ThorLowerScreen"
+            android:exported="false"
+            android:process=":game"
+            android:taskAffinity="${applicationId}.lower"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|density" />
+        <!-- The graphics selftest (nxhost_vk_selftest), in a process of its own so it never meets a running game's Vulkan device -->
+        <activity
+            android:name=".play.SelftestActivity"
+            android:exported="false"
+            android:process=":selftest"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- The crop screen of a game's cover image (CropActivity, Covers) -->
+        <activity
+            android:name=".home.CropActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Banana"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
+        <activity
+            android:name=".saves.MiiActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Banana"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
+        <!-- Settings › Display › Companion: the installed companion packages and their import (CompanionImport) -->
+        <activity
+            android:name=".play.CompanionImport"
+            android:exported="false"
+            android:theme="@style/Theme.Banana"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
+        <!-- The readiness check (ReadinessActivity), in a process of its own: it loads a host and the GPU driver to ask Vulkan what the phone has -->
+        <activity
+            android:name=".devices.ReadinessActivity"
+            android:exported="false"
+            android:process=":readiness"
+            android:theme="@style/Theme.Banana"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <provider
+            android:name=".updates.LogProvider"
+            android:authorities="${applicationId}.logs"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

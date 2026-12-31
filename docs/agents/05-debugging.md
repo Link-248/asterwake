@@ -19,11 +19,11 @@ x0=… x28=…
 
 ## Pipeline compile waits
 
-Check whether the pause recurs on a second visit with the same driver. Compare [cold and warm runs](../../android/TESTING.md#cold-and-warm-playability-runs).
+Check whether the pause recurs on a second visit with the same driver. Compare [cold and warm runs](../../platform/android/TESTING.md#cold-and-warm-playability-runs).
 
 ## Ghidra / objdump
 
-Use the [original module](02-survey.md#ghidra-and-objdump) for the affected build. `dm/tools/ghidra/Decompile.java` accepts a comma-separated list of module offsets. To inspect the instructions around a return address, use
+Use the [original module](02-survey.md#ghidra-and-objdump) for the affected build. `tools/ghidra/Decompile.java` accepts a comma-separated list of module offsets. To inspect the instructions around a return address, use
 
 ```sh
 objdump -d --start-address=0x2ea1c0 --stop-address=0x2ea2b0 "$WORK/main.elf"
@@ -31,7 +31,7 @@ objdump -d --start-address=0x2ea1c0 --stop-address=0x2ea2b0 "$WORK/main.elf"
 
 ## Probes without a debugger (`DM_PROBE`)
 
-Use `DM_PROBE=main:4290c0,main:9712c` to log registers and backtraces at module offsets. Check the instructions and build ID first. Choose a function entry or a site where x16 is free. Avoid PC-relative instructions. See `dm/host/probe.c`.
+Use `DM_PROBE=main:4290c0,main:9712c` to log registers and backtraces at module offsets. Check the instructions and build ID first. Choose a function entry or a site where x16 is free. Avoid PC-relative instructions. See `runtime/shell/probe.c`.
 
 Per-probe suffixes, in this order:
 
@@ -52,7 +52,7 @@ Use `DM_PROBE_WATCH` for a write watch or `DM_PROBE_POLL` to sample a changing w
 
 ## Scripted input and thread scheduling
 
-`DM_KEYS=42:A*10/2` presses A ten times at two-second intervals starting at 42 seconds. Use `f` before the start value to count presented frames. See [live control](../../android/TESTING.md#live-control) for interactive tests.
+`DM_KEYS=42:A*10/2` presses A ten times at two-second intervals starting at 42 seconds. Use `f` before the start value to count presented frames. See [live control](../../platform/android/TESTING.md#live-control) for interactive tests.
 
 ## Racy crashes: load, trace gates
 
@@ -68,23 +68,23 @@ Repeat the same scene with the same settings. Compare resident memory at the sam
 
 ## Save failures
 
-Use a copy of the save. `dm/host/tests/t_fs.c` tests transaction failures with `DM_TEST_FS_FAILAT`. Check that the last committed save still opens.
+Use a copy of the save. `runtime/tests/t_fs.c` tests transaction failures with `DM_TEST_FS_FAILAT`. Check that the last committed save still opens.
 
 ## Replaying one frame
 
-Follow [capture and replay](../../android/TESTING.md#frame-capture-and-replay-on-the-phone). Check the live image against the replay before using it to judge a change.
+Follow [capture and replay](../../platform/android/TESTING.md#frame-capture-and-replay-on-the-phone). Check the live image against the replay before using it to judge a change.
 
 ## On-device diagnostics (Android)
 
-The test app reads `env.txt` under `/sdcard/Android/data/dev.nxnative.android/files/`. See [diagnostic switches](../../android/TESTING.md#diagnostic-switches).
+The test app reads `env.txt` under `/sdcard/Android/data/dev.nxnative.android/files/`. See [diagnostic switches](../../platform/android/TESTING.md#diagnostic-switches).
 
 ## Players' issues and logs
 
 Use the shared log or zip. Read the summary, then inspect the indicated lines and search the [symptom index](symptoms.md). Review attachments for private data.
 
 ```sh
-python3 scripts/log_digest.py run.log
-python3 scripts/log_digest.py --filter run.log
+python3 tools/log_digest.py run.log
+python3 tools/log_digest.py --filter run.log
 ```
 
 ## GPU time on the device
@@ -95,7 +95,7 @@ Compare the same scene and driver. Use warm replays to measure GPU time separate
 
 ## Shader checks
 
-Use the [library check](../../android/SHADERS.md#build) for SPIR-V validation. Test pipeline creation on the actual driver.
+Use the [library check](../../platform/android/SHADERS.md#build) for SPIR-V validation. Test pipeline creation on the actual driver.
 
 ## Intermittent rendering glitches
 

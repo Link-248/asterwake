@@ -6,7 +6,7 @@ Unofficial and experimental, tested on one phone. Not affiliated with Nintendo, 
 [nx2android](https://github.com/shirai91/nx2android): please don't send them bug reports about this. Asterwake is a
 fork of Banana Native, which is ported from [nxnative](https://github.com/seedds/nxnative), and not a fork of
 nx2android; a few shader translator fixes are adapted from nx2android (MIT), credited in
-[NOTICE](../../android/NOTICE.md). Releases are only published on the project's
+[NOTICE](../../platform/android/NOTICE.md). Releases are only published on the project's
 [GitHub page](https://github.com/Link-248/asterwake/releases).
 
 ## What it contains, and what it needs

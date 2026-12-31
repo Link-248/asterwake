@@ -15,7 +15,7 @@ This guide sets up a game with the phone alone. For a Windows PC or a Mac, see
   An update and DLC in the same folder are imported with the game. For [encrypted imports](../../ASTERWAKE.md#import-an-encrypted-switch-nsp),
   use your own console’s `prod.keys` and supply `title.keys` if prompted. A plain NSP that NSP Box wrote is read where it is, as a `.nup` is: Add game › the
   `.nsp` file. Keep a game's other NSPs (its DLC, other versions) in the same folder and the app finds them by what they hold, whatever they are called
-  (only when the folder is read by its path, with All files access; a file picked without it is used alone). `scripts/nsp_extract.py` unpacks
+  (only when the folder is read by its path, with All files access; a file picked without it is used alone). `prepare/formats/nsp_extract.py` unpacks
   one into a dump folder instead (no keys). Mario Kart World (`0400C3F00006E000`) 1.8.0 is a dump with `base/` only.
   ```
   Switch2/

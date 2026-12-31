@@ -1,6 +1,6 @@
 # Cheats on a Switch
 
-How cheat codes work on a Switch running Atmosphère, read from Atmosphère's own source and documentation (tag 1.12.1, commit `6b0c077b`; [Sources](#sources)), so that the host's engine (`dm/host/hle_cheats.c`, described in [docs/development.md, Cheats](../development.md#cheats)) can be held to it. In the quotes below, `vm.cpp` is `stratosphere/dmnt/source/cheat/impl/dmnt_cheat_vm.cpp` and `api.cpp` is `dmnt_cheat_api.cpp` beside it. `main+X` and `heap+X` mean memory type 0 or 1 with offset X.
+How cheat codes work on a Switch running Atmosphère, read from Atmosphère's own source and documentation (tag 1.12.1, commit `6b0c077b`; [Sources](#sources)), so that the host's engine (`runtime/extras/hle_cheats.c`, described in [docs/development.md, Cheats](../development.md#cheats)) can be held to it. In the quotes below, `vm.cpp` is `stratosphere/dmnt/source/cheat/impl/dmnt_cheat_vm.cpp` and `api.cpp` is `dmnt_cheat_api.cpp` beside it. `main+X` and `heap+X` mean memory type 0 or 1 with offset X.
 
 ## How cheats work on a Switch with Atmosphère
 
@@ -198,7 +198,7 @@ The read copies only T bytes into the 64-bit register (`ReadCheatProcessMemoryUn
 
 ## What this host does differently
 
-The host side is what [docs/development.md, Cheats](../development.md#cheats) states, each row checked against `hle_cheats.c` and `dm/host/tests/t_cheats.c` on 2026-10-26.
+The host side is what [docs/development.md, Cheats](../development.md#cheats) states, each row checked against `hle_cheats.c` and `runtime/tests/t_cheats.c` on 2026-10-26.
 
 | Point | Switch (Atmosphère 1.12.1) | Host (development.md) | | Consequence for a player |
 |---|---|---|---|---|
@@ -212,7 +212,7 @@ The host side is what [docs/development.md, Cheats](../development.md#cheats) st
 | Cadence | about 12 passes per second, game running | once per presented frame, ~60 Hz when not presenting | different | Per-pass effects (adding to a value) happen about 5 times as often; a C4 edge still fires once per press. |
 | A failed read | ignored; register unchanged, compare with 0; cheat stays on and retries | same; the first failure of a cheat logs one `[RED]` line, every one is counted into a note on its row (` (no effect: N accesses out of mapped memory)`, gone after a pass without one) | same | A pointer cheat enabled while its pointer is still null starts working once the pointer is set, as on a Switch. |
 | A failed write | ignored; cheat stays on | same, counted as above; a write into main past the game's own image (the host's key page, frame step page and patch areas) or a code write refused below turns the cheat off | same | |
-| Reachable memory | any mapped user-readable page (read), user-writable or code / read-only data (write); all five memory types | a read: any page the guest block (stacks, the alias region, MapMemory'd pages) or a module (NSO, NRO) maps; a write: main (code included, through its alias), the opened heap, another module's data and bss, any other mapped guest page; never another module's code or read-only data, never the host's own memory | same for the game's memory | A write into another module's code, which the debug SVC allows, fails here (counted). |
+| Reachable memory | any mapped user-readable page (read), user-writable or code / read-only data (write); all five memory types | a read: any page the guest block (stacks, the alias region, MapMemory'd pages) or a module (NSO, NRO) maps; a write: main's writable pages, the opened heap, another module's data and bss, any other mapped guest page; never another module's code or read-only data, never the host's own memory | different | A write into another module's code, which the debug SVC allows, fails here (counted). |
 | Heap before `SetHeapSize` | heap base known at attach; accesses fail silently until mapped | the cheat waits until the heap opens | different | None visible. |
 | Memory types 2, 3, 4, 5–F | alias, ASLR, absolute, main | the same, from the host's layout (`region_base`: the alias region is checked against the block's partition, else refused with `[RED]`) | same | |
 | Else at depth 0 | dmnt aborts | that cheat is turned off for the session (`mismatched else`), the others run | lenient | A file that would crash dmnt runs here without that cheat. |
@@ -231,7 +231,7 @@ The host side is what [docs/development.md, Cheats](../development.md#cheats) st
 | Nesting | unlimited depth; one loop per register | unlimited depth; one loop per register | same | |
 | Static registers | persist across passes; cleared at detach; homebrew fills 0x00–0x7F | persist; cleared when a file loads; nothing fills them (cheats read 0) | same, no writer | Cheats driven by an overlay's static registers do nothing here. |
 | Frozen addresses | `dmnt:cht` list, written after each pass | no such list; `freeze` is compiled into cheats, plus host-only never-decrease | different | Overlay freezes have no equivalent; compiled freezes behave like cheats. |
-| Writes into main's code | allowed by the debug write SVC | on the Mac, through a writable alias of the image, with an icache flush, except into a word the rewriter changed or moved (`main.changed.tsv`: its sites, cuts, lock acquires, and the windows and spin waits that run from copies), which turns the cheat off with the reason; refused whole without that list (modules from an older rewriter). On the iPhone never: its code pages are the app's signed pages | different | Most code patches apply on the Mac. One that writes over a rewritten word, often the off half of a pair putting the Switch's original instruction back over the rewriter's branch, would undo the site (an SVC or TLS read running natively) or never run, so it stays off. On the iPhone only data cheats run. |
+| Writes into main's code | allowed by the debug write SVC | refused on Android without a writable alias of main (`plat_mem_alias`) | different | Only data cheats run on Android. |
 
 ## Sources
 
@@ -248,4 +248,4 @@ All read on 2026-10-26 at Atmosphère commit [`6b0c077b4c608a3a2ee712b8dc35fee87
 - `libraries/libstratosphere/source/hid/hid_api.cpp`: `GetKeysHeld`.
 - `libraries/libmesosphere/source/kern_k_debug_base.cpp` (`ReadMemory`, `WriteMemory`), `kern_k_page_table_base.cpp` (`CanReadWriteDebugMemory`, `ReadDebugMemory`, `WriteDebugMemory`, `SetHeapSize`), `svc/kern_svc_debug.cpp`, `svc/kern_svc_physical_memory.cpp` (`MapPhysicalMemory`): which pages a debugger reaches, where the heap and virtual address memory live.
 
-No secondary source was needed. The host column comes from [docs/development.md, Cheats](../development.md#cheats) and `dm/host/hle_cheats.c` as of 2026-10-26 (the engine was brought to this table's reference semantics that day: failed accesses, reachable memory, the per-pass register reset).
+No secondary source was needed. The host column comes from [docs/development.md, Cheats](../development.md#cheats) and `runtime/extras/hle_cheats.c` as of 2026-10-26 (the engine was brought to this table's reference semantics that day: failed accesses, reachable memory, the per-pass register reset).

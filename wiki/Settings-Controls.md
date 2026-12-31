@@ -61,4 +61,4 @@ Each connected gamepad is a player of its own; a left and a right Joy-Con can sh
 
 ## Sources
 
-`SettingsPage.java`, `GameSettings.java`, `TouchControls.java`, `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `android/README.md` (Controllers and players, In-game panel).
+`SettingsPage.java`, `GameSettings.java`, `TouchControls.java`, `PadPanel.java`, `PadMapUi.java`, `PadOrder.java`, `Prefs.java`, `platform/android/README.md` (Controllers and players, In-game panel).

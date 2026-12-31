@@ -6,8 +6,8 @@ Review changes against [AGENTS.md](../../AGENTS.md) and [Contributing](../../CON
 
 - Source, data tables, documentation and tests for Android, Linux or shared code.
 - Leave out compiled files, drivers, shader libraries and prewarm seeds.
-- A tool change that alters output must raise the corresponding number in `dm/versions.h`. Check the [version rule](../../android/SHADERS.md#versions) and the evidence for affected games.
-- **No edit under `dm/third_party/`.** Vendored code is pinned at a version listed in [dm/third_party/README.md](../../dm/third_party/README.md). A needed change arrives as a patch in the PR text or a separate commit the maintainer applies as a documented version bump, and the README row says the folder is modified.
+- A tool change that alters output must raise the corresponding number in `versions.h`. Check the [version rule](../../platform/android/SHADERS.md#versions) and the evidence for affected games.
+- **No edit under `third_party/`.** Vendored code is pinned at a version listed in [third_party/README.md](../../third_party/README.md). A needed change arrives as a patch in the PR text or a separate commit the maintainer applies as a documented version bump, and the README row says the folder is modified.
 - **No game data, keys or anything extracted from a game**, no private paths, hostnames or serials, in files or inside blobs.
 - **A history that starts from the current public branch.** A branch forked before a history rewrite carries old copies of public commits (same patch, other hash): the merge would put them back. The author re-creates the branch from the current branch and cherry-picks their own commits.
 

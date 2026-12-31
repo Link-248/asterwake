@@ -1,0 +1,38 @@
+// The store of shader parts made before play, vka_psoparts.c, and the work list that fills it, vka_psopartjobs.c (part of vka_pso_parts.h)
+#pragma once
+typedef struct { uint64_t id, off, sum, check; uint32_t len, raw; } ptrec;   // len 0: the driver made none (not tried again); check 0: to be made by this pass
+typedef struct { uint64_t vs, fs; uint8_t vertex, vertices, first, minimum; uint16_t extra; } ptpair;   // vertex: only the vertex part. vertices: GS input size, 0 as in the library
+typedef struct { uint64_t key[3]; ptpair p; } ptstage;
+extern ptstage *g_pt_stage;
+extern ptrec *g_pt;
+extern uint32_t g_pt_n, *g_pt_slot, g_pt_cap;
+uint64_t pt_module_id(vka_shader *const pair[VKA_NSTAGE], uint64_t layout, const vka_gkey *k, int fs, uint8_t picked, int pages);
+static inline uint64_t pt_id(vka_shader *const pair[VKA_NSTAGE], uint64_t layout, const vka_gkey *k, int fs, uint8_t picked) {
+    return pt_module_id(pair, layout, k, fs, picked, V.raw_pages);
+}
+int pt_pick(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, int fs, uint8_t *picked, uint64_t *code);
+uint32_t *pt_find(uint64_t id);
+vka_part_options vka_parts_options(void);
+extern uint8_t *g_pt_tried;
+int pt_pair(const ptpair *p, vka_shader *sh[VKA_NSTAGE], vka_layout *lay);
+int pt_layout_key(uint64_t k);
+enum { PT_PLAIN, PT_TEXTURE, PT_RECIPE, PT_UINT, PT_MIXED, PT_DUAL, PT_CENTROID, PT_LATE, PT_BOTH, PT_VIN, PT_ALPHA, PT_REASONS };
+typedef struct {
+    uint8_t kind, depth, buffers, cp;
+    union { const uint8_t *recipe; uint64_t tex[2]; struct { uint32_t u, s; } vin; uint8_t alpha; };
+} ptform;
+typedef struct { ptpair p; ptform form; uint32_t need[2], bytes; } ptjob;   // need: record number + 1, stable when the index grows
+typedef struct { uint64_t code; uint32_t slot; union { uint32_t job, owner; }; uint8_t stage, kind, start; } ptname;
+typedef struct {
+    ptname *names; uint32_t links; uint64_t *asked; size_t mask;
+    ptjob *job; uint32_t n, cap, had, total, left, count[PT_REASONS], starts, recipes, limit; uint64_t used, staged;
+    uint8_t *seen; int retry, renew, typed, listed; uint16_t programs;   // seen: 1 met, 2 an older store may have this name on another sample mode
+} ptplan;
+void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k);
+static inline int pt_order(const ptjob *j) {
+    return !j->p.extra ? 0 : j->p.first || j->form.kind == PT_RECIPE ? 3 : j->p.vertices ? 2 : 1;
+}
+int pt_stage_list(ptplan *a);
+int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen);
+uint32_t pt_copies(ptplan *a);
+uint32_t pt_any(ptpair **list, uint32_t n);
