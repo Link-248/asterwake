@@ -228,6 +228,13 @@ static void test_mixed_bindings(void) {
     CHECK(!vka_mixed_bindings(module, end, b, 2), "already repaired");
     int bank, offset, sampler;
     CHECK(vka_mixed_source("cp_t2da_cb196612_10570004", &bank, &offset, &sampler) && bank == 1 && offset == 16 && sampler == 1, "nonzero handle offset");
+    CHECK(vka_buffer_source("vp_tb_cb7_2A", &bank, &offset) && bank == 4 && offset == 0xa8 && vka_buffer_source("vp_tb_cb196612_10570004", &bank, &offset) && bank == 1 && offset == 16, "buffer textures");
+    CHECK(!vka_buffer_source("vp_tb_cb2_8", &bank, &offset) && !vka_buffer_source("vp_tb_tcb_8", &bank, &offset) && !vka_buffer_source("vp_i_cb7_0", &bank, &offset), "no buffer texture of the game's bank");
+    const char buffer[] = "vp_tb_cb7_2A";
+    memset(module + 7, 0, (wc - 2) * 4); memcpy(module + 7, buffer, sizeof buffer);
+    dmsh_vk_bind t[] = {{.kind = DMSH_VK_KIND_UNKNOWN, .desc = 4, .binding = 268, .flags = DMSH_VK_BF_NOSLOT, .reg = -1, .dim = 5}, {.kind = DMSH_VK_KIND_UNKNOWN, .desc = 3, .binding = 269, .reg = -1}};
+    CHECK(vka_needs_names(t, 2) && vka_mixed_bindings(module, end, t, 2) == 1 && t[0].kind == DMSH_VK_KIND_TEX_UBO && t[0].reg == 4 && t[0].off == 0xa8 && !(t[0].flags & DMSH_VK_BF_NOSLOT), "a buffer texture whose handle is in c[7]");
+    CHECK(vka_unplaced(t, 2) == &t[1] && !vka_unplaced(t, 1), "what stays without a place");
     CHECK(!vka_mixed_source("fp_t2d_cb7_0", &bank, &offset, &sampler), "direct UBO");
     CHECK(!vka_mixed_source("fp_t_cb196610_1056805A", &bank, &offset, &sampler), "both handles in c2");
     vka_bstate state = {0};

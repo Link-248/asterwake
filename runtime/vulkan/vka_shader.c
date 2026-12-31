@@ -638,7 +638,7 @@ static void sh_put(uint64_t key, const vka_shlib *L, uint64_t ch, vka_shader *s)
 
 static const char *stage_name(int s) { static const char *n[] = {"vertex", "tess control", "tess evaluation", "geometry", "fragment", "compute", "task", "mesh"}; return s >= 0 && s < 8 ? n[s] : "?"; }
 // What the replay cannot run yet, decided once per shader: refused shaders keep their entry, so the draws that use them are skipped and counted
-static const char *refusal(const vka_shlib *L, const dmsh_vk_entry *e) {
+static const char *refusal(const dmsh_vk_entry *e) {
     if (e->flags & (DMSH_VK_F_NV_PASSTHROUGH | DMSH_VK_F_NV_VIEWPORT)) return "NV-only geometry passthrough / viewport mask (a library built before the gs_passthrough answer)";
     if (e->flags & DMSH_VK_F_INTERLOCK) return "fragment shader interlock";
     if (e->stage == DMSH_VK_STAGE_GS && !V.geom) return "a geometry shader on a device without geometryShader";
@@ -650,8 +650,6 @@ static const char *refusal(const vka_shlib *L, const dmsh_vk_entry *e) {
         uint64_t inv = (uint64_t)e->local[0] * e->local[1] * e->local[2];
         if (!inv || inv > (V.memu ? V.props.limits.maxComputeWorkGroupInvocations : e->stage == DMSH_VK_STAGE_TS ? V.task_inv : V.mesh_inv)) return "a task / mesh workgroup larger than the device's (maxTaskWorkGroupInvocations / maxMeshWorkGroupInvocations)";
     }
-    const dmsh_vk_bind *b = vka_shlib_binds(L, e);
-    for (unsigned i = 0; i < e->bind_count; i++) if (b[i].kind == DMSH_VK_KIND_UNKNOWN) return "a binding the build could not place";
     return NULL;
 }
 // A module of a stage sg_plan runs as one lane (no subgroup operations there on this device, or a subgroup size the library is not right for that cannot be pinned) has them
@@ -844,7 +842,9 @@ static VkShaderModule spv_module_(VkDevice dev, const vka_shlib *L, const dmsh_v
         int fixed = vka_mixed_bindings(w, nb / sizeof *w, legacy, e->bind_count);
         static _Atomic unsigned reports;
         if (fixed && atomic_fetch_add(&reports, 1) < 32)
-            VLOGQ(shader, "shader %016llx: recovered %d uniform-buffer texture bindings with separate samplers", (unsigned long long)key, fixed);
+            VLOGQ(shader, "shader %016llx: recovered %d texture bindings whose handles are in a uniform buffer", (unsigned long long)key, fixed);
+        const dmsh_vk_bind *u = vka_unplaced(legacy, e->bind_count);
+        if (u) { snprintf(err, errn, "a binding the build could not place (%u, descriptor type %u)", u->binding, u->desc); *why = err; free(w); return VK_NULL_HANDLE; }
     }
     if (inspect && vka_importing && e->stage == DMSH_VK_STAGE_FS && !VKA_ENV("DM_VK_CENTROID", 0)) inspect->part_centroid = part_centroid(w, nb);
     if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp, &inspect->varyings)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw.c)
@@ -1409,9 +1409,7 @@ void vka_shader_unpin(vka_shader *const *sh, int n) {
 static vka_shader *make_new(const vka_shlib *L, uint64_t key, int private_parent) {
     const dmsh_vk_entry *e = vka_shlib_find(L, key);
     const dmsh_vk_bind *binds = e ? vka_shlib_binds(L, e) : NULL;
-    int mixed = 0;
-    for (unsigned i = 0; e && i < e->bind_count; i++)
-        if (vka_mixed_candidate(&binds[i])) { mixed = 1; break; }
+    const int mixed = e && vka_needs_names(binds, e->bind_count);
     const int moved = vka_vs_base && e && e->stage == DMSH_VK_STAGE_VS;
     size_t copy_bytes = e && (moved || mixed || vka_texel_bindings(binds, e->bind_count, NULL)) ? e->bind_count * sizeof *binds : 0;
     size_t vin_bytes = e && e->stage == DMSH_VK_STAGE_VS ? sizeof *e : 0;
@@ -1425,7 +1423,7 @@ static vka_shader *make_new(const vka_shlib *L, uint64_t key, int private_parent
     else {
         // Draws and capture use the corrected entry. The library hash still identifies the on-disk bytes.
         s->e = vin ? vin : e; s->b = legacy ? legacy : binds; s->chash = private_parent ? 0 : vka_shlib_entry_hash(L, e);
-        why = refusal(L, e);
+        why = refusal(e);
         const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
         if (!why && !m) why = "no base module";
         memset(s->fcomp, 0xf, sizeof s->fcomp);

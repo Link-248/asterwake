@@ -60,9 +60,8 @@ def classify(stage, r, res, m):
     elif texlike and nm.endswith(POOL_SUFFIX) and (r['count'] == 0 or r['count'] >= 33):
         e.update(kind=abi.KIND_SAMP_POOL if desc == VK_SAMPLER else abi.KIND_TEX_POOL)
         if desc not in (VK_SAMPLER, VK_SAMPLED_IMAGE): e['kind'] = abi.KIND_UNKNOWN   # a pool of combined or storage images: not in the ABI
-    elif texlike and (ut := shader_job.decode_ubo_tex(nm, push=True, c2_sampler=desc in (VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER))):
+    elif texlike and (ut := shader_job.decode_ubo_tex(nm, push=True, c2_sampler=desc in (VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER, VK_UNIFORM_TEXEL))):
         if desc == VK_SAMPLER: e['kind'], e['reg'], e['off'] = sampler_half(nm, ut)
-        elif desc == VK_UNIFORM_TEXEL: e['kind'] = abi.KIND_UNKNOWN   # a bindless buffer texture: not implemented in the replay
         else: e.update(kind=abi.KIND_TEX_UBO, reg=ut[0][0], off=ut[0][1])
     elif desc in (VK_STORAGE_IMAGE, VK_STORAGE_TEXEL) and (iu := ubo_img(nm)):
         e.update(kind=abi.KIND_IMG_UBO, reg=iu[0], off=iu[1])

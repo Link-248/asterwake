@@ -11,7 +11,7 @@ VK = GFX / 'vulkan'
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import dmsh_abi as abi
 from vk_layout import classify
-from spv_module import VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER
+from spv_module import VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER, VK_UNIFORM_TEXEL
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
@@ -45,6 +45,7 @@ class RenderGates(unittest.TestCase):
 #include "vulkan/vka_skipwarn.h"
 #define VLOG(...) do { printf(__VA_ARGS__); putchar(10); } while (0)
 #define VKA_BAD_MISSING 256u
+#define VKA_BAD_STAYS (VKA_BAD_MISSING << 1)
 #define COUNT_SKIP_AS(why, c) COUNT_SKIP_BASE(why)
 """
         code += header[header.index('enum { VKS_UNBOUND'):header.index('void vka_draw_stats(')]
@@ -852,6 +853,9 @@ int main(void) {
                          (abi.KIND_SAMP_UBO, 7, 32, 16))
         self.assertEqual((separate['kind'], separate['reg'], separate['off'], separate['flags']),
                          (abi.KIND_SAMP_UBO, 7, 32, 16))
+        buffer = [classify('vs', dict(name=n, desc=VK_UNIFORM_TEXEL, count=1, id=1, binding=0, dim=None), {}, None) for n in ('vp_tb_cb7_2A', f'vp_tb_cb{3 << 16 | 4}_10570004', 'vp_tb_cb2_8')]
+        self.assertEqual([(e['kind'], e['reg'], e['off']) for e in buffer[:2]], [(abi.KIND_TEX_UBO, 4, 0xa8), (abi.KIND_TEX_UBO, 1, 16)])   # buffer textures whose handle the game keeps
+        self.assertEqual(buffer[2]['kind'], abi.KIND_TBUF)
         for desc, b, h in [(VK_SAMPLED_IMAGE, bank, handle), (VK_COMBINED, 2, handle),
                            (VK_COMBINED, 2 | 18 << 16, handle), (VK_COMBINED, bank, handle ^ 3 << 28)]:
             self.assertEqual(record(desc, b, h)['flags'], 0)

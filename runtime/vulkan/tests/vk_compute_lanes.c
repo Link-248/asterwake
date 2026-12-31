@@ -65,6 +65,7 @@ static uint32_t *lib_words(const vka_shlib *lib, const dmsh_vk_entry *e, const d
     return memcpy(malloc(bytes), input, bytes);
 }
 static int vka_mixed_bindings(uint32_t *w, size_t n, dmsh_vk_bind *b, int count) { abort(); }
+static const dmsh_vk_bind *vka_unplaced(const dmsh_vk_bind *b, unsigned count) { return 0; }
 #include "module.inc"
 static uint64_t crash_id(int stage, vka_shader *s) { return s->key; }
 static int crash_skip(uint64_t id, int i, uint64_t key, int j) { return 0; }
