@@ -229,10 +229,8 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** the SDK's own code opened fsp-srv and aborted, leaving the save writes uncommitted.
 - **Cause:** `fs::Commit(const char* const*, int)`, the mount-list overload, had no hook.
-- **Fix:** the host commits the list as one transaction when every name is the same host save; cache and temporary storage in the list are skipped (their writes are already on disk, as for the single-name `Commit`), and a list of two separate saves is refused without committing either.
-- **Found on:** [Animal Crossing: New Horizons](../../titles/01006F8002326000/README.md) (PR #25).
 - **Fix:** the host validates every name before committing. A read-only name refuses the list. Aliases share one transaction. Distinct saves use one journal for all the copies so recovery can finish the whole list. Cache and temporary storage are already on disk and are skipped.
-- **Found on:** [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md) (PR #25).
+- **Found on:** [Animal Crossing: New Horizons](../../titles/01006F8002326000/README.md) (PR #25).
 - **Note:** SDK 11's `fs::CommitSaveData(mount)` is the older name of `fs::Commit` ([Older SDK names for the same calls](#older-sdk-names-for-the-same-calls)); `fs::Commit` with a `CommitOption` is under [Device save data on the account save's directory](#device-save-data-on-the-account-saves-directory).
 
 ### Refused file calls answer as the console's do
@@ -340,7 +338,7 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Symptom:** `MountSaveDataReadOnly` lets the game write through that name or commit another name's pending edits.
 - **Cause:** a single user's unmount keeps the working copy. The host made the first mount writable so a later writable mount could reuse the name.
 - **Fix:** each name takes its access mode when mounted. A read-only name shares the latest files with writable aliases and refuses edits and commits. A failed clone still leaves the live folder read-only when the name is reused.
-- **Found on:** synthetic saves in [t_fs_commit_list](../../dm/host/tests/t_fs_commit_list.c). The tests switch modes on a retained name, reuse it for device data and check the failed-clone fallback.
+- **Found on:** synthetic saves in [t_fs_commit_list](../../runtime/tests/t_fs_commit_list.c). The tests switch modes on a retained name, reuse it for device data and check the failed-clone fallback.
 
 ### Several cache storages mounted in turn under one name
 
@@ -500,10 +498,8 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** buttons and menus work, the sticks do nothing in play (Super Mario Odyssey: its first hint, "Look Around", waited forever); an `nn::diag` abort with Result 0x2aca in the first frames of `nnMain` (Hollow Knight: Silksong, Unity 6000.0.50f1: `bt: sdk+0x514580 main+0x1296c64 …`).
 - **Cause:** games read whole histories and ignore the returned count. Odyssey reads all 16 entries of `GetNpadStates`; the host filled only the newest. It polls every controller slot each frame, which moves the shared sampling number on by about 16, so the stick samples it combined were mostly empty, while buttons and the stick's direction bits (which menus use) still came through. Silksong's `main+0x1296c60` calls `hid::GetDebugPadStates(states, 16)` every frame, and the SDK's own reads a debug pad resource nothing initialized (module 202, hid); the host had only the single-state `GetDebugPadState`.
-- **Fix:** the host now fills every requested `GetNpadStates` entry with the current state under consecutive sampling numbers; the `GetDebugPadStates` history form answers every requested entry as not connected, newest first with consecutive sampling numbers (`hle_hid.c`). `DM_KEYS` takes `RLeft` / `RUp` / `RRight` / `RDown` for the right stick.
-- **Found on:** [Super Mario Odyssey](../../titles/0100000000010000/README.md); [Hollow Knight: Silksong](../../titles/010013C00E930000/README.md).
 - **Fix:** the host fills every requested `GetNpadStates` entry, newest first with consecutive sampling numbers. It keeps the last 16 states per player, including button changes between reads. A short tap stays latched in the newest sample for both single and history reads. If separate presses combine into a latched chord, only the chord is reported to avoid double counting. Other controller polls can leave gaps in the sampling numbers, filled from the current state or the state before pending changes. The `GetDebugPadStates` history form answers every requested entry as not connected, newest first with consecutive sampling numbers (`hle_hid.c`). `DM_KEYS` takes `RLeft` / `RUp` / `RRight` / `RDown` for the right stick.
-- **Found on:** [Super Mario Odyssey](../../dm/games/0100000000010000/README.md); [Hollow Knight: Silksong](../../dm/games/010013C00E930000/README.md).
+- **Found on:** [Super Mario Odyssey](../../titles/0100000000010000/README.md); [Hollow Knight: Silksong](../../titles/010013C00E930000/README.md).
 - **Note:** Odyssey's six-axis history is read the same way ([Six-axis sensors](#six-axis-sensors)).
 
 ### Npad style set update event
@@ -735,11 +731,9 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Symptom:** taps in handheld mode do nothing, though the game reads the touch screen (the title's PRESS ANY BUTTON, the menus' cards).
 - **Cause:** the game's touch handler (`main+0x42f1ac`) uses `GetTouchScreenState` only to track the finger and takes its taps, pans and swipes from `hid::GetGestureStates` (it acts on types 5–9), which the host answered with no entries.
 - **Fix:** the host now recognizes gestures from the same touch points, by yuzu's rules plus an 8 px slop before a touch counts as moving (`hle_touch.c` `gesture_sample`, unit test `t_gesture`; where the game gets touches): Touch, Press after 0.5 s, Pan, Pinch / Rotate with two fingers, Cancel on a change in the finger count, then Tap (IsDoubleTap within 0.35 s), Swipe above 400 px/s or Complete, and Idle. For every game.
+- **Quick taps:** the gesture reader used to keep just one pending press per finger. Two taps between reads could become one, or lifting and pressing again at a different position could look like a drag. The reader now keeps up to 16 successive groups of overlapping fingers independently of the touch screen reader. It finishes the previous gesture before taking the next group. When full, the newest group replaces the last unseen one. The host test checks both sequences, overflow and reuse at 1920×1080.
 - **Check:** every menu, the cards, the map's drag and flick worked by touch with it. `DM_TOUCH_LOG=1` logs each gesture entry, and a `DM_CTL` line `drag <x0> <y0> <x1> <y1> [seconds]` moves a finger for testing pans and swipes.
 - **Found on:** [Taiko Risshiden V DX](../../titles/0100346017304000/README.md) (SDK 12.3.3, Koei Tecmo's KTGL).
-- **Quick taps:** the gesture reader used to keep just one pending press per finger. Two taps between reads could become one, or lifting and pressing again at a different position could look like a drag. The reader now keeps up to 16 successive groups of overlapping fingers independently of the touch screen reader. It finishes the previous gesture before taking the next group. When full, the newest group replaces the last unseen one. The host test checks both sequences, overflow and reuse at 1920×1080.
-- **Check:** every menu, the cards, the map's drag and flick worked by touch with it. `DM_TOUCH_LOG=1` logs each gesture entry, and a `DM_CTL` line `drag <x0> <y0> <x1> <y1> [seconds]` moves a finger for testing pans and swipes on the Mac.
-- **Found on:** [Taiko Risshiden V DX](../../dm/games/0100346017304000/README.md) (SDK 12.3.3, Koei Tecmo's KTGL).
 
 ### Touch does nothing in console mode
 
