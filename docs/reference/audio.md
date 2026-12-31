@@ -186,6 +186,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 
 ## AudioOut and devices
 
+### Returning to a game during a phone call
+
+- **Symptom:** the game stays silent after a call ends if another app took audio focus while the game was away and the player returned during the call.
+- **Cause:** Android refuses the request while the call holds focus and sends no gain when it ends. Continuing the game clears the pause but leaves the host's audio interruption set.
+- **Fix:** when focus is refused in a call, `GameAudio` uses the same audio mode listener as Play with other apps' sound. Hang-up clears the interruption without a new focus request. A later return that gets focus removes the listener.
+- **Found on:** simulated Android callbacks in `test_android_audiofocus.py`. Sound on a real device still needs checking.
+
 ### Periodic diagnostics outside the audio callback
 
 - **Symptom:** RealtimeSanitizer reports stdio locking in `au_render` at its 2,000-callback diagnostic boundary. A busy log writer can block that callback even when its PCM queue is full.

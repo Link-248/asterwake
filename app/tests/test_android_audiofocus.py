@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 import launcher_src
 
 SRC = launcher_src.APP / 'main/java/dev/nxnative/android/AudioFocus.java'
@@ -39,8 +40,7 @@ class Wiring(unittest.TestCase):
         t = ACTIVITY.with_name('GameAudio.java').read_text(encoding='utf-8')
         i = t.index('if (Setting.MIX_AUDIO.get(act)) {')
         on, off = t[i:t.index('// The callback first reports the devices', i)].split('} else {')
-        self.assertIn('Native.audioInterrupt(AudioFocus.interrupts(m))', on)              # the mode listener goes through AudioFocus
-        self.assertIn('addOnModeChangedListener(', on)
+        self.assertIn('watchCalls();', on)
         self.assertNotIn('requestFocus()', on)                                              # on: no focus asked for
         self.assertIn('new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)', off)   # off: the request as before
         self.assertIn('if (requestFocus()) Native.audioInterrupt(false);', off)
@@ -62,6 +62,135 @@ class Wiring(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class AudioFocusJvm(unittest.TestCase):
+    def test_return_during_call(self):
+        """Exercise the activity's requests and callbacks. A denied request gets no gain at hang-up."""
+        t = ACTIVITY.with_name('GameAudio.java').read_text(encoding='utf-8')
+        focus = t[t.index('private AudioManager audio;'):t.index('private volatile AudioDeviceCallback route;')]
+        start = t[t.index('if (audio != null && focus != null && focusState.askAgain())'):t.index('boolean ready()')].rsplit('}', 1)[0]
+        destroy = t[t.index('if (focus != null) audio.abandonAudioFocusRequest'):t.index('if (route != null) { audio.unregister')]
+        source = '''
+package dev.nxnative.android;
+class Screen {
+    static class AudioFocusRequest {}
+    static class AudioManager {
+        static final int AUDIOFOCUS_LOSS = -1, AUDIOFOCUS_REQUEST_GRANTED = 1;
+        interface OnModeChangedListener { void onModeChanged(int mode); }
+        OnModeChangedListener listener;
+        int mode, requests;
+        boolean deny, endDuringRequest, endDuringRegistration;
+        int requestAudioFocus(AudioFocusRequest f) {
+            requests++;
+            int result = deny || AudioFocus.interrupts(mode) ? 0 : 1;
+            if (endDuringRequest) mode = AudioFocus.MODE_NORMAL;
+            return result;
+        }
+        void abandonAudioFocusRequest(AudioFocusRequest f) {}
+        int getMode() { return mode; }
+        void addOnModeChangedListener(Object executor, OnModeChangedListener l) {
+            assert listener == null;
+            listener = l;
+            if (endDuringRegistration) mode = AudioFocus.MODE_NORMAL;
+        }
+        void removeOnModeChangedListener(OnModeChangedListener l) { assert l == listener; listener = null; }
+        void change(int m) { mode = m; if (listener != null) listener.onModeChanged(m); }
+    }
+    static class Native {
+        static boolean interrupted;
+        static void note(String s) {}
+        static void audioInterrupt(boolean b) { interrupted = b; }
+    }
+    Object getMainExecutor() { return this; }
+    boolean stopped;
+    boolean stopped() { return stopped; }
+    final Screen act = this;
+    ''' + focus + '''
+    Screen() { audio = new AudioManager(); focus = new AudioFocusRequest(); }
+    void show() { stopped = false;
+        ''' + start + '''
+    }
+    void destroy() {
+        ''' + destroy + '''
+    }
+    public static void main(String[] args) {
+        Screen s = new Screen();
+        assert s.requestFocus();
+        s.stopped = true;
+        s.focusChanged(AudioFocus.LOSS);
+        assert Native.interrupted;
+        s.audio.change(AudioFocus.MODE_IN_CALL);
+        s.show();
+        assert Native.interrupted && s.audio.requests == 2;
+        s.audio.change(AudioFocus.MODE_NORMAL);
+        assert !Native.interrupted : "still silent after hang-up";
+        assert s.audio.requests == 2 && s.focusState.askAgain() : "leave other players alone until the next return";
+
+        s.audio.change(AudioFocus.MODE_RINGTONE);
+        assert Native.interrupted;
+        s.stopped = true;
+        s.show();
+        s.audio.change(AudioFocus.MODE_IN_CALL);
+        assert Native.interrupted;
+        AudioManager.OnModeChangedListener old = s.audio.listener;
+        s.focusChanged(AudioFocus.GAIN);
+        assert Native.interrupted : "an old gain cannot end the call";
+        s.audio.change(AudioFocus.MODE_NORMAL);
+        s.stopped = true;
+        s.show();
+        assert s.audio.listener == null && !s.focusState.askAgain();
+        s.focusChanged(AudioFocus.LOSS_TRANSIENT);
+        old.onModeChanged(AudioFocus.MODE_NORMAL);
+        assert Native.interrupted : "an old mode callback overrode a fresh focus loss";
+        s.focusChanged(AudioFocus.GAIN);
+        s.focusChanged(AudioFocus.LOSS);
+        assert !Native.interrupted : "permanent loss while visible still mixes";
+
+        s.stopped = true;
+        s.focusChanged(AudioFocus.LOSS);
+        s.audio.deny = true;
+        s.show();
+        assert Native.interrupted && s.audio.listener == null : "unrelated refusal";
+        s.audio.change(AudioFocus.MODE_IN_CALL);
+        s.stopped = true;
+        s.show();
+        old = s.audio.listener;
+        s.destroy();
+        old.onModeChanged(AudioFocus.MODE_NORMAL);
+        assert Native.interrupted : "callback after destruction";
+        assert s.audio.listener == null;
+
+        Screen edge = new Screen();
+        edge.stopped = true;
+        edge.focusChanged(AudioFocus.LOSS);
+        edge.audio.change(AudioFocus.MODE_IN_CALL);
+        edge.audio.endDuringRequest = true;
+        edge.show();
+        assert !Native.interrupted : "hang-up during the return request";
+        edge.destroy();
+
+        Screen race = new Screen();
+        Native.interrupted = true;
+        race.audio.change(AudioFocus.MODE_IN_CALL);
+        race.audio.endDuringRegistration = true;
+        assert !race.requestFocus() && !Native.interrupted : "hang-up during registration";
+        race.destroy();
+
+        Screen fresh = new Screen();
+        fresh.audio.change(AudioFocus.MODE_RINGTONE);
+        assert !fresh.requestFocus() && Native.interrupted : "starting during a call";
+        fresh.audio.change(AudioFocus.MODE_IN_CALL);
+        assert Native.interrupted;
+        fresh.audio.change(AudioFocus.MODE_NORMAL);
+        assert !Native.interrupted;
+        fresh.destroy();
+    }
+}
+'''
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'Screen.java'
+            p.write_text(source, encoding='utf-8')
+            subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, p, SRC], check=True)
+            subprocess.run(['java', '-ea', '-cp', d, 'dev.nxnative.android.Screen'], check=True)
+
     def test_jvm(self):
         with tempfile.TemporaryDirectory() as d:
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC), str(TEST)], capture_output=True, text=True)

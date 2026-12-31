@@ -26,12 +26,35 @@ public final class GameAudio {
     private final AudioFocus focusState = new AudioFocus();
     /** The focus listener (AudioFocus): a loss for good while the game is on screen leaves the sound on, and the log says so once per loss */
     private void focusChanged(int f) {
+        if (audioMode != null) return;   // a queued change from before the refusal cannot end a call
         boolean intr = focusState.changed(f, !act.stopped());
         if (f == AudioManager.AUDIOFOCUS_LOSS && !intr) Native.note("audio focus lost for good with the game on screen: its sound goes on");
         Native.audioInterrupt(intr);
     }
-    private boolean requestFocus() { boolean g = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED; focusState.requested(g); return g; }
-    private AudioManager.OnModeChangedListener audioMode;   // Play with other apps' sound: no focus, a phone call interrupts the sound through the audio mode (AudioFocus.interrupts)
+    private boolean requestFocus() {
+        // A returning game's call can end while Android is refusing the request.
+        boolean returningInCall = focusState.askAgain() && AudioFocus.interrupts(audio.getMode());
+        boolean g = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        focusState.requested(g);
+        // A call can lock focus. A refused request gets no gain at hang-up. Follow the call without taking focus from music waiting to resume.
+        if (g) stopWatchingCalls();
+        else if (returningInCall || AudioFocus.interrupts(audio.getMode())) watchCalls();
+        return g;
+    }
+    private AudioManager.OnModeChangedListener audioMode;
+    private void watchCalls() {
+        if (audioMode != null) return;
+        audioMode = new AudioManager.OnModeChangedListener() {
+            @Override public void onModeChanged(int m) {
+                if (audioMode == this) Native.audioInterrupt(AudioFocus.interrupts(m));   // ignore callbacks queued before removal
+            }
+        };
+        audio.addOnModeChangedListener(act.getMainExecutor(), audioMode);
+        audioMode.onModeChanged(audio.getMode());   // the call can end during registration
+    }
+    private void stopWatchingCalls() {
+        if (audioMode != null) { audio.removeOnModeChangedListener(audioMode); audioMode = null; }
+    }
     private volatile AudioDeviceCallback route;
     private boolean routeReady;
 
@@ -41,9 +64,7 @@ public final class GameAudio {
         // and only a phone call interrupts it, through the audio mode (AudioFocus.interrupts), which also ends an interruption the screen that went saw once the call is
         // over. Off: the focus request
         if (Setting.MIX_AUDIO.get(act)) {
-            audioMode = m -> Native.audioInterrupt(AudioFocus.interrupts(m));
-            audio.addOnModeChangedListener(act.getMainExecutor(), audioMode);
-            Native.audioInterrupt(AudioFocus.interrupts(audio.getMode()));
+            watchCalls();
             Native.note("audio: playing with other apps' sound, no audio focus (Settings)");
         } else {
             focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -78,7 +99,7 @@ public final class GameAudio {
             if (requestFocus()) { Native.note("audio focus asked for again on the return: granted"); Native.audioInterrupt(false); }
             else Native.note("audio focus asked for again on the return: refused");
         }
-        // Play with other apps' sound (no focus): the sound on the return follows the audio mode as it is now, only a call still going on keeps it interrupted
+        // Without focus (mixing or refused during a call), follow the current call state before the host resumes.
         if (audio != null && audioMode != null) Native.audioInterrupt(AudioFocus.interrupts(audio.getMode()));
     }
 
@@ -87,7 +108,7 @@ public final class GameAudio {
     public void release() {
         if (audio != null) {
             if (focus != null) audio.abandonAudioFocusRequest(focus);
-            if (audioMode != null) { audio.removeOnModeChangedListener(audioMode); audioMode = null; }
+            stopWatchingCalls();
             if (route != null) { audio.unregisterAudioDeviceCallback(route); route = null; }
         }
     }
