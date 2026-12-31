@@ -303,5 +303,13 @@ def nndx_shader(d, label):
     code, ctl = span(d, co, cn, label), span(d, so, sn, label)
     why = check(label, st, ctl, code)
     if why: red(f'{label}: {why}')
-    if st != 'cs' and sph_stage(code) != st: red(f'{label}: NNDXDHSC stage differs from the graphics header')
+    if st != 'cs':
+        if nvn2_ctl(ctl):
+            # The descriptor supplies the stage. Some objects leave the control's graphics slot zero.
+            w = struct.unpack_from('<I', code)[0] if len(code) >= 0x80 else 0
+            if sn < 0x68 or struct.unpack_from('<I', ctl, 0x30)[0] not in (0, sn):
+                red(f'{label}: invalid NNDXDHSC control length')
+            if w & 31 != 1 + (st == 'ps') or w >> 5 & 31 not in (3, 4) or ctl[0x56] not in (0, int(st == 'ps')):
+                red(f'{label}: invalid NNDXDHSC graphics header')
+        if glslc_stage(ctl, code) != st: red(f'{label}: NNDXDHSC stage differs from the graphics header')
     return (f'{label}#NNDX', st, ctl, code)
