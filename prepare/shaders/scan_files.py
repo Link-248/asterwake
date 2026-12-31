@@ -32,6 +32,7 @@ from shader_lspk import lspk
 from shader_members import indexed_stream
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
+from shader_mt import MT, mt_file, ordered
 from shader_nxsd import nxsd
 from shader_objects import phyre_shaders
 from shader_octane import OCTANE
@@ -163,6 +164,12 @@ def scan_open(args, ext, stream):
     if len(args) > 2 and args[2][0] == b'ARH':   # ARH1 and ARH2 share archive jobs
         arh_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if len(args) > 2 and args[2][0] == MT:
+        extra = clusters(ordered(*args[2][1:]), '/' + rel, found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
+    if len(args) == 2 and split_config.GENERIC and ext == '.mt' and head[:4] != b'RYHP':
+        extra = mt_file(stream, head, os.path.getsize(path), '/' + rel, found)
+        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
     if len(args) > 2 and args[2][0] == TAFS:
         extra = tiger(path, rel, args[2], found)
         return rel, uniq_keys(found), var_pairs(found), extra or trees

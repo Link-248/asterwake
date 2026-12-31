@@ -7,6 +7,7 @@ from scan_errors import no_format
 from shader_archives import CRA, cpk_jobs, cra_jobs, mvgl_jobs, pkz_jobs, smash_arc_jobs, trpfs_jobs, ttdat_jobs
 from shader_capcom import kpka_jobs
 from shader_monolith import arh_jobs
+from shader_mt import mt_jobs
 from shader_octane import OCTANE
 from shader_resources import PDAT, bdt_jobs, frostbite_jobs, linkdata_jobs, pdat_jobs
 from shader_tiger import tiger_jobs
@@ -207,7 +208,8 @@ def scan_jobs(files, want=None, mains=(), nros=(), archive_sizes=None):
     mv_jobs, mvgls = indexed(mvgl_jobs, rest, bad)
     tt_jobs, tts = indexed(ttdat_jobs, [(p, r) for p, r in rest if p in dat_paths], bad)
     tg_jobs, tigers = indexed(tiger_jobs, [(p, r) for p, r in files if r.lower().endswith('.tiger')], bad) if split_config.GENERIC else ([], set())
-    big += mv_jobs + tt_jobs + tg_jobs + bad
-    files = [(p, r) for p, r in files if p not in mvgls and p not in tts and p not in tigers]
+    mt, parts = indexed(mt_jobs, [(p, r) for p, r in files if r.endswith(('.mt', '.mt.index'))], bad) if split_config.GENERIC else ([], set())
+    big += mv_jobs + tt_jobs + tg_jobs + mt + bad
+    files = [(p, r) for p, r in files if p not in mvgls and p not in tts and p not in tigers and p not in parts]
     if want is not None: big, files = [j for j in big if j[1] in want], [f for f in files if f[1] in want]
     return big, files

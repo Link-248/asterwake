@@ -198,6 +198,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Read the instance lists by class and stride, check the stage, and advance by the two aligned sizes. Keep earlier effects within their own arrays.
 - **Check:** `test_split_phyre` checks multiple lists, both section orders, repeated stage types, invalid extents and headerless compute with a declared local size.
 
+### A Phyre cluster spans several volumes
+
+- **Symptom:** The individual files of an MT archive have no complete programs.
+- **Cause:** A length-prefixed index names the files in stream order. A raw deflate block can cross any part boundary.
+- **Fix:** Resolve the listed siblings within the scan. Feed one bounded stream to the cluster reader and verify the last block before keeping the stages.
+- **Check:** `test_split_mt` cuts headers and payloads, changes the file order and checks targets, missing parts, limits and truncated or trailing data.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
