@@ -473,6 +473,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Found on:** [Super Mario Odyssey](../../titles/0100000000010000/README.md) 1.4.1 on the AYN Thor. Not run with this tree yet.
 - **Check:** `t_audio_sync` (`make -C runtime/tests GAME=<id> audio-sync`: fixed tempos keep length and pitch with no clicks, a tempo of 1 is sample-exact, the default stays within 1 %); on the phone, with `DM_LOG=audio`, the `audio sync: game … of real time` lines give the pace, the lead and the tempo, and a `DM_AUDIO_DUMP` shows no runs of exact zeros inside the sound.
 
+### Reading the input stream format
+
+- **Symptom:** a game faults on the first load through the result of `GetInputStreamFormat`. The address contains the sample format and channel count.
+- **Cause:** the caller expects a reference to `StreamFormat`. Returning the 12-byte structure by value puts its first two fields in x0 and the rate in w1. The caller then uses those fields as a pointer.
+- **Fix:** return the address of the opened stream's format, as in `GetOutputStreamFormat`. An unopened stream has a constant default format with a stable address.
+- **Check:** `t_audio` keeps a reference across a query on a second stream with another format and checks the default before opening and after closing.
+
 ### The Switch 2's built-in microphone, muted
 
 - **Symptom:** abort at boot in SDK 22's audio input subsystem when listing virtual audio input devices; with an empty list, `game called nn::diag abort: Result 0` a few seconds after boot (Pikmin 4's Switch 2 program).

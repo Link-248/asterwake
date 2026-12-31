@@ -161,11 +161,22 @@ static int test_microphone(void) {   // the built-in microphone, muted
     ok &= h_is_FmtOk(names[0], &f) && !h_is_FmtOk(names[0], &bad);
     ok &= h_is_State(s) == OS_NONE && h_is_Start(s) == RES_FAIL && h_is_Read(s, pcm, 4) == 0 && h_is_GetGain(s) == 1.0f;   // never opened (Ocarina of Time)
     ok &= h_is_Open(s, NULL, 0, "Other", &f, 1920) == RES_FAIL && h_is_Open(s, NULL, 0, names[0], &bad, 1920) == RES_FAIL;
-    ok &= h_is_Open(s, NULL, 0, names[0], &f, 1920) == RES_OK && h_is_State(s) == OS_STOPPED && h_is_Format(s).channels == 2 && h_is_Capacity(s) == 1920;
+    const os_format *unopened = h_is_Format(s);
+    ok &= unopened && unopened->format == OS_PCM16 && unopened->channels == 1 && unopened->rate == RATE;
+    ok &= h_is_Open(s, NULL, 0, names[0], &f, 1920) == RES_OK && h_is_State(s) == OS_STOPPED && h_is_Capacity(s) == 1920;
+    const os_format *format = h_is_Format(s);
+    uint8_t other[0x40];
+    f = (os_format){OS_FLOAT, 1, 44100};
+    ok &= h_is_Open(other, NULL, 0, names[0], &f, 480) == RES_OK;
+    const os_format *second = h_is_Format(other);
+    ok &= second && second->format == OS_FLOAT && second->channels == 1 && second->rate == 44100;
+    ok &= format && format == h_is_Format(s) && format->format == OS_PCM16 && format->channels == 2 && format->rate == RATE;
+    h_is_Close(other);
     ok &= h_is_Start(s) == RES_OK && h_is_State(s) == OS_STARTED && h_is_Filled(s) == 0 && h_is_Read(s, pcm, 4) == 0 && h_is_Free(s) == 1920;
     h_is_SetGain(s, 0.5f, 0); ok &= h_is_GetGain(s) == 0.5f;
     char sn[64]; h_is_SetName(s, "voice"); h_is_GetName(sn, s); ok &= !strcmp(sn, "voice");
     h_is_Stop(s); ok &= h_is_State(s) == OS_STOPPED; h_is_Close(s); ok &= h_is_State(s) == OS_NONE;
+    ok &= h_is_Format(s) == unopened;
     if (!ok) { puts("FAIL the muted built-in microphone"); return 1; }
     return 0;
 }
