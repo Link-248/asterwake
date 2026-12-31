@@ -21,6 +21,8 @@ __attribute__((visibility("default"))) uint64_t nxhost_game_present(void);
 // Live vkAllocateMemory bytes including host-visible and exported allocations. Excludes driver internals.
 // *anon is the subset confirmed by the driver as anonymous image memory. Both readings are -1 if unavailable.
 __attribute__((visibility("default"))) int64_t nxhost_vk_allocated_bytes(int64_t *anon);
+// Append the live pool, staging and image counters to the launcher's periodic memory line.
+__attribute__((visibility("default"))) void nxhost_vk_memory_owners(char *buf, int n);
 // Frame generation (Lossless Scaling's LSFG, vka_framegen.c): on / off, images per game frame (2..4), a target output rate (0 = the fixed multiplier), the optical flow's
 // resolution in % of the game's (0 = auto: 100 %), taken from the next frame. The status: 0 off, 1 generating, 2 on and not generating, -1 unavailable; buf gets the reason
 __attribute__((visibility("default"))) void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct);

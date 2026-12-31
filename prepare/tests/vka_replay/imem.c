@@ -11,6 +11,9 @@ static int accept_anon, fail_once;
 static VkResult next_error;
 static pthread_t self;
 uint64_t vka_mem_total(void) { return 16ull << 30; }
+uint64_t vka_scratch_bytes(uint32_t *blocks) { assert(!blocks); return MB/2; }
+uint64_t vka_mem_placed_nolock(void) { return 7*MB; }
+uint64_t vks_bytes_nolock(void) { return 64*MB; }
 void vka_ram_now(uint64_t *t, uint64_t *a) { *t = 16ull << 30; *a = avail_mb << 20; }
 static int loading;
 int vka_load_staging(void) { return loading; }
@@ -128,6 +131,22 @@ static void allocation_pressure(void) {
     vka_imem_free(&z);
     next_error = VK_ERROR_OUT_OF_DEVICE_MEMORY;
     assert(vka_imem_bind(img, 0, &mr, &z) == VK_ERROR_OUT_OF_DEVICE_MEMORY && !live);
+}
+static void memory_owners(void) {
+    char line[192];
+    nxhost_vk_memory_owners(line, sizeof line);
+    assert(!g_block);   // the launcher's first sample precedes device selection
+    assert(!strcmp(line, " vkMiB placed=7 scratch=<1 tiles=64 cache=0 holes=0 spare=0"));
+    vka_imem spare = holes_image(12*MB, VK_NULL_HANDLE);
+    vka_imem image = blocks_image();
+    vka_imem_free(&spare);
+    nxhost_vk_memory_owners(line, sizeof line);
+    assert(!strcmp(line, " vkMiB placed=7 scratch=<1 tiles=64 cache=76 holes=63 spare=12"));
+    pthread_mutex_lock(&g_imu);
+    nxhost_vk_memory_owners(line, sizeof line);
+    pthread_mutex_unlock(&g_imu);
+    assert(!strcmp(line, " vkMiB placed=7 scratch=<1 tiles=64 cache=? holes=? spare=?"));
+    vka_imem_free(&image);
 }
 static void mixed(void) {
     V.driver_id = VK_DRIVER_ID_MESA_TURNIP;
@@ -306,6 +325,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "holes")) holes();
     else if (!strcmp(argv[1], "ahead")) ahead();
     else if (!strcmp(argv[1], "mixed")) mixed();
+    else if (!strcmp(argv[1], "owners")) memory_owners();
     else if (!strcmp(argv[1], "spare_pressure")) spare_pressure();
     else if (!strcmp(argv[1], "oom")) allocation_pressure();
     else if (!strcmp(argv[1], "load_fit")) load_fit();

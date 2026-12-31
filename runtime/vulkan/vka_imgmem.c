@@ -24,6 +24,8 @@
 // at most the one empty block a type may keep anyway. Under memory pressure it is freed, and none is made for READY_PAUSE_NS
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vk_android.h"
+#include "vka_rsslog.h"
 #include <math.h>
 #include "vka_extents.h"
 #include "vka_imgspare.h"
@@ -595,16 +597,37 @@ int vka_imem_blk_info(const vka_imem *m, vka_imem_blkinfo *o) {
     return 1;
 }
 uint64_t vka_imem_slack(void) { pthread_mutex_lock(&g_imu); uint64_t s = S.blocks * BLOCK - S.run_bytes; pthread_mutex_unlock(&g_imu); return s; }   // the blocks' free space
-uint64_t vka_imem_cache_bytes(uint64_t *slack, uint64_t *spares) {
-    pthread_mutex_lock(&g_imu);
-    uint64_t blocks = S.blocks * BLOCK, zero;
+static uint64_t cache_bytes_locked(uint64_t block, uint64_t *slack, uint64_t *spares) {
+    uint64_t blocks = S.blocks * block, zero;
     vkz_stats(&Z, NULL, NULL, &zero, NULL);
     uint64_t spare = spare_bytes_locked(NULL);
     uint64_t bytes = blocks + S.ded_bytes + zero + spare;
     *slack = blocks - S.run_bytes + spare;
     if (spares) *spares = spare;
+    return bytes;
+}
+uint64_t vka_imem_cache_bytes(uint64_t *slack, uint64_t *spares) {
+    pthread_mutex_lock(&g_imu);
+    uint64_t bytes = cache_bytes_locked(BLOCK, slack, spares);
     pthread_mutex_unlock(&g_imu);
     return bytes;
+}
+// Only the launcher's memory worker samples these. Before device selection
+// BLOCK would freeze the default block size using uninitialised device limits.
+void nxhost_vk_memory_owners(char *buf, int n) {
+    int64_t cache = -1, holes = -1, spares = -1;
+    if (!pthread_mutex_trylock(&g_imu)) {
+        uint64_t slack, spare;
+        cache = cache_bytes_locked(__atomic_load_n(&g_block, __ATOMIC_RELAXED), &slack, &spare);
+        holes = slack - spare;
+        spares = spare;
+        pthread_mutex_unlock(&g_imu);
+    }
+    char a[24], b[24], c[24], d[24], e[24], f[24];
+    snprintf(buf, n, " vkMiB placed=%s scratch=%s tiles=%s cache=%s holes=%s spare=%s",
+             vkrs_amount(a, vka_mem_placed_nolock(), ""), vkrs_amount(b, vka_scratch_bytes(NULL), ""),
+             vkrs_amount(c, vks_bytes_nolock(), ""), vkrs_amount(d, cache, ""),
+             vkrs_amount(e, holes, ""), vkrs_amount(f, spares, ""));
 }
 uint64_t vka_imem_allocations(void) {
     pthread_mutex_lock(&g_imu);

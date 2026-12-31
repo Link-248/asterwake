@@ -44,7 +44,12 @@ static uint64_t g_seq;
 static pimg *g_pi; static uint32_t g_npi, g_cpi;
 static popq *g_po; static uint32_t g_npo, g_cpo;
 static uint32_t *g_rel; static uint32_t g_nrel, g_crel;   // slots that pending binds unbind: given back once their batch is queued
-static uint64_t g_bytes, g_va, g_nbatch, g_nbinds, g_nimg;
+static uint64_t g_va, g_nbatch, g_nbinds, g_nimg;
+// Writers hold g_ks. The launcher can sample even while a bind waits for memory.
+static _Atomic uint64_t g_bytes;
+static void tile_bytes_add(int64_t n) {
+    atomic_store_explicit(&g_bytes, atomic_load_explicit(&g_bytes, memory_order_relaxed) + n, memory_order_relaxed);
+}
 static int grow(void **p, uint32_t *cap, uint32_t n, size_t sz) {
     if (n < *cap) return 1;
     uint32_t c = *cap ? *cap * 2 : 256; void *q = realloc(*p, (size_t)c * sz); if (!q) return 0; *p = q; *cap = c; return 1;
@@ -75,7 +80,7 @@ static void blocks_trim(void) {
         if (!other) continue;
         if (!got) { now = stl_now(); got = 1; }
         if (b->free_at > now) continue;
-        vk.vkFreeMemory(V.dev, b->dm, NULL); free(b); g_tb[i] = NULL; g_bytes -= (uint64_t)BLOCK_TILES * TILE;
+        vk.vkFreeMemory(V.dev, b->dm, NULL); free(b); g_tb[i] = NULL; tile_bytes_add(-(int64_t)BLOCK_TILES * TILE);
     }
 }
 // A free 64 KiB slot of memory type type: its id + 1, 0 = none (caller holds g_ks)
@@ -90,7 +95,7 @@ static uint32_t slot_take(uint32_t type) {
         VkResult r = vk.vkAllocateMemory(V.dev, &ai, NULL, &b->dm);
         if (r) { free(b); static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("sparse tile block of 64 MiB not allocated (%d; %.0f MiB of tiles): its tiles stay unbound (read 0)", r, g_bytes / 1048576.0); return 0; }
         b->type = type; g_tb[bi] = b; if (bi == g_ntb) g_ntb++;
-        g_bytes += (uint64_t)BLOCK_TILES * TILE; vka_mem_grew((uint64_t)BLOCK_TILES * TILE);
+        tile_bytes_add((uint64_t)BLOCK_TILES * TILE); vka_mem_grew((uint64_t)BLOCK_TILES * TILE);
     }
     for (uint32_t w = 0; w < BLOCK_TILES / 64; w++) if (~b->bits[w]) {
         uint32_t k = (uint32_t)__builtin_ctzll(~b->bits[w]); b->bits[w] |= 1ull << k; b->used++;
@@ -206,7 +211,7 @@ static int zmem_make(uint32_t bits) {   // caller holds g_ks
     if (vk.vkAllocateMemory(V.dev, &ai, NULL, &m)) return 0;
     if (vk.vkMapMemory(V.dev, m, 0, VK_WHOLE_SIZE, 0, &p)) { vk.vkFreeMemory(V.dev, m, NULL); return 0; }
     memset(p, 0, ZBLOCK); vk.vkUnmapMemory(V.dev, m);
-    g_zmem = m; g_ztype = t; g_bytes += ZBLOCK; return 1;
+    g_zmem = m; g_ztype = t; tile_bytes_add(ZBLOCK); return 1;
 }
 vks_img *vks_zero(VkImage img, const VkMemoryRequirements *mr) {
     vks_img *s = mr->alignment && ZBLOCK % mr->alignment == 0 ? calloc(1, sizeof *s) : NULL;
@@ -362,5 +367,5 @@ void vks_stats(char *o, size_t n) {
              (unsigned long long)g_nimg, g_va / 1048576.0, used * (double)TILE / 1048576.0, nb, g_bytes / 1048576.0, (unsigned long long)g_nbatch, (unsigned long long)g_nbinds, g_room.waits, g_room.ms, g_room.longest);
     pthread_mutex_unlock(&g_ks);
 }
-uint64_t vks_bytes_nolock(void) { return g_bytes; }
+uint64_t vks_bytes_nolock(void) { return atomic_load_explicit(&g_bytes, memory_order_relaxed); }
 #endif

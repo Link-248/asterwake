@@ -61,6 +61,7 @@ void nxhost_motion_sens(float factor);
 #pragma weak nxhost_fps
 #pragma weak nxhost_game_present
 #pragma weak nxhost_vk_allocated_bytes
+#pragma weak nxhost_vk_memory_owners
 #pragma weak nxhost_overlay_set
 #pragma weak nxhost_overlay_state
 #pragma weak nxhost_framegen_set
@@ -163,22 +164,21 @@ static void *test_crash_thread(void *p) {
     return NULL;
 }
 
-// The game's unbuffered log survives a sudden kill. Take a baseline before running guest code, then sample
-// on a worker even before the first frame. Only read process counters for samples that go in the log.
+// Write to the unbuffered log before guest code starts, then from the worker so a sudden kill leaves the latest sample.
 static uint64_t memory_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 static void memory_sample(uint64_t ms) {
     static vkrs_history history = {.low = -1};   // one launch per process, then only nxmem
-    char status[2048], info[1024], line[272];
+    char status[2048], info[1024], line[272], owners[192] = "";
     vkrs_read("/proc/meminfo", info, sizeof info);
     if (!vkrs_due(&history, ms, info)) return;
     vkrs_read("/proc/self/status", status, sizeof status);
     int64_t anon = -1, allocated = nxhost_vk_allocated_bytes ? nxhost_vk_allocated_bytes(&anon) : -1;
     vkrs_sample(line, sizeof line, &history, status, info, allocated, anon);
-    fprintf(stderr, "%s\n", line);
+    if (nxhost_vk_memory_owners) nxhost_vk_memory_owners(owners, sizeof owners);
+    fprintf(stderr, "%s%s\n", line, owners);
 }
 static void *memory_thread(void *p) {
     prctl(PR_SET_NAME, "nxmem");

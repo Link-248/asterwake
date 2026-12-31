@@ -963,6 +963,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Ocarina of Time](../../titles/0400486024DEC000/README.md), 2026-12-11.
 - **Experiment.** On Android, starting with RAM saver Strong lets the kernel reclaim clean pages from a temporary file. This requires at least 8 GiB of free space when opening the file. On requires an explicit `DM_MEM_ALIAS_TRIAL=1` for comparison. Off always skips it. Only fully fresh requests of at least 64 KiB on 4 KiB hosts qualify. Each offset belongs to one mapping for the life of the process, even after release. The 1,280 MiB limit bounds cumulative file allocation. Repeated writes can exceed that limit. When migration crosses this region, read all accessible pages, including clean file pages that the kernel has evicted. This can increase storage writes and stalls. Set `DM_MEM_ALIAS_TRIAL=0` before launch to disable the experiment while keeping Strong. With memory logging and `DM_MEM_RSSLOG`, the reported mapping total is cumulative.
 
+### Vulkan allocations at the last Android memory sample
+
+- **Symptom:** Available RAM falls as `vkAlloc` grows, but the last RAM saver budget predates the load.
+- **Cause:** The launcher's `memory: t=` line measured all Vulkan allocations together. The renderer logs their owners on a different schedule. A load can finish or the process can end before the next budget.
+- **Measurement:** `nxlaunch.c` appends `vkMiB` to the same sample. Compare consecutive readings of `placed` (pools visible to the GPU), `scratch` (staging blocks, including idle ones), `tiles` (sparse backing blocks) and `cache` (allocated image memory). The cache includes `holes` (free space inside blocks) and `spare` (unused separate allocations, including completed requests made ahead). A hole may share a block with live images. None of these counters measures residency. Do not add them to `vkAlloc`, `vkAnon` or RSS.
+- **Check:** The memory worker reads the counters only when writing a sample. A busy image allocator gives `?` for its three fields. Values can change between reads. `test_memory_sample_owners` covers startup, a partly used block, a spare and a busy allocator.
+
 ### A per-category RSS line (Android)
 
 - **Symptom:** the low-memory killer ends the game at 4.3-4.8 GB of footprint on a 12 GB phone while the Vulkan side (images, placed pools) is about 3.4 GB; the rest (guest heap, the GPU driver's mappings, zram) was not measured, so no saving could be aimed.

@@ -98,12 +98,13 @@ static inline int64_t vkrs_bytes(const char *text, const char *key) {
     if (kb > INT64_MAX / 1024 || strncmp(end, " kB", 3)) return -1;
     return (int64_t)kb * 1024;
 }
-static inline const char *vkrs_mib(char b[24], int64_t bytes) {
+static inline const char *vkrs_amount(char b[24], int64_t bytes, const char *unit) {
     if (bytes < 0) return "?";
-    if (bytes && bytes < 1048576) return "<1MiB";
-    snprintf(b, 24, "%lldMiB", (long long)(bytes / 1048576));
+    if (bytes && bytes < 1048576) snprintf(b, 24, "<1%s", unit);
+    else snprintf(b, 24, "%lld%s", (long long)(bytes / 1048576), unit);
     return b;
 }
+static inline const char *vkrs_mib(char b[24], int64_t bytes) { return vkrs_amount(b, bytes, "MiB"); }
 // The launcher's memory worker polls MemAvailable every two seconds. Keep the lowest reading across
 // recovery and missing samples. After startup, write every ten seconds or on a new low below 1 GiB,
 // at most one extra line per 128 MiB band. A sudden exit may precede the next poll.

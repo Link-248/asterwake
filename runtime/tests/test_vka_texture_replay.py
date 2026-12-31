@@ -1993,6 +1993,9 @@ int main(void) {
     def test_mixed_image_backing(self):
         run_replay("imem", "mixed")
 
+    def test_memory_sample_owners(self):
+        run_replay("imem", "owners")
+
     def test_empty_block_on_allocation_failure(self):
         run_replay("imem", "oom")
 
