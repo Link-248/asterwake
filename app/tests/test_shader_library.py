@@ -407,7 +407,7 @@ class JSONObject {
 class BuildConfig { static String NX_PACK_ENGINE = "real", NX_DMSH_VK_CHAIN = "a0229957fa6d"; static int VERSION_CODE = 45; }
 public class JobKeptFixture {
     static final String[] STEPS = {"identify", "rewrite", "split", "shaders", "pack"};
-    static final int SHADERS = 3, FIRST_CHAIN_STEP = SHADERS;
+    static final int REWRITE = 1, SHADERS = 3, FIRST_CHAIN_STEP = SHADERS;
     JSONObject o = new JSONObject(); File pack; long created; boolean published;
     static class Outputs { static boolean complete(File split) { return false; } }
     File dir() { return pack; }
@@ -443,6 +443,7 @@ METHODS
                     j.o.put(a[6], true);
                     j.stepState("shaders", "done");
                 }
+                if (a[6].equals("code")) j.codeOnly(true);
                 if (j.apkChanged()) j.resetChainSteps();
             }
             boolean ends = j.keptLibraryEndsReset();
@@ -512,6 +513,10 @@ METHODS
         self.assertEqual(run(pack, cur, chain, 2, kept_at + 60000, 1), 'false 2', 'a full build started after the keep: translate')
         self.assertEqual(run(pack, cur, chain, 1, kept_at - 60000, 1), 'false 1', 'its rewrite still to run: not this case')
         self.assertEqual(run(pack, cur, '111111111111', 2, kept_at - 60000, 1), 'false 2', 'the job is of another engine: translate')
+        for kind in ('code', 'adopted'):
+            self.assertEqual(run(pack, cur, 'fake', 4, kept_at - 60000, 0, kind), 'false 1', 'placeholders of a simulated engine: the rewrite runs again')
+        self.assertEqual(run(pack, cur, 'fake', -1, kept_at - 60000, 0, 'code'), 'false -1', 'a finished code update stays')
+        self.assertEqual(run(pack, old, chain, 4, kept_at - 60000, 0, 'code'), 'false 4', 'the same engine: a code update goes on')
         self.assertIn('j.keptLibraryEndsReset()', service)
         result = pack / f'shaders/.sample-{cur}.json'
         result.write_text(result.read_text().replace('"accepted": true', '"accepted": false'))

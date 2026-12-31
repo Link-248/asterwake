@@ -313,7 +313,7 @@ def ue_inline_shaders(d, label, out, kind='other', offset=0, *, oodle_inline=Fal
             if required: red(f'{label}: shader at {offset + at:#x} is no whole stream of a known compression ({n} stored bytes, {raw} expected)')
             return unprobed
         if split_config.IN_WORKER: raise ForParent
-        if sys.platform == 'android' and not (decoder_available or split_decoder._OOZ is not None):
+        if sys.platform == 'android' and not (decoder_available or split_decoder._OOZ is not None or split_decoder._NATIVE):
             red(f'{label}: possible compressed shader table at {offset + at:#x}, no recognized streaming decoder in main')
         try: data = split_decoder.oodle_supposed(code, raw)
         except DecoderServiceError as e:

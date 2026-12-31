@@ -498,6 +498,10 @@ class PrepareShared(unittest.TestCase):
             proc.requests, proc.refused, proc.shown = 0, 0, 0
             services.append(proc)
             for reply in responses:
+                if reply == 'killed':   # by Android: half a reply, and no word from the host
+                    host.sendall(b'\x01')
+                    log.write(b'host started\n')
+                    break
                 if reply is None:
                     host.sendall(b'\x01')
                     log.write(b'host started\n' + b'loading modules\n' * 150 + f'game called nn::diag abort (service {len(services)})\n'.encode()
@@ -602,6 +606,31 @@ class PrepareShared(unittest.TestCase):
         self.assertEqual(len(services), 1)
         self.assertIn('unreadable\t1\nreader\told\n', self.marker.read_text())
         self.assertEqual(list((self.root / 'resume').iterdir()), [])
+
+    def test_a_killed_decoder_costs_no_file(self):
+        a, b = inline(pixel(1)), inline(pixel(2))
+        entries = [('A.uexp', a), ('B.uexp', b)]
+        pak_file(self.rom / 'Game.pak', entries, compressed=dict(entries))
+        services = self.decoder_replies([['killed'], [a, 'killed'], [b]])
+        with self.assertRaisesRegex(split_decoder.DecoderServiceError, 'exited or sent an incomplete reply'): self.publish()
+        with patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1'):
+            self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48', 'e90e3cb8c17e5da5'])
+        self.assertEqual([p.requests for p in services], [0, 1, 1])
+        self.assertNotIn('unreadable', self.marker.read_text())
+
+    def test_native_decoder_for_a_game_without_one(self):
+        a = inline(pixel(1))
+        pak_file(self.rom / 'Game.pak', [('A.uexp', a)], compressed=['A.uexp'])
+        libraries = []
+        self.decoder_replies([[a], [a]])
+        connect = android_oodle.Decoder.__init__
+        def record(proc, game, main, log, stage, library=''):
+            libraries.append(library)
+            connect(proc, game, main, log, stage, library)
+        with patch.object(android_oodle.Decoder, '__init__', record), patch.dict(os.environ, DM_OODLE_OOZ_LIB='libunoodle.so'):
+            for own in (False, True):
+                with patch.object(split_decoder, 'possible_decoder', return_value=own): self.publish()
+        self.assertEqual(libraries, ['libunoodle.so', ''])
 
     def test_decoder_restart_limit(self):
         limit = split_decoder.DECODER_RESTART_LIMIT

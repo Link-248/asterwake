@@ -45,7 +45,7 @@ from shader_retro import retro_main_forms
 from shader_shared import shared_shaders
 from shader_unreal import close_paks, ue_shaders
 from split_config import GROUPS, NOTE
-from split_decoder import DecoderServiceError, UnverifiedCheckpoints, finish_decoder, possible_decoder, verify_decoder
+from split_decoder import DecoderServiceError, UnverifiedCheckpoints, choose_decoder, finish_decoder, verify_decoder
 from split_progress import stage
 
 
@@ -174,7 +174,7 @@ def split(require_complete):
         img = nso_image(mainnso)
         if not i and sys.platform == 'android':
             has_packages = dlc_v or len(romfs_v) > 1 or any(p.endswith(('.pak', '.utoc')) for p, _ in root_files)
-            split_decoder._PROBE_DECODER = bool(has_packages) and possible_decoder(img)
+            choose_decoder(img, has_packages)
         stage('looking for shaders in the game\'s program')
         if not i:
             import unityfs

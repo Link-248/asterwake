@@ -241,9 +241,15 @@ public final class Job {
         }
     }
 
+    /** Whether another engine made the job (an old build's simulated one): its files are placeholders, and nothing of it can be continued */
+    private boolean otherEngine() {
+        JSONObject a = o.optJSONObject("apk");
+        return a != null && !a.optString("engine").isEmpty() && !apk().optString("engine").equals(a.optString("engine"));
+    }
+
     /** Whether the job's translated shaders came from another chain (or engine) than this APK's: then they are translated again */
     public synchronized boolean apkChanged() {
-        if (codeOnly()) return false;   // no translated shaders in it
+        if (codeOnly()) return otherEngine() && next() >= 0;   // no translated shaders in it, and a finished one's code is judged by its pack
         JSONObject a = o.optJSONObject("apk"), b = apk();
         if (a == null) return true;
         return !b.optString("engine").equals(a.optString("engine")) || !b.optString("dmsh_vk_chain").equals(a.optString("dmsh_vk_chain"));
@@ -307,14 +313,16 @@ public final class Job {
         o.remove("gpu_complete");
         o.remove("gpu_recheck");
         o.remove("old_built");
+        boolean code = otherEngine();
         if (codeOnly()) {   // no shader step to start over: nothing of the job depends on the chain
+            if (code) for (String s : new String[] {"rewrite", "pack"}) stepState(s, "pending");
             o.put("apk", apk());
             return;
         }
         resetProgress();
         // Generated maps depend on the scanner shipped with the app. An older completed split may omit
         // entire mounts. Keep a curated split when its outputs are still present.
-        int from = buildKey() == null && Outputs.complete(new File(dir(), "split")) ? FIRST_CHAIN_STEP : FIRST_CHAIN_STEP - 1;
+        int from = code ? REWRITE : buildKey() == null && Outputs.complete(new File(dir(), "split")) ? FIRST_CHAIN_STEP : FIRST_CHAIN_STEP - 1;
         for (int i = 0; i < from; i++) if ("done".equals(stepState(STEPS[i]))) step(STEPS[i]).remove("started");   // kept, as in adopt
         for (int i = from; i < STEPS.length; i++) o.getJSONObject("steps").put(STEPS[i], new JSONObject().put("state", "pending").put("done", 0).put("total", 0).put("stage", ""));
         o.remove("shader_cache");

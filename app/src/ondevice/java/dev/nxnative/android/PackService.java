@@ -764,6 +764,7 @@ public final class PackService extends Service {
     }
 
     /** One line, with the time, in logcat (nxpack) and in the current step's log (ondevice/logs/<step>.log) */
+    static void note(String what) { if (live != null) stepLog(live.job, what); }
     private static void stepLog(Job j, String what) {
         String line = "[pack] " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + " " + what;
         Log.i(TAG, line);

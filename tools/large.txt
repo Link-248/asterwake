@@ -53,12 +53,12 @@ app/src/main/java/dev/nxnative/android/ui/Ui.java 1244
 app/src/main/java/dev/nxnative/android/updates/ReleaseNotes.java inline 64
 app/src/main/java/dev/nxnative/android/updates/ReportLog.java compact 65
 app/src/ondevice/java/dev/nxnative/android/NxConvertService.java run 86
-app/src/ondevice/java/dev/nxnative/android/PackService.java 2418  # its size on 2026-12-30, when the limits became exact
+app/src/ondevice/java/dev/nxnative/android/PackService.java 2419  # a job of a simulated engine starts over; the decoder's end goes into the step log
 app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
 app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
 app/src/ondevice/java/dev/nxnative/android/PackService.java step 400  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
-app/src/ondevice/java/dev/nxnative/android/library/Job.java 1384  # its size on 2026-12-30, when the limits became exact
+app/src/ondevice/java/dev/nxnative/android/library/Job.java 1392  # a job of a simulated engine starts over; the decoder's end goes into the step log
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
 app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2217
 platform/android/ondevice/spv_words.c drop 61
