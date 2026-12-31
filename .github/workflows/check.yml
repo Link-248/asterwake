@@ -1,6 +1,6 @@
 # The rules of docs/architecture.md on every push and pull request: ./check quick, the same command everyone runs before a commit. It finds wrong links between modules,
 # code for single games in the wrong place, files and functions that grow too large, new findings of the Python lint, and an Android game process that no longer compiles.
-# On a pull request the lint's list of accepted findings may not grow over the base branch's either.
+# The lists of accepted exceptions (sizes, links, lint) are compared with the pull request's base, or with main before the push: what is larger or new there needs a reason beside it.
 name: check
 
 on:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.event.pull_request.number || github.sha }}   # every push to main is compared with the one before
   cancel-in-progress: true
 
 defaults:
@@ -37,10 +37,12 @@ jobs:
           cache-dependency-path: .github/requirements/lint.txt
       - name: Install the pinned tools
         run: python -m pip install -r .github/requirements/lint.txt
+      - name: Fetch what to compare the accepted exceptions with
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BEFORE: ${{ github.base_ref || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BEFORE"
+          echo "AGAINST=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
       - name: ./check quick
         run: ./check quick
-      - name: The lint's accepted findings against the base branch's
-        if: github.event_name == 'pull_request'
-        run: |
-          git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
-          python tools/lint_python.py --against FETCH_HEAD

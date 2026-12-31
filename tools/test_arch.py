@@ -25,5 +25,12 @@ class Arch(unittest.TestCase):
                 (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True); (Path(tmp) / name).write_text(text)
             self.assertEqual({'game runtime/nvn/a.c 0100ABCD00010000', 'game prepare/survey/c.py 0100ABCD00030000'}, arch.single_games(Path(tmp)))
 
+    def test_a_wider_rule_needs_a_reason(self):
+        old = {'runtime': {'base': {'uses': []}, 'gpu': {'uses': ['base']}, 'nvn': {'uses': ['base']}}}
+        now = {'runtime': {'base': {'uses': []}, 'new': {'uses': ['base']}, 'gpu': {'uses': ['base', 'new']}, 'nvn': {'uses': ['base', 'gpu']}}}
+        self.assertEqual([('runtime.nvn may use gpu', None, 1, '')], arch.wider(now, old))
+        now['runtime']['nvn']['why'] = 'draws from its pools'
+        self.assertEqual([('runtime.nvn may use gpu', None, 1, 'draws from its pools')], arch.wider(now, old))
+
 
 if __name__ == '__main__': unittest.main()

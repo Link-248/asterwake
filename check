@@ -10,12 +10,17 @@ PYTHON=${PYTHON:-python3}; JOBS=${JOBS:-4}
 GAME=${GAME:-010015100B514000}; export GAME DM_GAME="$GAME" PYTHONDONTWRITEBYTECODE=1
 objects=$(mktemp -d); trap 'rm -rf "$objects"' EXIT
 
-"$PYTHON" tools/arch.py
-"$PYTHON" tools/sizes.py
+# The lists of accepted exceptions are also compared with main's (GitHub sets AGAINST to a pull request's base, or to the commit before a push): what grew there needs a reason
+base=$(git rev-parse -q --verify "${AGAINST:-origin/main}^{commit}") || [ -z "${AGAINST:-}" ] || { echo "AGAINST names no commit: $AGAINST"; exit 1; }
+[ -z "$base" ] || base=$(git merge-base HEAD "$base" || echo "$base")   # main may have gone on since this branch began
+set -- "${1:-}" ${base:+--against "$base"}; only=$1; shift
+
+"$PYTHON" tools/arch.py "$@"
+"$PYTHON" tools/sizes.py "$@"
 "$PYTHON" tools/names.py
-if "$PYTHON" -m ruff --version > /dev/null 2>&1; then "$PYTHON" tools/lint_python.py; else echo "Python lint skipped: $PYTHON has no ruff (.github/requirements/lint.txt)"; fi
+if "$PYTHON" -m ruff --version > /dev/null 2>&1; then "$PYTHON" tools/lint_python.py "$@"; else echo "Python lint skipped: $PYTHON has no ruff (.github/requirements/lint.txt)"; fi
 "$PYTHON" tools/android_objects.py "$objects" > /dev/null
-[ "${1:-}" = quick ] && exit 0
+[ "$only" = quick ] && exit 0
 make -C runtime/tests GAME="$GAME" -j"$JOBS" run
 make -C runtime/vulkan/tests GAME="$GAME" -j"$JOBS" run
 make -C runtime/gpu/tests run

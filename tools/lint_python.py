@@ -6,7 +6,7 @@
 #   --update      lowers counts to what the code has now and drops fixed entries; it never adds one (a new finding is fixed, or silenced on its line with a noqa and
 #                 a reason)
 #   --rebaseline  writes every current finding: only with a raised tool version in .github/requirements/lint.txt, whose findings change with it
-#   --against REV fails when the baseline has an entry or a count that REV's has not, unless that checker's pinned version increased (CI uses the PR's base)
+#   --against REV fails when the baseline has an entry or a count that REV's has not, unless that checker's pinned version increased (./check names the commit)
 # Run it with the pinned tools, so the findings match CI's (other versions or other packages in the environment change them):
 #   python3 -m venv <dir> && <dir>/bin/pip install -r .github/requirements/lint.txt && <dir>/bin/python3 tools/lint_python.py [--update]
 # Under GitHub Actions, new findings are annotated on their lines and a summary goes to $GITHUB_STEP_SUMMARY.

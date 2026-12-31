@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Checks that no part of the code uses a part it should not know about, and that code for one game stays where it belongs (titles/ and runtime/extras).
   arch.py                 compare with known_links.txt: a new wrong link is an error, and so is a listed one that is gone (--update takes it out)
-  arch.py --update        write known_links.txt again; refuses to add links (--allow-new adds them). Also writes the maps in docs/architecture.md, made from modules.toml
+  arch.py --update        write known_links.txt again; refuses to add links. Also writes the maps in docs/architecture.md, made from modules.toml
+  arch.py --raise WHY     also add the new lines, with WHY behind each: for the rare one that is worth it
+  arch.py --against REV   also compare with REV: a new line of known_links.txt needs a reason, and so does a module that may use more than it did (why = "..." beside its uses)
   arch.py --json FILE     also write every link between modules, for the map
   arch.py --only launcher one program only (runtime, prepare, launcher)
 A module is a folder below runtime/, prepare/ or the launcher's package; modules.toml says what each may use. The game process needs the Android NDK (ANDROID_NDK_HOME, or the newest one of the Android SDK)."""
 import argparse, ast, collections, json, re, subprocess, sys, tempfile, tomllib
 from pathlib import Path
+import ratchet
 
 HERE = Path(__file__).resolve().parent
 KNOWN = HERE / 'known_links.txt'
@@ -144,14 +147,20 @@ def page(root, rules, write):
     return write or new == text
 
 
+def wider(now, old):
+    """What modules may use now and could not at the old modules.toml, as ratchet.grown() has it. A module that is new, or only uses a new one, is no wider rule"""
+    return [(f'{p}.{m} may use {u}', None, 1, r.get('why', '') if r.get('why') != old[p][m].get('why') else '')
+            for p, modules in now.items() for m, r in modules.items() if m in old.get(p, {}) for u in r['uses'] if u in old[p] and u not in old[p][m]['uses']]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--root', type=Path, default=HERE.parent); ap.add_argument('--json', type=Path); ap.add_argument('--only')
-    ap.add_argument('--update', action='store_true'); ap.add_argument('--allow-new', action='store_true')
+    ap.add_argument('--update', action='store_true'); ap.add_argument('--raise', dest='why'); ap.add_argument('--against', metavar='REV')
     args = ap.parse_args()
     rules = tomllib.loads((HERE / 'modules.toml').read_text())
     programs = [args.only] if args.only else list(rules)
-    known = set(KNOWN.read_text().splitlines()) if KNOWN.exists() else set()
+    known = ratchet.load(KNOWN.read_text(), sized=False)
     kept = {l for l in known if l.split(' ', 1)[0] not in (*programs, 'game')}
     found, report = single_games(args.root), {}
     for program in programs:
@@ -161,16 +170,20 @@ def main():
         found |= {f'{program} {a}>{b} {n}' for (a, b), names in wrong.items() for n in names}
         print(f'{program}: {report[program]["wrong"]} wrong links of {report[program]["links"]}')
     if args.json: args.json.write_text(json.dumps(report))
-    new, gone = sorted(found - known), sorted(known - kept - found)
-    if args.update and (args.allow_new or not new):
-        KNOWN.write_text(''.join(l + '\n' for l in sorted(kept | found))); page(args.root, rules, True); return 0
+    new, gone = sorted(found - known.keys()), sorted(known.keys() - kept - found)
+    if args.why or args.update and not new:
+        KNOWN.write_text(ratchet.dump({l: (1, args.why if l in new else known[l][1]) for l in kept | found}, sized=False)); page(args.root, rules, True); new, gone = [], []
     for line in new[:40]: print('new:', line)
     if any(l.startswith('game ') for l in new): print('Code that names one game. Fix the cause every game shares, or put it into runtime/extras and its data into titles/<id>')
     if any(not l.startswith('game ') for l in new): print('New wrong links. Move the code or pass a callback; modules.toml says what each module may use')
     if gone: print(f'{len(gone)} lines of known_links.txt are gone from the code: run tools/arch.py --update')
     same = args.root != HERE.parent or page(args.root, rules, False)
     if not same: print(f'{PAGE} does not show the modules as they are: run tools/arch.py --update')
-    return 1 if new or gone or not same else 0
+    raised = 0
+    if args.against:
+        old = tomllib.loads(ratchet.at(args.against, HERE / 'modules.toml'))
+        raised = ratchet.report(KNOWN, ratchet.grown(ratchet.load(KNOWN.read_text(), sized=False), ratchet.load(ratchet.at(args.against, KNOWN), sized=False))) | ratchet.report(HERE / 'modules.toml', wider(rules, old))
+    return 1 if new or gone or raised or not same else 0
 
 
 if __name__ == '__main__':

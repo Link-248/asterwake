@@ -8,8 +8,8 @@ Each program consists of modules. A module is a folder, and [`tools/modules.toml
 
 1. **Find the module by its task**, not by the file you happen to be in. If none fits, the change needs a new module or a new line in one's description, not a corner of the nearest file.
 2. **Links point down only.** A module may use what the table allows and nothing else. When a lower module needs something from a higher one, it offers a hook: in C a function with a weak stand-in beside the caller, in Java a callback handed in, in Python an argument. Do not add a line to `modules.toml` to get a link through.
-3. **Fix the shared cause.** A fix belongs where every game passes. Code for a single title is the last resort. It goes to `runtime/extras`, its data to `titles/<id>`, and nowhere else: a title ID in other code fails the check. `tools/known_links.txt` lists the few older ones, and that list may only get shorter.
-4. **One responsibility per file.** Divide a file when it does two things that change for different reasons, not to reach a number. A new file stays under 800 lines and a new function under 60. `tools/large.txt` lists the older ones that are larger: they may shrink, not grow.
+3. **Fix the shared cause.** A fix belongs where every game passes. Code for a single title is the last resort. It goes to `runtime/extras`, its data to `titles/<id>`, and nowhere else: a title ID in other code fails the check. `tools/known_links.txt` lists the few older ones, and that list may only get shorter, in the same way.
+4. **One responsibility per file.** Divide a file when it does two things that change for different reasons, not to reach a number. A new file stays under 800 lines and a new function under 60. `tools/large.txt` lists the older ones that are larger, each with its size, and that size may only go down. After making one smaller, run `tools/sizes.py --update`. Before making one larger, move something out. If growth is worth it all the same, `tools/sizes.py --raise "why"` writes the new size with its reason, and the check shows it.
 5. **A family of C files shares one header.** `vka_tex.c`, `vka_texup.c` and the other `vka_tex*.c` share `vka_tex_parts.h`, which only they include. What other modules may use stands in the module's public header (`vka.h`, `nvn.h`, `dm.h`).
 6. **Add by adding a file and one row**: a service is a file in `runtime/services`, an archive format a reader in `prepare/formats` or `prepare/shaders` and a row in `scan_files.py`, a setting one row in the launcher's list.
 7. **Tests check behaviour.** They call the code or compile a function out of it. They never look for lines of source text. Test what the change can break, once.
@@ -117,6 +117,7 @@ flowchart TD
 |---|---|
 | `tools/arch.py` | No link that `modules.toml` does not allow, no new code that names a single game, and this page shows the modules as they are |
 | `tools/sizes.py` | No new file over 800 lines, no new function over 60, and no growth of the older ones |
+| `--against` in each (`tools/ratchet.py`) | Compared with main, no list of accepted exceptions is longer or larger, and no module may use more, without a reason beside the entry. `./check` and GitHub do this by themselves, on pull requests and on pushes to main |
 | `tools/names.py`, `tools/lint_python.py` | No Python name that nothing defines, no new finding of the Python lint |
 | `./check quick` | All of these, and the whole Android game process compiles (under a minute) |
 | `./check` | The same, then every C and Python test |

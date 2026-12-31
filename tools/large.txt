@@ -1,5 +1,5 @@
 app/src/main/cpp/nxlaunch.c 914
-app/src/main/java/dev/nxnative/android/GameActivity.java 962
+app/src/main/java/dev/nxnative/android/GameActivity.java 966  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/GameActivity.java onCreate 120
 app/src/main/java/dev/nxnative/android/GameActivity.java start 72
 app/src/main/java/dev/nxnative/android/MainActivity.java 834
@@ -22,7 +22,7 @@ app/src/main/java/dev/nxnative/android/home/AddGames.java added 82
 app/src/main/java/dev/nxnative/android/home/GameChecks.java check 143
 app/src/main/java/dev/nxnative/android/home/GameChecks.java problem 75
 app/src/main/java/dev/nxnative/android/home/GameFilesPage.java gameTab 75
-app/src/main/java/dev/nxnative/android/home/GameSettings.java 1497
+app/src/main/java/dev/nxnative/android/home/GameSettings.java 1498  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/home/GameSettings.java build 328
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1060
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java buildInfo 63
@@ -38,12 +38,12 @@ app/src/main/java/dev/nxnative/android/library/PackZip.java module 63
 app/src/main/java/dev/nxnative/android/library/SaveStore.java 923
 app/src/main/java/dev/nxnative/android/library/StorageScan.java scan 84
 app/src/main/java/dev/nxnative/android/play/GameEnv.java addLaunchNote 217
-app/src/main/java/dev/nxnative/android/play/GameEnv.java settingsEnv 107
+app/src/main/java/dev/nxnative/android/play/GameEnv.java settingsEnv 109  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/LowerStats.java LowerStats 76
 app/src/main/java/dev/nxnative/android/play/Overlay.java tick 64
-app/src/main/java/dev/nxnative/android/play/SidePanel.java 1351
+app/src/main/java/dev/nxnative/android/play/SidePanel.java 1356  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/SidePanel.java SidePanel 61
-app/src/main/java/dev/nxnative/android/play/SidePanel.java build 110
+app/src/main/java/dev/nxnative/android/play/SidePanel.java build 113  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/SidePanel.java resolutionRow 85
 app/src/main/java/dev/nxnative/android/play/TextInput.java show 81
 app/src/main/java/dev/nxnative/android/play/TouchControls.java layout 71
@@ -56,12 +56,12 @@ app/src/main/java/dev/nxnative/android/ui/Ui.java 1244
 app/src/main/java/dev/nxnative/android/updates/ReleaseNotes.java inline 64
 app/src/main/java/dev/nxnative/android/updates/ReportLog.java compact 65
 app/src/ondevice/java/dev/nxnative/android/NxConvertService.java run 86
-app/src/ondevice/java/dev/nxnative/android/PackService.java 2412
+app/src/ondevice/java/dev/nxnative/android/PackService.java 2418  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java finishGpu 66
 app/src/ondevice/java/dev/nxnative/android/PackService.java handleStart 160
-app/src/ondevice/java/dev/nxnative/android/PackService.java step 400
+app/src/ondevice/java/dev/nxnative/android/PackService.java step 405  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 174
-app/src/ondevice/java/dev/nxnative/android/library/Job.java 1384
+app/src/ondevice/java/dev/nxnative/android/library/Job.java 1386  # its size on 2026-12-30, when the limits became exact
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
 app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2217
 platform/android/ondevice/spv_words.c drop 61
@@ -75,10 +75,10 @@ prepare/formats/nro_collect.py main 68
 prepare/formats/nsp.py _packages 61
 prepare/formats/nup.py 1025
 prepare/formats/nup_pack.py main 112
-prepare/formats/uepak.py 1489
+prepare/formats/uepak.py 1507  # its size on 2026-12-30, when the limits became exact
 prepare/formats/uepak.py _index 74
 prepare/pack/android_profile.py discover 99
-prepare/pack/pack_android.py 1503
+prepare/pack/pack_android.py 1508  # its size on 2026-12-30, when the limits became exact
 prepare/pack/pack_android.py main 230
 prepare/pack/pack_android.py pack_shaders 86
 prepare/pack/pack_android.py rewrite 68
@@ -102,9 +102,9 @@ prepare/rewrite/rewrite_spin.py spin_region1 91
 prepare/rewrite/ue_malloc.py find 79
 prepare/rewrite/ue_malloc.py find_fixed_ptrs 72
 prepare/shaders/prepare_shaders.py retained_results 64
-prepare/shaders/scan_files.py scan_open 81
+prepare/shaders/scan_files.py scan_open 80
 prepare/shaders/scan_pool.py pooled 72
-prepare/shaders/shader_blob.py scan_blob 64
+prepare/shaders/shader_blob.py scan_blob 65  # its size on 2026-12-30, when the limits became exact
 prepare/shaders/shader_generic.py gen_loose 91
 prepare/shaders/shader_generic.py gen_unmarked 81
 prepare/shaders/shader_layer.py main 138
@@ -132,7 +132,7 @@ prepare/shaders/spv_loads.py cache_raw_loads 106
 prepare/shaders/spv_locals.py _promote_function 74
 prepare/shaders/spv_reduce.py warp_reduces 87
 prepare/shaders/vk_finish.py finish 89
-prepare/shaders/vk_publish.py publish 106
+prepare/shaders/vk_publish.py publish 107  # its size on 2026-12-30, when the limits became exact
 prepare/shaders/vk_resume.py resume 62
 prepare/shaders/vk_workers.py run_worker 62
 prepare/survey/game.py header 347
@@ -153,7 +153,7 @@ runtime/extras/pkp_aspect.c pane_rules 89
 runtime/extras/pkp_aspect.c proj_done 66
 runtime/extras/pkp_ui43.c 830
 runtime/extras/pkp_ui43.c ext2 226
-runtime/files/hle_fs.c 2429
+runtime/files/hle_fs.c 2434  # its size on 2026-12-30, when the limits became exact
 runtime/files/hle_fs.c HLE_FORCE 72
 runtime/files/hle_fs.c mount_ex 101
 runtime/files/nsp_toc.h nsp_toc_build 75
@@ -165,14 +165,14 @@ runtime/gpu/nvn_dirty.c nvn_dirty_add_range 61
 runtime/gpu/nvn_dirty.c nvn_dirty_protect 65
 runtime/guest/arm32_svc.c dispatch 213
 runtime/guest/crash.c on_crash 126
-runtime/guest/hle_svc.c 1326
-runtime/guest/hle_svc.c svc_dispatch 382
+runtime/guest/hle_svc.c 1335  # its size on 2026-12-30, when the limits became exact
+runtime/guest/hle_svc.c svc_dispatch 383  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_thread.c 1980
 runtime/guest/hle_thread.c svc_thread_dump 106
 runtime/guest/hle_thread.c svc_thread_impl 305
-runtime/guest/loader.c 1111
+runtime/guest/loader.c 1112  # its size on 2026-12-30, when the limits became exact
 runtime/guest/loader.c read_layout 73
-runtime/input/hle_hid.c 1670
+runtime/input/hle_hid.c 1653
 runtime/media/hle_audio.c 980
 runtime/media/hle_audren.c ar_open 71
 runtime/media/hle_audren.c capture 97
@@ -180,9 +180,9 @@ runtime/media/hle_audren.c render_main 61
 runtime/media/hle_audren_svc.c 845
 runtime/media/hle_audren_svc.c stage_update 70
 runtime/media/hle_codec_video.c 1167
-runtime/media/hle_movie.c 1140
+runtime/media/hle_movie.c 1148  # its size on 2026-12-30, when the limits became exact
 runtime/media/hle_movie.c md_rgba 80
-runtime/nvn/hle_nvncmd.c 1199
+runtime/nvn/hle_nvncmd.c 1211  # its size on 2026-12-30, when the limits became exact
 runtime/nvn/hle_nvncmd.c write_texels 65
 runtime/nvn/hle_nvnpool.c 830
 runtime/nvn/hle_nvnpool.c NVN_NOPROTO 69
@@ -196,7 +196,7 @@ runtime/services/hle_sf.c sf_send_locked 72
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1110
+runtime/vulkan/vka.h 1113  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -206,11 +206,11 @@ runtime/vulkan/vka_copy.c copy_t2t 187
 runtime/vulkan/vka_crumbs.c crumb_sources 85
 runtime/vulkan/vka_crumbs.c prefix_history 82
 runtime/vulkan/vka_crumbs.c prefix_report 67
-runtime/vulkan/vka_dev.c 2218
+runtime/vulkan/vka_dev.c 2219  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_dev.c init_once 574
 runtime/vulkan/vka_dispatch.c vka_dispatch 260
 runtime/vulkan/vka_dlss.c vka_dlss_run 96
-runtime/vulkan/vka_draw.c 2557
+runtime/vulkan/vka_draw.c 2552
 runtime/vulkan/vka_draw.c draw_body 884
 runtime/vulkan/vka_draw.c vin_bind 69
 runtime/vulkan/vka_draw.c vka_state_op 162
@@ -219,10 +219,10 @@ runtime/vulkan/vka_drawbind.c __attribute__ 161
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 134
 runtime/vulkan/vka_enc.c run 70
-runtime/vulkan/vka_exec.c 1476
+runtime/vulkan/vka_exec.c 1470
 runtime/vulkan/vka_exec.c dlss_eval 138
 runtime/vulkan/vka_exec.c exec 216
-runtime/vulkan/vka_exec.c sub_commit 100
+runtime/vulkan/vka_exec.c sub_commit 101  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_exec.c vka_rp_sub_begin 73
 runtime/vulkan/vka_framegen.c lsfg_frame 276
 runtime/vulkan/vka_fsr3.c vka_dlss_fsr3 156
@@ -273,7 +273,7 @@ runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_readiness.c placed_memory_probe 62
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
-runtime/vulkan/vka_shader.c 2684
+runtime/vulkan/vka_shader.c 2678
 runtime/vulkan/vka_shader.c lib_load 76
 runtime/vulkan/vka_shader.c vka_prog_shaders 90
 runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66
@@ -299,7 +299,7 @@ runtime/vulkan/vka_spvpatch.c vka_spv_sink 63
 runtime/vulkan/vka_spvpatch.c vka_spv_subgroup_single 77
 runtime/vulkan/vka_tess_default.h vka_default_control 96
 runtime/vulkan/vka_tess_default.h vt_reflect 100
-runtime/vulkan/vka_tex.c 2675
+runtime/vulkan/vka_tex.c 2676  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_tex.c img_create_ 156
 runtime/vulkan/vka_tex.c mtl_tex_write_region 90
 runtime/vulkan/vka_tex.c vka_tex_get 160
@@ -310,14 +310,14 @@ runtime/vulkan/vka_texmem.c 1309
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1312
+runtime/vulkan/vka_texpool.c 1311
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74
 runtime/vulkan/vka_texsparse.c upload_sparse_parts 105
-runtime/vulkan/vka_texup.c 1018
+runtime/vulkan/vka_texup.c 1020  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_texup.c upload_mt 86
-runtime/vulkan/vka_texup.c vka_tex_prepare 310
+runtime/vulkan/vka_texup.c vka_tex_prepare 312  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_tf.c variant 62
 runtime/vulkan/vka_tf.c vka_tf_prepare 92
 runtime/vulkan/vka_tf_spv.c rewrite 267
