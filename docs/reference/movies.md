@@ -208,6 +208,13 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Check:** `t_movie_vpx`.
 - **Found on:** no game run: from comparing the SDK's calls with the host's (2026-12-22).
 
+### An AAC decoder reused for another movie
+
+- **Symptom:** after a stereo HE-AAC track, the decoder reported 48 kHz and 4,096 bytes per frame for a mono AAC-LC track that needed 44.1 kHz and 2,048 bytes.
+- **Cause:** the old `csd-0` hid the next track's `esds`. When a track supplied only a header, the decoder kept the previous rate and channel count.
+- **Fix:** read each new AAC configuration from its own metadata. A seek or reset without a new configuration keeps the current track's format.
+- **Found on:** synthetic tracks in `t_android_movie_end`, which checks the rate, channel count and buffer size after a flush, a reset and two changes of track.
+
 ### A movie stops on its last pictures
 
 - **Symptom:** a movie plays to nearly its end, then the last picture stays and the player waits for good.

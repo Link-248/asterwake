@@ -35,6 +35,50 @@ int dav1d_get_picture(Dav1dContext *c, Dav1dPicture *p) { abort(); }
 void dav1d_picture_unref(Dav1dPicture *p) { abort(); }
 
 static int fails;
+// Reuse a decoder for tracks whose demuxers supply different AAC headers.
+typedef struct { const char *key; uint8_t *bytes; size_t n; int rate, ch; } track;
+static int track_buf(const void *md, const char *key, void **out) {
+    const track *t = md;
+    if (!t->key || strcmp(key, t->key)) return 0;
+    *out = (void *)t; return 1;
+}
+static void *track_data(const void *b) { return ((const track *)b)->bytes; }
+static size_t track_size(const void *b) { return ((const track *)b)->n; }
+static int track_get(const void *md, const char *key, int *out) {
+    const track *t = md;
+    int v = !strcmp(key, "sample-rate") ? t->rate : !strcmp(key, "channel-count") ? t->ch : 0;
+    if (!v) return 0;
+    *out = v; return 1;
+}
+static void track_set(void *md, const char *key, int v) {
+    track *t = md;
+    if (!strcmp(key, "sample-rate")) t->rate = v;
+    if (!strcmp(key, "channel-count")) t->ch = v;
+}
+static void check_format(void *self, int rate, int ch, int bytes) {
+    track out = {0}; int size, mode;
+    assert(!h_movie_OutFmt(self, &out) && !h_movie_OutSize(self, &size, &mode));
+    printf("AAC format: %d Hz, %d ch, %d bytes (expected %d, %d, %d)\n", out.rate, out.ch, size, rate, ch, bytes);
+    if (out.rate != rate || out.ch != ch || size != bytes) fails++;
+}
+static void audio_restart(void *self) {
+    uint8_t he[] = {0x2b,0x11,0x88,0}, lc[] = {0x13,0x10};
+    // ES descriptor with a mono 44.1 kHz AAC-LC AudioSpecificConfig.
+    uint8_t esds[] = {3,25,0,1,0, 4,17,0x40,0x15,0,0,0,0,0,0,0,0,0,0,0, 5,2,0x12,0x08, 6,1,2};
+    G.find_buf = track_buf; G.data = track_data; G.size = track_size; G.find_i32 = track_get; G.set_i32 = track_set;
+    assert(!h_movie_Stop(self));
+    assert(!h_movie_Configure(self, &(track){"csd-0", he, sizeof he, 24000, 2}));
+    assert(!h_movie_Start(self) && !h_movie_Flush(self));
+    check_format(self, 48000, 2, 8192);
+    assert(!h_movie_Reset(self) && !h_movie_Start(self));  // Restart the same track without Configure.
+    check_format(self, 48000, 2, 8192);
+    assert(!h_movie_Stop(self));
+    assert(!h_movie_Configure(self, &(track){"esds", esds, sizeof esds, 0, 1}));
+    check_format(self, 44100, 1, 2048);
+    assert(!h_movie_Reset(self));
+    assert(!h_movie_Configure(self, &(track){"csd-0", lc, sizeof lc}));
+    check_format(self, 24000, 2, 4096);
+}
 static void audio(int with_data) {
     mdec_t d = {.incap = 8, .type = MD_TYPE_AAC, .fmt = MD_FMT_PCM16, .rate = 48000, .ch = 2, .nout = 1, .started = 1, .ninfree = MD_NIN};
     uint8_t packets[MD_NIN][8];
@@ -61,7 +105,8 @@ static void audio(int with_data) {
     }
     printf("AAC (%s end packet): first time %lld, %d of %d frames, %d end flags\n", with_data ? "data" : "empty", (long long)first, count, 3 + with_data, ends);
     if (count != 3 + with_data || ends != 1 || d.ninfree != MD_NIN) fails++;
-    md_job(&d, MDJ_QUIT); pthread_join(d.wk, NULL); free(d.out[0].frm);
+    if (with_data) audio_restart(self);
+    md_job(&d, MDJ_QUIT); pthread_join(d.wk, NULL); free(d.out[0].frm); free(d.vhdr[0]);
     pthread_mutex_destroy(&d.mu); pthread_mutex_destroy(&d.dmu); pthread_mutex_destroy(&d.wmu); pthread_cond_destroy(&d.wcv);
 }
 

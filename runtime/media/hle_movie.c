@@ -748,6 +748,12 @@ static void md_aac_config(mdec_t *d, void *md) {
 HLE_FORCE("_ZN5movie7Decoder9ConfigureEPNS_9MediaDataE", "movie decoder configure", int, h_movie_Configure, void *self, void *md) {
     mdec_t *d = md_of(self); if (!d) return 0x1000;
     if (MD_AUDIO(d)) {   // codec-specific data as Android's MediaCodec takes it: Vorbis csd-0 = identification header, csd-1 = setup header; AAC csd-0 = AudioSpecificConfig
+        // A new AAC track may supply esds instead of csd-0, or leave rate and channels to its header.
+        // Keep these across a seek, but never use the previous track's values to interpret a new one.
+        if (d->type == MD_TYPE_AAC && md) {
+            free(d->vhdr[0]); d->vhdr[0] = NULL; d->vhdr_n[0] = 0;
+            d->rate = d->ch = 0;
+        }
         for (int k = 0; k < 2 && md; k++) { void *b = NULL; char key[8]; snprintf(key, sizeof key, "csd-%d", k);
             if (G.find_buf(md, key, &b) && b && G.data(b) && G.size(b)) { size_t n = G.size(b); free(d->vhdr[k]); d->vhdr[k] = malloc(n); memcpy(d->vhdr[k], G.data(b), n); d->vhdr_n[k] = (int)n; } }
         int ch = 0, rate = 0; if (md) { G.find_i32(md, "channel-count", &ch); G.find_i32(md, "sample-rate", &rate); }
