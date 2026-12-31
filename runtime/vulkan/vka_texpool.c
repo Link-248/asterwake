@@ -576,12 +576,12 @@ void vka_img_view_format(vka_img *im, VkFormat f, VkCommandBuffer cb) {   // bef
     pthread_mutex_lock(&g_tmu); VkFormat need = sampled_need(f, im); if (need) img_remake(im, cb, need, 0); pthread_mutex_unlock(&g_tmu);
 }
 
-// A shader-image binding's view format need, when it is another uncompressed format of im's texel size that im's format list lacks: the pair is learned for every size of
-// image-intent textures (vl_formats), and need is returned for the caller to remake im with it (img_storage_upgrade). UNDEFINED: none needed, or the pair cannot be listed
+// Learn a missing storage format for every size of image-intent texture. Even a listed view can supply the only
+// storage feature for an image made for sampling. Pass it on to img_storage_upgrade until the image has storage use.
 VkFormat img_view_learn_fmt(VkFormat need, vka_img *im) {
     if (!need || need == im->f.vk || im->f.kind > 2 || compressed(&im->f)) return VK_FORMAT_UNDEFINED;
-    pthread_mutex_lock(&g_tmu); int listed = img_lists(im, need); pthread_mutex_unlock(&g_tmu);
-    if (listed) return VK_FORMAT_UNDEFINED;
+    pthread_mutex_lock(&g_tmu); int listed = img_lists(im, need), storage = (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) || im->fl.any; pthread_mutex_unlock(&g_tmu);
+    if (listed) return storage ? VK_FORMAT_UNDEFINED : need;
     pthread_mutex_lock(&g_vlmu);
     int ok = vl_pair_ok(im->f.vk, need);
     if (ok && vl_learn(im->f.vk, need, 0, 0))

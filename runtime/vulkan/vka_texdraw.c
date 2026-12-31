@@ -624,11 +624,13 @@ static int storage_pending(const treg_ent *e, vka_img *im, uint8_t dim) {
     // Decide where the copy belongs regardless of how long a reader keeps
     // the image. Wait only for the actual copy, outside the render pass.
     if (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(im, VK_FORMAT_UNDEFINED)) return 1;
-    if (im->par || im->nkids || im->no_storage || im->rs || (!wide && im->no_view >= VIEW_TRIES)) return 0;
+    if (im->par || im->nkids || im->no_storage || im->rs) return 0;
     vka_fmt f = view_fmt(e, im);
     int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0;
     VkFormat need = wide ? VK_FORMAT_R64_UINT : storage_format(&f, want);
-    if (!need || img_lists(im, need) || im->f.kind > 2 || compressed(&im->f) ||
+    if (!need || need == im->f.vk) return 0;
+    if (img_lists(im, need)) return !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !im->fl.any && storage_able(im, need);
+    if ((!wide && im->no_view >= VIEW_TRIES) || im->f.kind > 2 || compressed(&im->f) ||
         f.bpb != im->f.bpb || compressed(&f) || !storage_able(im, need)) return 0;
     if (!wide) im->no_view++;
     return 1;

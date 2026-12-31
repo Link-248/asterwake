@@ -124,4 +124,19 @@ static void wide_test(const char *dir) {
     assert(vka_tex_id_pending_rec(1, uint2d, 0));
     typed.fl.x[typed.fl.nx++] = VK_FORMAT_R32_UINT;
     assert(!vka_tex_id_pending_rec(1, uint2d, 0));
+
+    // The format was learned earlier for sampling. The parent cannot have
+    // storage usage on its own, only through that listed integer view.
+    vka_img shared = {.f = {.vk=VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, .view=VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, .bpb=4, .bw=1, .bh=1},
+                      .usage=VK_IMAGE_USAGE_SAMPLED_BIT, .aspect=VK_IMAGE_ASPECT_COLOR_BIT,
+                      .fl={.x={VK_FORMAT_R32_UINT},.nx=1}};
+    map_get(1)->im = &shared;
+    table[1].t.d.format = NVN_FORMAT_RGB9E5F;
+    table[1].has_v = 1;
+    table[1].v.format = NVN_FORMAT_R32UI;
+    assert(!storage_able(&shared, VK_FORMAT_UNDEFINED) && storage_able(&shared, words));
+    assert(img_view_learn_fmt(words, &shared) == words);
+    assert(vka_tex_id_pending_rec(1, uint2d, 0));
+    shared.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    assert(!img_view_learn_fmt(words, &shared) && !vka_tex_id_pending_rec(1, uint2d, 0));
 }

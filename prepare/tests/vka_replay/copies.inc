@@ -314,7 +314,7 @@ static void screen_reuse(int delayed) {
         extern VkImageView screen_draw(vka_img *im, int delayed);
         v = screen_draw(im, delayed);
     } else {
-        assert(vka_tex_id_storage_pending(1));
+        assert(tex_id_pending(1, 1, 0));
         v = vka_tex_id_view(1, vka_rp_cb(), 1, VKA_VIEW_STORAGE, NULL);
     }
     assert(v && im->img != first && !screen_source && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT));
