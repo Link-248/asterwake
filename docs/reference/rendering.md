@@ -1735,6 +1735,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Fix:** a view inherits storage use only when the view's own format has the storage feature (`vkfl_view_usage` in `runtime/vulkan/vka_fmtlist.h`, unit test `runtime/tests/t_android_fmtlist.c`). An sRGB twin, or the image's own RGB9E5 format on an image that gets its storage use through a listed format, still leaves storage out. No shader change.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md): agl's NDSR pre-pass `a335c1db6270c355` packs the scene into the 1366x768 RGB9E5 target (binding 3, `r32ui`) that the upscaler network samples. Before the fix the target kept the scene's R11G11B10 bits, which the network read as RGB9E5.
 
+### Image usage lost on the dense path
+
+- **Symptom:** a texture can be written as a sparse image but loses its storage or attachment binding when replay makes a dense image.
+- **Cause:** the dense format query omitted the mutable image's list of view formats. A driver can reject the wider set of uses implied by an unrestricted mutable image while supporting the specific list passed to image creation.
+- **Fix:** `image_query` in `vka_tex.c` passes the same image type and list on both paths, including the check for views of volume slices. Devices without the Vulkan 1.1 query retain the older check.
+- **Check:** `test_sparse_usage_with_view_formats` requires the list for storage and rejects an incompatible list. It checks that the dense image retains storage and that the legacy query still handles a missing entry point.
+
 ### Storage through a format already used for sampling
 
 - **Symptom:** a pass that updates packed colours through integer images leaves the old colours in place, even though the integer view worked for sampling.

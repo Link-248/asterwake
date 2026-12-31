@@ -299,7 +299,7 @@ runtime/vulkan/vka_spvpatch.c vka_spv_subgroup_single 77
 runtime/vulkan/vka_tess_default.h vka_default_control 96
 runtime/vulkan/vka_tess_default.h vt_reflect 100
 runtime/vulkan/vka_tex.c 2676  # its size on 2026-12-30, when the limits became exact
-runtime/vulkan/vka_tex.c img_create_ 156
+runtime/vulkan/vka_tex.c img_create_ 155
 runtime/vulkan/vka_tex.c mtl_tex_write_region 90
 runtime/vulkan/vka_tex.c vka_tex_get 160
 runtime/vulkan/vka_texdraw.c id_view_ex 89
