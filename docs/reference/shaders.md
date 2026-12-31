@@ -51,6 +51,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Read the cache directory and associate complete frames by variant and specialization during the existing scan. Retain independent stages when pairing is ambiguous.
 - **Check:** `test_split_godot` reorders stages, repeats a specialization in another variant and damages a cache range.
 
+### Amended APF archives lose shader assets
+
+- **Symptom:** The search misses a compressed program after the asset directory.
+- **Cause:** The directory carries the offsets, sizes and compression methods of both original and appended members.
+- **Fix:** Validate the header, directory and member ranges, then scan each asset under one shared allowance and verify its checksum before accepting programs.
+- **Check:** `test_split_apf` mixes stored, zlib and LZ4 assets, checks amendments and isolates damaged members.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

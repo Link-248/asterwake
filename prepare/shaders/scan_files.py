@@ -13,6 +13,7 @@ from retro_pak import RFRM
 from romfs import mapped_part, open, os
 from scan_errors import Lost
 from scan_windows import holds, map_file
+from shader_apf import apf
 from shader_archives import (CPK, CRA, DRP, SMASH_ARC, TTDAT, bea_shaders, cpk_shaders, cra_shaders, drp_shaders, gfpak_shaders,
                              mvgl_shaders, pkz_shaders, smash_arc_shaders, trinity_shaders, ttdat_shaders)
 from shader_blob import may_hold_shaders, scan_blob
@@ -39,6 +40,10 @@ from ue3 import ue3_package
 
 # Independent files. A reader adds stages to found and may return a loss report.
 # NotImplemented lets a tentative match (Heaps) continue as an ordinary file.
+INDEXED_STREAMS = {
+    b'FPUV': apf,
+}
+
 ARCHIVES = {
     VFS3: vfs3_shaders,
     DRP: drp_shaders,
@@ -181,6 +186,13 @@ def scan_open(args, ext, stream):
     if len(args) > 2:   # a range of LINKDATA entries (linkdata_jobs)
         linkdata_shaders(path, rel, args[2], found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    return scan_independent(stream, path, rel, head, found, trees)
+
+
+def scan_independent(stream, path, rel, head, found, trees):
+    if split_config.GENERIC and (indexed := INDEXED_STREAMS.get(head[:4])):
+        extra = indexed(stream, os.path.getsize(path), '/' + rel, found)
+        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
     for magic, reader in ARCHIVES.items():
         if head.startswith(magic): break
     else:
