@@ -1,6 +1,36 @@
 // Install a fixup against a synthetic main image and observe whether its constructor gate is armed.
-#include "extras/hle_uemalloc.c"
+#include "guest/hle.h"
 #include <assert.h>
+
+// The Mac zone can align large blocks far more than asked. Give each run
+// exactly the requested alignment. Realloc holds two until the copy ends.
+static struct { void *raw, *base; size_t size; } runs[2];
+static int strict;
+static void *run_alloc(plat_zone_t *z, size_t a, size_t n) {
+    if (!strict) return plat_zone_memalign(z, a, n);
+    int i = runs[0].raw != NULL;
+    assert(!runs[i].raw);
+    void *raw = malloc(n + 2 * a); assert(raw);
+    uintptr_t p = ((uintptr_t)raw + a - 1) & -a;
+    runs[i].raw = raw; runs[i].size = n;
+    return runs[i].base = (void *)(p | a);
+}
+static size_t run_size(const void *p) {
+    if (!strict) return plat_malloc_size(p);
+    int i = runs[0].base != p;
+    assert(p && p == runs[i].base);
+    return runs[i].size;
+}
+static void run_free(plat_zone_t *z, void *p) {
+    if (!strict) { plat_zone_free(z, p); return; }
+    int i = runs[0].base != p;
+    assert(p && p == runs[i].base);
+    free(runs[i].raw); runs[i].raw = runs[i].base = NULL;
+}
+#define plat_zone_memalign run_alloc
+#define plat_malloc_size run_size
+#define plat_zone_free run_free
+#include "extras/hle_uemalloc.c"
 
 static module_t main_module;
 module_t *g_mod = &main_module;
@@ -17,6 +47,46 @@ static void sdk_set(void *(*a)(size_t, size_t), void (*f)(void *, size_t)) { sdk
 void *guest_sym(const char *name) { assert(!strcmp(name, "_ZN2nn2os32SetMemoryAllocatorForThreadLocalEPFPvmmEPFvS1_mE")); return (void *)sdk_set; }
 static void *game_alloc(size_t n, size_t a) { (void)n; (void)a; return NULL; }
 static void game_free(void *p, size_t n) { (void)p; (void)n; }
+
+// A secondary allocator writes a header at the start of a run and recovers it
+// from an aligned payload. Only the original block goes back to FMalloc.
+static void page_run(void *object) {
+    void **vt = *(void ***)object;    // the installed UE 5.6 layout
+    void *(*get)(void *, size_t, uint32_t) = vt[6];
+    void *(*resize)(void *, void *, size_t, uint32_t) = vt[8];
+    void (*put)(void *, void *) = vt[10];
+    bool (*size)(void *, void *, size_t *) = vt[14];
+    enum { PAGE = 4096, SPAN = 65536 };
+    int64_t before = atomic_load(&g_used);
+    uint8_t *base = get(object, 33 * SPAN, PAGE);
+    *base = 0xa5;
+    for (size_t count = 33; count <= 65; count += 16) {
+        if (count > 33) base = resize(object, base, count * SPAN, PAGE);
+        size_t len = 0;
+        assert(size(object, base, &len) && len >= count * SPAN);
+        uintptr_t payload = ((uintptr_t)base + 128 + 511) & ~(uintptr_t)511;
+        uint8_t *header = (uint8_t *)(payload & ~(uintptr_t)(SPAN - 1));
+        assert(header == base && *header == 0xa5);
+    }
+    put(object, base);
+    if (strict) {
+        // Small blocks, ordinary buffer requests and stronger alignments keep their own boundaries.
+        base = get(object, PAGE, PAGE);
+        assert((uintptr_t)base & PAGE);
+        put(object, base);
+        base = get(object, 2 * SPAN, 512);
+        assert((uintptr_t)base & 512);
+        *base = 0x47;
+        // A shrink can only keep the old block if it meets the new page constraint.
+        base = resize(object, base, SPAN, PAGE);
+        assert(!((uintptr_t)base & (SPAN - 1)) && *base == 0x47);
+        put(object, base);
+        base = get(object, 2 * SPAN, 2 * SPAN);
+        assert(!((uintptr_t)base & (2 * SPAN - 1)));
+        put(object, base);
+    }
+    assert(atomic_load(&g_used) == before);
+}
 
 int main(void) {
     // Without the host zone the SDK's thread-local allocator gets the game's own pair
@@ -80,6 +150,9 @@ int main(void) {
     uint64_t regs[32] = { (uint64_t)(uintptr_t)obj };
     obs_cb(regs, 0);
     assert(obj[0] == (void *)g_vt);
+    page_run(obj);
+    strict = 1; page_run(obj); strict = 0;
+    assert(!runs[0].raw && !runs[1].raw);
     assert(words[50] == (uint64_t)(uintptr_t)obj);
     assert(words[51] == (uint64_t)(uintptr_t)&words[50]);
     // Subsequent install without fixed pointers must clear the slots and leave previous addresses untouched.
