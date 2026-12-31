@@ -17,7 +17,6 @@ static VkBufferUsageFlags vka_guest_usage(int bda) {
 
 typedef struct { VkBuffer buf; VkDeviceMemory mem; void *mapped; int fd; } vka_fd_memory;
 // vka_ahb_alias.c: the same memory made as an Android shared buffer, where the probe chose that
-int vka_ahb_on(void);
 void vka_ahb_off(void);
 VkResult vka_ahb_create(vka_fns *f, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, VkDeviceSize n, int bda, vka_fd_memory *out);
 int vka_ahb_probe(vka_fns *f, VkDevice dev, uint32_t qf, const VkPhysicalDeviceMemoryProperties *mp, int bda, char *why, size_t whyn);
@@ -66,13 +65,19 @@ static void vka_fd_destroy(vka_fns *f, VkDevice dev, vka_fd_memory *m) {
     *m = (vka_fd_memory){.fd = -1};
 }
 
+// Check one host page, as a 4 KiB offset into the alias is not page aligned on a 16 KiB system.
+static int vka_alias_protect(void *alias) {
+    size_t page = (size_t)getpagesize();
+    return !mprotect(alias, page, PROT_READ) && !mprotect(alias, page, PROT_READ | PROT_WRITE);
+}
+
 static VkResult vka_fd_create(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp,
-                              VkDeviceSize n, int bda, vka_fd_memory *out) {
-    if (vka_ahb_on()) return vka_ahb_create(f, dev, mp, n, bda, out);
+                              VkDeviceSize n, int bda, VkExternalMemoryHandleTypeFlagBits handle, vka_fd_memory *out) {
+    if (handle == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID) return vka_ahb_create(f, dev, mp, n, bda, out);
     *out = (vka_fd_memory){.fd = -1};
     if (!f->vkGetMemoryFdKHR || !f->vkGetPhysicalDeviceExternalBufferProperties) return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkPhysicalDeviceExternalBufferInfo qi = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO, .usage = vka_guest_usage(bda),
-                                            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+                                            .handleType = handle};
     VkExternalBufferProperties ep = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES}; f->vkGetPhysicalDeviceExternalBufferProperties(pd, &qi, &ep);
     if (!(ep.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT)) return VK_ERROR_FEATURE_NOT_PRESENT;
     VkExternalMemoryBufferCreateInfo ei = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, .handleTypes = qi.handleType};
@@ -99,8 +104,9 @@ fail:
 
 static int vka_fd_enabled(void) { const char *e = getenv("DM_VK_FD_ALIAS"); return !e || strcmp(e, "0"); }
 
-static int vka_fd_probe(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int bda, char *why, size_t whyn) {
-    const size_t n = 65536; vka_fd_memory m; VkResult r = vka_fd_create(f, pd, dev, mp, n, bda, &m);
+static int vka_fd_probe(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, uint32_t qf, const VkPhysicalDeviceMemoryProperties *mp,
+                        int bda, VkExternalMemoryHandleTypeFlagBits handle, char *why, size_t whyn) {
+    const size_t n = 65536; vka_fd_memory m; VkResult r = vka_fd_create(f, pd, dev, mp, n, bda, handle, &m);
     if (r) { snprintf(why, whyn, "export allocation failed (%d)", r); return 0; }
     void *at = mmap(NULL, n, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); int ok = 0;
     if (at != MAP_FAILED) {
@@ -110,18 +116,25 @@ static int vka_fd_probe(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, const VkP
             for (size_t i = 0; i < n / 4; i++) original[i] = (uint32_t)i ^ 0x5eed1234;
             for (size_t i = 0; i < n / 4; i++) if (alias[i] != ((uint32_t)i ^ 0x5eed1234)) { ok = 0; break; }
             for (size_t i = 0; i < n / 4; i++) alias[i] = (uint32_t)i ^ 0xc0ffee00;
-            if (mprotect((char *)a + 4096, 4096, PROT_READ) || mprotect((char *)a + 4096, 4096, PROT_READ | PROT_WRITE)) ok = 0;
+            if (!vka_alias_protect(a)) ok = 0;
             for (size_t i = 0; i < n / 4; i++) if (original[i] != ((uint32_t)i ^ 0xc0ffee00) || alias[i] != original[i]) { ok = 0; break; }
-            snprintf(why, whyn, "%s bidirectional fixed alias and mprotect", ok ? "passed" : "failed");
+            if (ok && handle == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
+                size_t gpu, cpu;
+                ok = !vka_alias_exchange(f, dev, qf, &m, alias, n, &gpu, &cpu) && gpu == n / 8 && cpu == n / 8;
+                snprintf(why, whyn, "dma-buf GPU exchange %s", ok ? "passed" : "failed");
+            } else snprintf(why, whyn, "%s bidirectional fixed alias and mprotect", ok ? "passed" : "failed");
         } else snprintf(why, whyn, "exported fd mmap failed (errno %d)", errno);
         munmap(at, n);
     } else snprintf(why, whyn, "alias reservation failed (errno %d)", errno);
     vka_fd_destroy(f, dev, &m); return ok;
 }
-// Exported memory where the driver has it (fd), else Android's shared buffers (ahb); why says what each answered
+// The returned handle type also selects how every pool is made. Opaque fd and dma-buf have separate export capabilities.
 static int vka_alias_probe(vka_fns *f, VkPhysicalDevice pd, VkDevice dev, uint32_t qf, const VkPhysicalDeviceMemoryProperties *mp, int bda, int fd, int ahb, char *why, size_t whyn) {
+    const int opaque = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, dma = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
     vka_ahb_off(); snprintf(why, whyn, "no exported memory");
-    if (fd && vka_fd_probe(f, pd, dev, mp, bda, why, whyn)) return 1;
+    if ((fd & opaque) && vka_fd_probe(f, pd, dev, qf, mp, bda, opaque, why, whyn)) return opaque;
+    if ((fd & dma) && vka_fd_probe(f, pd, dev, qf, mp, bda, dma, why, whyn)) return dma;
     size_t at = strlen(why); if (!ahb || at + 3 > whyn) return 0;
-    memcpy(why + at, "; ", 3); return vka_ahb_probe(f, dev, qf, mp, bda, why + at + 2, whyn - at - 2);
+    memcpy(why + at, "; ", 3);
+    return vka_ahb_probe(f, dev, qf, mp, bda, why + at + 2, whyn - at - 2) ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID : 0;
 }

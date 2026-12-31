@@ -125,7 +125,7 @@ void prefault(uintptr_t lo, uintptr_t hi) {
 // there), as if a value the GPU writes and the game polls for never arrives (2026-11-13; open)
 static void fd_alias_gpu_probe(void) {
     static int done; if (done) return; done = 1;
-    const size_t n = 65536, nw = n / 4; vka_fd_memory ex; VkResult r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | V.ray << 1, &ex);
+    const size_t n = 65536, nw = n / 4; vka_fd_memory ex; VkResult r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | V.ray << 1, V.fd_alias, &ex);
     if (r) { VLOG("exported alias GPU probe: no allocation (%d)", r); return; }
     volatile uint32_t *al = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, ex.fd, 0);
     VkBuffer sb = VK_NULL_HANDLE; VkDeviceMemory sm = VK_NULL_HANDLE; volatile uint32_t *sp = NULL; VkCommandPool cp = VK_NULL_HANDLE; VkCommandBuffer cb = VK_NULL_HANDLE; VkFence fe = VK_NULL_HANDLE;
@@ -206,13 +206,13 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, uint32_t head, 
     VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
     vka_fd_memory exported = {.fd = -1};
     if (place_exported(stitched)) {
-        fd_alias_gpu_probe();
-        r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n + head, V.bda | V.ray << 1, &exported);
+        if (V.fd_alias == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT) fd_alias_gpu_probe();   // the other probes already exchanged data with the GPU
+        r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n + head, V.bda | V.ray << 1, V.fd_alias, &exported);
         if (head && (r || !alias_tail_ok(&exported, head, n))) {
             if (!r) vka_fd_destroy(&vk, V.dev, &exported);
             VLOGQ(mem, "pool join: ordinary placement (combined allocation %d or offset alias unavailable)", r);
             head = 0;
-            r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | V.ray << 1, &exported);
+            r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | V.ray << 1, V.fd_alias, &exported);
         }
         if (r) { VRED("pool memory %#lx+%#llx: exported allocation %d", (unsigned long)lo, (unsigned long long)n, r); return 0; }
         s.buf = exported.buf; s.mem = exported.mem; s.fd_alias = 1;
@@ -1276,7 +1276,7 @@ static int join_alias(int k0, int k1) {
     size_t copy = reuse ? tail->head : n;
     vka_fd_memory ex; VkResult r = VK_SUCCESS;
     if (reuse) ex = (vka_fd_memory){.mem = tail->mem, .buf = tail->buf, .mapped = tail->join_map, .fd = tail->join_fd};
-    else r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | V.ray << 1, &ex);
+    else r = vka_fd_create(&vk, V.pd, V.dev, &V.memp, n, V.bda | V.ray << 1, V.fd_alias, &ex);
     if (r) { VRED("joining pool memory %#lx+%#zx (exported alias): no allocation for it (%d; %.2f GiB placed): its %d parts stay apart", (unsigned long)lo, n, r, g_placed_bytes / 1073741824.0, cnt); return 0; }
     seg_t s = {lo, hi, .mem = ex.mem, .buf = ex.buf, .refs = 1, .fd_alias = 1};
     seg_t *old = malloc((size_t)cnt * sizeof *old); if (!old) { if (!reuse) vka_fd_destroy(&vk, V.dev, &ex); return 0; }

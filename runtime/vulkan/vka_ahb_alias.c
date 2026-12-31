@@ -33,7 +33,6 @@ static int buffer_fd(const AHardwareBuffer *b, VkDeviceSize n) {
         }
     close(s[0]); close(s[1]); return fd;
 }
-int vka_ahb_on(void) { return g_usage != 0; }
 void vka_ahb_off(void) { g_usage = 0; }
 
 VkResult vka_ahb_create(vka_fns *f, VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, VkDeviceSize n, int bda, vka_fd_memory *out) {
@@ -69,7 +68,7 @@ static int probe_one(vka_fns *f, VkDevice dev, uint32_t qf, const VkPhysicalDevi
     else {
         r = vka_alias_exchange(f, dev, qf, &m, p, n, &gpu, &cpu); ok = !r && gpu == n / 8 && cpu == n / 8;
         snprintf(why, whyn, ok ? "works" : "the GPU's writes seen in %zu of %zu words, the CPU's in %zu (%d)", gpu, n / 8, cpu, r);
-        if (ok && (mprotect((char *)p + 4096, 4096, PROT_READ) || mprotect((char *)p + 4096, 4096, PROT_READ | PROT_WRITE))) { ok = 0; snprintf(why, whyn, "mprotect errno %d", errno); }
+        if (ok && !vka_alias_protect((void *)p)) { ok = 0; snprintf(why, whyn, "mprotect errno %d", errno); }
         munmap((void *)p, n);
     }
     vka_fd_destroy(f, dev, &m); return ok;

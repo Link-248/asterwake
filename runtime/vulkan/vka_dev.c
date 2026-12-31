@@ -205,10 +205,12 @@ static int init_once(void) {
     if (swap) dext[ndext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (map2) dext[ndext++] = VK_KHR_MAP_MEMORY_2_EXTENSION_NAME;
     if (placed) dext[ndext++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;
-    int x_fd = has_ext(de, nde, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+    int x_fd = has_ext(de, nde, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT : 0;
     if (x_fd) dext[ndext++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+    const char *dma = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+    if (x_fd && has_ext(de, nde, dma)) { dext[ndext++] = dma; x_fd |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT; }
     const char *e_ahb = "VK_ANDROID_external_memory_android_hardware_buffer", *e_foreign = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;   // guest memory in shared buffers (vka_ahb_alias.c)
-    int x_ahb = (!placed || V.props.vendorID == 0x13B5) && has_ext(de, nde, e_ahb) && has_ext(de, nde, e_foreign);   // (Arm's GPUs also with placed maps: a driver can refuse them)
+    int x_ahb = has_ext(de, nde, e_ahb) && has_ext(de, nde, e_foreign);   // any driver can reject an advertised placed remap
     if (x_ahb) dext[ndext++] = e_ahb, dext[ndext++] = e_foreign;
     if (V.display_timing) dext[ndext++] = VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME;
     // The draw path (vka_draw.c): each one optional, with a fallback when absent
@@ -331,35 +333,31 @@ static int init_once(void) {
             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
         VkExternalBufferProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
-        int advertised = has_ext(de, nde, e_ahb) && has_ext(de, nde, e_foreign);
-        if (advertised && query) query(V.pd, &info, &props);
+        if (x_ahb && query) query(V.pd, &info, &props);
         VkExternalMemoryProperties p = props.externalMemoryProperties;
         // Both slots share one allocation, which rules out dedicated imports.
         if ((p.compatibleHandleTypes & info.handleType) &&
             (p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) &&
             !(p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT)) {
-            if (!x_ahb) dext[ndext++] = e_ahb, dext[ndext++] = e_foreign;
             V.fsr_ahb = 1;
         }
         VLOG("FSR4 AHB | extensions %d features 0x%x compatible 0x%x enabled %d",
-             advertised, p.externalMemoryFeatures, p.compatibleHandleTypes, V.fsr_ahb);
+             x_ahb, p.externalMemoryFeatures, p.compatibleHandleTypes, V.fsr_ahb);
     }
 #endif
 #ifdef NX_HEXAGON
     V.motion_dmabuf = 0;
     if (VKA_ENV("DM_LSFG_NPU", 0) && VKA_ENV("DM_LSFG_NPU_ASYNC", 0) && VKA_ENV("DM_LSFG_NPU_SHARED", 0)) {
-        const char *dma = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
         PFN_vkGetPhysicalDeviceExternalBufferProperties query = (PFN_vkGetPhysicalDeviceExternalBufferProperties)
             vk.vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceExternalBufferProperties");
         VkPhysicalDeviceExternalBufferInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO,
             .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
         VkExternalBufferProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
-        if (x_fd && query && has_ext(de, nde, dma) && has_ext(de, nde, e_foreign)) query(V.pd, &info, &props);
+        if ((x_fd & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) && query && has_ext(de, nde, e_foreign)) query(V.pd, &info, &props);
         VkExternalMemoryProperties p = props.externalMemoryProperties;
         if ((p.compatibleHandleTypes & info.handleType) && (p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT)
             && !(p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT)) {
-            dext[ndext++] = dma;
             if (!V.fsr_ahb && !x_ahb) dext[ndext++] = e_foreign;
             V.motion_dmabuf = 1;
         }
@@ -534,7 +532,7 @@ static int init_once(void) {
         if (!e || strcmp(e, "0")) V.placed = vka_placed_probe();
     }
     if (!V.placed && vka_fd_enabled()) {
-        char why[512]; V.fd_alias = vka_alias_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda, x_fd, x_ahb, why, sizeof why);
+        char why[512]; V.fd_alias = vka_alias_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda | V.ray << 1, x_fd, x_ahb, why, sizeof why);
         VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
     }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
@@ -662,7 +660,7 @@ static int init_once(void) {
     // Background give-backs (DM_VK_UNPLACE_ASYNC, vka_mem.c) run only on the exported alias: with them asked for, the alias goes ahead of a driver's placed maps when it
     // works. On placed maps every give-back ran on the frame (Turnip c5ef4bd: 19 s of long frames in a 12-minute Ocarina route, against 0.4 s on the alias)
     if (placed && V.placed && VKA_ENV("DM_VK_UNPLACE_ASYNC", V.driver_id == VK_DRIVER_ID_MESA_TURNIP) && x_fd && vka_fd_enabled()) {
-        char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
+        char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda | V.ray << 1, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, why, sizeof why);
         VLOGQ(dev, "exported guest memory alias: %s (%s), ahead of placed maps for background give-backs", V.fd_alias ? "on" : "unavailable", why);
         // Placed maps stay on beside it for the memory behind virtual pools, which sparse buffers bind (vka_mem.c place_exported): exported memory is not bound to them
         if (V.fd_alias && !V.sparse_geom) V.placed = V.placed_range = V.unmap_reserve = 0;
@@ -673,7 +671,7 @@ static int init_once(void) {
         VLOGQ(dev, "guest placed memory: %s", why);
         if (!V.placed) {
             V.placed_range = V.unmap_reserve = 0;
-            if (!V.fd_alias && vka_fd_enabled()) { V.fd_alias = vka_alias_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda, x_fd, x_ahb, why, sizeof why); VLOG("exported guest memory alias: %s (%s)", V.fd_alias ? "on" : "unavailable", why); }
+            if (!V.fd_alias && vka_fd_enabled()) { V.fd_alias = vka_alias_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda | V.ray << 1, x_fd, x_ahb, why, sizeof why); VLOG("exported guest memory alias: %s (%s)", V.fd_alias ? "on" : "unavailable", why); }
         }
     }
     V.upload_type = V.guest_type;

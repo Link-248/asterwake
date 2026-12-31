@@ -548,6 +548,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** the probe submits its own transfers directly on the same graphics and compute family the replay selects. Game submissions during shader work remain empty.
 - **Check:** `runtime/vulkan/tests/t_alias.c` gives the probe an empty submission wrapper and a working device queue in the third family. It also checks that a device losing the writes still fails.
 
+### No guest memory despite a working export or Android buffer (Android)
+
+- **Symptom:** the driver cannot remap a guest pool. The check then finds no usable alias although the driver supports sharing buffers. On a 16 KiB system even a working mapping can fail the protection test.
+- **Cause:** Vulkan reports buffer export support per handle type and usage. Only opaque handles were tried. Replay also left the Android buffer extension off on some devices advertising placed maps, before knowing whether a remap worked. Both alias probes protected a page at offset 4096, which can fall inside the first host page.
+- **Fix:** after an opaque export fails, try an advertised dma-buf export with the guest usage. Require coherent, host-visible memory, a fixed mapping, the same bytes through both CPU mappings and an exchange with the GPU. Keep the successful type for new and joined pools. Enable the Android buffer extension with its foreign queue dependency wherever available and try those imports last. Use a host page for the protection test.
+- **Check:** `runtime/vulkan/tests/t_alias.c` exercises separate handle types, a lost transfer, fallback to Android buffers and allocation with the chosen type. On a phone compare `memory.fdAliasProbe` with the method the replay logs.
+- **Open:** a separate copy cannot replace these mappings in general. A game can write a mapped pool while work is queued and read a GPU result through the same address after a fence. A snapshot at registration loses both updates.
+
 ### A GPU without BC textures: most textures empty (Android)
 
 - **Symptom:** (Android, Mali and PowerVR GPUs on the system's driver) shapes are drawn without their textures, black or in one color. The log has `NVN format … has no Vulkan format on this device (VkFormat 131 to 146)`; the readiness file says `feature.textureCompressionBC=0`.

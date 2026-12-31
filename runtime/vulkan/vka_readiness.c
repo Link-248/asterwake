@@ -32,7 +32,7 @@ static void put_ver(outbuf *o, const char *key, uint32_t v) { put(o, "%s=%u.%u.%
 // The extensions a requirement or the report may name; each one present is "ext.<name>=1"
 #define AHB_EXT "VK_ANDROID_external_memory_android_hardware_buffer"
 static const char *const k_exts[] = {
-    VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
+    VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
     VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME, VK_KHR_ROBUSTNESS_2_EXTENSION_NAME, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, VK_KHR_INDEX_TYPE_UINT8_EXTENSION_NAME,
     VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME,
     VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME, VK_EXT_MESH_SHADER_EXTENSION_NAME, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME, VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME,
@@ -57,7 +57,7 @@ static int alias_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysic
 #undef L
     char why[512]; int ok = vka_alias_probe(&f, pd, dev, qf, mp, bda, fd_ext, ahb_ext, why, sizeof why);
     vka_ahb_off();   // the replay's own device probes again
-    put(o, "memory.fdAlias=%d\nmemory.fdAliasProbe=%s\n", ok, why);
+    put(o, "memory.fdAlias=%d\nmemory.fdAliasProbe=%s\n", !!ok, why);
     return ok;
 }
 // A device of its own on the replay queue family tries the guest buffers' placed remap (vka_remap_probe.h), for a driver that advertises placed maps (which can still refuse
@@ -72,9 +72,10 @@ static int placed_memory_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, 
     if (!vkCreateDevice || !vkGetDeviceProcAddr || !vkGetPhysicalDeviceMemoryProperties) { put(o, "memory.placedUsable=0\nmemory.placedProbe=missing device entry points\n"); return 0; }
     if (qf == UINT32_MAX) { put(o, "memory.placedUsable=0\nmemory.placedProbe=no graphics and compute queue\n"); return 0; }
     float prio = 1; VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = qf, .queueCount = 1, .pQueuePriorities = &prio};
-    const char *exts[5]; uint32_t next = 0;   // placed maps enabled when advertised
+    const char *exts[6]; uint32_t next = 0;   // placed maps enabled when advertised
     if (map2_ext) exts[next++] = VK_KHR_MAP_MEMORY_2_EXTENSION_NAME;
     if (fd_ext) exts[next++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+    if (fd_ext & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) exts[next++] = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
     if (ahb_ext) exts[next++] = AHB_EXT, exts[next++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
     if (advertised) exts[next++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
@@ -165,7 +166,8 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
             if (!strcmp(k_exts[k], VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) gpl = 1;
             if (!strcmp(k_exts[k], VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME)) placed = 1;
             if (!strcmp(k_exts[k], VK_KHR_MAP_MEMORY_2_EXTENSION_NAME)) map2_ext = 1;
-            if (!strcmp(k_exts[k], VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) fd_ext = 1;
+            if (!strcmp(k_exts[k], VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) fd_ext |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+            if (!strcmp(k_exts[k], VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) fd_ext |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
             if (!strcmp(k_exts[k], AHB_EXT)) ahb_ext++;
             if (!strcmp(k_exts[k], VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME)) ahb_ext++;   // both, or the pair is not used
             break;
@@ -180,6 +182,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     put(&o, "queue.graphicsCompute=%d\nqueue.sparseBinding=%d\n", qf != UINT32_MAX, qsparse);
     free(qp);
     // Placed maps the driver has but does not advertise count as present (the replay uses them the same way: vka_dev.c)
+    if (!(fd_ext & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT)) fd_ext = 0;
     int fd_alias = 0, placed_ok = placed_memory_probe(gipa, inst, pd, qf, map2_ext, fd_ext, ahb_ext == 2, placed, &o, &fd_alias);   // advertised drivers too
     int placed_hidden = !placed && placed_ok;
     if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
