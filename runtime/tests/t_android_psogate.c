@@ -92,6 +92,8 @@ int main(void) {
         vkpg_import result = vkpg_import_slots(holds[i].workers, holds[i].mb, 2048, holds[i].maps, holds[i].max, 1);
         CHECK(!result.slots && result.hold && !strcmp(result.hold, holds[i].why), "expected %s", holds[i].why);
     }
+    CHECK(vkpg_import_reserve(11265) == 2048 && vkpg_import_reserve(0) == 2048, "12 GB, or not known: 2 GiB stay free");
+    CHECK(vkpg_import_reserve(7393) == 1478 && vkpg_import_reserve(3620) == 768, "a smaller phone: a fifth");
     // Speculative compiles hold from half the memory maps' limit (the frame's never: the caller does not ask); unknown counts hold nothing
     CHECK(vkpg_spec_ok(11645, 65530, 50) && vkpg_spec_ok(32764, 65530, 50), "speculative compiles start under half of the limit (a compile adds up to 28,000 maps: 43 %%)");
     CHECK(!vkpg_spec_ok(32765, 65530, 50) && !vkpg_spec_ok(57807, 65530, 50) && !vkpg_spec_ok(66276, 65530, 50) && !vkpg_spec_ok(11645, 65530, 10), "and not from half of it on (#338 ran prewarm on at 57,807 and 64,529)");

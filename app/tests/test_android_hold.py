@@ -104,6 +104,7 @@ static int mappings = 30000;
 static int plat_maps_count(int *max) { *max = 65530; return mappings; }
 static uint64_t available = 4096;
 static uint64_t mem_avail_mb(void) { return available; }
+static uint64_t vka_mem_total(void) { return 12ull << 30; }
 ''' + take('runtime/vulkan/vka_pso.c', 'prep_limit vka_pso_prep_slots') + take('runtime/vulkan/vka_pso.c', 'pt_slots') + r'''
 int main(void) {
     assert(vka_pso_prep_slots(4) && pt_slots(4, 1) && !*log_line);

@@ -404,7 +404,7 @@ int vka_pso_prep_slots(int limit) {
     // Turnip gives a compile's maps back at its end; Qualcomm's compiler keeps them (docs/reference/memory.md), so there one at a time stays the default
     int serial = (V.driver_id == VK_DRIVER_ID_MESA_TURNIP || V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) && !VKA_ENV("DM_VK_CS_PARALLEL", V.driver_id == VK_DRIVER_ID_MESA_TURNIP);
     uint64_t mb = mem_avail_mb();
-    int reserve = VKA_ENV("DM_VK_PREWARM_MEM_MB", 2048);
+    int reserve = VKA_ENV("DM_VK_PREWARM_MEM_MB", vkpg_import_reserve(vka_mem_total() >> 20));
     vkpg_import result = vkpg_import_slots(limit, mb, reserve, maps, max, serial);
     if (result.hold) prep_limit("compute", result.hold, limit, mb, reserve, maps, max);
     return result.slots;

@@ -550,7 +550,7 @@ static int pt_cores(void) {   // the cores Android lets this process use
 // that could lose the device, and a hold's 4,335 pipelines took 8.6 minutes on four compiles where one took about 40 (the Thor, 2026-11-29; vka_pso.c gate_cap)
 static int pt_slots(int limit, int report_stop) {
     int max = 0, maps = plat_maps_count(&max); uint64_t mb = mem_avail_mb();
-    int reserve = VKA_ENV("DM_VK_PREWARM_MEM_MB", 2048);
+    int reserve = VKA_ENV("DM_VK_PREWARM_MEM_MB", vkpg_import_reserve(vka_mem_total() >> 20));
     // Unlike compute, this pass can proceed with unknown memory or map counts.
     const char *reason;
     if (limit <= 0) reason = "worker-limit";

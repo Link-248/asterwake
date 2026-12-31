@@ -44,6 +44,11 @@ static inline int vkpg_slots(uint64_t avail_mb, long maps, long maps_max, int ca
 // of device loss or map exhaustion serial. Elsewhere, start cutting back at a quarter
 // of the map limit and stop before half, even when Android reports ample free RAM.
 typedef struct { int slots; const char *hold; } vkpg_import;
+// The memory an import leaves free: a fifth of the phone's, 2 GiB at most. With 2 GiB for all, a phone of 8 GB or less stopped before its first compile at every try
+static inline int vkpg_import_reserve(uint64_t total_mb) {
+    if (!total_mb || total_mb / 5 >= VKPG_MEM_FREE_MB) return VKPG_MEM_FREE_MB;
+    return total_mb / 5 < 768 ? 768 : (int)(total_mb / 5);
+}
 static inline vkpg_import vkpg_import_slots(int limit, uint64_t mb, int reserve, int maps, int max, int serial) {
     if (limit <= 0) return (vkpg_import){0, "worker-limit"};
     if (!mb) return (vkpg_import){0, "memory-unknown"};
