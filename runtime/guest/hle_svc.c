@@ -17,10 +17,7 @@
 #include <mach/mach.h>
 #endif
 
-// Reserve one whole block of guest address space, partitioned the Horizon way (address values are the real addresses returned by the host's mmap).
-// It only takes address space, not memory.
-// Size 5 GB: the game needs the first 1 GB (alias region, stacks) + one whole heap block (application memory pool of 3285 MiB, see APP_POOL below),
-// about 4.2 GB in total.
+// One virtual reservation for the guest regions. Only opened pages need backing.
 #define RESERVE DM_GAME_MEM_RESERVE   // SMBW: the heap needs only 1.47 GB, so the block stays at 5 GB
 static uint8_t *g_as;              // ASLR region base = the whole block
 static size_t g_reserve;           // its size: RESERVE, or more with a DM_ALIAS_SIZE alias region
@@ -36,6 +33,9 @@ void dm_guest_heap_range(uint64_t *base, size_t *open_len) {
     if (open_len) *open_len = g_heap ? atomic_load(&g_heap_cur) : 0;
 }
 static uint8_t *g_alias; static size_t g_alias_cap;
+static _Atomic int64_t g_alias_mapped;   // bytes mapped in the alias region (page bitmap)
+static _Atomic uint64_t g_refused_ns, g_refused_size;   // the last map the full pool refused, for Break and fault reports
+static _Atomic uint64_t g_alias_high;   // highest mapped end, relative to the alias base
 static _Atomic uint64_t *g_alias_bits;   // alias region page bitmap (alias_pages)
 static uint64_t *g_alias_exposed;   // one bit per host page ever opened; protected by g_map_lock
 static uint8_t *g_stack; static size_t g_stack_cap;
@@ -104,6 +104,10 @@ static int alias_history_read(uint64_t seq, alias_change *c) {
 }
 static void alias_fault_explain(void *addr) {
     uintptr_t a = (uintptr_t)addr;
+    // A failed resource allocation can surface as a null field read far outside the alias region.
+    if (a < 0x1000) fprintf(stderr, "[dm] fault memory: heap %#zx/%#zx, alias mapped %#llx/%#zx, highest end +%#llx, pool %#llx, last refusal %#llx bytes at host monotonic ns %llu\n",
+        atomic_load(&g_heap_cur), g_heap_cap, (unsigned long long)atomic_load(&g_alias_mapped), g_alias_cap, (unsigned long long)atomic_load(&g_alias_high),
+        (unsigned long long)DM_GAME_APP_POOL, (unsigned long long)atomic_load(&g_refused_size), (unsigned long long)atomic_load(&g_refused_ns));
     if (a < (uintptr_t)g_alias || a - (uintptr_t)g_alias >= g_alias_cap) return;
     uint64_t seq = atomic_load(&g_alias_history_seq);
     unsigned shown = 0;
@@ -142,12 +146,9 @@ static void place_regions(size_t pg) {
     g_as = plat_mem_reserve(g_reserve + stacks);
     if (!g_as && stacks) { LOG("[RED] guest AS: no room for a %#zx stack region: the profile's %#llx", stacks, (unsigned long long)DM_GAME_MEM_STACK); stacks = 0; g_as = plat_mem_reserve(g_reserve); }
     if (!g_as) die("reserve guest AS (%#llx bytes, errno %d)", (unsigned long long)g_reserve, errno);
-    // Fixed partition (all inside the reserved block): alias 2.875 GB, stack 256 MB, heap the remaining 1.625 GB.
-    // In newer SDKs the AddressRegionManager always takes 0x3fe00000 (~1 GB) at the start of the alias region as its node area (sdk 0x134728) before handing out regions; with a 512 MB alias region the very first AllocateAddressRegion fails (0x1803).
-    // SMBW also defines a 1792000 KB (1.75 GB) VirtualAddressMemory in HeapDef (System/HeapSize): it is subtracted from the memory pool before the heap is opened (SetHeapSize asks for only 0x5be00000),
-    //   and resource loading then MapPhysicalMemory's into the alias region after the node area on demand. With a 1.25 GB alias region only about 256 MB was left there, and 3 MB-class layout archives (WipeCourseIn / WipeWarp)
-    //   got no address, were skipped, and crashed on a null pointer when used (main +0x373e04). So alias = node area + 1.75 GB + slack; the heap needs only 1.47 GB, and 2.625 GB is plenty.
-    // The alias and stack sizes come from the game profile (mem_alias / mem_stack), the heap takes the rest; Mario: alias 0xB8000000, stack 0x10000000 → stack at +0xC8000000, heap at +0xD8000000
+    // The SDK can reserve 0x3fe00000 bytes of alias space for AddressRegionManager
+    // before it hands out any regions. Resource loads then need their own space
+    // beside that area (docs/reference/memory.md, Partitioning the guest block).
     g_alias = g_as + 0x10000000; g_alias_cap = alias;
     g_stack = g_alias + g_alias_cap; g_stack_cap = DM_GAME_MEM_STACK;
     g_heap  = g_stack + g_stack_cap; g_heap_cap  = g_reserve - (size_t)(g_heap - g_as);
@@ -321,7 +322,6 @@ static int64_t alias_unmapped(uint64_t off, uint64_t n) {
     }
     return c;
 }
-static _Atomic int64_t g_alias_mapped;   // bytes mapped in the alias region (page bitmap)
 // The used memory beside the heap, one figure: GetInfo's UsedMemorySize is the heap plus this, and SetHeapSize and MapPhysicalMemory charge this against the pool, as Horizon charges a
 // request against the pool less the used memory it reports. A game that asks for total − used (the SDK's nninitStartup, Age of Calamity, Monster Hunter Rise) therefore always gets it.
 // SetHeapSize charged the rewritten modules' size instead (their patch areas and key pages included), which GetInfo never reported: a game whose modules were larger than mem_used was
@@ -826,7 +826,6 @@ static _Atomic uint64_t g_ask_next, g_ask_base;   // when to look again; mapped 
 static int64_t mb_env(const char *name, int64_t otherwise) { const char *e = getenv(name); return e && *e ? (int64_t)atoll(e) * 1048576 : otherwise; }
 static int64_t pool_less(void) { static _Atomic int64_t v = -1; if (v < 0) { int64_t n = mb_env("DM_MEM_POOL_LESS_MB", 0); v = n > 0 ? n : 0; } return v; }
 static int64_t pool_reserve_size(void) { static _Atomic int64_t v = -1; if (v < 0) { int64_t n = mb_env("DM_MEM_POOL_RESERVE_MB", POOL_RESERVE); v = n > 0 ? n : 0; } return v; }
-static _Atomic uint64_t g_refused_ns, g_refused_size;   // the last map the full pool refused, for Break's line
 static _Thread_local int t_full, t_reserve;   // a map of this thread was refused by the pool; its maps may take the reserve (alloc_phy_full)
 static _Atomic int g_phy_seen;            // the SDK's AllocPhy_ comes through alloc_phy here
 static _Thread_local int t_phy;           // this thread is inside it
@@ -1227,8 +1226,8 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         if (commit && changed) alias_initialize(off, size);
         if (g_flag.svc) LOG("%sPhysicalMemory %p+%#zx", commit ? "Map" : "Unmap", (void *)a, size);
         // how deep the alias region is used (one line per 256 MB crossed): for sizing the reservation and alias region
-        if (num == 0x2C) { static _Atomic uint64_t hw; uint64_t end = off + size, old = atomic_load(&hw);
-            while (end > old && !atomic_compare_exchange_weak(&hw, &old, end)) {}
+        if (num == 0x2C) { uint64_t end = off + size, old = atomic_load(&g_alias_high);
+            while (end > old && !atomic_compare_exchange_weak(&g_alias_high, &old, end)) {}
             if (end > old && end >> 28 != old >> 28) LOGQ(mem, "[mem] alias region mapped up to +%.2f GB (alias region %.2f GB)", end / 1073741824.0, g_alias_cap / 1073741824.0); }
         // Total actually mapped in the alias region (one line per 256 MB crossed, up or down): how much physical memory the game uses and whether it keeps growing. Counted with a page bitmap, only pages whose state really changed --
         // the SDK maps pages that are already mapped and unmaps ranges larger than what it mapped (Engage unmaps 0x1000000 and then 0x103f000 at the same address), so counting requested sizes went negative

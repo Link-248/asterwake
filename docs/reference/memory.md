@@ -12,6 +12,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md).
 - **Check:** measure before sizing (`DM_SVC=1`: the `SetHeapSize` request and the highest `MapPhysicalMemory` address).
 
+### Memory state at a null field access
+
+- **Symptom:** a loader reads a field through a null pointer. The fault address is outside the alias region so its mapping history gives no clue about an earlier allocation failure.
+- **Cause:** the size of the alias reservation alone tells neither how much physical memory was mapped nor whether the application pool refused a request.
+- **Check:** on Android a fault in the first 4 KiB now prints `fault memory`. It uses existing counters for the open heap and its capacity, live alias bytes and capacity, highest mapped end relative to the alias base, application pool and last map refused by the pool. Compare its monotonic timestamp with the fault. The counters can change independently, a refusal can be recovered and an SDK address reservation can fail before any map. Use the region and file traces to identify the missing resource.
+- **Test:** `test_memory_profile.py` exercises a full pool followed by a partial unmap. The high point remains above the live count.
+
 ### A library requests the process heap
 
 - **Symptom:** SetHeapSize returns 0x10801 for a request above 256 MiB that fits the application pool. The NPDM declares no system resource and main has no SetMemoryHeapSize import.

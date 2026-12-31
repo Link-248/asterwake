@@ -11,6 +11,14 @@ from profile_guess import heap_signals
 
 
 class MemoryProfileTests(unittest.TestCase):
+    def test_null_fault_distinguishes_address_space_and_backing(self):
+        result = subprocess.run([str(HERE / os.environ.get('DM_TEST_BUILD', 'build') / 't_svc_memory'), '--pool-switches'],
+                                capture_output=True, text=True, check=True)
+        rows = [s for s in result.stderr.splitlines() if 'fault memory:' in s]
+        self.assertEqual(len(rows), 1)
+        self.assertIn('heap 0/0x1000000, alias mapped 0xcff000/0x2000000, highest end +0xd00000', rows[0])
+        self.assertIn('pool 0x1000000, last refusal 0x1000', rows[0])
+
     def test_dispatcher_logs(self):
         result = subprocess.run([str(HERE / os.environ.get('DM_TEST_BUILD', 'build') / 't_svc_memory'), '--heap-probe'],
                                 capture_output=True, text=True, check=True)
