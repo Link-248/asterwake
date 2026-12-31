@@ -701,7 +701,7 @@ static int overwrite_writer(const vka_img *im, vka_img **w, int nw, int from, in
     return nw;
 }
 static void img_overwritten_out(uint64_t cur) {
-    enum { EVERY = 10, MOST = 256 };
+    enum { EVERY = 10, MOST = 256, SMALL = 2 * VKTL_MIB };   // SMALL: they free next to nothing, and games do read them again (half and quarter size targets, up to 1600x896 of one byte)
     static uint64_t last, *wend; static vka_img **w; static int wcap;   // wend: vktl_sweep
     int unused = cur - last < EVERY ? 0 : supersede_frames();
     if (!unused || VKA_ENV("DM_VK_EAGER_TEX", 0)) return;
@@ -716,7 +716,7 @@ static void img_overwritten_out(uint64_t cur) {
     for (int i = 0; i < nw; i++) { uint64_t e = (uint64_t)(uintptr_t)w[i]->mem + w[i]->L.size; wend[i] = i && wend[i - 1] > e ? wend[i - 1] : e; }
     for (int i = 0; i < nw && nc < MOST; i++) {
         vka_img *im = w[i];
-        if (!im->last_frame || cur - im->last_frame < (uint64_t)unused || im->is_video || sup_kept(im->d.width, im->d.height, im->d.format, 0) || !vktl_evictable(cur, im->last_frame, im->holds, 0, 0, im->last_fence && done < im->last_fence, 0)) continue;
+        if (im->L.size < SMALL || !im->last_frame || cur - im->last_frame < (uint64_t)unused || im->is_video || sup_kept(im->d.width, im->d.height, im->d.format, 0) || !vktl_evictable(cur, im->last_frame, im->holds, 0, 0, im->last_fence && done < im->last_fence, 0)) continue;
         // (one the game went on reading after its last write, vktl_park_keep, is drawn once and its content nowhere else: Ocarina's floor maps. Only all of it overwritten counts)
         int one2d = im->levels == 1 && im->layers == 1 && im->depth <= 1 && !vktl_park_keep(im->last_frame, im->wr_frame, VKTL_KEEP_FRAMES) && pfb_avail();
         from = vktl_sweep(wend, nw, from, (uint64_t)(uintptr_t)im->mem);
