@@ -441,6 +441,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** three parts. The translator passes the bank on for SUATOM and SURED as for SULD and SUST (`InstEmitAmpereMem.cs` `ASuatom` / `ASured`, `InstEmitSurface.cs` `EmitSuatom` / `EmitSured`; upstream nxnative does the same). The library build files `<stage>_i<type>_cb<3..16>_<handle>` as `IMG_UBO` (`vk_layout.py` `ubo_img`: uniform slot bank − 3, byte offset the handle's word × 4; flags `ATOMIC` and `RW` as `IMG`'s). The replay reads the handle at bind time and binds the storage image of its texture ID with the pool base, as `TEX_UBO` does (`vka_bind.c`).
 - **Found on:** [Orbitals](../../titles/040032B023CA4000/README.md): 1,034 compute shaders refused (1,006 SUATOM, 28 SURED), 2,871 bindings with no slot in 2,820 compute, 50 pixel and 1 vertex shader (handles at `c[3]` words 0 to 0xE). With the fix, 7,044 `img_ubo` bindings and no binding without a slot.
 
+### A store through an image descriptor array marked read-only
+
+- **Symptom:** a later user of an image can see stale data after a shader writes an element of an image descriptor array.
+- **Cause:** `vk_layout.py` looked for an image loaded straight from the descriptor variable. An array first uses an access chain to point at an element, so `OpImageWrite` lost its connection to the binding. The host treated it as [a read-only view](rendering.md#a-shader-image-the-shader-only-reads-marked-gpu-written-android).
+- **Fix:** `m_writes` follows access chains, copies and loads from each image variable in one pass. An image write marks the binding writable. A texel pointer also marks it atomic.
+- **Check:** `test_vk_image_ops.py` uses separate arrays for reads, writes and atomics and checks the three access flags after placing the bindings.
+
 ### A shader chooses between storage images
 
 - **Symptom:** a shader that chooses one image to update at run time can read zero, lose its store or fail translation on an image atomic.

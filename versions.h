@@ -4,7 +4,7 @@
 #pragma once
 
 // The translated shaders. Raise it when a shader's library entry changes. Games then make their shaders again and meanwhile play the ones they have.
-#define DM_SHADERS_VERSION "70d74679d1a9"
+#define DM_SHADERS_VERSION "202612310001"
 // What the renderer reads of a shader library (dmsh_abi.h, dmsh_abi_vk.h). Raise it, and DM_SHADERS_VERSION with it, when an older library must not be played any more.
 #define DM_LIBRARY_VERSION "d6172bd66067"
 // The rewritten game code (prepare/rewrite/patch_nso.py and what it uses). Games then rewrite their code again, which takes minutes. The shaders stay.

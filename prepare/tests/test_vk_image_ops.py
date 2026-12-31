@@ -11,6 +11,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
+from vk_layout import classify, place, VK
 from spv_images import lower_image_offsets, txq_extra_components
 from spv_locals import promote_locals
 from spv_module import Module, OP_COMPOSITE_EXTRACT, OP_COPY_OBJECT, OP_FUNCTION, OP_IMAGE_WRITE, OP_VARIABLE
@@ -215,6 +216,33 @@ class PromoteImageWrite(unittest.TestCase):
             write = next(x for x in m.ins if x[0] & 0xffff == OP_IMAGE_WRITE)
             bitcast = next(x for x in m.ins if x[0] & 0xffff == 124)   # OpBitcast: the stored value
             self.assertEqual(write[2], bitcast[2])
+
+
+@unittest.skipUnless(shutil.which('glslangValidator') and shutil.which('spirv-val'), 'needs GLSL and SPIR-V Tools')
+class ImageAccess(unittest.TestCase):
+    def test_descriptor_arrays(self):
+        # Access chains separate the descriptor variable from the load or texel pointer.
+        src = """#version 450
+layout(local_size_x=1) in;
+layout(binding=0,r32ui) readonly uniform uimage2D cp_i_cb3_0[2];
+layout(binding=1,r32ui) writeonly uniform uimage2D cp_i_cb4_0[2];
+layout(binding=2,r32ui) uniform uimage2D cp_i_cb5_0[2];
+void main() {
+    uvec4 texel = imageLoad(cp_i_cb3_0[1], ivec2(0));
+    imageStore(cp_i_cb4_0[1], ivec2(0), texel);
+    imageAtomicAdd(cp_i_cb5_0[1], ivec2(0), texel.x);
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            source, spv = Path(d) / 's.comp', Path(d) / 's.spv'
+            source.write_text(src)
+            subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', source, '-o', spv], check=True, stdout=subprocess.DEVNULL)
+            m = Module(spv.read_bytes())
+            binds = [classify('cs', r, {}, m) for r in m.resources()]
+            place('cs', binds, m)
+            spv.write_bytes(m.data())
+            subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', spv], check=True)
+            self.assertEqual({e['reg']: e['flags'] for e in binds}, {0: 0, 1: VK['BF_RW'], 2: VK['BF_ATOMIC'] | VK['BF_RW']})
 
 
 if __name__ == '__main__':

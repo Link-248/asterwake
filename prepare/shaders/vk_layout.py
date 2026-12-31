@@ -3,7 +3,7 @@ import re
 import dmsh_abi as abi, shader_job
 from shader_library import VK
 from spv_caps import subgroup_used
-from spv_module import (CAPS, OP_ACCESS_CHAIN, OP_IMAGE_TEXEL_POINTER, OP_IN_BOUNDS_ACCESS_CHAIN, OP_LOAD, SC_INPUT, SC_OUTPUT,
+from spv_module import (CAPS, OP_ACCESS_CHAIN, OP_COPY_OBJECT, OP_IMAGE_TEXEL_POINTER, OP_IMAGE_WRITE, OP_IN_BOUNDS_ACCESS_CHAIN, OP_LOAD, SC_INPUT, SC_OUTPUT,
                         VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER, VK_STORAGE_BUFFER, VK_STORAGE_IMAGE, VK_STORAGE_TEXEL,
                         VK_UNIFORM_BUFFER, VK_UNIFORM_TEXEL, block_rows, functions_named)
 
@@ -137,6 +137,7 @@ def dim_byte(d):
 def place(stage, binds, m):
     """Set and binding of each record in the Vulkan ABI, written into the module"""
     base = BIND_RANGE[stage] * VK['STAGE_BINDINGS']; n = 0
+    images = {}
     for e in sorted(binds, key=lambda e: e['tbind']):
         if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL):
             e['set'] = VK['SET_POOL']
@@ -147,18 +148,20 @@ def place(stage, binds, m):
             e['set'], e['binding'] = VK['SET_DRAW'], base + n; n += 1
         m.set_binding(e['id'], e['set'], e['binding'])
         if e['kind'] in SLOT_KINDS and e.get('reg') is None: e['flags'] |= VK['BF_NOSLOT']
-        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO) and m_atomic(m, e['id']): e['flags'] |= VK['BF_ATOMIC']
-        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO) and m_writes(m, e['id']): e['flags'] |= VK['BF_RW']
+        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO): images[e['id']] = e
+    if images: m_writes(m, images)
 
 
-def m_atomic(m, vid):   # an image texel pointer on this image: its atomics
-    return any(x[0] & 0xffff == OP_IMAGE_TEXEL_POINTER and x[3] == vid for x in m.ins) or \
-        any(x[0] & 0xffff == OP_IMAGE_TEXEL_POINTER and x[3] in {y[2] for y in m.ins if y[0] & 0xffff in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and y[3] == vid} for x in m.ins)
-
-
-def m_writes(m, vid):   # an OpImageWrite (99) of an image loaded from this variable, or an atomic on it
-    loads = {x[2] for x in m.ins if x[0] & 0xffff == OP_LOAD and x[3] == vid}
-    return any(x[0] & 0xffff == 99 and x[1] in loads for x in m.ins) or m_atomic(m, vid)
+def m_writes(m, images):
+    """Track each image's pointers and loaded values through descriptor array indexing."""
+    for ins in m.ins:
+        op = ins[0] & 0xffff
+        if op in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN, OP_COPY_OBJECT, OP_LOAD):
+            if ins[3] in images: images[ins[2]] = images[ins[3]]
+        elif op == OP_IMAGE_WRITE and ins[1] in images:
+            images[ins[1]]['flags'] |= VK['BF_RW']
+        elif op == OP_IMAGE_TEXEL_POINTER and ins[3] in images:
+            images[ins[3]]['flags'] |= VK['BF_RW'] | VK['BF_ATOMIC']
 
 
 CAP_FLAGS = {'Float64': None, 'GeometryShaderPassthroughNV': 'F_NV_PASSTHROUGH', 'ShaderViewportMaskNV': 'F_NV_VIEWPORT', 'FragmentShaderPixelInterlockEXT': 'F_INTERLOCK',
