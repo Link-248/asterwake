@@ -227,11 +227,6 @@ _Atomic uint64_t g_cal_post[NSLOT];   // when a slot's submission had its comple
 // from it to the submission's last report, so two reports of one submission bracket the GPU work between them (a game's dynamic resolution and frame pacing read that).
 // Without it every report of a submission reads the same time (the completion)
 enum { SEGQ = 128 };   // queries per submission slot
-// ponytail: one share for every game while its dynamic resolution is held (hle_oe.c dm_auto_hold), and never more than HOLD_MS, so a slow frame of an area load does not count either (30 %
-// without a limit let frames above 53 ms through: Ocarina of Time dropped to 569x320 while running through Hyrule Field)
-enum { HOLD_PCT = 10, HOLD_MS = 4 };
-int vka_scene_plain(void);
-__attribute__((weak)) int dm_auto_hold(void) { return 0; }   // hle_oe.c; the weak default is for the replay tools
 VkQueryPool g_sqp;
 static int g_sq_n, g_sq_base, g_seg = -1;
 static PFN_vkGetQueryPoolResults g_sq_get;
@@ -250,21 +245,6 @@ static int seg_mode(const char *env, int profile_submission) { return env && *en
 static uint64_t seg_time(uint64_t done, uint64_t back, uint64_t floor) {
     uint64_t t = done > back ? done - back : 0;
     return t > floor ? t : floor;
-}
-// What a report shows of its real time t: all of it, or, while the game's dynamic resolution is held (or with DM_VK_TS_PCT), only a share of what passed since the first report of its
-// game frame, however many submissions and commits the frame has: one cut at a GPU wait lands its first and last report with different commits, each with a real completion time, and
-// inside a commit alone nothing is left to shorten. Times never run backwards: a later frame starts later, and the share grows with t.
-// ponytail: a game that presents between its first and its last report would show the real time; none is known. A frame over a second starts again, so the clock goes on in a load
-static uint64_t report_ns(uint32_t frame, uint64_t t) {
-    static struct { uint64_t t; uint32_t frame; } first[8]; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-    int pct = VKA_ENV("DM_VK_TS_PCT", 100), held = pct == 100 ? dm_auto_hold() : 0; uint64_t most = UINT64_MAX;
-    if (held == 3 || (held && !vka_scene_plain())) { pct = HOLD_PCT; most = HOLD_MS * 1000000ull; }
-    if (pct < 0 || pct >= 100) return t;
-    pthread_mutex_lock(&mu);
-    unsigned k = frame % 8; if (first[k].frame != frame || !first[k].t || t > first[k].t + 1000000000ull) { first[k].frame = frame; first[k].t = t; }
-    uint64_t t0 = first[k].t; pthread_mutex_unlock(&mu);
-    uint64_t d = t > t0 ? (t - t0) * (uint64_t)pct / 100 : 0;
-    return t0 + (d < most ? d : most);
 }
 static int seg_ts(void) {
     if (g_seg < 0) { g_seg = seg_mode(getenv("DM_NVN_GPU_TS"), DM_GAME_GPU_TS_SUBMISSION);

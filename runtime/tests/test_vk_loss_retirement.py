@@ -32,7 +32,7 @@ class LossRetirement(unittest.TestCase):
 #define LOG_ON(g) 0
 #define VRED(...) ((void)0)
 #define VKA_ENV(key, def) (def)
-enum { HOLD_PCT = 10, HOLD_MS = 4 };
+enum { HOLD_PCT = 10, HOLD_MS = 4, HOLD_LEAD_MS = 100 };
 static int dm_auto_hold(void) { return 0; }
 int vka_scene_plain(void) { return 0; }
 #ifndef DM_GAME_RENDER_COND
@@ -76,7 +76,8 @@ static double g_sq_ns = 1;
 #define unseen_done(o) ((void)0)
 '''
         source += take('runtime/vulkan/vka_exec.c', 'rc_store_slot g_rc_slots g_rc_used g_rc_mu g_rc_live')
-        source += take('runtime/vulkan/vka_exec.c', 'rc_store replay_query replay_begin_buffer sh_get seg_time report_ns oq_done post_run')
+        source += take('runtime/vulkan/vka_gputime.c', 'report_ns')
+        source += take('runtime/vulkan/vka_exec.c', 'rc_store replay_query replay_begin_buffer sh_get seg_time oq_done post_run')
         source += device[device.index('enum { POST_RING ='):device.index('void vka_recording(')]
         source += r'''
 int main(int argc, char **argv) {

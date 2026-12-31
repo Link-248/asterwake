@@ -90,6 +90,7 @@ void rcg_resolve(void);
 extern _Atomic uint64_t g_cal_post[NSLOT];
 extern VkQueryPool g_sqp;
 extern double g_sq_ns;
+uint64_t report_ns(uint32_t frame, uint64_t t);   // vka_gputime.c
 extern struct qf_state { PFN_vkCreateQueryPool create; PFN_vkCmdResetQueryPool reset; PFN_vkCmdWriteTimestamp write; PFN_vkGetQueryPoolResults get; } qf;
 extern VkQueryPool g_qp;
 extern int g_ts_ok;
