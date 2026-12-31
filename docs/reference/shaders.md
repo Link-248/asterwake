@@ -986,6 +986,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Check:** `runtime/tests/t_android_spvpatch.c` (a pointer lowered and valid, a 64-bit addition refused, a module without `Int64` untouched). On the Thor with the System driver (2026-12-07), each module alone in a small Vulkan program: Ocarina's 16 compute modules that the driver refused unpatched (-13 in 0.01 s) all compile lowered (0.4-7.8 s).
 - **Open:** Ocarina's agl upscaler compute `48d00da84b3484df` declares no `Int64` and is still refused (-13 after 5 s, logcat `Failed to link shaders`): its 186 calls of `dmsh_hmma16816_f16` are left in the library and the driver inlines them all (with the helper stubbed it compiles in 0.2 s; `DontInline` changes nothing). `hmma_lds` ([above](#ampere-hmma-and-warp-shuffles-of-agls-upscaler-on-adreno)) lowers only the helper with 11 parameters; the translator's helper in the current libraries has 18 (17 read-only, 7 of them unused), so `hmma_helper` passes it over and the module keeps the translator's body on every driver.
 
+### A texture size query and a sample use different samplers
+
+- **Symptom:** a texture query reads a volume depth or array length of one, or gets a cube's height wrong. An effect may process a single slice.
+- **Cause:** TXQ does not encode the view dimension. A sample of the same uniform word with a separate sampler has its own binding. The translator could infer the type across sampler bindings only for the driver texture table, so the query kept a 2D view.
+- **Fix:** `dmsh_xlate/Program.cs` matches a game uniform by bank and word when the texture part of the handle is known. The second translation uses the other instructions' view type if they agree. A pair of arbitrary uniform words can have either order.
+- **Check:** `test_dmsh_value_pixel.py` reads the size of a volume, array and cube with a separate sampler. A neighbouring word and the same word in another bank keep their own types.
+
 ### A texture size query's component past the image's dimensions in the Vulkan library
 
 - **Symptom:** a shader reads a buffer texture's width as its height or depth, or fails validation on a size query with an out-of-bounds vector index or an `OpImageQueryLevels` on a buffer. Its draw or dispatch can be missing.
