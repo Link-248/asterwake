@@ -23,6 +23,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` checks the directory and pairs stages only within a member. A zero version requires a complete program header and adjacent code of exactly the declared length.
 - **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents. `prepare/tests/test_split_legacy.py` checks older controls and rejects inconsistent headers.
 
+### A finished search can miss programs that a fresh search finds
+
+- **Symptom:** A prepared game still lacks programs that a fresh search of the same files finds after an update.
+- **Cause:** An earlier scan could finish with some programs missing and no unreadable files. The reader digest protects resumed searches, but a completed library can still appear current.
+- **Fix:** Advance the shader version when the set of programs or their pairs changes. Compatible older libraries remain playable until the shader update runs. The library format, survey and rewritten modules stay the same.
+- **Check:** Compare a known archive and the same stages in a previously unreadable container. Check the program keys and pairs as well as the translated bytes for matching inputs.
+
 ### Large archives repeat the search for compressed data
 
 - **Symptom:** Scanning large files slows down when they contain many apparent stream headers, including chance matches in unrelated data.
