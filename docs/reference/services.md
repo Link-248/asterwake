@@ -231,6 +231,8 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** `fs::Commit(const char* const*, int)`, the mount-list overload, had no hook.
 - **Fix:** the host commits the list as one transaction when every name is the same host save; cache and temporary storage in the list are skipped (their writes are already on disk, as for the single-name `Commit`), and a list of two separate saves is refused without committing either.
 - **Found on:** [Animal Crossing: New Horizons](../../titles/01006F8002326000/README.md) (PR #25).
+- **Fix:** the host validates every name before committing. A read-only name refuses the list. Aliases share one transaction. Distinct saves use one journal for all the copies so recovery can finish the whole list. Cache and temporary storage are already on disk and are skipped.
+- **Found on:** [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md) (PR #25).
 - **Note:** SDK 11's `fs::CommitSaveData(mount)` is the older name of `fs::Commit` ([Older SDK names for the same calls](#older-sdk-names-for-the-same-calls)); `fs::Commit` with a `CommitOption` is under [Device save data on the account save's directory](#device-save-data-on-the-account-saves-directory).
 
 ### Refused file calls answer as the console's do
@@ -329,9 +331,16 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** the game finds no save of its own, or `[RED] fs read-only mount of another program's save data` names this game's ID or 0.
 - **Cause:** application ID 0 means the calling application, and `MountSaveDataReadOnly` answered "none" for every ID.
-- **Fix:** 0 counts as this game, and a read-only mount of this game's save mounts it (`hle_fs.c`). It is mounted writable: an `Unmount` with one user keeps the name, and a later `MountSaveData` under it must be able to write. Another title's save is still "none".
+- **Fix:** 0 counts as this game, and a read-only mount can read this game's own save. Another title's save is still "none".
 - **Check:** `t_fs`.
 - **Found on:** players' reports; not run here.
+
+### A read-only save name can change the save
+
+- **Symptom:** `MountSaveDataReadOnly` lets the game write through that name or commit another name's pending edits.
+- **Cause:** a single user's unmount keeps the working copy. The host made the first mount writable so a later writable mount could reuse the name.
+- **Fix:** each name takes its access mode when mounted. A read-only name shares the latest files with writable aliases and refuses edits and commits. A failed clone still leaves the live folder read-only when the name is reused.
+- **Found on:** synthetic saves in [t_fs_commit_list](../../dm/host/tests/t_fs_commit_list.c). The tests switch modes on a retained name, reuse it for device data and check the failed-clone fallback.
 
 ### Several cache storages mounted in turn under one name
 

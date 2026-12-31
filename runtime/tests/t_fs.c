@@ -840,6 +840,9 @@ int main(void) {
       g_nmnt = 0;
       CHECK(h_fs_SaveExisting(0, uid) && h_fs_SaveExisting(DM_GAME_PROGRAM_ID, uid) && !h_fs_SaveExisting(DM_GAME_PROGRAM_ID ^ 1, uid), "ID 0 is this game");
       CHECK(h_fs_MountSaveRO("other", DM_GAME_PROGRAM_ID ^ 1, uid) == RES_TARGET_NOT_FOUND && h_fs_MountSaveRO("mine", 0, uid) == RES_OK && read_fs("mine:/a", got, sizeof got), "a read-only mount finds this game's save, no other's");
+      CHECK(h_fs_CreateDirectory("mine:/folder") == RES_ROM_WRITE, "explicit read-only mount refuses changes");
+      h_fs_Unmount("mine");
+      CHECK(!h_fs_MountSave("mine", uid), "reopen the same name for writing");
       CHECK(h_fs_CreateDirectory("mine:/folder") == RES_OK && h_fs_DeleteFile("mine:/folder") == RES_PATH_NOT_FOUND, "DeleteFile on a folder: path not found");
       snprintf(tmp, sizeof tmp, "%s/tempst", root); setenv("DM_TEMP", tmp, 1);
       snprintf(one, sizeof one, "%s_cache1", tmp);

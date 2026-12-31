@@ -407,6 +407,12 @@ static romfs_img *mount_archive(mount_t *slot, const char *spec) {
     }
     return img_open(spec);
 }
+// Unmount may keep the transaction. Access belongs to the new mount of this name.
+// A failed clone points at the live save and must stay read-only.
+static void reuse_save_name(mount_t *m, int ro) {
+    m->released = 0; m->held = 1;
+    m->ro = ro || m->txn_root < 0;
+}
 // soft: game files that cannot be opened answer "target not found" with a [RED] line instead of stopping the host (add-on content: the game runs without that DLC)
 static Result mount_ex(const char *name, const char *dir, int ro, int txn, int soft) {
     pthread_once(&g_txn_lock_once, txn_locks_init);
@@ -422,19 +428,19 @@ static Result mount_ex(const char *name, const char *dir, int ro, int txn, int s
             mount_t *m = &g_mnt[i];
             int other = txn && m->save && strcmp(m->commit[0] ? m->commit : m->dir, dir);
             const char *held = getenv("DM_SAVE_NAME_HELD");
-            if (txn && m->held && (other || !(held && !strcmp(held, "0")))) {
+            if (txn && m->held && (other || m->ro != ro || !(held && !strcmp(held, "0")))) {
                 pthread_mutex_unlock(&g_lock);
                 LOGQ(fs, "fs mount %s: the game holds this save name already: answered \"mount name already exists\"", name);
                 return RES_MOUNT_NAME_EXISTS;
             }
             if (other) { m->released = 1; break; }   // keep this user's pending writes while the name points at the other save
-            if (txn && m->save) m->held = 1;
+            if (txn && m->save) reuse_save_name(m, ro);
             pthread_mutex_unlock(&g_lock); return RES_OK;
         }
     for (int i = 0; txn && i < g_nmnt; i++) {
         mount_t *m = &g_mnt[i];
         if (m->released && m->save && !strcmp(m->name, name) && !strcmp(m->commit[0] ? m->commit : m->dir, dir)) {
-            m->released = 0; m->held = 1;
+            reuse_save_name(m, ro);
             pthread_mutex_unlock(&g_lock); return RES_OK;
         }
     }
@@ -701,13 +707,14 @@ static int norm_rest(const char *rest, char *out, size_t n) {
     return 1;
 }
 // create only allows the last component to not exist yet; intermediate directories still need an exact match.
-static int host_path_ex(const char *p, char *out, size_t n, int *ro, int create) {
+static int host_path_ex(const char *p, char *out, size_t n, const mount_t **resolved, int create) {
     char fwd[1024]; p = fwd_slashes(p, fwd, sizeof fwd); const char *c = strchr(p, ':');
     if (!c) { errno = ENOENT; return 0; }
     size_t ln = c - p;
     for (int i = 0; i < g_nmnt; i++) {
         if (!mnt_is(&g_mnt[i], p, ln)) continue;
-        if (ro) *ro = g_mnt[i].ro;
+        if (resolved) *resolved = &g_mnt[i];
+        int content = g_mnt[i].ro && !g_mnt[i].save;   // a read-only save can have a writable alias
         char normed[1024]; const char *rest = c + 1;
         if (strstr(rest, "/.")) { if (!norm_rest(rest, normed, sizeof normed)) return 0; rest = normed; }   // only paths with "." components are normalized; the rest walk component by component as before
         if (g_mnt[i].overlay[0] && !create) return rom_overlay_path(&g_mnt[i], rest, out, n);
@@ -721,15 +728,14 @@ static int host_path_ex(const char *p, char *out, size_t n, int *ro, int create)
             memcpy(part, rest, k); part[k] = 0;
             if (!strcmp(part, "..")) { errno = ENOENT; return 0; }
             const char *next = end; while (*next == '/') next++;
-            if (strcmp(part, ".") && !path_component(out, n, part, create && !*next, g_mnt[i].ro)) return 0;
-            if (listing_name(part) && g_mnt[i].ro && !g_mnt[i].save && listing_file(AT_FDCWD, out)) return 0;
+            if (strcmp(part, ".") && !path_component(out, n, part, create && !*next, content)) return 0;
+            if (content && listing_name(part) && listing_file(AT_FDCWD, out)) return 0;
             rest = end;
         }
         return 1;
     }
     errno = ENOENT; return 0;
 }
-static int host_path(const char *p, char *out, size_t n, int *ro) { return host_path_ex(p, out, n, ro, 0); }
 static int set_guest_name(const char *hp, const char *path) {
     char fwd[1024]; path = fwd_slashes(path, fwd, sizeof fwd);
     const char *end = path + strlen(path); while (end > path && end[-1] == '/') end--;
@@ -765,13 +771,13 @@ static Result change_err(const char *op, const char *path, int txn) {
     return r;
 }
 // Name resolution shares one lock with create/rename/enumerate, aliases and xattr are published to the guest together.
-#define HP_EX(path, create, change) PATH_LOCK(); char hp[1024]; int ro = 0; hp[0] = 0; \
-    if (!host_path_ex(path, hp, sizeof hp, &ro, create)) return (change) ? change_err("path", path, in_txn_dir(hp)) : err_res("path", path)   // hp then holds the part that was found
+#define HP_EX(path, create, change) PATH_LOCK(); char hp[1024]; const mount_t *resolved = NULL; hp[0] = 0; \
+    if (!host_path_ex(path, hp, sizeof hp, &resolved, create)) return (change) && resolved && !resolved->ro ? change_err("path", path, resolved->txn_root) : err_res("path", path)
 #define HP(path) HP_EX(path, 0, 0)
 #define HP_CHANGE(path, create) HP_EX(path, create, 1)
-#define RW() if (ro) { LOG("fs write to a read-only mount: %s", hp); return RES_ROM_WRITE; }
+#define RW() if (resolved->ro) { LOG("fs write to a read-only mount: %s", hp); return RES_ROM_WRITE; }
 // Create directory / create file: if the target exists, answer "already exists" as a writable mount would -- that is the only failure the game understands (the original save storage never fails to write); with a generic failure it carries on with a null handle
-#define RW_CREATE() if (ro) { if (!access(hp, F_OK)) return RES_PATH_EXISTS; LOG("fs write to a read-only mount: %s", hp); return RES_ROM_WRITE; }
+#define RW_CREATE() if (resolved->ro) { if (!access(hp, F_OK)) return RES_PATH_EXISTS; LOG("fs write to a read-only mount: %s", hp); return RES_ROM_WRITE; }
 
 // ---------- Mounts only the SDK holds ----------
 // A mount call the host does not take over runs in the SDK and registers in the SDK's own table (nn::fs::MountRamDisk, a file system the game implements itself). The file calls below take over every
@@ -1203,10 +1209,9 @@ HLE_FORCE("_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3
     char dd[1024];
     if (!user_save_exists(uid)) return RES_TARGET_NOT_FOUND;
     if (save_set_mount()) return RES_FAIL;
-    // Mounted writable: with one user an Unmount keeps the name (h_fs_Unmount), and a later MountSaveData under it must be able to write
     if (user_save_dir(uid, dd, sizeof dd)) save_sync_mount(dd, DM_GAME_ID);
     else if (restore_left(dd)) return RES_FAIL;
-    return mount_ex(name, dd, 0, 1, 0);
+    return mount_ex(name, dd, 1, 1, 0);
 }
 HLE_FORCE("_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE", "fsp-srv; save data → the user's host directory (DM_SAVE for the first user)", Result, h_fs_MountSave, const char *name, const void *uid) { dm_thread_service_request();
     if (save_set_mount()) return RES_FAIL;
@@ -1363,10 +1368,10 @@ HLE_FORCE("_ZN2nn2fs6CommitEPKc", "fsp-srv; transactional save: the whole work d
     if (!name || !*name || !h_fs_IsMounted(name)) { LOG("[RED] fs commit %s: not mounted, nothing was saved", name ? name : "(null)"); return RES_FAIL; }   // asked before any lock: it may ask the SDK
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
     int i = 0; while (i < g_nmnt && !mnt_named(&g_mnt[i], name)) i++;
-    if (i == g_nmnt || !g_mnt[i].commit[0]) {   // a mount without a transaction (cache, temporary storage, an SDK mount): nothing to commit. A save mounted read-only: nothing it was given is saved
+    if (i == g_nmnt || !g_mnt[i].commit[0] || g_mnt[i].ro) {   // a read-only alias must not publish another name's writes
         int lost = i < g_nmnt && g_mnt[i].save && g_mnt[i].ro;
         pthread_mutex_unlock(&g_lock);
-        if (lost) LOG("[RED] save commit refused: %s could only be mounted read-only (the line at its mount says why)", name);
+        if (lost) LOG("[RED] save commit refused: %s is mounted read-only", name);
         return lost ? RES_FAIL : RES_OK; }
     int notify_error = 0; Result r = commit_mount_locked(i, &notify_error);
     pthread_mutex_unlock(&g_lock);
@@ -1616,7 +1621,7 @@ static int zstd_head_bad(const uint8_t h[4]) {   // neither a zstd frame nor a s
 // entry is, with the same [RED] line (served as the substitute, a file of the same mount, when the profile names one; else "not found"). Before, a folder served it as it was and
 // only the game's own decompression failed, with no line from the host (Donkey Kong Bananza logs "LoadResult = 5" for such a model, then reads its null result). It does not
 // find a file cut short after a good first block (the frame is not walked). Returns the descriptor to use: fd itself, the substitute's (fd closed), or -1 (fd closed).
-// Called with the path lock held (host_path)
+// Called with the path lock held (host_path_ex)
 static int folder_zcheck(int fd, const struct stat *st, const char *path) {
     size_t pl = strlen(path);
     if (!zstd_check_on() || pl <= 3 || strcmp(path + pl - 3, ".zs") || st->st_size < 4) return fd;
@@ -1627,7 +1632,7 @@ static int folder_zcheck(int fd, const struct stat *st, const char *path) {
     if (subst_name(path, &d, &dl)) {
         const char *c = strchr(path, ':');
         char sp[1024], shp[1024]; snprintf(sp, sizeof sp, "%.*s:/%.*s", c ? (int)(c - path) : 0, path, dl, d);
-        if (host_path(sp, shp, sizeof shp, NULL)) sfd = open(shp, O_RDONLY);
+        if (host_path_ex(sp, shp, sizeof shp, NULL, 0)) sfd = open(shp, O_RDONLY);
     }
     static atomic_int n;
     if (atomic_fetch_add(&n, 1) < 64) {
@@ -1729,18 +1734,16 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
     FS_CHANGE("asks to open", path, -1, mode);
     int writes = mode & (MODE_WRITE | MODE_APPEND);
     HP_EX(path, 0, writes);
-    if (writes && ro) { LOG("fs write to a read-only mount: %s", hp); return RES_BAD_OPEN_MODE; }
+    if (writes && resolved->ro) { LOG("fs write to a read-only mount: %s", hp); return RES_BAD_OPEN_MODE; }
     int fd = open(hp, writes ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
     if (fd < 0) return writes ? change_err("open", hp, in_txn_dir(hp)) : err_res("open", hp);
     struct stat st; fstat(fd, &st);
     if (S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
-    if (ro && (fd = folder_zcheck(fd, &st, path)) < 0) return RES_PATH_NOT_FOUND;   // a damaged *.zs game file (above)
+    if (resolved->ro && !resolved->save && (fd = folder_zcheck(fd, &st, path)) < 0) return RES_PATH_NOT_FOUND;   // a damaged *.zs game file (above)
     if (fd >= (int)sizeof g_fmode) die("fd beyond the table");
     g_fmode[fd] = (uint8_t)mode; *out = FH_OUT(fd);
     if (fd == 0) LOG("[RED] fs open %s returned descriptor 0 (stdin was closed in this process): the guest sees a null handle", hp);
-    { const char *c = strchr(path, ':'); size_t ln = c ? (size_t)(c - path) : 0; uint16_t token = 0;
-      for (int i = 0; c && i < g_nmnt; i++) if (mnt_is(&g_mnt[i], path, ln) && g_mnt[i].txn_root >= 0) { token = (uint16_t)(g_mnt[i].txn_root + 1); break; }
-      atomic_store(&g_ftxn[fd], token); }
+    atomic_store(&g_ftxn[fd], (uint16_t)(resolved->txn_root + 1));
     if (g_fslog && fd < 4096) { pthread_mutex_lock(&g_fslog_lock); free(g_fdpath[fd]); g_fdpath[fd] = strdup(path); pthread_mutex_unlock(&g_fslog_lock); }
     fs_stat_note(0, fst0, 0);
     if (g_flag.fs) LOG("fs open [%.2fs] %s mode=%d → fd %d", (now_ns() - g_t0_ns) / 1e9, path, mode, fd);
@@ -2150,9 +2153,11 @@ static Result rename_err(const char *op, const char *hp, const char *hp2) {
 }
 static Result rename_entry(const char *from, const char *to, int dir) {
     HP_CHANGE(from, 0); RW(); char hp2[1024] = "";
-    if (!host_path_ex(to, hp2, sizeof hp2, &ro, 1)) return rename_err("rename path", hp, hp2);
+    const mount_t *target = NULL;
+    if (!host_path_ex(to, hp2, sizeof hp2, &target, 1))
+        return target && target->ro ? err_res("rename path", to) : rename_err("rename path", hp, hp2);
     if (!access(hp2, F_OK)) return RES_PATH_EXISTS;
-    if (ro) { LOG("fs rename to a read-only mount: %s", hp2); return RES_ROM_WRITE; }
+    if (target->ro) { LOG("fs rename to a read-only mount: %s", hp2); return RES_ROM_WRITE; }
     struct stat st; if (!lstat(hp, &st) && S_ISDIR(st.st_mode) != dir) return RES_PATH_NOT_FOUND;   // no file, or no directory, of that name
     if (rename(hp, hp2)) return rename_err("rename", hp, hp2);
     if (dm_fs_test_fail("guestname") || set_guest_name(hp2, to)) { int e = errno ? errno : EIO;

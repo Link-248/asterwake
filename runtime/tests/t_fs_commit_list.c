@@ -95,6 +95,49 @@ static int read_save(const char *path, char *out, size_t n) {
     uint64_t h; size_t got = 0; if (h_fs_OpenFile(&h, path, MODE_READ)) return 0;
     Result r = h_fs_ReadFile(&got, h, 0, out, n - 1); h_fs_CloseFile(h); out[got] = 0; return !r;
 }
+static void read_only_save(const char *save) {
+    char path[1200], got[64];
+    uint64_t h = 0;
+    snprintf(path, sizeof path, "%s/a", save);
+    put(path, "original");
+    g_nmnt = 0;
+    CHECK(!h_fs_MountSaveRO("view", 0, NULL) && read_save("view:/a", got, sizeof got) && !strcmp(got, "original"),
+          "read the account through a read-only name");
+    setenv("DM_SAVE_NAME_HELD", "0", 1);
+    CHECK(h_fs_MountSave("view", NULL) == RES_MOUNT_NAME_EXISTS, "a duplicate mount cannot change access while the name is held");
+    unsetenv("DM_SAVE_NAME_HELD");
+    CHECK(!h_fs_MountSave("edit", NULL) && !write_save("edit:/a", "pending"), "the writable alias stages progress");
+    const char *names[] = {"edit", "view"};
+    CHECK(h_fs_Commit("view") && same(path, "original"), "the read-only name cannot publish pending writes");
+    CHECK(h_fs_CommitList(names, 2) && same(path, "original"), "validate read-only aliases before committing the list");
+    CHECK(h_fs_OpenFile(&h, "view:/a", MODE_WRITE) == RES_BAD_OPEN_MODE, "no write-open through a read-only save");
+    if (h) h_fs_CloseFile(h);
+    CHECK(h_fs_CreateFile("view:/new", 0) == RES_ROM_WRITE && h_fs_CreateDirectory("view:/dir") == RES_ROM_WRITE,
+          "no creation through a read-only save");
+    CHECK(!h_fs_CreateFile("edit:/name.zs", 0) && !write_save("edit:/name.zs", "plain") &&
+          read_save("view:/name.zs", got, sizeof got) && !strcmp(got, "plain"), "see new save files as stored through either name");
+    CHECK(h_fs_RenameFile("edit:/name.zs", "view:/renamed") == RES_ROM_WRITE, "no rename into a read-only alias");
+    CHECK(h_fs_DeleteFile("view:/name.zs") == RES_ROM_WRITE, "no delete through a read-only save");
+    CHECK(!h_fs_Commit("edit") && same(path, "pending"), "a refused read-only operation leaves writable progress intact");
+    h_fs_Unmount("view");
+    CHECK(!h_fs_MountSave("view", NULL) && !write_save("view:/a", "next"), "a released name can come back writable");
+    h_fs_Unmount("view");
+    h = 0;
+    CHECK(!h_fs_MountSaveRO("view", 0, NULL) && h_fs_OpenFile(&h, "view:/a", MODE_WRITE) == RES_BAD_OPEN_MODE,
+          "the same name can come back read-only");
+    if (h) h_fs_CloseFile(h);
+    h_fs_Unmount("view");
+    CHECK(!h_fs_MountDeviceSave("view"), "temporarily use the name for a different save");
+    h_fs_Unmount("view");
+    CHECK(!h_fs_MountSave("view", NULL) && !h_fs_Commit("view") && same(path, "next"), "restore the account with its new access mode");
+    g_nmnt = 0;
+    setenv("DM_TEST_FS_FAILAT", "mountclone:1", 1);
+    CHECK(!h_fs_MountSave("view", NULL) && g_mnt[0].ro, "failed clone mounts the live folder read-only");
+    unsetenv("DM_TEST_FS_FAILAT");
+    h_fs_Unmount("view");
+    CHECK(!h_fs_MountSave("view", NULL) && write_save("view:/a", "bad") == RES_BAD_OPEN_MODE && h_fs_Commit("view") && same(path, "next"),
+          "reusing the name must never make a fallback writable");
+}
 static pthread_mutex_t first_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t first_cond = PTHREAD_COND_INITIALIZER;
 static int first_ready, first_go;
@@ -482,6 +525,7 @@ int main(void) {
     CHECK(commit(multi, 2) && same(path, "durable") && access(bpath, F_OK) && g_nfail == nf + 2 && g_lasterr == ENOSPC,
           "the pair also reports a full disk on folder sync");
     folder_error = 0;
+    read_only_save(save);
     rm_tree(root);
     printf("list Commit: %d checks, %d failed\n", checks, fails);
     return fails != 0;
