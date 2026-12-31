@@ -34,6 +34,26 @@ _Static_assert(sizeof(NpadState) == 0x28, "NpadState");
 // the separate paths also keep scripted input out of DM_REC, which records the physical ones (rec_read)
 static _Atomic uint64_t g_btn, g_axes, g_latch, g_sc_btn, g_sc_axes, g_sc_latch, g_pad_btn[DM_PLAYERS], g_pad_axes[DM_PLAYERS], g_pad_latch[DM_PLAYERS], g_mouse_btn;   // g_mouse_btn: a mouse as the right Joy-Con (dm_mouse)
 static _Atomic int64_t g_sampling = 1 << 16;   // starts high so the history entries below the newest keep positive sampling numbers
+// A controller read and a publication must see a whole state, including its sticks. Save the state being
+// replaced before a button change, so two edges between reads survive even when the button ends up held.
+enum { NPAD_HISTORY = 16 };
+typedef struct {
+    uint32_t id, style, src, hold;
+    int pending;
+    NpadState past[NPAD_HISTORY], edges[NPAD_HISTORY];
+} PadHistory;
+static PadHistory g_history[DM_PLAYERS];
+static pthread_mutex_t g_pad_mu = PTHREAD_MUTEX_INITIALIZER;
+static void before_change(int p);
+static void publish_input(int p, _Atomic uint64_t *btn, _Atomic uint64_t *latch, _Atomic uint64_t *axes, uint64_t buttons, uint64_t sticks) {
+    pthread_mutex_lock(&g_pad_mu);
+    uint64_t old = atomic_load(btn);
+    if ((old ^ buttons) & 0xffff) before_change(p);
+    atomic_store(btn, buttons);
+    atomic_fetch_or(latch, buttons & ~old);
+    if (axes) atomic_store(axes, sticks);
+    pthread_mutex_unlock(&g_pad_mu);
+}
 static uint64_t pack(int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     return (uint64_t)(uint16_t)lx | (uint64_t)(uint16_t)ly << 16 | (uint64_t)(uint16_t)rx << 32 | (uint64_t)(uint16_t)ry << 48;
 }
@@ -51,12 +71,12 @@ static void shake_note(void) {
     else { uint64_t t0 = atomic_load(&g_shake_t0); atomic_store(&g_shake_end, t0 + ((t - t0) / SHAKE_CYCLE_NS + 1) * SHAKE_CYCLE_NS); }
 }
 void dm_input_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
-    uint64_t old = atomic_exchange(&g_btn, buttons); atomic_fetch_or(&g_latch, buttons & ~old); atomic_store(&g_axes, pack(lx, ly, rx, ry));
+    publish_input(0, &g_btn, &g_latch, &g_axes, buttons, pack(lx, ly, rx, ry));
     shake_note();
 }
 void dm_pad_set_player(int p, uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     if (p < 0 || p >= DM_PLAYERS) return;
-    uint64_t old = atomic_exchange(&g_pad_btn[p], buttons); atomic_fetch_or(&g_pad_latch[p], buttons & ~old); atomic_store(&g_pad_axes[p], pack(lx, ly, rx, ry));
+    publish_input(p, &g_pad_btn[p], &g_pad_latch[p], &g_pad_axes[p], buttons, pack(lx, ly, rx, ry));
     if (!p) shake_note();
 }
 void dm_pad_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { dm_pad_set_player(0, buttons, lx, ly, rx, ry); }
@@ -66,7 +86,7 @@ int dm_pad_stick_held(void) {   // player 1's left stick more than halfway over,
     return 0;
 }
 static void script_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
-    uint64_t old = atomic_exchange(&g_sc_btn, buttons); atomic_fetch_or(&g_sc_latch, buttons & ~old); atomic_store(&g_sc_axes, pack(lx, ly, rx, ry));
+    publish_input(0, &g_sc_btn, &g_sc_latch, &g_sc_axes, buttons, pack(lx, ly, rx, ry));
     shake_note();
 }
 uint64_t dm_input_samples(void) { return (uint64_t)atomic_load(&g_sampling); }
@@ -363,7 +383,13 @@ void dm_pad_players(uint32_t mask) {
     mask = (mask | 1u | atomic_load(&g_ctl_players)) & ((1u << DM_PLAYERS) - 1);
     uint32_t old = atomic_exchange(&g_players, mask);
     for (int p = 1; p < DM_PLAYERS; p++) if ((old ^ mask) >> p & 1) {
-        if (!(mask >> p & 1)) dm_pad_set_player(p, 0, 0, 0, 0, 0);   // a controller that went away leaves nothing pressed
+        pthread_mutex_lock(&g_pad_mu);
+        g_history[p].style = 0;
+        if (one_player()) g_history[0].style = 0;
+        if (!(mask >> p & 1)) {   // a controller that went away leaves nothing pressed
+            atomic_store(&g_pad_btn[p], 0); atomic_store(&g_pad_axes[p], 0); atomic_store(&g_pad_latch[p], 0);
+        }
+        pthread_mutex_unlock(&g_pad_mu);
         if (atomic_load(&g_ids_supported) & id_bit((uint32_t)p)) style_changed((uint32_t)p);
     }
     note_merged();
@@ -522,33 +548,28 @@ static uint64_t single_joy_fold(uint32_t style, uint64_t b, int32_t a[4]) {
     a[0] = a[1] = a[2] = a[3] = 0; a[2 * side] = x; a[2 * side + 1] = y;
     return f;
 }
-static void fill(NpadState *s, uint32_t id, uint32_t style) {
-    undock_check();
-    styles_now(1, "the game reads a controller's state without having set its supported styles");   // a no-op once they are set
-    memset(s, 0, sizeof *s);
-    s->sampling = atomic_fetch_add(&g_sampling, 1) + 1;
-    int pl = player_of(id);
-    uint32_t shown = style_for_player(id, pl);
-    if (!(shown & style)) return;   // no controller of this id / style: attributes = 0
-    // Player 1: keyboard / touch, script, its controller and the players merged into it; another player: its own controller path
-    uint32_t src = pl ? 1u << pl : 1u | merged_players();
-    uint64_t b = 0; int32_t a[4] = {0};
+// Under g_pad_mu. Only the game's read (deferred != NULL) consumes latches and records a frame.
+// Even a game asking for a whole history may only use the newest sample. Keep short taps there.
+static NpadState pad_snapshot(int pl, uint32_t id, uint32_t shown, uint32_t src, int *deferred) {
+    NpadState state = {0}, *s = &state;
+    uint64_t b = 0, pressed = 0; int32_t a[4] = {0};
     if (!pl) {
-        keys_sync();   // DM_KEYS frame steps due in this frame, before the read
-        uint64_t t = now_ns(); atomic_store_explicit(&g_pads_last, t, memory_order_relaxed);
-        if (!atomic_load_explicit(&g_pads_first, memory_order_relaxed)) atomic_store_explicit(&g_pads_first, t, memory_order_relaxed);
-        b = atomic_load(&g_btn) | atomic_load(&g_mouse_btn) | atomic_exchange(&g_latch, 0);
+        b = atomic_load(&g_btn) | atomic_load(&g_mouse_btn);
+        if (deferred) pressed |= atomic_exchange(&g_latch, 0);
         uint64_t k = atomic_load(&g_axes); for (int i = 0; i < 4; i++) a[i] = ax(k, i);
     }
     for (int p = 0; p < DM_PLAYERS; p++) if (src >> p & 1) {
-        b |= atomic_load(&g_pad_btn[p]) | atomic_exchange(&g_pad_latch[p], 0);
+        b |= atomic_load(&g_pad_btn[p]);
+        if (deferred) pressed |= atomic_exchange(&g_pad_latch[p], 0);
         uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
     }
     if (!pl) {   // the physical sources so far (DM_REC records them, DM_BTN_SHAKE only from player 1's own controller and the keyboard, as shake_note), then the scripted path
-        if (atomic_load_explicit(&g_rec_on, memory_order_relaxed)) rec_read((b & 0xffffull) | ((atomic_load(&g_btn) | atomic_load(&g_pad_btn[0])) & DM_BTN_SHAKE), a);
-        b |= atomic_load(&g_sc_btn) | atomic_exchange(&g_sc_latch, 0);
+        if (deferred && atomic_load_explicit(&g_rec_on, memory_order_relaxed)) rec_read(((b | pressed) & 0xffffull) | ((atomic_load(&g_btn) | atomic_load(&g_pad_btn[0])) & DM_BTN_SHAKE), a);
+        b |= atomic_load(&g_sc_btn);
+        if (deferred) pressed |= atomic_exchange(&g_sc_latch, 0);
         uint64_t c = atomic_load(&g_sc_axes); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(c, i));
     }
+    if (deferred) { *deferred = (pressed & ~b & 0xffff) != 0; b |= pressed; }
     b &= 0xffffull;
     if (single_joy(shown)) b = single_joy_fold(shown, b, a);
     s->lx = a[0]; s->ly = a[1]; s->rx = a[2]; s->ry = a[3];
@@ -563,6 +584,17 @@ static void fill(NpadState *s, uint32_t id, uint32_t style) {
     s->buttons = b;
     s->attributes = ATTR_CONNECTED | (id == NPAD_HANDHELD ? ATTR_WIRED | ATTR_LEFT_CONN | ATTR_LEFT_WIRED | ATTR_RIGHT_CONN | ATTR_RIGHT_WIRED
                                       : shown == STYLE_JOYRIGHT ? ATTR_RIGHT_CONN : shown == STYLE_JOYLEFT ? ATTR_LEFT_CONN : ATTR_LEFT_CONN | ATTR_RIGHT_CONN);
+    return state;
+}
+static void before_change(int p) {
+    if (p && g_history[0].style && (g_history[0].src >> p & 1)) p = 0;
+    PadHistory *h = &g_history[p];
+    if (!h->style) return;
+    NpadState prev = pad_snapshot(p, h->id, h->style, h->src, NULL);
+    if (prev.buttons == (h->pending ? h->edges[0].buttons : h->past[0].buttons)) return;
+    if (h->pending < NPAD_HISTORY - 1) h->pending++;
+    memmove(h->edges + 1, h->edges, (h->pending - 1) * sizeof prev);
+    h->edges[0] = prev;
 }
 // The cheat VM's key mask (hle_cheats.c "all keys of the mask held"): the OR of every player's controller buttons
 // (the keyboard / touch source's bits included) plus the eight stick-direction pseudo buttons of the merged axes —
@@ -588,16 +620,66 @@ uint64_t dm_cheats_keys(void) {
     if (a[3] < -STICK_THRESH) b |= 1u << 23;
     return b;
 }
-// GetNpadStates(out, n, id): newest first, n entries: the current state repeated with consecutive sampling numbers. The host keeps no history, but on hardware the
-// 16-entry history is always full, and games read all of it whatever count comes back: Super Mario Odyssey (main+0x93fc20) polls every controller slot each frame, which advances
-// the shared sampling number by about 16 per frame, and with only entry 0 written neither stick did anything in play (the camera did not turn at its first hint) while buttons
-// and menus (the stick's direction bits) worked; with every entry written the camera turns
+// Keep every requested entry populated (Super Mario Odyssey reads all 16 for its sticks). Other
+// controller polls can advance the shared number between reads. Preserve overlapping samples and fit all
+// pending edges at the front. While waiting for those edges the pad still had its previous state.
 static int states(NpadState *out, int n, uint32_t id, uint32_t style) {
     if (n <= 0) return 0;
-    fill(out, id, style);
-    for (int i = 1; i < n; i++) { out[i] = out[0]; out[i].sampling = out[0].sampling - i; }
+    undock_check();
+    styles_now(1, "the game reads a controller's state without having set its supported styles");
+    int pl = player_of(id);
+    uint32_t shown = style_for_player(id, pl);
+    if (!(shown & style)) {
+        int64_t top = atomic_fetch_add(&g_sampling, 1) + 1;
+        for (int i = 0; i < n; i++) out[i] = (NpadState){.sampling = top - i};
+        return n;
+    }
+    if (!pl) {
+        keys_sync();
+        uint64_t t = now_ns(); atomic_store_explicit(&g_pads_last, t, memory_order_relaxed);
+        if (!atomic_load_explicit(&g_pads_first, memory_order_relaxed)) atomic_store_explicit(&g_pads_first, t, memory_order_relaxed);
+    }
+    pthread_mutex_lock(&g_pad_mu);
+    uint32_t src = pl ? 1u << pl : 1u | merged_players();
+    uint32_t hold = single_joy(shown) ? atomic_load(&g_hold_type) : 0;
+    PadHistory *h = &g_history[pl];
+    if (h->id != id || h->style != shown || h->src != src || h->hold != hold)
+        *h = (PadHistory){.id = id, .style = shown, .src = src, .hold = hold};
+    int64_t last = h->past[0].sampling;
+    int deferred;
+    NpadState now = pad_snapshot(pl, id, shown, src, &deferred);
+    // A latched tap reports the state before release. Leave the release for the next read.
+    // If the latch combines unrelated presses into a chord, replaying the individual presses
+    // before it would count them twice. Keep just the latched result in that case.
+    NpadState *edges = h->edges;
+    if (deferred && h->pending) {
+        uint64_t changed = (edges[0].buttons ^ now.buttons) & ~(0xffull << 16);   // ignore stick directions
+        h->pending = changed ? 0 : h->pending - 1;
+        edges++;
+    }
+    int64_t step = last + h->pending + 1 - atomic_load(&g_sampling);
+    if (step < 1) step = 1;
+    int64_t top = atomic_fetch_add(&g_sampling, step) + step;
+    int count = top - last < NPAD_HISTORY ? (int)(top - last) : NPAD_HISTORY;
+    NpadState gap = h->pending ? h->past[0] : now;
+    memmove(h->past + count, h->past, (NPAD_HISTORY - count) * sizeof now);
+    for (int i = 0; i < count; i++) {
+        h->past[i] = !i ? now : i <= h->pending ? edges[i - 1] : gap;
+        h->past[i].sampling = top - i;
+    }
+    h->pending = 0;
+    NpadState window[NPAD_HISTORY];
+    int take = n < NPAD_HISTORY ? n : NPAD_HISTORY;
+    memcpy(window, h->past, take * sizeof now);
+    pthread_mutex_unlock(&g_pad_mu);
+    memcpy(out, window, take * sizeof now);
+    for (int i = take; i < n; i++) {
+        out[i] = window[NPAD_HISTORY - 1];
+        out[i].sampling = top - i;
+    }
     return n;
 }
+static void fill(NpadState *s, uint32_t id, uint32_t style) { states(s, 1, id, style); }
 
 HLE_FORCE("_ZN2nn3hid14InitializeNpadEv", "connect to the hid service; the host takes input from the front-end state", void, h_hid_InitNpad, void) {}
 // Supported npad ids: players 2..8 are reported only on supported npads; a one-player game ({No1, Handheld}) gets every controller as player 1 (merged_players); a four-player
@@ -606,7 +688,14 @@ HLE_FORCE("_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", "supported controller ids; 
     uint32_t m = 0; for (uint64_t i = 0; ids && i < n; i++) m |= id_bit(ids[i]);
     uint32_t one = connected_id();
     uint32_t was = 0; for (int p = 1; p < DM_PLAYERS; p++) was |= (uint32_t)reported(p) << p;
-    if (atomic_exchange(&g_ids_supported, m) == m) return;
+    uint32_t old = atomic_exchange(&g_ids_supported, m);
+    if (old == m) return;
+    pthread_mutex_lock(&g_pad_mu);
+    for (int p = 0; p < DM_PLAYERS; p++) {
+        PadHistory *h = &g_history[p];
+        if ((old ^ m) & (h->src | id_bit(h->id)) || (!p && h->src != (1u | merged_players()))) h->style = 0;
+    }
+    pthread_mutex_unlock(&g_pad_mu);
     for (int p = 0; p < DM_PLAYERS; p++) dm_haptics_clear(p);
     LOGQ(input, "hid supported controller ids %#x (bit n: No n+1, bit 8 Handheld, bit 9 Other)", m);
     uint32_t next = connected_id();
@@ -1151,8 +1240,8 @@ static int g_nmouse_range[2];
 int dm_mouse_wanted(void) { return atomic_load(&g_mouse_wanted) != 0; }
 void dm_mouse(float dx, float dy, unsigned buttons) {
     int joy = (atomic_load(&g_mouse_wanted) & 3) != 0;   // (else its buttons are no controller's)
-    uint64_t b = joy ? (buttons & 1 ? DM_BTN_R : 0) | (buttons & 2 ? DM_BTN_ZR : 0) : 0, old = atomic_exchange(&g_mouse_btn, b);
-    atomic_fetch_or(&g_latch, b & ~old);
+    uint64_t b = joy ? (buttons & 1 ? DM_BTN_R : 0) | (buttons & 2 ? DM_BTN_ZR : 0) : 0;
+    publish_input(0, &g_mouse_btn, &g_latch, NULL, b, 0);
     if (atomic_exchange(&g_mouse_raw, buttons) == buttons && dx == 0 && dy == 0) return;
     pthread_mutex_lock(&g_mouse_mu); g_mouse_in[0] += dx; g_mouse_in[1] += dy; g_mouse_usb[0] += dx; g_mouse_usb[1] += dy; g_mouse_moved = now_ns(); pthread_mutex_unlock(&g_mouse_mu);
 }

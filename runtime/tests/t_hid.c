@@ -1029,6 +1029,56 @@ static void t_usb(void) {
     int seen[256] = {0}, twice = 0; for (int i = 0; i < 128; i++) twice += KBD_USAGE[i] && seen[KBD_USAGE[i]]++; CHECK(!twice && KBD_USAGE[28] == 0x28 && KBD_USAGE[57] == 0x2c && KBD_USAGE[83] == 0x63 && KBD_USAGE[111] == 0x4c, "every key once");
     atomic_store(&g_keys_seen, 0);
 }
+static void t_button_history(void) {
+    uint32_t one = 0, two = 1;
+    NpadState s[16], prior;
+    g_mode = 1; dm_pad_players(3); dm_pad_pairs(0); ids((uint32_t[]){0, 1}, 2); h_hid_SetStyles(STYLE_FULLKEY);
+    dm_input_set(0, 0, 0, 0, 0); script_set(0, 0, 0, 0, 0);
+    dm_pad_set(DM_BTN_A, 0, 0, 25000, 0);
+    h_hid_StateFullKey(&prior, &one);
+    CHECK(h_hid_StatesFullKey(s, 0, &one) == 0, "no samples requested");
+    dm_pad_set(0, 0, 0, 23000, 0);
+    dm_pad_set(DM_BTN_A, 0, 0, 21000, 0);
+    CHECK(h_hid_StatesFullKey(s, 16, &one) == 16, "whole controller history");
+    CHECK((s[0].buttons & DM_BTN_A) && !(s[1].buttons & DM_BTN_A) && (s[2].buttons & DM_BTN_A), "release and re-press between reads");
+    CHECK(s[0].rx == 21000 && s[1].rx == 23000 && s[2].rx == 25000 && s[2].sampling == prior.sampling, "each edge has its own stick and the prior sample is unchanged");
+    for (int i = 0; i < 16; i++) CHECK(s[i].attributes && s[i].sampling == s[0].sampling - i, "full connected window, consecutive numbers");
+    dm_pad_set(0, 0, 0, 0, 0); h_hid_StateFullKey(&prior, &one);
+    dm_input_set(DM_BTN_B, 0, 0, 0, 0); dm_input_set(0, 0, 0, 0, 0);
+    dm_pad_set_player(1, DM_BTN_Y, 0, 0, 0, 0);
+    for (int i = 0; i < 5; i++) h_hid_StatesFullKey(s, 16, &two);
+    CHECK(s[0].buttons == DM_BTN_Y, "second player independent");
+    dm_input_set(DM_BTN_B, 0, 0, 0, 0); dm_input_set(0, 0, 0, 0, 0);
+    h_hid_StatesFullKey(s, 16, &one);
+    CHECK(s[0].buttons == DM_BTN_B && !s[1].buttons && s[2].buttons == DM_BTN_B && !s[3].buttons, "two touch taps with the latest still latched at the head");
+    prior = s[0]; h_hid_StatesFullKey(s, 16, &one);
+    CHECK(s[1].sampling == prior.sampling && !s[0].buttons && s[1].buttons == DM_BTN_B && !s[2].buttons && s[3].buttons == DM_BTN_B, "overlapping windows preserve history");
+    for (int i = 0; i < 40; i++) dm_pad_set(i % 2 ? DM_BTN_X : 0, 0, 0, 0, 0);
+    h_hid_StatesFullKey(s, 16, &one);
+    for (int i = 0; i < 16; i++) CHECK(s[i].buttons == (i % 2 ? 0 : DM_BTN_X), "latest 16 after a burst");
+    dm_pad_set_player(1, DM_BTN_B, 0, 0, 0, 0);
+    dm_pad_players(1); dm_pad_players(3); h_hid_StatesFullKey(s, 16, &two);
+    for (int i = 0; i < 16; i++) CHECK(!s[i].buttons, "a reconnected pad inherits neither a press latch nor history");
+    ids(&one, 1); h_hid_StateFullKey(&prior, &one);
+    dm_pad_set_player(1, DM_BTN_A, 0, 0, 0, 0); dm_pad_set_player(1, 0, 0, 0, 0, 0);
+    h_hid_StatesFullKey(s, 16, &one);
+    CHECK(s[0].buttons == (DM_BTN_A | DM_BTN_X) && s[1].buttons == DM_BTN_X, "tap on a merged pad remains visible at the head");
+    h_hid_StateFullKey(&prior, &one); h_hid_StatesFullKey(s, 16, &one);
+    CHECK(prior.buttons == DM_BTN_X && s[1].sampling == prior.sampling && s[2].buttons == (DM_BTN_A | DM_BTN_X), "mixed callers see the release and retain the earlier tap");
+    dm_input_set(DM_BTN_B, 0, 0, 0, 0); dm_input_set(0, 0, 0, 0, 0);
+    dm_pad_set(DM_BTN_A, 0, 0, 0, 0); h_hid_StatesFullKey(s, 16, &one);
+    CHECK(s[0].buttons == (DM_BTN_A | DM_BTN_B) && s[1].buttons == DM_BTN_X, "a latched chord is seen once");
+    dm_pad_set(0, 0, 0, 0, 0); dm_input_set(DM_BTN_Y, 0, 0, 0, 0); dm_input_set(0, 0, 0, 0, 0);
+    CHECK(buttons_of(one, STYLE_FULLKEY) == DM_BTN_Y && !buttons_of(one, STYLE_FULLKEY), "a single-state reader still gets a short tap once");
+    for (int i = 0; i < 16; i++) h_hid_StatesFullKey(s, 16, &two);
+    dm_pad_set(0, 0, 0, 24000, 0);
+    h_hid_StatesFullKey(s, 16, &one);
+    for (int i = 0; i < 16; i++) CHECK(s[i].rx == 24000 && s[i].attributes, "a full stick window after polling all slots");
+    h_hid_SetStyles(STYLE_JOYDUAL); dm_pad_set(DM_BTN_R, 0, 0, 0, 0);
+    h_hid_StatesJoyDual(s, 16, &one);
+    for (int i = 0; i < 16; i++) CHECK(s[i].buttons == DM_BTN_R && !s[i].rx, "a new style starts with its own samples");
+}
+
 int main(void) {
     t_touch_dock();
     t_keyboard();
@@ -1057,6 +1107,7 @@ int main(void) {
     t_cached_pair();
     t_joy_mouse();
     t_usb();
+    t_button_history();
     printf("hid players: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
