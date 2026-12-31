@@ -388,6 +388,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** the guard (`pthread_attr_getguardsize`) is left out of the range (`runtime/base/plat_android.c`).
 - **Found on:** [Fire Emblem Engage](../../titles/0100A6301214E000/README.md).
 
+### Loading a module needs two copies of its image
+
+- **Symptom:** Anonymous memory peaks while loading a large module, before the first frame.
+- **Cause** The loader read the entire rewritten file into a heap buffer before copying it into the module. The translated code of a 32-bit module went through another such buffer. With a 64 MiB file the two copies alone needed 128 MiB during the copy.
+- **Fix** `loader.c` and `arm32_load.c` read directly into the final writable mappings. The front and optional back patches follow the image bytes in the file. Each goes to its own address before the loader seals the executable pages. The 32-bit address table stays live for translated calls. The saving lasts through the load of each file.
+- **Check** `runtime/tests/t_module_pages.c` checks the temporary allocation size, interrupted and short reads, the boundaries of all three layouts, relocation and page protections.
+
 ### Modules mapped apart: a read past a module's end faults (Android)
 
 - **Symptom:** (Android) a game faults reading a few bytes past the end of `main`, where the console has the next module (Link's Awakening: `main+0x1c180` reads `main+0x214c889`, which lies in `subsdk0` on the console).
@@ -509,6 +516,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** Mario Kart World 1.8.0 on the phone (m21 → m22, `DM_VK_SPARSE_DENSE_MB=32`): placed pools 4,641 → 558 MiB, Vulkan memory 6,371 → 2,320 MiB, PSS 5.8 → 2.7 GB at the first frames; the first frame came at 14 s instead of 16 s. Open: placing a large pool takes about 0.7 ms a MiB on the thread that first asks (a 2 GiB pool 1.5 s), and the tracked textures of a pool upload again after its placement. A buffer, a linear texture or a texture address in a large pool placed all of it: resolved for pools of 1 GiB and more ([Large pools placed whole for one buffer in them](#large-pools-placed-whole-for-one-buffer-in-them-android)).
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md) 1.8.0: stopped by the run script's memory stop 2 s after its first frames.
 
+### Empty pool pages become resident on return to the guest (Android)
+
+- **Symptom:** Guest anonymous RSS rises when a mostly empty pool stops being placed. Under pressure those pages also cost swap.
+- **Cause** The synchronous path in `vka_mem.c` scanned for populated pages before freeing the GPU buffer. It left zeros untouched in staging, then copied the entire staging range into a fresh private anonymous mapping. Each zero write committed a page. This also happened on a worker that had to use the synchronous path.
+- **Fix** With either RAM saver level, `unplace_after` records the pages it stages, one bit per 4 KiB. `vkg_restore` copies their runs. Untouched bytes in the fixed mapping already read as zero. A host page stays free when all its parts were empty. Dense pools and a failed bitmap allocation still use a single final copy. The GPU wait, fixed mapping, page permissions and release order stay the same.
+- **Check** `runtime/tests/test_vka_unplace.py` compares every byte and counts destination writes across protection and bitmap boundaries. With memory logging, compare `pool give-back took` and its skipped page count with guest anonymous RSS in `[mem] rss:`.
+
 ### Pools placed beside the game (Android)
 
 - **Symptom:** a stop of 50 to 100 ms in play when a game makes new memory pools, `pool placement` in its `[longframe]` line, 0 pipelines. Sparking! Zero on Dev 828: 15 pools of 55 MiB in all, 16 to 22 ms, 14 stops in about 40 minutes of stage changes; EVERSPACE on 827: pools of 100 MiB, about 50 ms each, up to 167 ms in one frame.
@@ -597,6 +611,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Allocation failures on any setting.** A required scratch buffer can exceed the space in every completed block. After a host or device memory error, check both timelines again and release completed blocks even within the normal reuse allowance. A dedicated image can likewise need the last empty block kept for another memory type, including when RAM saver disables advance allocation. Release empty blocks along with unused spares in that case. Each path retries once only if it returned memory. The `quiet_staging` and `empty_block_on_allocation_failure` replay tests inject these errors. This cannot recover a process Android has already stopped.
 - **Check:** `make -C runtime/gpu/tests run` (N: each band deswizzled from its own bytes only equals the whole level). On the phone, the `DM_VK_MEMLOG` lines: Mario Kart World 1.8.0's scratch peaked at 256 MiB and was 96-144 MiB when its run ended (1,488 MiB before). Donkey Kong Bananza ran unchanged: 30 fps, the same `[RED]` lines, the same PSS.
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md) 1.8.0 at boot: 1,488 MiB of scratch in flight, next to 4,494 MiB of placed pools and 3,204 MiB of images (sparse images counted at their full size). The 16 GB phone stopped it 14 s in.
+
+### Whole uploads hide unused staging space (Android)
+
+- **Symptom:** Small copies between whole texture levels each take another staging block within one submission.
+- **Cause** `scratch_span` allocates from the head of the open list. Even a transfer that filled its own block replaced the head. The next request could only take another block while the previous buffer still had space.
+- **Fix** Link a completely filled block after the open block when the latter has space left. Both belong to the same submission or upload batch. The next span still checks alignment, space and index usage. Each block keeps its own used extent, and the whole list retires on the same timeline value.
+- **Check** `runtime/tests/test_vka_texture_replay.py` exercises a small span, whole 32 MiB and 16 MiB transfers and a final aligned span on each timeline. It also checks that an ordinary buffer cannot supply index data.
 
 ### Write tracking of small textures fills the process's memory maps (Android)
 
@@ -749,6 +770,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** Pragmata, the third game with images of 32 MiB and more (depth images, which the switch leaves alone). Whether Kart's three allocations are read at all in a scene is not known.
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md), from the first-play logs of 2026-12-22.
 
+### A busy image release worker misses memory pressure (Android)
+
+- **Symptom:** The host asks for idle image memory back under pressure, but young spares stay until another prune.
+- **Cause** An age sweep can spend tens of milliseconds inside the driver freeing an old allocation. The busy flag suppressed a second worker and lost the request to release all ages. The first worker finished checking ages and went idle.
+- **Fix** Record a pending pressure request in the same atomic word that owns the worker. The worker consumes the request or hands off to a new worker when going idle. Ordinary age sweeps cannot clear it. Only memory already returned to the spare lists and unused allocations made ahead of a draw can be taken.
+- **Check** `test_pressure_during_spare_release` in `runtime/tests/test_vka_texture_replay.py` requests pressure and then ordinary aging from inside a driver free. The fresh spare survives the control sweep and goes during the overlapping request.
+
 ### Complete memory stalls during area loads (Android)
 
 - **Symptom:** Android ends the foreground game with "device is not responding" as new images arrive. The worst second can have hundreds of milliseconds of full memory stalls even while PSI `some avg10` stays below the image cache's shrink threshold.
@@ -772,6 +800,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
   2. Whether the step is the one that kills: the `memory:` and `MemAvailable` lines every 0.5 s around the first 3D frame of a scene (`DM_VK_MEMLOG`), on a 12 GB phone with other apps open, with and without `DM_VK_PLACE_LAZY` and the RAM saver, to see the staging and pipeline peaks that fall in the same frames.
   3. Where the game takes 12288: `StaticSdwWidth` in `gsys/ModelSceneConfigParam/Main.gsys__ModelSceneConfigParam.bgyml` is 4096, so 12288 = 3 x 4096 is computed, not a data value; its code must be found before a data overlay can change it.
 - **Found on:** [Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game) (#355, #364, #393, #398; #396 has the same map, 9 `large image` lines, but its log has no kill evidence at it).
+
+### A high texture ID fills memory between descriptor pools (Android)
+
+- **Symptom:** Registering a few textures from a second pool makes tens of MiB of anonymous memory resident before any new image has been uploaded.
+- **Cause** The host ID is the pool base plus the local ID. A base advances by the previous pool's capacity even when it used very few slots. Growing the CPU registry cleared every slot up to the next power of two. A single registration at ID 131071 committed 20 MiB at 160 bytes per entry.
+- **Fix** Reserve the contiguous table once with zero-filled anonymous pages. Write only registered slots. Mark gaps in groups of 256 entries so the first cache walk or video update does not fault them in either. Walk consecutive populated groups in ID order. Direct indexing, pool generations and the bounds reported to capture stay the same. If the maximum address range is unavailable, keep the smaller growing allocation.
+- **Check** `test_rotating_direct_pools` in `runtime/tests/test_vka_texture_replay.py` checks the residency of a gap after a video update, fills part of it, and checks ID order, capture, re-registration and the two sides of the direct ID boundary.
 
 ### Shader-code pools placed though the GPU never reads them (Android)
 
@@ -802,6 +837,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Since 2026-12-11, with RAM saver only:** the `texture` kind is the default only where RAM saver is on (`DM_VK_RAM_SAVER` 1 or more) or MemTotal is 13 GiB or less (12 GB and 8 GB devices, every game): 16 GB devices without RAM saver keep texture pools in RAM. Ocarina of Time's 14-minute route on the 16 GB AYN Thor wrote 46 GB to flash with texture pools in the file (`/sys/block/sda/stat`, matching the log's `process write_bytes`: the game streams textures into the pools, and each streamed page reaches flash once the kernel's 30 s dirty expiry passes) and 0.6 GB without; 26.2 fps against 26.1, worst frame 67 ms against 90, frames of 50 ms or more 11 a minute against 21, MemAvailable 3.2 GiB at the end with 1.5 GiB in swap. Without RAM saver 16 GB has the room since GPU-written images overwritten in memory go (`DM_VK_IMG_SUPERSEDE`); Mario Kart World goes back to the 0.8 GiB of swap above.
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md) (AYN Thor, test app, 2026-12-08).
 
+### An alias unmap restores pages just before discarding them (Android)
+
+- **Symptom:** An area change briefly needs extra guest memory while `UnmapPhysicalMemory` waits for a detached GPU pool.
+- **Cause** The worker skipped a copy only if the unmap covered the entire segment. Returning the middle of an untracked segment copied all its nonzero pages back just before replacing the middle with empty pages.
+- **Fix** With either RAM saver level, `give_segment` takes the intersection with the pending release under the pending-list lock. `hle_svc.c` has already cleared the alias bits and excluded host pages containing live neighbours. After a successful fence wait, `give_restore` keeps both ends at their original offsets and publishes the whole mapping together. A live tracker anywhere in the segment still requires the full restore.
+- **Check** `runtime/tests/test_vka_pool_release.py` races release and ordinary waiters. It checks the bytes copied, every page's contents and the order of publication and retirement, including an unmap that extends beyond a segment.
+
 ### RAM saver also trims the texture cache and the finest texture level (Android)
 
 - **Symptom:** Android's low-memory killer ends the game on a 12 GB phone with RAM saver on: Mario Kart World ([#406](https://git.eden-emu.dev/moceure/BananaNative/issues/406), AYN Thor, 11,265 MiB, Turnip) and Ocarina of Time ([#396](https://git.eden-emu.dev/moceure/BananaNative/issues/396), Galaxy S25, 11,114 MiB; also #393, #364, #355). The Vulkan side alone held about 3.4 GiB in these runs (images 2.0-2.4 GiB, placed pools 1-1.3 GiB; #396's own log: images 1,832 MiB under a 1,859 MiB limit) while the cache's limit could be 4.8 GiB (#406: heap budget 5,802 MiB less other usage) and no stall had been measured yet, so the reserve was still a 32nd (512 MiB). File-backed pools (above) move only pool data; nothing there made the images smaller or made the cache keep RAM back.
@@ -810,7 +852,7 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Automatic startup.** On devices up to 12 GiB, the renderer can tell the launcher a game fits after ten measured minutes at or below half of RAM. Count only intervals shorter than 30 seconds between complete KGSL and process readings. A later peak over half cancels that exemption, even in another run. Reaching 70% records a need for RAM saver until Reset to defaults. Explicit player choices still win.
 - **Mixed image memory.** A driver can grant anonymous pages for some allocations and use ordinary GPU memory for others. KGSL already leaves the anonymous pages out. For a heap or cache estimate with a valid CPU sample, subtract only the bytes of live allocations the driver confirmed as anonymous. A failed attempt does not count. A spare keeps its backing until freed. Count memory made ahead of a draw once allocation succeeds. When the allocation tracker is incomplete, skip the deduction.
 - **Placed pools.** The estimate also includes the game pages given to the GPU (`DM_VK_RAM_BUDGET_PLACED`, on by default). The counters above miss these pages. Detached segments stay in the budget until the driver releases them, including the wait for the GPU and the copy back to guest memory. If the wait times out the allocation stays live and counted. Joining adjacent segments transfers their charge to the replacement.
-- With either RAM saver level, a committed `UnmapPhysicalMemory` can skip copying a detached segment back when it covers the entire segment in the alias region and no live tracker overlaps it. The worker still waits for the GPU, publishes the replacement mapping and retires the allocation. Partial releases, live overlaps, synchronous fallback and mapping new pages keep the ordinary copy path.
+- With either RAM saver level, a committed `UnmapPhysicalMemory` can [skip the pages it is discarding](#an-alias-unmap-restores-pages-just-before-discarding-them-android) in a detached, untracked alias. The worker still waits for the GPU, publishes the replacement mapping and retires the allocation. Live overlaps, synchronous fallback and mapping new pages keep the ordinary restore path.
 - **Cache:** the cap is the budget less the memory outside the cache. The cache's share includes allocated blocks, dedicated and zero-shared allocations, and memory awaiting GPU completion. Live images are compared against the cap less the blocks' free space, which the block drain can release. The saver keeps at least the largest of the recent set, the 8-frame working set and 512 MiB. `DM_VK_RAM_SAVER_KEEP_FRAMES` sets the recent window live (minimum 9). Both it and the ordinary file-backed deficit window default to 300 frames, or on Strong to 60, falling to 12 under 350 MiB available until 700 MiB is available again. The ordinary limit still applies when tighter. The `RAM saver:` line reports the sample, free block space and the drain's cumulative evicted image bytes at `ctl stats`. It also logs every 30 s for the first eight samples and every eighth sample thereafter.
 - **Soft textures:** eligible textures are block-compressed, 2D, at least 512×256 and have at least three levels. Since 2026-12-09 they are apart from RAM saver: Game settings › Texture detail picks them per game (Automatic, the default for every game, keeps every level until memory runs short, `DM_VK_TEX_SOFT_AUTO`; Full always does; Softer leaves out the finest level; Softest up to two). They were what made RAM saver faster: Ocarina of Time on the Thor, 12-minute routes on aw395, image-making frames of 100 ms or more 26 and 26 by default, 25 with the old saver at Full detail, 18 with it at Softer; frames of 100 ms or more 75-83 against 63. The run made 13,312 soft textures and evicted 3,645 images (2.1 GB) against ~6,000-7,000 (5.5-7.6 GB). Peak GPU memory was ~400 MB higher: more of the smaller images stay. Sparse, linear and multisampled textures are ineligible. A copy out of a soft texture or into any omitted level makes it whole. Copies into retained levels keep the smaller image. Previously, a write to an omitted nonzero level was skipped and restoring from guest storage erased earlier GPU writes. After GPU writes, `soft_restore` uploads only the omitted levels and transfers the retained levels and all array layers from the old image in replay order. Checked with packaged ASTC textures in isolated NVN and NVN2 replay on Turnip.
 - **Automatic texture detail.** Strong and profiles with `tex_soft on` start softer. Otherwise, ten consecutive measurements with the working set at or above seven eighths of the cache limit enable softer uploads for the rest of the run (`DM_VK_TEX_SOFT_AUTO`). Trimming the previous area resets the count because the temporary cache limit can be low even with plenty of free RAM. On the 8 GB tier with Normal RAM saver, a single large array can exhaust the reserve between samples. Before an eligible upload of at least 16 MiB, Automatic also checks current available RAM. If the full image would dip into the reserve, only that upload starts softer. An unreadable measurement leaves detail alone. Full always wins over pressure. Images already uploaded keep their detail. The texture replay test covers the transition without a settings refresh.
@@ -903,6 +945,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** (Galaxy S24+ (Exynos 2400), Android 17, RADV Xclipse Mesa 27.0.0-devel `269238e`, Ocarina of Time, 30 fps cap, `DM_VK_MESH=0`; both arms of the same APK, one scene, about a minute each, `DM_VK_IMG_DIAG=10`) v0.3.1's own policy, run from a build of this branch that still selected it by switch (`DM_VK_IMG_PSI=2 DM_VK_IMG_RESERVE_MB=-2`, the APK `b5e1a34f…`; the default arm below is unchanged by that switch's removal), keeps its 1,400 MiB eighth with `some avg10` at 0.0 % the whole run, logs 128 `image cache pruned` lines (the log's cap) freeing 8,458 MiB of images down to candidates 2 frames old, loses 8 GPU-written images to [the empty-remake above](rendering.md#a-gpu-written-image-evicted-and-made-again-empty-android), and falls from 30.0 fps to 1.4 and then 0.8 fps as the dense scene loads, its submission start waiting 1,227 ms a frame for a command buffer slot's GPU work (the queue full of re-uploads); with the policy at its defaults (reserve 512 MiB) the same scene runs 22.3-26.2 fps while it is GPU-bound (GPU busy p50 34-50 ms at 1,700-3,400 draws a frame), is back at 30.0 fps in the open field, prunes once (219 images unused for 1,062+ frames, 160 MiB) and holds 2,364 MiB of images against a 2,517 MiB limit at 665 MiB of `MemAvailable`. No OOM, lmkd kill or device loss in either run.
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md) 1.8.0 (phone log 2026-11-07 17:03) and [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md) (Kokiri Forest), both on the Honor PNM-N49.
 
+### Idle image memory held through a burst of new allocations (Android)
+
+- **Symptom:** A load consumes the remaining RAM in one frame while the image cache still reports hundreds of MiB spare.
+- **Cause** The last available-memory sample predates the load. The next sample can be many frames away. A spare can satisfy an allocation of the right type and size, but one that cannot serve the new image stays charged for up to 30 seconds. The kernel can end the process before Vulkan reports an allocation error.
+- **Fix** With RAM saver on, account for images made since the last sample when estimating room. Try reuse first. On a real allocation of at least 16 MiB that might leave under 350 MiB available, check current RAM. Only a reading confirming that shortage asks the existing worker to return idle allocations. This keeps the Vulkan free off the recording thread. It cannot guarantee that the worker finishes before the allocation.
+- **Check** The image room test in `runtime/tests/test_vka_texture_replay.py` reuses a matching spare and then makes a different request in the same frame. It checks both sides of the threshold, a missing reading and all three saver settings.
+
 ### A texture cache prune that holds one frame for a second
 
 - **Symptom:** a game freezes for about a second every 30-40 s of play, the music going on; the log has an `image cache pruned: evicted N images` line with N in the hundreds at the moment of the freeze, and the long-frame line for that frame names no new pipelines and only a few new images (`[longframe]` … `new pipelines 0`, `new images 10, 882 ms`). Mario Kart World 1.8.0 on Turnip (Adreno 740, Mesa 26.2.7, aarch64 Linux; AYN Odin 2) at a 2,300 MiB limit: about 900 images, 0.8-1.2 s, once a lap.
@@ -926,6 +975,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** none in the host. The AppImage launcher (`platform/linux/appimage/AppRun`) stops the game, and says why, when `MemAvailable` is below `NX_MEM_GUARD_MB` (300) and the game's log has had no new `pace up to frame` line for `NX_MEM_GUARD_STALL` seconds (20), and writes a per-second trace beside each log (`<log>.mem`: `MemAvailable`, the host's anonymous and file pages, its GPU memory, major faults, reads). Checked: quiet while Mario Kart World draws with the limit at 100,000 MiB; a host stopped with SIGSTOP was ended 21 s after its last frame.
 - **Open:** whether a smaller texture cache (`DM_VK_IMG_LIMIT_MB`) or a smaller 3D scene (the pack's `scene_res` overlays) makes Ocarina of Time's 3D world fit in 12 GB with no swap: not tried.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md) 2.0 (v131072), a pack made by the Android app 0.3.26, aarch64 Linux build of the host on an AYN Odin 2 Pro (2026-11-16).
+
+### A small shader constant takes another static buffer (Android)
+
+- **Symptom:** Static Vulkan memory grows by 4 MiB for a small allocation just after a buffer that took its whole block.
+- **Cause** Static spans live for the process. The allocator can append only to its current block. A whole-block request such as a shared-memory spill buffer left no space in its new block and hid the unused end of the old one.
+- **Fix** Return the whole buffer's span at offset zero and keep the preceding block open. Subsequent small spans still start after the last used byte at the requested alignment. No bound buffer is moved or released.
+- **Check** The static block case in `runtime/tests/test_vka_texture_replay.py` checks the handle, offset and allocation count after a whole-block request and checks cleanup at each failure point.
 
 ### Pipeline cache of earlier shader libraries (Android)
 

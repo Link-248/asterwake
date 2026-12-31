@@ -19,7 +19,16 @@ uint64_t now_ns(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000000000ull + t.tv_nsec + skip_ns;
 }
-static void release(VkDevice dev, VkDeviceMemory dm, const VkAllocationCallbacks *a) { live--; }
+static _Atomic int press_on_free;
+static void release(VkDevice dev, VkDeviceMemory dm, const VkAllocationCallbacks *a) {
+    live--;
+    // Inject a pressure request while the worker is in the driver, outside g_imu.
+    if (atomic_exchange(&press_on_free, 0)) {
+        assert(!pthread_equal(self, pthread_self()));
+        spare_schedule(1);
+        spare_schedule(0);   // a routine sweep must not undo the request
+    }
+}
 static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAllocationCallbacks *a, VkDeviceMemory *m) {
     if (next_error) { VkResult r = next_error; next_error = VK_SUCCESS; return r; }
     for (const VkBaseInStructure *p = ai->pNext; p; p = p->pNext) {
@@ -80,6 +89,24 @@ static void blocks(void) {
 static vka_imem holes_image(uint64_t size, VkImage img) {
     vka_imem m; VkMemoryRequirements mr = {.size = size, .alignment = 4096};
     assert(!vka_imem_bind_kind(img, 0, &mr, 0, &m) && m.size >= size && !(m.off % 4096)); return m;
+}
+static void spare_pressure(void) {
+    for (int pressure = 0; pressure <= 1; pressure++) {
+        vka_imem old = holes_image(256 * MB, VK_NULL_HANDLE);
+        vka_imem_free(&old);
+        skip_ns += 31000000000ull;
+        vka_imem fresh = holes_image(16 * MB, VK_NULL_HANDLE);
+        vka_imem_free(&fresh);
+        assert(live == 2 && vka_imem_spare_bytes() == 272 * MB);
+        press_on_free = pressure;
+        spare_schedule(0);
+        uint64_t end = now_ns() + 3000000000ull;
+        while (atomic_load(&g_sp_freeing)) { assert(now_ns() < end); sched_yield(); }
+        assert(!press_on_free);
+        assert(live == !pressure);
+        assert(vka_imem_spare_bytes() == (pressure ? 0 : 16 * MB));
+        spare_free(SPARE_PRESSURE);
+    }
 }
 static void allocation_pressure(void) {
     set_number("DM_VK_RAM_SAVER", 1);
@@ -279,6 +306,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "holes")) holes();
     else if (!strcmp(argv[1], "ahead")) ahead();
     else if (!strcmp(argv[1], "mixed")) mixed();
+    else if (!strcmp(argv[1], "spare_pressure")) spare_pressure();
     else if (!strcmp(argv[1], "oom")) allocation_pressure();
     else if (!strcmp(argv[1], "load_fit")) load_fit();
     else abort();

@@ -13,6 +13,7 @@ GINC = $(if $(strip $(GAME)),-I../gen/$(GAME) -I../../titles/$(GAME),$(error GAM
 $(B)/t_fs $(B)/t_fs_case $(B)/t_fs_commit_list $(B)/t_fs_commit_list_tsan: ../files/romfs_image.h
 $(addprefix $(B)/,t_fs t_fs_case t_fs_commit_list t_fs_commit_list_tsan t_fs_directory t_fs_results t_nup_dump t_mii_sysdata t_save_sync): ../base/swap_tree.h
 GAME_H = ../gen/$(GAME)/game_profile.h
+$(addprefix $(B)/,t_symbols t_jit t_module_pages t_nro t_version_extras t_arm32_load t_arm32_draw): ../guest/module_file.h
 # hle_movie.c and runtime/media/av_android.h ask the Vulkan replay whether the swapchain swaps red and blue (vka_swap_rb, a weak reference the Android host defines); Mach-O links a weak
 # reference to an undefined symbol only when it is named as allowed to stay undefined
 WEAK_HOST = -Wl,-U,_vka_swap_rb

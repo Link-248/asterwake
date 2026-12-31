@@ -238,6 +238,7 @@ int *g_tdirty, g_ntd, g_tdcap;
 uint8_t *g_tdflag;
 treg_ent *g_treg;
 int g_ntreg;   // indexed by host texture ID
+uint8_t g_treg_gap[TEX_IDS / REG_PAGE];
 reg_pages g_high_tex, g_high_samp;
 void *page_entry(reg_pages *pages, int id, size_t size, int create) {   // g_tmu held
     int base = id & ~(REG_PAGE - 1);
@@ -255,6 +256,28 @@ void *page_entry(reg_pages *pages, int id, size_t size, int create) {   // g_tmu
     }
     return (char *)p->entries + (id - base) * size;
 }
+// Registration under g_tmu. Pool bases can leave large gaps below TEX_IDS.
+// Reserve the contiguous table once so unwritten slots read as zero without
+// dirtying their pages. Keep the same bounds for walks and capture.
+treg_ent *grow_texture_registry(int id) {
+    if (id >= TEX_IDS) return page_entry(&g_high_tex, id, sizeof(treg_ent), 1);
+    int n = g_ntreg ? g_ntreg : 1024;
+    while (n <= id) n *= 2;
+    static int reserved;
+    if (!g_treg) {
+        void *p = mmap(NULL, TEX_IDS * sizeof *g_treg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (p != MAP_FAILED) { g_treg = p; reserved = 1; }
+    }
+    if (!reserved) {   // no address range for the whole table: keep growing the smaller allocation
+        treg_ent *p = realloc(g_treg, (size_t)n * sizeof *p);
+        if (!p) return NULL;
+        g_treg = p;
+        memset(g_treg + g_ntreg, 0, (size_t)(n - g_ntreg) * sizeof *p);
+    }
+    memset(g_treg_gap + g_ntreg / REG_PAGE, 1, (size_t)(n - g_ntreg) / REG_PAGE);
+    g_ntreg = n;
+    return &g_treg[id];
+}
 treg_ent *direct_texture(int id) {
     if ((unsigned)id < (unsigned)g_ntreg) return &g_treg[id];
     if (id < TEX_IDS || !vka_direct_pools) return NULL;
@@ -267,7 +290,7 @@ static void mark_video_entries(treg_ent *entries, int count, uint64_t serial, ui
     }
 }
 void video_registrations(uint64_t serial, uint32_t stride) {
-    if (g_ntreg > 1) mark_video_entries(g_treg + 1, g_ntreg - 1, serial, stride);
+    TREG_EACH(id) mark_video_entries(&g_treg[id], 1, serial, stride);
     for (int i = 0; i < g_high_tex.count; i++)
         mark_video_entries(g_high_tex.order[i]->entries, REG_PAGE, serial, stride);
 }
@@ -276,7 +299,7 @@ void video_registrations(uint64_t serial, uint32_t stride) {
 static uint64_t g_rebase;
 unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with im's texture, written again at this submission (caller holds g_tmu)
     unsigned nid = 0;
-    for (int id = 1; id < g_ntreg; id++) {
+    TREG_EACH(id) {
         if (!g_treg[id].t.serial) continue;
         smap_ent *e = map_get(g_treg[id].t.serial);
         if (!e || e->im != im) continue;
