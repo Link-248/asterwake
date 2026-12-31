@@ -110,6 +110,11 @@ static int fb_kinds(void) {   // bit 1 shader, bit 2 texture; 0 off
     if (v >= 0) return v;
     const char *e = getenv("DM_MEM_FILEBACK"), *k = getenv("DM_MEM_FILEBACK_KINDS");
     int on = e && *e ? atoi(e) > 0 : 1; v = 0;   // (default on: both kinds)
+    // pagemap and mincore count kernel pages. A fixed move of part of one could also replace neighbouring guest bytes.
+    if (on && sysconf(_SC_PAGESIZE) != VKFB_PG) {
+        VLOG("file-backed pools: need %d-byte host pages, keeping pools in memory", VKFB_PG);
+        return 0;
+    }
     const char *rs = getenv("DM_VK_RAM_SAVER");   // (the texture kind by default with RAM saver or on 12 GB or less; 16 GB keeps texture pools in RAM, since 2026-12-11)
     uint64_t mt = vka_mem_total(); int small = !mt || mt <= (13ull << 30);
     if (on) { const char *ks = k && *k ? k : (rs && atoi(rs) > 0) || small ? "shader,texture" : "shader"; v = (strstr(ks, "shader") ? 1 : 0) | (strstr(ks, "texture") ? 2 : 0);

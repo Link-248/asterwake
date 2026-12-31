@@ -11,6 +11,42 @@ VKA = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 
 class FileBack(unittest.TestCase):
+    def test_pool_move_requires_matching_host_pages(self):
+        """Page queries and fixed replacements both need one kernel page per pool page."""
+        src = (VKA / "vka_memfile.c").read_text()
+        a = src.index("static int fb_kinds(")
+        code = r"""
+#include "vulkan/vka_fbcopy.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static long page;
+#define sysconf(key) (assert((key) == _SC_PAGESIZE), page)
+#define nvn_shader_pools_deferred() 1
+#define vka_mem_total() (16ull << 30)
+#define VLOG(...) ((void)0)
+#define VLOGQ(...) ((void)0)
+#define VRED(...) ((void)0)
+""" + src[a:src.index("static int64_t proc_write_bytes(", a)] + r"""
+int main(int argc, char **argv) {
+    page = atol(argv[1]);
+    int kinds = fb_kinds();
+    return kinds != atoi(argv[2]) || fb_kinds() != kinds;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "kinds"
+            subprocess.run(["cc", "-std=gnu11", "-Werror", *INCLUDES, "-x", "c", "-", "-o", exe],
+                           input=code, text=True, check=True)
+            for page in (4096, 16384, -1):
+                for settings, kinds in (({}, 1), ({"DM_VK_RAM_SAVER": "1"}, 3),
+                                        ({"DM_MEM_FILEBACK": "1", "DM_MEM_FILEBACK_KINDS": "texture"}, 2),
+                                        ({"DM_MEM_FILEBACK": "0"}, 0)):
+                    with self.subTest(page=page, settings=settings):
+                        expected = kinds if page == 4096 else 0
+                        subprocess.run([exe, str(page), str(expected)], env=settings, check=True, timeout=5)
+
     def test_copy_over_split_pools(self):
         hdr = (VKA / "vka_fileback.h").read_text()
         code = r"""
