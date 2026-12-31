@@ -184,7 +184,7 @@ runtime/nvn/hle_nvncmd.c write_texels 65
 runtime/nvn/hle_nvnpool.c 830
 runtime/nvn/hle_nvnpool.c NVN_NOPROTO 69
 runtime/nvn/hle_nvnpool.c message_text 70
-runtime/nvn/hle_nvnstate.c 994
+runtime/nvn/hle_nvnstate.c 976
 runtime/nvn/hle_nvnwindow.c NVN 179
 runtime/nvn/hle_nvnwindow.c fstep_tick 61
 runtime/nvn/nvn_fstep.h nvn_fstep_next 78
