@@ -247,6 +247,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Read complete local entries within the search budget. Check the entry name, decompressed size, checksum, wrapper, control and stage together. Split large indexed stores into ranges and give each header one owner.
 - **Check:** A record split across a range boundary appears once. A bad checksum produces one `[RED]` line with the record offset and leaves the neighboring programs available.
 
+### Independent SHADERS records lose their inferred pairs
+
+- **Symptom:** Preparation finds every stage in a library but stops making compatible vertex and pixel pairs before play.
+- **Cause:** Reading the directory replaced the single-stage location with a record offset. The pairing code no longer recognized those stages as independent.
+- **Fix:** Keep the control section offset and the same single-stage marker the general search uses. The directory has no explicit pairs.
+- **Check:** With zero, one or two uniforms per record, two compatible vertex and two pixel stages yield four inferred pairs and no declared pairs.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

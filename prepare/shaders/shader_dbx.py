@@ -57,7 +57,9 @@ def dbx(d, label, found):
         with lost.part(where):
             if size - n * UNIFORM > left: raise ValueError('programs exceed record budget')
             record = program(memoryview(d)[at:at + size], n, expected)
-            programs.append((where, *record))
+            # Preserve the loose reader's control offset and single-stage pairing rules.
+            control = at + size - len(record[1])
+            programs.append((f'{label}#FOUND@{control:#x}', *record))
             left -= size - n * UNIFORM
     gen_add(found, programs)
     return lost.extra()
