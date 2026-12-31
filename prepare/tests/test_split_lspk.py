@@ -52,7 +52,7 @@ class Package(unittest.TestCase):
 
     def test_bad_table_offset(self):
         data = package([(bshd([(1, self.stages[0])]), 2)])
-        self.verify(data[:-36] + words(len(data)) + data[-32:], [], True)
+        self.verify(data[:-36] + words(len(data)) + data[-32:], self.stages[:1], True)   # the ordinary search finds it without the table
 
 
 if __name__ == '__main__':

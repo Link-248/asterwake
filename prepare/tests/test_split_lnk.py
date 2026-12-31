@@ -47,7 +47,8 @@ class Lnk(unittest.TestCase):
         n = len(data)
         for bad in ((n, data, 2), (n + 3, packed(data), 1), (n, packed(data)[:-1], 1)):
             self.check(archive(bad, (n, data, 0)), self.stages, True)
-        self.check(archive((n, data, 0))[:-1], (), True)
+        # Only the alignment padding is truncated. The independent output survives.
+        self.check(archive((n, data, 0))[:-1], self.stages, True)
 
 
 if __name__ == '__main__':

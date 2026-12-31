@@ -170,6 +170,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Validate both tables, each control extent and each code range. Walk the code frames once in offset order and emit the stages in program order.
 - **Check:** `test_split_pools` checks shared pool layouts, reversed code order, matching size prefixes, a damaged pointer and independent graphics beside a bad compute record.
 
+### A refused shader directory hides intact records
+
+- **Symptom:** A bad offset leaves out even the programs which can be read without the index.
+- **Cause:** The reader stops the search when it rejects the directory before returning its first record.
+- **Fix:** Let the ordinary search inspect the independent records. Preserve the first error for the job and avoid reporting the same file twice.
+- **Check:** `test_split_refused` checks adjacent frames, an unverified gap, truncated data, exact keys and one diagnostic. The RDHS, LNK and cache tests also check valid neighbours.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

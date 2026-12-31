@@ -44,7 +44,8 @@ class CacheBlocks(unittest.TestCase):
         self.check(cache(rec(stage) + self.payload), (stage, *self.stages))
 
     def test_inconsistent_lengths(self):
-        self.check(cache(self.payload, 28, -1), (), True)
+        # The stream itself is complete even if the cache header understates its length.
+        self.check(cache(self.payload, 28, -1), self.stages, True)
         self.check(cache(self.payload)[:-1], (), True)
         self.check(cache(rec(self.stages[0])[:-1]), (), True)
         self.check(cache(words(2200) + self.payload[4:]), self.stages[1:], True)

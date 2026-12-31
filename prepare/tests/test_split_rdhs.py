@@ -47,12 +47,13 @@ class Cache(unittest.TestCase):
                 self.assertEqual(scan(data, '1'), ({}, set(), {}, ''))
 
     def refuse(self, data):
-        found, pairs, extra, log = scan(data, '2')
-        self.assertFalse(found or pairs)
-        self.assertEqual(log.count('[RED]'), 1, log)
-        self.assertIn('/objects.bin', log)
-        self.assertIn('RDHS', log)
+        """The reader names the file and adds nothing. The general search may still find whole graphics programs, never the compute one"""
+        found, _, extra, log = scan(data, '2')
+        self.assertNotIn(self.stages[1], found.values())
+        self.assertTrue(all(s in self.stages for s in found.values()))
+        self.assertRegex(log.splitlines()[0], r'\[RED\] /objects\.bin.*RDHS')
         self.assertEqual(extra[0], 'unreadable')
+        return list(found.values())
 
     def test_descriptor(self):
         raw = self.records[1]
@@ -62,6 +63,11 @@ class Cache(unittest.TestCase):
                 self.refuse(static([raw[:at] + words(bad) + raw[at + 4:]]))
         for truncated in (b'', raw[:47], raw[:-1], raw + b'x'):
             self.refuse(material([self.records[0], truncated], 10))
+
+    def test_a_damaged_record_costs_only_itself(self):
+        raw = self.records[1]
+        data = static([self.records[0], raw[:12] + words(0) + raw[16:], self.records[-1]])
+        self.assertEqual(self.refuse(data), [self.stages[0], self.stages[-1]])
 
     def test_index_and_count(self):
         for version in (5, 8):

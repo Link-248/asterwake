@@ -93,7 +93,11 @@ class Archive(unittest.TestCase):
     def test_wrong_member(self):
         for bad in (member(self.a)[:-1], member(self.a) + bytes(2), b'prefix' + member(self.b)):
             self.refused(archive([(b'a.nhshd', bad)]))
-        self.refused(member(self.a)[:-1], 'a.nhshd')
+        found, pairs, extra, log = scan(member(self.a)[:-1], rel='a.nhshd')
+        self.assertFalse(found or pairs)
+        self.assertEqual(extra[0], 'unreadable')
+        self.assertEqual(log.count('[RED]'), 1, log)
+        self.assertIn('a.nhshd', log)
 
     def test_loose_name_does_not_claim_other_layouts(self):
         raw = member(self.a)

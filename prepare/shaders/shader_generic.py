@@ -728,10 +728,13 @@ def gen_add(found, progs, dropped=None):
 def gen_more(found, d, label, readers=False, loose=True):
     """What the generic finder adds to a scan of d that its readers made (scan_buffer, main): a part it did not finish is a red line, and the scan still counts, as before (no reader read it then either)"""
     known = {key_ctl(v[2]) for v in found.uniq.values()} if isinstance(found, Shaders) else {key_ctl(c) for _, _, c, _ in found}
+    # A refusal already named this file. The follow-up scan can see the same damaged stream.
+    reported = unmarked.current().issue
     try: progs, short = generic_programs(d, label, readers, loose, known)
     except DecoderServiceError: raise
     except Exception as e: progs, short = [], f'{type(e).__name__}: {e}'   # the readers' result stands, as without the finder
-    if short: print(f'[RED] {label}: the generic program finder left a part out and went on: {short}', flush=True)
+    if short and not (reported and reported.startswith(label + ':')):
+        print(f'[RED] {label}: the generic program finder left a part out and went on: {short}', flush=True)
     return gen_add(found, progs)
 
 def generic_part(d, label):
