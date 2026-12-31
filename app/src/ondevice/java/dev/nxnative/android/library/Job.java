@@ -429,12 +429,14 @@ public final class Job {
     }
 
     /**
-     * A code update without shaders of a game whose shader search never finished under this build's profile: there are no tables to pack or to build shaders with while it
-     * plays, so the job makes the whole preparation instead of stopping at each start
+     * A code update without shaders of a game whose shader search never finished under this build's profile, or whose library does not fit the new code: the game could not be
+     * played with it, so the job makes the whole preparation instead of stopping at each start
      */
     public synchronized void needsSearch() {
         o.remove("code_only");
         o.remove("shader_cache");
+        stepState("split", "pending");
+        stepState("shaders", "pending");
     }
 
     /** The folder of shader libraries (v-<V>/) the pack step copies from: the job's own build (ondevice/lib), or the pack's shaders/ when only the code is redone */

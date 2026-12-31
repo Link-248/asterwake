@@ -416,11 +416,14 @@ METHODS
         if (a.length > 4) {   // a job reset for the chain: created at a[4], its pack complete as Play judges it when a[5] is 1
             j.created = Long.parseLong(a[4]); j.published = a[5].equals("1");
             if (a.length > 6) {
-                if (a[6].equals("generated_build")) j.o.put("generated_build", "scan");
+                if (a[6].equals("generated_build") || a[6].equals("search")) j.o.put("generated_build", "scan");
                 else j.o.put("adopted", j.pack.getPath());
                 if (a[6].equals("retry")) {
                     j.retryRewrite(true);
                     j.stepState("rewrite", "done");
+                } else if (a[6].equals("search")) {
+                    j.codeOnly(true); j.needsSearch();   // a code update whose library does not fit: the search and the shaders run again
+                    if (j.codeOnly()) throw new AssertionError("still a code update");
                 } else if (a[6].startsWith("redo_")) {
                     j.o.put(a[6], true);
                     j.stepState("shaders", "done");
@@ -444,7 +447,7 @@ METHODS
         pack still runs, even if the job was paused after recording this APK."""
         job = (launcher_src.APP / 'ondevice/java/dev/nxnative/android/Job.java').read_text()
         methods = job[job.index("    /** What this APK's outputs depend on"):job.index('    synchronized void save()')]
-        methods += job[job.index('    synchronized boolean redoesCode('):job.index('    synchronized void codeOnly(')]
+        methods += job[job.index('    synchronized boolean redoesCode('):job.index('    /** The folder of shader libraries')]
         methods += job[job.index('    synchronized int next()'):job.index('    /** The game brings its own shaders')]
         methods += '\n'.join(line for line in job.splitlines() if 'synchronized String buildKey()' in line or 'synchronized boolean redoesPairs()' in line)
         service = (launcher_src.APP / 'ondevice/java/dev/nxnative/android/PackService.java').read_text()
@@ -485,7 +488,7 @@ METHODS
         old = '5059bb97119b'
         self.assertEqual(run(pack, old, chain, 2, kept_at - 60000, 1, 'adopted'), 'true -1', 'a shader update alone can still finish from the keep')
         # The launcher only offers keeps for curated profiles. Also exercise a generated job with a marker already on disk.
-        for reason, nxt in (('redo_pairs', 2), ('redo_code', 4), ('generated_build', 2), ('retry', 4)):
+        for reason, nxt in (('redo_pairs', 2), ('redo_code', 4), ('generated_build', 2), ('retry', 4), ('search', 4)):
             with self.subTest(reason=reason):
                 self.assertEqual(run(pack, old, chain, nxt, kept_at - 60000, 1, reason), 'false 2', 'a keep cannot publish a pending scan or pack')
                 self.assertEqual(run(pack, cur, chain, nxt, kept_at - 60000, 1, reason), 'false 4' if reason == 'redo_code' else 'false 2',

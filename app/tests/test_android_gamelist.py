@@ -389,7 +389,7 @@ class Update {
     static class Prefs { static String layerEnv(Object a, String t) { return ""; } }
     final String tid = "0100000000AF0000";
     DumpCheck.Result r; String build; Boolean code = true; File pack;
-    String titleId() { return tid; } boolean codeOnly() { return false; } int program() { return 0; } long version() { return r.version; }
+    String titleId() { return tid; } boolean codeOnly() { return false; } void needsSearch() {} static void stepLog(Object j, String line) {} int program() { return 0; } long version() { return r.version; }
     void checkPack(String version, int sdk, boolean change) throws Exception {
         Update f = this, a = this; boolean again = false, repair = false, card = false;
         File pd = pack;

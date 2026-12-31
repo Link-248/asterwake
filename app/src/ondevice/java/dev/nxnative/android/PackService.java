@@ -1777,6 +1777,11 @@ public final class PackService extends Service {
         }
         if (generated && s.equals("pack")) {
             String problem = Pack.finishProblem(pack, j.titleId(), j.codeOnly(), Prefs.layerEnv(this, j.titleId()));
+            if (problem != null && j.codeOnly()) {   // Retry repeated the same code update and stopped here every time
+                stepLog(j, "the whole preparation runs, not the code alone: " + problem);
+                j.needsSearch();
+                return "interrupted";
+            }
             if (problem != null) return problem;
         } else if (s.equals("pack") && j.program() == 0 && !"fake".equals(BuildConfig.NX_PACK_ENGINE)) {
             String problem = BuildCheck.target(Pack.read(pack), dump, j.titleId(), j.version());
