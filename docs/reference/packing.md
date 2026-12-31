@@ -317,6 +317,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Map the tables and share one budgeted window of module and constant data between the readers. Keep four parts of the window for repeated offsets and read a crossing record directly. Build the lookup index on demand. Check every entry and keep its hash in file order.
 - **Check:** `test_prepare_split_space.Space.test_check_reads_a_large_blob_in_windows` compares every hash with the directly mapped reader and looks up an earlier entry. The two readers must also agree on shared modules and offsets above 4 GiB.
 
+### GPU preparation loses the compiler service during a group
+
+- **Symptom:** The driver service ends without returning a result. The last completed count does not say which compiles were in flight.
+- **Cause:** The group record includes work queued ahead of the workers. It cannot identify a bad pipeline. The separate records of active compiles and driver faults can outlive a process, but their log lines include cache paths which a report can omit.
+- **Fix:** At the first group of a new import, log the previous batch and busy key counts, the total held back, whether marker transfer was blocked and the number of recorded crashes. The batch runs one key at a time. A key left busy by an isolated compile is held out of speculative work. The markers alone cannot identify a memory kill. Compare them with Android’s exit reason.
+- **Check:** `test_vka_parts_queue` ends a process in a group of three and its successor on the second key alone. The third process reports one busy key and only that key is held.
+
 ### GPU preparation finishes and then starts again with the same driver
 
 - **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.

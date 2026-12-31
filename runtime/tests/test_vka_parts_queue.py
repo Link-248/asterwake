@@ -1,6 +1,6 @@
 """The drawing parts step (vka_psoparts.c pt_take): every pair once, and each pair being made is named by the crash record on disk while it is made"""
 import pathlib, re, subprocess, tempfile, unittest
-from tools.parts import whole
+from tools.parts import take, whole
 INCLUDES = [f'-I{pathlib.Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 SRC = pathlib.Path(__file__).resolve().parents[2] / 'runtime/vulkan/vka_pso.c'
@@ -48,6 +48,53 @@ int main(int c, char **v) {
 
 
 class PartsQueue(unittest.TestCase):
+    def test_lost_group_then_one_compile(self):
+        """Carry the real on-disk records across two abrupt process exits."""
+        src = whole(SRC)
+        code = r'''
+#include <assert.h>
+#include <pthread.h>
+#include "vulkan/vka_cachefile.h"
+#include "vulkan/vka_psoguard.h"
+_Atomic int vka_cache_full;
+static char g_pc_path[] = "cache";
+static int vka_importing = 1;
+static vkpc_log g_crashed;
+static void crash_load(void) {}
+static int long_alone(void) { return 1; }
+#define VLOG(...) do { printf(__VA_ARGS__); puts(""); fflush(stdout); } while (0)
+#define VLOGQ(...)
+#define VRED(...)
+void spec_end(uint64_t);
+void vka_pso_clean_exit(void);
+static inline int unf_has(uint64_t);
+''' + src[src.index('enum { NHEAVY ='):src.index('void spec_crashed(void) {')] + take(SRC, 'unf_has vka_pso_clean_exit') + r'''
+int main(int argc, char **argv) {
+    const uint64_t keys[] = {1, 2, 3};
+    int pass = atoi(argv[1]);
+    unf_load();
+    for (int i = 0; i < 3; i++) {
+        assert(vka_pso_prep_heavy(keys[i]) == (pass ? 2 : 0));
+        assert(vka_pso_prep_skip(keys[i]) == (pass == 2 && i == 1));
+    }
+    if (!pass) vka_pso_prep_begin(keys, 3);
+    else for (int i = 0; i < 3; i++) if (!vka_pso_prep_skip(keys[i])) {
+        vka_pso_prep_begin(keys + i, 1);
+        if (pass == 1 && i == 1) _exit(0);
+        vka_pso_prep_end(keys + i, 1);
+    }
+    _exit(0);
+}
+'''
+        with tempfile.TemporaryDirectory() as d:
+            c = pathlib.Path(d, 't.c')
+            c.write_text(code)
+            subprocess.run(['clang', '-std=gnu11', '-pthread', *INCLUDES, 't.c', '-o', 't'], cwd=d, check=True)
+            logs = [subprocess.check_output(['./t', str(i)], cwd=d, text=True).strip() for i in range(3)]
+            self.assertIn('batch=3 busy=0 held=0', logs[1])
+            self.assertIn('batch=0 busy=1 held=1', logs[2])
+            self.assertFalse(pathlib.Path(d, 'cache.busy').exists())
+
     def test_each_pair_once_and_named_by_the_record(self):
         src = whole(SRC)
         size = re.search(r'PT_OPEN = .*?, PT_AHEAD = [^,}]*', src).group(0)

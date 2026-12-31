@@ -151,6 +151,7 @@ void heavy_load(void) {
     VLOGQ(pso, "long compiles: %d shaders of earlier runs on this driver (%s): prewarm makes them one at a time (DM_VK_PREWARM_HEAVY_MS)", atomic_load(&g_heavy_n), g_heavy_path);
 }
 int g_spec_exiting;   // under g_unf_mu
+static int g_import_busy;   // number of keys in the busy file before it was carried to the unfinished list
 static unsigned g_busy_owners[VKPB_MAX];
 vkpb_set g_busy, g_unf;
 char g_busy_path[1100], g_unf_path[1100];
@@ -194,6 +195,7 @@ void unf_load(void) {   // once, at the pipeline cache's opening (pc_open_once),
     atexit(vka_pso_clean_exit);
     unf_read(g_unf_path, &g_unf);
     vkpb_set busy; memset(&busy, 0, sizeof busy); unf_read(g_busy_path, &busy);
+    if (vka_importing) g_import_busy = busy.n;
 #if DM_VK_HC_RETRY
     g_unf_blocked = !unf_exact(g_busy_path, &busy) || !unf_exact(g_unf_path, &g_unf);
 #endif
@@ -241,6 +243,8 @@ static void import_history(void) {
         for (int i = 0; i < g_retry.n; i++) heavy_add(g_retry.k[i], 1);
         unlink(g_batch_path);
     }
+    VLOG("GPU import markers: batch=%d busy=%d held=%d blocked=%d crashRecords=%d",
+         g_retry.n, g_import_busy, atomic_load(&g_unf_n), g_unf_blocked, g_crashed.n);
 }
 int vka_pso_prep_heavy(uint64_t k) {   // 2: alone (long_alone's long ones, and any a pass died with), 1: long, counts as two
     static pthread_once_t once = PTHREAD_ONCE_INIT;
