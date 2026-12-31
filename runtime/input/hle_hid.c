@@ -686,7 +686,7 @@ static Result ctrl_result(int32_t *info, int count, int canceled) {
 static Result ctrl_support(int32_t *info, const int8_t *arg) {
     undock_check();
     if (!reported(0)) return ctrl_result(info, 0, 1);
-    ctrl_arg a; ctrl_arg_parse(&a, (const uint8_t *)arg);
+    int sdk = dm_sdk_major(); ctrl_arg a; ctrl_arg_parse(&a, (const uint8_t *)arg, sdk && sdk < 8 ? 4 : DM_PLAYERS);
     // The applet a game opens right after the operation mode changed: the mode moves player 1's controller between No1 and Handheld, the game sees its controller go
     // and asks for controllers again (Link's Awakening, a second after each change in the in-game panel: the join screen came up every time, "1 to 1 players, 1 already
     // joined"). Nothing changed about who plays, so the first applet within 5 s of the change is answered with the players as they are when they are enough; too few,

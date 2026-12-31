@@ -619,6 +619,12 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Controller prompts:** a fixed “OK (A)” on this screen sent players to the wrong button on an Xbox pad. Each joined player's card shows the Android key that sends the game's A, and player 1's card also shows the key for B. The host looks up the device's current slot because the players can join in another order. By position, Xbox B confirms and A cancels. With “swap buttons A/B”, A confirms and B cancels. Button mapping overrides either choice. A button with no key gets no prompt. Touch uses the separate OK and Cancel buttons.
 - **Found on:** [Orbitals](../../titles/040032B023CA4000/README.md) (Play Local asks for two players) on an AYN Thor.
 
+### The controller applet's argument before SDK 8
+
+- **Symptom:** a crash in `ctrl_arg_parse` (`nn::hid::ShowControllerSupport`) in a game built with an SDK older than 8, at the end of the calling thread's stack.
+- **Cause:** the host read the 0x430 bytes of newer SDKs. Before SDK 8 the argument has four players instead of eight and is 0x21c bytes; the text switch and the texts were read from the wrong place too.
+- **Fix:** `pad_join.h` `ctrl_arg_parse` takes the number of players, which `hle_hid.c` picks by the game's SDK. `t_hid` checks both.
+
 ### The join screen opened with nothing to choose
 
 - **Symptom:** (Android) the controller join screen comes up in a single-player game about a second after every change of Console mode in the in-game panel, and has to be closed with A each time; the log has the operation mode change, then `controller applet: the join screen opens for 1 to 1 players, 1 already joined`.

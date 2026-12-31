@@ -4,7 +4,7 @@
 // ControllerSupportArg, 0x430 bytes, as the SDK's ShowControllerSupportCore pushes it to the applet (Orbitals' SDK 21.4.2 sdk+0x73ec00; SetDefault sdk+0x73f250 and
 // SetExplainText sdk+0x73f040 give the fields): +0 player count min (s8, default 0), +1 max (s8, 4), +2 take over the connection (1), +3 left justify (1), +4 permit dual
 // Joy-Con (1), +5 single mode (0), +6 identification colour on (0), +7 eight colours of 4 bytes (R, G, B, A), +0x27 explain text on (0), +0x28 eight texts of 0x81 bytes (UTF-8,
-// 0x80 and a NUL). The result is { playerCount, selectedId, code }: code 0 OK, 2 → 2202-3102, anything else → canceled (2202-3101).
+// 0x80 and a NUL). Before SDK 8 it is 0x21c bytes: four colours, so the text switch is at +0x17, and four texts from +0x18. The result is { playerCount, selectedId, code }: code 0 OK, 2 → 2202-3102, anything else → canceled (2202-3101).
 //
 // The rules, as the console's applet: the players are numbered in the order the controllers press L and R together (held at once, in either order): the first is player 1.
 // With take over, the controllers already on players the game reads start on them provisionally (left justify: numbered from player 1 without gaps; without it they keep
@@ -24,14 +24,15 @@ typedef struct {
 } ctrl_arg;
 enum { CTRL_ARG_SIZE = 0x430 };
 
-static void ctrl_arg_parse(ctrl_arg *a, const uint8_t *b) {   // b: the game's argument (CTRL_ARG_SIZE bytes), or NULL for SetDefault's values
+static void ctrl_arg_parse(ctrl_arg *a, const uint8_t *b, int players) {   // b: the game's argument for so many players (4 or 8), or NULL for SetDefault's values
     memset(a, 0, sizeof *a);
     if (!b) { a->max = 4; a->take_over = a->left_justify = a->permit_dual = 1; return; }
     a->min = (int8_t)b[0]; a->max = (int8_t)b[1];
     a->take_over = b[2] != 0; a->left_justify = b[3] != 0; a->permit_dual = b[4] != 0; a->single = b[5] != 0; a->color_on = b[6] != 0;
-    memcpy(a->color, b + 7, sizeof a->color);
-    a->text_on = b[0x27] != 0;
-    for (int i = 0; i < DM_PLAYERS; i++) { memcpy(a->text[i], b + 0x28 + i * 0x81, 0x80); a->text[i][0x80] = 0; }
+    const uint8_t *text = b + 7 + players * sizeof a->color[0];
+    memcpy(a->color, b + 7, players * sizeof a->color[0]);
+    a->text_on = *text++ != 0;
+    for (int i = 0; i < players; i++) { memcpy(a->text[i], text + i * 0x81, 0x80); a->text[i][0x80] = 0; }
 }
 
 enum { JOIN_KEYS = 16 };   // controllers whose L / R the screen follows at once

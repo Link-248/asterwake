@@ -21,6 +21,7 @@ static int hid_clock_gettime(clockid_t clock, struct timespec *ts) { (void)clock
 static int hid_usleep(useconds_t usec) { (void)usec; if (script_hold) script_hold(); return 0; }
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); } } while (0)
 int dm_opmode(void) { return g_mode; }
+int dm_sdk_major(void) { return 20; }
 void dm_hid_opmode_changed(void); void dm_set_opmode(int m) { g_mode = m; dm_hid_opmode_changed(); }
 uint64_t guest_ns(void) { return 1000000000ull; }
 uint64_t now_ns(void) { return motion_now; }
@@ -312,13 +313,16 @@ static void t_assign(void) {
 }
 static void t_join(void) {
     ctrl_arg a; uint8_t b[CTRL_ARG_SIZE]; memset(b, 0, sizeof b);
-    ctrl_arg_parse(&a, NULL);
+    ctrl_arg_parse(&a, NULL, 8);
     CHECK(a.min == 0 && a.max == 4 && a.take_over && a.left_justify && a.permit_dual && !a.single && !a.color_on && !a.text_on, "no argument: SetDefault's values");
     b[0] = 2; b[1] = 2; b[2] = 1; b[3] = 1; b[6] = 1; b[7 + 4] = 0x12; b[7 + 4 + 3] = 0xff; b[0x27] = 1;
     memcpy(b + 0x28 + 1 * 0x81, "Omura", 5); memset(b + 0x28 + 7 * 0x81, 'x', 0x81);
-    ctrl_arg_parse(&a, b);
+    ctrl_arg_parse(&a, b, 8);
     CHECK(a.min == 2 && a.max == 2 && a.color_on && a.color[1][0] == 0x12 && a.color[1][3] == 0xff && a.text_on, "Orbitals' Play Local: two players, colours and texts on");
     CHECK(!strcmp(a.text[1], "Omura") && !a.text[0][0] && strlen(a.text[7]) == 0x80, "texts at 0x28 + player * 0x81, cut to 0x80 bytes");
+    ctrl_arg old; uint8_t *o = malloc(0x21c); memset(o, 0, 0x21c); o[1] = 4; o[0x17] = 1; memcpy(o + 0x18 + 3 * 0x81, "Four", 4);   // malloc: a sanitizer sees a read past it
+    ctrl_arg_parse(&old, o, 4); free(o);
+    CHECK(old.max == 4 && old.text_on && !strcmp(old.text[3], "Four") && !old.text[4][0], "before SDK 8 the argument has four players");
 
     static char odin, xbox, pro;
     const void *held[DM_PLAYERS] = {&odin, NULL, &xbox};   // the Xbox controller on player 3, which the game does not read
@@ -345,7 +349,7 @@ static void t_join(void) {
     pad_join_key(&j, &odin, DM_BTN_B, 1);
     CHECK(j.done == -1, "B from player 1 cancels");
 
-    b[2] = 0; b[1] = 4; b[0] = 1; ctrl_arg_parse(&a, b);   // no take over: everyone joins again
+    b[2] = 0; b[1] = 4; b[0] = 1; ctrl_arg_parse(&a, b, 8);   // no take over: everyone joins again
     pad_join_start(&j, &a, held, 0xff);
     CHECK(pad_join_count(&j) == 0, "no take over: nobody starts joined");
     pad_join_key(&j, &xbox, DM_BTN_R, 1); pad_join_key(&j, &xbox, DM_BTN_L, 1);
@@ -356,7 +360,7 @@ static void t_join(void) {
     pad_join_finish(&j);
     CHECK(j.done == 1, "the screen's OK with one of 1..4");
 
-    b[3] = 0; b[2] = 1; ctrl_arg_parse(&a, b);   // take over without left justify: they keep their numbers
+    b[3] = 0; b[2] = 1; ctrl_arg_parse(&a, b, 8);   // take over without left justify: they keep their numbers
     const void *gap[DM_PLAYERS] = {NULL, NULL, &xbox};
     pad_join_start(&j, &a, gap, 0xff);
     CHECK(j.player[2] == &xbox && !j.player[0], "without left justify a controller keeps its number");
@@ -365,7 +369,7 @@ static void t_join(void) {
     pad_join_start(&j, &a, NULL, 0xff); pad_join_finish(&j);
     CHECK(!j.done, "OK needs at least one player");
 
-    b[5] = 1; ctrl_arg_parse(&a, b);   // single mode: one player
+    b[5] = 1; ctrl_arg_parse(&a, b, 8);   // single mode: one player
     pad_join_start(&j, &a, held, 0xff);
     CHECK(j.max == 1 && j.player[0] == &odin && !j.player[1], "single mode: one player");
 }
