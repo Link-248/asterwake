@@ -113,6 +113,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('&& (held || Pack.shadersKnownStale(', home)
         tapped = od[od.index('void checked(Found f'):]; tapped = tapped[tapped.index('j.needsPublishedGpuPass(a) && f.build == null'):][:300]
         self.assertIn('startService(j, card);', tapped); self.assertNotIn('confirm(', tapped)
+        # a pack that is searched again: the search first, then the pass once. The pass alone used up the automatic start, and the search waited for the app's next start
+        self.assertIn('if (same && !f.search && s.equals("done") && j.needsPublishedGpuPass(a)', od)
         skip = od[od.index('void skipShaders(Job j) {'):][:700]
         self.assertIn('Prefs.dismissShaderUpdate(', skip)
         service = read(J / 'ondevice/java/dev/nxnative/android/PackService.java')

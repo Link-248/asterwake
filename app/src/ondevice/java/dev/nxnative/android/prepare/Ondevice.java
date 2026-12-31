@@ -1651,6 +1651,7 @@ public final class Ondevice {
             Pack pack;       // that pack, when it reads as this game's pack
             String build;    // PackCheck.blocking: why its code cannot run with this dump (unfinished, another game build), null when it fits
             Boolean code;    // PackCheck.code: its code is this APK's rewriter's (null: cannot tell)
+            boolean search;   // Refresh: its files are to be searched again; the driver's pass comes after that
             boolean wantShaders;   // the player asked for the shaders (Ondevice.prepareShaders)
         }
 
@@ -1715,6 +1716,7 @@ public final class Ondevice {
                             if (f.build == null && f.r.buildKey == null && (!p.builds.isEmpty() || BuildCheck.parse(p.version) != f.r.version))
                                 f.build = BuildCheck.target(p, f.r.dump, f.r.titleId, f.r.version);
                             if (f.build == null) f.code = PackCheck.code(a, p, f.r.dump);
+                            f.search = f.build == null && new Refresh(a, f.r.dump, f.packDir, f.r.titleId, false, false).needed();
                         }
                     } catch (IOException e) {
                         // no usable pack: the whole job
@@ -1781,7 +1783,7 @@ public final class Ondevice {
                     Job j = Job.read(f.existing);
                     boolean same = j.dump().getPath().equals(r.dump.getPath()) && j.version() == r.version && (packOverride == null || packOverride.equals(j.pack()));
                     String s = j.state();
-                    if (same && s.equals("done") && j.needsPublishedGpuPass(a) && f.build == null
+                    if (same && !f.search && s.equals("done") && j.needsPublishedGpuPass(a) && f.build == null
                             && !Boolean.FALSE.equals(f.code) && f.packDir != null && f.packDir.equals(j.pack())) {
                         select(j);
                         show();
