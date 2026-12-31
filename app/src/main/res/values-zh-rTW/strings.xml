@@ -692,6 +692,11 @@
     <string name="game_save_copied_to_app">你的存檔已複製到應用程式儲存（%1$s）。舊資料夾 %2$s 保持原樣。</string>
     <string name="err_save_record">無法登錄 %1$s 中的存檔。</string>
     <string name="game_save_copy_failed">無法將你的存檔複製到應用程式儲存（%1$s）。本次啟動將在原位置 %2$s 使用它。</string>
+    <string name="game_driver_device">所選的驅動程式找不到繪圖晶片。已改用%1$s。</string>
+    <string name="game_driver_load">無法載入所選的繪圖驅動程式。已改用%1$s。</string>
+    <string name="game_driver_stopped">所選的繪圖驅動程式在啟動時停止運作。已改用%1$s。</string>
+    <string name="game_driver_missing_feature">所選的繪圖驅動程式缺少此遊戲所需的功能。已改用%1$s。</string>
+    <string name="game_driver_none">已安裝的繪圖驅動程式都無法啟動此遊戲。請檢查系統或繪圖驅動程式是否有更新。</string>
     <string name="game_name_checking_gpu">%1$s：正在檢查這部手機的 GPU…</string>
     <string name="game_details_also_in_readiness">詳情也可在設定 › 這支手機能執行嗎？中查看。</string>
     <string name="game_name_starting">%1$s：正在啟動…</string>

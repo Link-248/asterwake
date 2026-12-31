@@ -2,6 +2,50 @@
 
 Guest threads, their synchronization and how the host schedules them. Each entry: symptom, cause, fix, the games it was found on. The [symptom index](../agents/symptoms.md) lists every symptom.
 
+## Android callbacks
+
+### Home waits for a window the renderer never used
+
+- **Symptom:** Leaving the game before the first picture can stall Home. Closing the graphics test can hand a destroyed surface back to the renderer.
+- **Cause:** Surface destruction waited whenever a present thread existed, even with the only window still pending. It could also miss a window taken before the thread's creator returned. A fence diagnostic held the ticket mutex, and the two-second wait started after that mutex and used wall time. The graphics test took a second copy of the surface on its worker.
+- **Fix:** The main thread alone publishes surfaces. The present thread marks a window held as soon as it takes it and acknowledges release after destroying its swapchain. Drop an untaken reference immediately. Count from callback entry against one monotonic two-second deadline for a held window. Sample fences and write diagnostics outside the ticket mutex. A driver still wedged after the deadline is an open failure.
+- **Check:** `test_android_window_wait.py` covers both sides of the handoff, elapsed lock time, extra wakes and a contended fence diagnostic. `test_android_selftest_window.py` closes the graphics test before its worker starts.
+
+### Starting a game waits for a provider or an old save
+
+- **Symptom:** The screen stops responding at Play, including on a start after a previous save or a game opened from a document picker.
+- **Cause:** The main thread opened the pack, checked the compiler lease, opened a provider descriptor, recovered the save and could copy and verify every file of an older save. The same call opened the log and installed the native environment. Even the nonblocking lease attempt had to visit storage and query other processes.
+- **Fix:** `GameStart` keeps the checked pack across driver and shader checks. The file worker acquires the cache, then opens the selected image and save only after those checks. It prepares the environment and log. The resumed screen alone calls `Native.start` to hand over the current window and launch the host thread. If the screen went away, cleanup on the same worker releases the unused descriptors. The periodic CPU placement scan also runs there.
+- **Check:** `test_android_startwork` holds the document provider across Home, a destroyed screen and a save-lock error. Only the resumed activity starts the game. `test_android_gametask` also checks returning before the shader check finishes.
+
+### Back or a helper result during game library loading
+
+- **Symptom:** A game or the graphics test can stop answering while its first screen opens. Returning to a stopped game can also stall the screen.
+- **Cause:** Activity creation wrote the exit record, read the game profile and loaded two shared libraries on the main thread. Restoring a stopped game read its previous log and asked Android for the exit history there too. None has a deadline.
+- **Fix:** `GameWork` serializes these operations. Only a live screen registers a surface after the host loads. A running host attaches immediately. A helper result that arrives first is saved and consumed once. The worker writing a deliberate stop orders the write after any run record already in progress.
+- **Check:** `test_android_startwork` holds up the worker while the screen closes, checks an error return and delivers a helper result before and after loading.
+
+### Pause waits for phone or controller sensors to disconnect
+
+- **Symptom:** the game screen stalls when a controller leaves, the display goes dark or a game quickly pauses and resumes.
+- **Cause:** phone motion joined the sensor thread from the activity. Its 200 ms poll timeout put no limit on sensor service calls during registration and shutdown. A gamepad sent its samples on a handler thread but discovered and registered its sensors on the main thread.
+- **Fix:** `input_android.c` gives the phone looper a single owner for the process. Stop cancels polling and clears shake input. A new start waits on that thread for the previous event queue to close. `PadMotion` posts discovery, listener changes and release to its own sensor looper, including requests made before the looper is ready.
+- **Check:** `t_android_joypair` delays shutdown and fails if two queues overlap. `test_android_padsensors.py` holds controller teardown while the activity requests motion again and checks the registration order and thread.
+
+### Home, Pause or an audio change waits for the game or driver
+
+- **Symptom:** the game screen stops answering during a call, a headset change, Home or a quick return.
+- **Cause:** suspension had a two-second UI wait per event. The deadline excluded acquisition of the lifecycle mutex. Resume kept it through a thread scan, guest and graphics calls and audio restart. Focus and route callbacks could wait for audio streams to close and open on the main thread. These waits had no common bound.
+- **Fix:** `runtime/shell/launcher.c` sends lifecycle, interruption and route changes in order to the lifecycle thread. Its queue lock covers bookkeeping only. Releasing buttons stays ahead of the next press and a new screen reads the requested Pause immediately. A final save or game exit on a worker still waits for its change. During an exit section the lifecycle thread remains free to silence background audio.
+- **Check:** `t_android_joypair` models slow audio and graphics, a quick return, Pause and Continue, and an exit section with and without the screen. The UI can deliver the next event while the drivers are busy. Focus still passes through Background before Resume.
+
+### Stop holds the game window open during a pipeline cache save
+
+- **Symptom:** leaving a game keeps the last window unresponsive, especially with a large cache.
+- **Cause:** the final main-handler callback joined the background step for up to three seconds. Recording a deliberate stop also took the unfinished-shader lock and wrote to storage on the caller's thread. These waits added to the window and lifecycle waits.
+- **Fix:** `ExitWatch.stopped` records the exit once on its own thread. After the cover leaves and the record is complete, `RunGuard.saveBeforeEnd` runs the graphics drain and save on a worker. Completion or the existing three-second cache deadline ends the process once. The deadline only covers the optional pipeline snapshot. The game's exit request remains separate.
+- **Check:** `test_android_gametask.py` holds the record open, blocks the save and delivers completion and the deadline in both orders. The caller can continue while the save runs.
+
 ## Thread creation and cores
 
 ### Publishing a new thread's scheduler fields

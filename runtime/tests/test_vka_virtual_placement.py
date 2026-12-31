@@ -44,6 +44,8 @@ static struct { int vkQueueBindSparse; } vk = {1};
 static int x_fd = 1, placed = 1, remaps, exports, fd_probes;
 #define vka_fd_enabled() 1
 #define vka_fd_probe(...) (fd_probes++, exports)
+#define vka_alias_probe(...) (fd_probes++, exports)
+#define x_ahb 0
 #define vka_guest_remap_probe(...) (remaps)
 static void device(int turnip, int sparse, int remap, int fd) {
     memset(&V, 0, sizeof V); fd_probes = 0; remaps = remap; exports = fd;

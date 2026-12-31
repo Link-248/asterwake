@@ -134,6 +134,21 @@ public final class Readiness {
         return requirements(facts, all);
     }
 
+    private static boolean alias(Map<String, String> facts, Req r) {
+        return "1".equals(facts.get("memory.fdAlias")) && compare("1", r.min) >= 0 &&
+                (r.fact.equals("ext.VK_EXT_map_memory_placed") || r.fact.equals("feature.memoryMapPlaced") || r.fact.equals("ext.VK_KHR_map_memory2"));
+    }
+
+    private static boolean failedRemap(Map<String, String> facts, Req r) {
+        return r.fact.equals("feature.memoryMapPlaced") && "0".equals(facts.get("memory.placedUsable"));
+    }
+
+    /** The same comparisons for the report and the driver picker, without building UI strings in a compiler. */
+    static boolean meets(Map<String, String> facts, Req r) {
+        String value = facts.get(r.fact);
+        return alias(facts, r) || !failedRemap(facts, r) && value != null && compare(value, r.min) >= 0;
+    }
+
     /** The library screen checks the host once and each selected build's own rows separately. */
     public static List<Check> requirements(Map<String, String> facts, List<Req> all) {
         List<Check> out = new ArrayList<>();
@@ -157,18 +172,17 @@ public final class Readiness {
             String key = r.fact + " " + r.min + " " + r.title;
             if (seen.contains(key)) continue;   // the same requirement twice (the host's and a profile's)
             seen.add(key);
-            if ("1".equals(facts.get("memory.fdAlias")) && compare("1", r.min) >= 0 &&
-                    (r.fact.equals("ext.VK_EXT_map_memory_placed") || r.fact.equals("feature.memoryMapPlaced") || r.fact.equals("ext.VK_KHR_map_memory2"))) {
+            if (alias(facts, r)) {
                 out.add(new Check(r.title, Status.PASS, Words.s("ready_guest_address_memory_is_available", "Guest-address memory is available through a tested exported-memory alias (memory.fdAlias=1)."), null));
                 continue;
             }
             // Placed maps the driver reports, but whose remap of a guest buffer failed (the host's probe, vka_remap_probe.h: PanVK on Mali refuses every one): unusable
-            if (r.fact.equals("feature.memoryMapPlaced") && "0".equals(facts.get("memory.placedUsable"))) {
+            if (failedRemap(facts, r)) {
                 out.add(new Check(r.title, Status.FAIL, Words.s("ready_placed_remap_test_failed", "The driver reports placed memory maps, but its guest-buffer remap test failed: %1$s", String.valueOf(facts.get("memory.placedProbe"))), "driver", r.fact));
                 failed.add(r.fact); failed.add("title " + r.title);
                 continue;
             }
-            boolean ok = have != null && compare(have, r.min) >= 0;
+            boolean ok = meets(facts, r);
             if (ok) out.add(new Check(r.title, Status.PASS, Words.s("ready_value_pass", "Present (%1$s %2$s, needs %3$s).", label(r.fact), have, r.min), null));
             else {
                 if (r.required) { failed.add(r.fact); failed.add("title " + r.title); }

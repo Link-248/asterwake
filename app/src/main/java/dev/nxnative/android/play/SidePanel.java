@@ -452,7 +452,7 @@ public final class SidePanel extends FrameLayout {
         padDialog(dialog().setTitle(Tx.s(R.string.game_stop_the_game_2)).setMessage(Tx.s(R.string.game_the_game_ends_unsaved_progress))
                 .setPositiveButton(Tx.s(R.string.common_stop), (d, w) -> {
                     if (act instanceof GameActivity) { ((GameActivity) act).stop(); return; }   // its screen and task go, and the process with them (GameActivity.endProcess)
-                    Native.note("stopped by the user"); ExitWatch.stopped(); android.os.Process.killProcess(android.os.Process.myPid());
+                    Native.note("stopped by the user"); ExitWatch.stopped().thenRun(() -> android.os.Process.killProcess(android.os.Process.myPid()));
                 })
                 .setNegativeButton(Tx.s(R.string.game_keep_running), null).show());
     }

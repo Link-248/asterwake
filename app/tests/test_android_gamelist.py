@@ -696,7 +696,7 @@ class EditionSave {
     }
     ''' + part('UpdateBackupUi', 'static List<UpdateBackup.Item> items(', 'private static String label(') + '''
     static String play(Pack pack, String id) throws IOException {
-        ''' + part('GameActivity', 'String saveId = ', '\n') + '''
+        ''' + 'String ' + part('GameStart', 'saveId = pack', '\n') + '''
         return saveId;
     }
     static String slot(File dir) throws IOException { return Files.readString(new File(dir, "slot").toPath()); }

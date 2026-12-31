@@ -707,6 +707,11 @@
     <string name="game_save_copied_to_app">تم نسخ الحفظ لديك إلى تخزين التطبيق (%1$s). يبقى المجلد القديم %2$s كما كان.</string>
     <string name="err_save_record">تعذّر تسجيل الحفظ في %1$s</string>
     <string name="game_save_copy_failed">تعذّر نسخ الحفظ لديك إلى تخزين التطبيق (%1$s). سيُستخدم في هذا التشغيل من مكانه، %2$s.</string>
+    <string name="game_driver_device">لم يعثر برنامج التشغيل المحدد على شريحة الرسومات. سيُستخدم %1$s.</string>
+    <string name="game_driver_load">تعذّر تحميل برنامج تشغيل الرسومات المحدد. سيُستخدم %1$s.</string>
+    <string name="game_driver_stopped">توقف برنامج تشغيل الرسومات المحدد عند بدء التشغيل. سيُستخدم %1$s.</string>
+    <string name="game_driver_missing_feature">يفتقر برنامج تشغيل الرسومات المحدد إلى ميزة تحتاجها اللعبة. سيُستخدم %1$s.</string>
+    <string name="game_driver_none">لا يستطيع أي من برامج تشغيل الرسومات المثبتة بدء هذه اللعبة. تحقق من وجود تحديث للنظام أو لبرنامج تشغيل الرسومات.</string>
     <string name="game_name_checking_gpu">%1$s: جارٍ فحص GPU في هذا الهاتف…</string>
     <string name="game_details_also_in_readiness">التفاصيل متوفرة أيضًا في الإعدادات › هل يناسب هذا الهاتف؟.</string>
     <string name="game_name_starting">%1$s: جارٍ البدء…</string>

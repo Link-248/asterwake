@@ -10,8 +10,6 @@ import dev.nxnative.android.library.SaveMigrate;
 import dev.nxnative.android.library.SaveStore;
 import dev.nxnative.android.settings.Prefs;
 
-import android.widget.Toast;
-
 import java.io.File;
 import java.io.IOException;
 
@@ -97,12 +95,12 @@ public final class SaveChoice {
         switch (r.state) {
             case COPIED:
                 saveNote = "copied once from " + old + " (" + r.copied.files + " files, " + SaveStore.size(r.copied.bytes) + ", checked); that folder is kept as it was";
-                Toast.makeText(act, Tx.s(R.string.game_save_copied_to_app, app, old), Toast.LENGTH_LONG).show();
+                act.showStartupWarning(Tx.s(R.string.game_save_copied_to_app, app, old));
                 return app;
             case FAILED:
                 if (SaveMigrate.hasSave(app, true)) throw new IOException(r.message);   // never play another copy after possible publication
                 saveNote = "not copied into the app's storage (" + r.message + "): this start plays the save in " + old + "; the next start tries again";
-                Toast.makeText(act, Tx.s(R.string.game_save_copy_failed, r.message, old), Toast.LENGTH_LONG).show();
+                act.showStartupWarning(Tx.s(R.string.game_save_copy_failed, r.message, old));
                 return old;
             default:   // the app has a save already, or there is none to copy
                 return app;

@@ -8,6 +8,45 @@
 #define VKA_DRIVERPATH_H
 #include <stddef.h>
 #include <string.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <unistd.h>
+
+// Readiness may now reject a driver before the game starts. Reuse the checked loader only for the same request.
+// Retain old namespaces until process exit, since a driver can still have threads executing inside its library.
+typedef struct { int tried; char request[PATH_MAX], revision[PATH_MAX]; void *lib; } vkdp_loader;
+static inline void *vkdp_open(vkdp_loader *state, const char *request, const char *revision, void *(*load)(void)) {
+    if (!request || !strcmp(request, "system")) request = "";
+    if (!state->tried || strcmp(request, state->request) || strcmp(revision, state->revision)) {
+        size_t len = strlen(request);
+        size_t size = strlen(revision);
+        state->tried = len < sizeof state->request && size < sizeof state->revision;
+        if (state->tried) {
+            memcpy(state->request, request, len + 1);
+            memcpy(state->revision, revision, size + 1);
+        }
+        state->lib = load();
+    }
+    return state->lib;
+}
+
+// DriverChoice checks this private file under the same process lock on the next start. The first byte survives
+// process death even if the fault is in a library constructor, before the game's crash handler is installed.
+static inline int vkdp_begin(const char *path) {
+    if (!path || !*path) return -1;
+    int fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return -1;
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    if (fcntl(fd, F_SETLK, &lock) || pwrite(fd, "+", 1, 0) != 1) { close(fd); return -1; }
+    return fd;
+}
+static inline void vkdp_finish(int fd, const char *path, int ok) {
+    if (fd < 0) return;
+    if (ok) { ftruncate(fd, 0); unlink(path); }
+    else pwrite(fd, "!", 1, 0);
+    close(fd);
+}
+
 
 // 1 when a line of /proc/self/maps (n bytes, no newline) maps the library <folder>/<name>: its path ends with "/<folder>/<name>". The folder is matched by its last
 // component only, since the kernel writes the path it resolved (the launcher's /data/user/0/<app>/files/gpu_drivers/X is /data/data/<app>/files/gpu_drivers/X there)

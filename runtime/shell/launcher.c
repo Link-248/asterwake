@@ -51,35 +51,41 @@ static void cpu_line(const char *what) {
     else LOGQ(perf, "[lifecycle] %s: threads' CPU since the process started %.2f s (%d threads)%s%s", what, (double)total / hz, threads, tlen ? "; busiest: " : "", tl);   // the first line: no earlier reading
     memcpy(g_cpu, cur, (size_t)n * sizeof cur[0]); g_ncpu = n; g_cpu_at = now;
 }
-// Suspending waits for the submit or present under way and for the GPU, and saves the pipeline cache: seconds on a busy phone. The events come on the app's UI thread, which Android
-// reports as not responding after 5 s, so a thread of its own does the work and the UI thread waits g_lc_ui_ms for it at most (as nxhost_set_window does). The events only say
-// what is wanted: a return before the suspend is through is seen when it ends, and undone then.
-static int g_lc_ui_ms = 2000;
-static int g_lc_busy, g_lc_up; static const char *g_lc_why; static pthread_cond_t g_lc_cv = PTHREAD_COND_INITIALIZER;
-static int susp_want(void) { return !g_ending && (g_bg || g_pause); }
-static void suspend_step(void) {   // g_lc_mu held, let go while the graphics drain
-    int on = g_susp = susp_want(); const char *why = g_lc_why;
+// Only this worker changes the applied state. No lifecycle lock may span a guest callback, driver call or file read.
+static void suspend_apply(const char *why) {
+    int on = !g_ending && (g_bg || g_pause);
+    if (on == g_susp) return;
+    g_susp = on;
     if (!on) {
         cpu_line(why);
         crash_watch_hold(0); dm_guest_suspend(0); dm_gfx_suspend(0); guest_clock_freeze_for(1, 0); audio_apply(); dm_focus_set(2);
         if (g_resumed) dm_focus_set(1);
-        return;
+    } else {
+        dm_focus_set(2); dm_focus_set(3); audio_apply(); guest_clock_freeze_for(1, 1);
+        dm_gfx_suspend(1); dm_guest_suspend(1); crash_watch_hold(1);
+        cpu_line(why);
     }
-    g_lc_busy = 1;
-    dm_focus_set(2); dm_focus_set(3); audio_apply(); guest_clock_freeze_for(1, 1);
-    pthread_mutex_unlock(&g_lc_mu);
-    dm_gfx_suspend(1); dm_guest_suspend(1); crash_watch_hold(1);
-    cpu_line(why);
-    pthread_mutex_lock(&g_lc_mu);
-    g_lc_busy = 0; pthread_cond_broadcast(&g_lc_cv);
 }
-static void *suspend_thread(void *u) {
-    (void)u; pthread_mutex_lock(&g_lc_mu);
-    for (;;) {
-        while (susp_want() == g_susp) pthread_cond_wait(&g_lc_cv, &g_lc_mu);
-        suspend_step(); pthread_cond_broadcast(&g_lc_cv);
+enum { LC_INTERRUPT = 8, LC_FOCUS, LC_ROUTE, LC_EXIT_BEGIN, LC_EXIT_END };
+static void lifecycle_step(int ev) {
+    switch (ev) {
+    case 0: g_resumed = 0; if (!g_susp) dm_focus_set(2); dm_haptics_suspend(DM_HAPTICS_INACTIVE, 1); break;
+    case 1: g_bg = 1; if (g_ending) audio_apply(); suspend_apply(g_pause ? "background (paused)" : "background"); break;
+    case 2: g_bg = 0; suspend_apply("foreground"); if (g_pause) LOGQ(launch, "[lifecycle] foreground, paused: the game waits for a tap"); break;
+    case 3: g_resumed = 1; dm_haptics_suspend(DM_HAPTICS_INACTIVE, 0); if (!g_susp) dm_focus_set(1); break;
+    case 4: if (!g_pause) { g_pause = 1; suspend_apply("paused"); } break;
+    case 5: if (g_pause) { g_pause = 0; suspend_apply("continued"); } break;
+    case LC_INTERRUPT: case LC_FOCUS:
+        if (g_intr != (ev == LC_INTERRUPT)) {
+            g_intr = ev == LC_INTERRUPT;
+            LOGQ(audio, "audio: %s", g_intr ? "focus lost (interruption)" : "focus back");
+            audio_apply(); dm_haptics_suspend(DM_HAPTICS_INTERRUPTED, g_intr);
+        }
+        break;
+    case LC_ROUTE: LOGQ(audio, "audio: the output device changed, opening the streams again"); dm_audio_reset(); break;
+    case LC_EXIT_BEGIN: g_pause = 0; g_ending = 1; suspend_apply("exit request"); audio_apply(); break;
+    case LC_EXIT_END: g_ending = 0; suspend_apply("exit request over"); break;
     }
-    return NULL;
 }
 static int ui_thread(void) {
 #ifdef __APPLE__
@@ -88,55 +94,78 @@ static int ui_thread(void) {
     return gettid() == getpid();
 #endif
 }
-static void suspend_apply(const char *why) {   // g_lc_mu held
-    g_lc_why = why;
-    if (!g_lc_up) { pthread_t t; if (!pthread_create(&t, NULL, suspend_thread, NULL)) { pthread_detach(t); g_lc_up = 1; } }
-    if (!g_lc_up) { if (susp_want() != g_susp) suspend_step(); return; }
-    pthread_cond_broadcast(&g_lc_cv);
-    int ui = ui_thread();
-    struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
-    dl.tv_sec += g_lc_ui_ms / 1000; dl.tv_nsec += g_lc_ui_ms % 1000 * 1000000l; if (dl.tv_nsec >= 1000000000l) { dl.tv_sec++; dl.tv_nsec -= 1000000000l; }
-    while (g_lc_busy || susp_want() != g_susp) {
-        if (!ui) pthread_cond_wait(&g_lc_cv, &g_lc_mu);
-        else if (pthread_cond_timedwait(&g_lc_cv, &g_lc_mu, &dl)) { LOG("[lifecycle] %s: the graphics take longer than %d ms to stop; it goes on without the app's UI thread", why, g_lc_ui_ms); return; }
-    }
-}
-void nxhost_audio_interrupt(bool on) {
+
+// A quick Home and return must still deliver Background before Resume. Queue the changes in order, including
+// focus and route changes. Only a non-UI caller (exit request, final cache save) needs to wait for its ticket.
+typedef struct lc_event { int ev; struct lc_event *next; } lc_event;
+static lc_event *g_lc_head, *g_lc_tail;
+static pthread_cond_t g_lc_cv = PTHREAD_COND_INITIALIZER;
+static uint64_t g_lc_sent, g_lc_done;
+static int g_lc_up, g_lc_pause;
+static void *lifecycle_thread(void *arg) {
+    (void)arg;
     pthread_mutex_lock(&g_lc_mu);
-    if (g_intr != on) { g_intr = on; LOGQ(audio, "audio: %s", on ? "focus lost (interruption)" : "focus back"); audio_apply(); dm_haptics_suspend(DM_HAPTICS_INTERRUPTED, on); }
+    for (;;) {
+        while (!g_lc_head) pthread_cond_wait(&g_lc_cv, &g_lc_mu);
+        lc_event *item = g_lc_head;
+        g_lc_head = item->next;
+        if (!g_lc_head) g_lc_tail = NULL;
+        pthread_mutex_unlock(&g_lc_mu);
+        lifecycle_step(item->ev);
+        free(item);
+        pthread_mutex_lock(&g_lc_mu);
+        g_lc_done++;
+        pthread_cond_broadcast(&g_lc_cv);
+    }
+    return NULL;
+}
+static void lifecycle_post(int ev) {
+    lc_event *item = malloc(sizeof *item);
+    if (!item) { LOG("[RED] lifecycle: no memory for event %d", ev); return; }
+    *item = (lc_event){.ev = ev};
+    pthread_mutex_lock(&g_lc_mu);
+    if (!g_lc_up) {
+        pthread_t t; int err = pthread_create(&t, NULL, lifecycle_thread, NULL);
+        if (err) {
+            pthread_mutex_unlock(&g_lc_mu); free(item);
+            LOG("[RED] lifecycle: cannot start worker (%d)", err);
+            return;
+        }
+        pthread_detach(t); g_lc_up = 1;
+    }
+    if (ev == 4) g_lc_pause = 1;
+    if (ev == 5 || ev == LC_EXIT_BEGIN) g_lc_pause = 0;
+    uint64_t ticket = ++g_lc_sent;
+    if (g_lc_tail) g_lc_tail->next = item; else g_lc_head = item;
+    g_lc_tail = item;
+    pthread_cond_broadcast(&g_lc_cv);
+    if (ev == LC_EXIT_BEGIN || ev == LC_EXIT_END || !ui_thread()) while (g_lc_done < ticket) pthread_cond_wait(&g_lc_cv, &g_lc_mu);
     pthread_mutex_unlock(&g_lc_mu);
 }
-void nxhost_audio_route_changed(void) { LOGQ(audio, "audio: the output device changed; opening the streams again"); dm_audio_reset(); }
+void nxhost_audio_interrupt(bool on) { lifecycle_post(on ? LC_INTERRUPT : LC_FOCUS); }
+void nxhost_audio_route_changed(void) { lifecycle_post(LC_ROUTE); }
 void nxhost_audio_volume(float gain) { dm_audio_set_volume(gain); }
 void nxhost_lifecycle(int ev) {
-    if (ev == 6) {   // Stop can arrive while a suspend is draining graphics.
+    if (ev == 6) {   // ExitWatch records a deliberate stop off the main thread, even during a graphics drain.
         extern void vka_pso_clean_exit(void), vka_sup_report(void), vka_atlas_report(void);
         vka_pso_clean_exit();
         vka_sup_report();
         vka_atlas_report();
         return;
     }
-    if (ev == 7) {   // the player's Stop, or the game swiped out of Recents: a game inside an exit request section runs on until it has finished (15 s, as the console waits)
+    if (ev == 7) {   // The exit worker waits for the game. The lifecycle worker still receives Home and audio changes.
         if (!dm_exit_section()) return;
-        pthread_mutex_lock(&g_lc_mu); g_pause = 0; g_ending = 1; suspend_apply("exit request"); audio_apply(); pthread_mutex_unlock(&g_lc_mu);
+        lifecycle_post(LC_EXIT_BEGIN);
         dm_exit_request(15000);
-        pthread_mutex_lock(&g_lc_mu); g_ending = 0; suspend_apply("exit request over"); pthread_mutex_unlock(&g_lc_mu);   // in the background it stops again, which saves the pipeline cache
+        lifecycle_post(LC_EXIT_END);
         return;
     }
-    pthread_mutex_lock(&g_lc_mu);
-    switch (ev) {
-    case 0: g_resumed = 0; nxin_release(); if (!g_susp) dm_focus_set(2); dm_haptics_suspend(DM_HAPTICS_INACTIVE, 1); break;   // onPause
-    case 1: g_bg = 1; if (g_ending) audio_apply(); suspend_apply(g_pause ? "background (paused)" : "background"); break;                                    // onStop
-    case 2: g_bg = 0; suspend_apply("foreground"); if (g_pause) LOGQ(launch, "[lifecycle] foreground, paused: the game waits for a tap"); break;   // onStart
-    case 3: g_resumed = 1; dm_haptics_suspend(DM_HAPTICS_INACTIVE, 0); if (!g_susp) dm_focus_set(1); break;                     // onResume
-    case 4: if (!g_pause) { g_pause = 1; nxin_release(); suspend_apply("paused"); } break;                                   // Pause (the in-game panel, or the return)
-    case 5: if (g_pause) { g_pause = 0; suspend_apply("continued"); } break;                                                    // the tap that continues
-    default: LOG("[RED] nxhost_lifecycle: unknown event %d", ev);
-    }
-    pthread_mutex_unlock(&g_lc_mu);
+    if (ev < 0 || ev > 5) { LOG("[RED] nxhost_lifecycle: unknown event %d", ev); return; }
+    if (ev == 0 || ev == 4) nxin_release();   // before a returning screen can send the next button press
+    lifecycle_post(ev);
 }
 int nxhost_paused(void) {
-    pthread_mutex_lock(&g_lc_mu); int p = g_pause; pthread_mutex_unlock(&g_lc_mu);
+    pthread_mutex_lock(&g_lc_mu); int p = g_lc_pause; pthread_mutex_unlock(&g_lc_mu);
     return p;
 }
 

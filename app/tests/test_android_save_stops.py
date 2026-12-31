@@ -325,7 +325,7 @@ def sources():
     for key, name, start, end in pieces:
         code = section(name, start, end).replace('GameEnv.mkdirs(', 'mkdirs(')
         # Remove only the Android notification calls.
-        code = re.sub(r'(?m)^ *Toast\.makeText.*$', '', code)
+        code = re.sub(r'(?m)^ *act\.showStartupWarning.*$', '', code)
         offset = read(name).split(start, 1)[0].count('\n')
         j = j.replace('@' + key + '@',
                       instrument(name, code, offset))

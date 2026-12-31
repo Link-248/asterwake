@@ -42,6 +42,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -88,6 +89,7 @@ public final class ExitWatch {
     }
 
     private static synchronized void begin() {
+        if (stopping.get()) return;   // Back before the file worker opened the record
         String pid = Integer.toString(android.os.Process.myPid()), start = Long.toString(System.currentTimeMillis());
         runKey = ExitNotice.runKey(pid, start);
         owned = true;
@@ -112,12 +114,23 @@ public final class ExitWatch {
     public static void baseOnly() { if (owned) append(recordFile, "base_only=1\n"); }
 
     /** The player stopped the game (Stop, Back at a start that cannot go on, the game's screen gone for good): no notice. Written once per process */
-    private static boolean stoppedOnce;
-    public static synchronized void stopped() {
-        if (stoppedOnce) return;
-        stoppedOnce = true;
+    private static final AtomicBoolean stopping = new AtomicBoolean();
+    private static final CompletableFuture<Void> recorded = new CompletableFuture<>();
+
+    private static synchronized void recordStop() {
         if (owned && recordFile != null) append(recordFile, "state=stopped\n");
-        Native.stopping();
+    }
+
+    public static CompletableFuture<Void> stopped() {
+        if (stopping.compareAndSet(false, true)) {
+            new Thread(() -> {
+                try {
+                    recordStop();
+                    Native.stopping();   // may wait for a compiler writing the unfinished-shader record
+                } finally { recorded.complete(null); }
+            }, "end-record").start();
+        }
+        return recorded;
     }
 
     private static void shown(Context c, Map<String, String> rec) {

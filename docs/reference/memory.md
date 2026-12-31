@@ -567,6 +567,39 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** whether a 64 KiB or 32 MiB test map works on a Mali-G77 (the first log with the test lines tells); a fallback when the maps fail (the exported-memory alias, `vka_fd_alias.h`, is tried only when the extension is not advertised: a PanVK that fails placed maps might export memory, not known; `DM_VK_FD_ALIAS=1` does not force it while placed is on); the readiness check does not make the test map for an advertised extension (it passes on such a phone).
 - **Found on:** [Pokémon Pokopia](../../titles/0400A3A01EE4C000/README.md#android) (v655360, v0.2.7 and v0.3.40) on a Motorola Edge 40 (Mali-G77 MC9, Android 15), [#92](https://git.eden-emu.dev/moceure/BananaNative/issues/92): `placed map -5` for every pool with JimVulkan PanVK Mesa 27.0.0-devel, faux123 v1.1.4 and FristOneRR v3.7.0.
 
+### Arm's own Mali driver: the GPU sees none of the game's memory (Android)
+
+- **Symptom:** (Android, a Mali GPU on the system's driver, most MediaTek phones) sound and input work and nothing is drawn. The log has `[RED] vk: no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool` and `draws and dispatches are off (no placed guest memory …)`; the readiness check fails for placed memory.
+- **Cause:** the driver has no placed maps, and it can only import memory (`VK_KHR_external_memory_fd` is there, but nothing is exportable: buffers with an opaque fd are refused, a dma-buf fd comes back as -1). So neither way of putting Vulkan memory at the game's addresses worked.
+- **Fix:** general: memory comes from Android instead (`runtime/vulkan/vka_ahb_alias.c`). An `AHardwareBuffer` of the blob format is imported into Vulkan and its dma-buf is mapped at the guest address, from there on like exported memory (`vka_fd_alias.h`). Tried only after placed maps and exported memory have failed. A probe picks the kind: a cached buffer where the GPU's and the CPU's accesses stay in step, else an uncached one.
+- **Check:** the log says `exported guest memory alias: on (…; shared buffers: cached: …; uncached: works; …)`. Mali-G715 (Tensor G4, driver r54p3, 2026-12-30, a program of its own): cached buffers lose most words of a small exchange, uncached ones none, from 4 KiB to 1 GiB; the CPU reads those at 0.2 to 0.5 GB/s.
+- **Open:** reads of uncached memory cost the CPU time: copying textures out of it and games that read their pools are slower than with a driver that has placed maps. Which kind MediaTek's chips get is not known.
+- **Found on:** nine player reports, all of them MediaTek phones and tablets on the system's driver.
+
+### A shared buffer works at Play and fails the same check at Prepare (Android)
+
+- **Symptom:** the GPU can use shared Android buffers in a game, but the shader capture or GPU preparation process reports zero words received from the GPU. On a device whose first queue family only binds sparse memory, even Readiness can reject a working buffer.
+- **Cause:** capture and preparation remove the command buffers from game submissions. That removed the probe's fill and copy too. Readiness also made its temporary device on queue family zero, which need not accept transfers.
+- **Fix:** the probe submits its own transfers directly on the same graphics and compute family the replay selects. Game submissions during shader work remain empty.
+- **Check:** `runtime/vulkan/tests/t_alias.c` gives the probe an empty submission wrapper and a working device queue in the third family. It also checks that a device losing the writes still fails.
+
+### No guest memory despite a working export or Android buffer (Android)
+
+- **Symptom:** the driver cannot remap a guest pool. The check then finds no usable alias although the driver supports sharing buffers. On a 16 KiB system even a working mapping can fail the protection test.
+- **Cause:** Vulkan reports buffer export support per handle type and usage. Only opaque handles were tried. Replay also left the Android buffer extension off on some devices advertising placed maps, before knowing whether a remap worked. Both alias probes protected a page at offset 4096, which can fall inside the first host page.
+- **Fix:** after an opaque export fails, try an advertised dma-buf export with the guest usage. Require coherent, host-visible memory, a fixed mapping, the same bytes through both CPU mappings and an exchange with the GPU. Keep the successful type for new and joined pools. Enable the Android buffer extension with its foreign queue dependency wherever available and try those imports last. Use a host page for the protection test.
+- **Check:** `runtime/vulkan/tests/t_alias.c` exercises separate handle types, a lost transfer, fallback to Android buffers and allocation with the chosen type. On a phone compare `memory.fdAliasProbe` with the method the replay logs.
+- **Open:** a separate copy cannot replace these mappings in general. A game can write a mapped pool while work is queued and read a GPU result through the same address after a fence. A snapshot at registration loses both updates.
+
+### A GPU without BC textures: most textures empty (Android)
+
+- **Symptom:** (Android, Mali and PowerVR GPUs on the system's driver) shapes are drawn without their textures, black or in one color. The log has `NVN format … has no Vulkan format on this device (VkFormat 131 to 146)`; the readiness file says `feature.textureCompressionBC=0`.
+- **Cause:** most Switch textures are block-compressed (BC1 to BC7), and those GPUs only have ASTC and ETC2.
+- **Fix:** general: `runtime/vulkan/vka_bcsoft.c` makes such an image in a plain format and decodes what is copied into it on the GPU (`vka_bc_decode.comp`, one invocation a block). It sits under the renderer, so uploads, views and copies stay as they are. Installed only where the GPU lacks the formats; `DM_VK_BC_DECODE=1` uses it anywhere, to test it.
+- **Check:** `runtime/tests/test_vka_bc.py` compares the shader's own source with `third_party/bc_decoder`. The log says `BC textures are decoded into plain ones when they are loaded`.
+- **Open:** textures take two to eight times the memory. Blocks cannot be copied out of such an image again (said once in the log).
+- **Found on:** the Pixel 9 Pro's own driver, beside the reports of the entry above.
+
 ### A log line inside a placed-memory swap stops every thread (Android)
 
 - **Symptom:** on the phone a game stops for good, not crashed: no more frames, and the log stops in the middle of the frame statistics (no audio lines, no control lines, no watchdog line either).

@@ -74,7 +74,7 @@ class Library {
     static Result run(boolean stale) {
         StringBuilder facts=new StringBuilder("gpu.name=device\nextra="+extra+"\noptional="+optional+"\n");
         for (Readiness.Req r:Readiness.HOST) facts.append(r.fact+"="+r.min+"\n");
-        return collect(new Context(),facts.toString(),stale);
+        return collect(new Context(),facts.toString(),stale,null);
     }
     public static void main(String[] args) throws Exception {
         String one=Profile.all().get(0).titleId, two=Profile.all().get(1).titleId, generic="0400AAAA00006000";
@@ -84,7 +84,7 @@ class Library {
         case "empty":
             r=run();
             check(r.sections.size()==2 && r.summary.contains("ready_no_games") && r.level==0,"empty library: "+r.summary);
-            r=collect(new Context(),"error=driver",false);
+            r=collect(new Context(),"error=driver",false,null);
             check(r.level==2 && r.summary.contains("ready_no_games"),"phone failure with no games");
             break;
         case "selected":
@@ -124,9 +124,13 @@ class Library {
             check(run().level==2,"real failure");
             GpuDriver.different=true; r=run();
             check(r.level==1 && r.summary.contains("ready_game_counts[0, 0, 0, 1]"),"wrong driver judged");
+            StringBuilder own=new StringBuilder("gpu.name=device\n");
+            for (Readiness.Req row:Readiness.HOST) own.append(row.fact+"="+row.min+"\n");
+            r=collect(new Context(),own.toString(),false,new GpuDriver.Info());
+            check(r.level==2 && r.report.contains("own"),"evaluate the actual fallback driver");
             GpuDriver.different=false;
             check(run(true).level==1,"stale driver judged");
-            r=collect(new Context(),"unchecked=timeout",false);
+            r=collect(new Context(),"unchecked=timeout",false,null);
             check(r.level==1 && r.verdict.contains("ready_incomplete"),"unchecked driver judged");
             break;
         case "moved":
