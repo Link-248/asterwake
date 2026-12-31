@@ -58,6 +58,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Validate the header, directory and member ranges, then scan each asset under one shared allowance and verify its checksum before accepting programs.
 - **Check:** `test_split_apf` mixes stored, zlib and LZ4 assets, checks amendments and isolates damaged members.
 
+### LSPK materials lose matched graphics stages
+
+- **Symptom:** A package contains both programs but the search misses a stage or its partner.
+- **Cause:** The file table is compressed at the end of the package. A material can compress its own stage directory again.
+- **Fix:** Read the version 13 single-volume directory and check each material's stage ranges and tags before pairing programs within that material.
+- **Check:** `test_split_lspk` checks mixed codecs, bad offsets and stage conflicts alongside a valid material.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
