@@ -1,5 +1,5 @@
 """File dispatch, streaming probes and whole-file fallback."""
-import scan_windows, split_config, struct, uepak, unmarked
+import raw_pieces, scan_windows, split_config, struct, uepak, unmarked
 from archive_fields import red, unreadable_why
 from bundle_members import BND2, MTARC, SCNE
 from decomp import LZ4_FRAME_MAGIC, ZSTD_MAGIC, gust_gz, ungzip, unsized, unzs, xnb_decompress, yaz0
@@ -17,15 +17,18 @@ from shader_archives import (CPK, CRA, DRP, SMASH_ARC, TTDAT, bea_shaders, cpk_s
                              mvgl_shaders, pkz_shaders, smash_arc_shaders, trinity_shaders, ttdat_shaders)
 from shader_blob import may_hold_shaders, scan_blob
 from shader_capcom import kpka_shaders, mtarc_file
+from shader_containers import chunked, read_container
 from shader_generic import GEN_STREAMS, gen_add, gen_more, generic_file
 from shader_glslc import glslc_shaders
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
 from shader_objects import phyre_shaders
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, uniq_keys, var_pairs
+from shader_rdhs import rdhs
 from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_shaders, heaps_file, idrk_shaders, iga_shaders,
                               kt_file, linkdata_shaders, nlg_shaders, pdat_shaders, snowdrop_file, vbf_shaders, vfs3_shaders)
 from shader_retro import retro_file
+from shader_tgp import tgp
 from shader_unity import unity_shaders
 from shader_unreal import UE_IO, UE_LEGACY, _PAKS, close_paks, ue3_file, ue_io_shaders, ue_legacy_shaders
 from shader_zip import zip_shaders
@@ -213,7 +216,9 @@ def stream_empty(stream, head, path):
     # gen_loose also probes indexed data, gen_unmarked raw deflate at offsets named in the first 64 bytes.
     # Defer any possible probe to the original scan, with its file and search budgets intact.
     if split_config.GENERIC and not texture:
-        if len(prefix) < min(size, 64) or head[:4] == b'HBH1' or next(unmarked.offsets(prefix, size), None) is not None: return False
+        if len(prefix) < min(size, 64) or head[:4] in (b'HBH1', b'FZLC', b'TGP0') or next(unmarked.offsets(prefix, size), None) is not None: return False
+        prefix += stream.read(unmarked.BACK - len(prefix))
+        if raw_pieces.possible(prefix, size, stream): return False
     # Read to EOF even for a texture so a short read or damaged frame still fails the scan.
     n, piece = len(prefix), prefix
     while True:
@@ -257,6 +262,12 @@ def scan_partition(path, rel, head, found, trees):
         scan_buffer(part, path, f'{rel}#STORED@{a:#x}', part[:16], found, trees)
     return rel, uniq_keys(found), var_pairs(found), trees
 
+CONTAINERS = (
+    rdhs,
+    tgp,
+    chunked,
+)
+
 def scan_buffer(d, path, rel, head, found, trees):
     if d[:4] == b'SHN!':
         found += shn_shaders(d, '/' + rel)
@@ -290,7 +301,10 @@ def scan_buffer(d, path, rel, head, found, trees):
         return rel, uniq_keys(found), var_pairs(found) | {(*x, 'prog') if len(x) == 2 else x for x in pairs}, trees
     elif whole_texture(d, len(d)):   # one whole texture file: 19 of Ocarina of Time's 25 GB, 70 % of the search's time
         return rel, {}, set(), {}
-    elif not may_hold_shaders(d):
+    if split_config.GENERIC:
+        extra = read_container(d, '/' + rel, found, CONTAINERS)
+        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
+    if not may_hold_shaders(d):
         if not split_config.GENERIC: return rel, {}, set(), {}
         gen_more(found, d, '/' + rel)   # no marker in its bytes: its streams may hold programs
     else:

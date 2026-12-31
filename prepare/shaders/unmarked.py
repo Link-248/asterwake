@@ -112,7 +112,7 @@ class Budget:
         self.look, self.marks, self.lengths = FILE_LOOK, FILE_MARKS, FILE_LENGTHS
         self.sequences = FILE_SEQUENCES
         self.programs, self.records = FILE_PROGRAMS, FILE_RECORD_BYTES
-        self.short = self.issue = self.parts = self.file_limit = None
+        self.short = self.issue = self.parts = self.file_limit = self.no_lengths = None
 
     def __enter__(self):
         self.short = self.issue = self.file_limit = None
@@ -122,7 +122,7 @@ class Budget:
 
     def __exit__(self, *exc):
         _file.reset(self.token)
-        self.token = None
+        self.token = self.no_lengths = None
 
     def track(self):
         if self.path is not None:
@@ -227,7 +227,7 @@ def lengths(d, lo, m, budget):
 _REVERSE = bytes(int(f'{i:08b}'[::-1], 2) for i in range(256))
 
 
-def deflate_start(d, at, size=None):
+def deflate_start(d, at, size=None, *, direct=False, continuation=False):
     """Necessary conditions on the first block header, without starting a decoder."""
     kind = d[at] >> 1 & 3
     if kind == 3: return False
@@ -244,12 +244,22 @@ def deflate_start(d, at, size=None):
             bits >>= 3
         return total == 128
     bits = int.from_bytes(d[at:at + 24], 'little') >> 3
+    used = 3 + 7   # fixed header and end-of-block code, plus the literal widths below
     for literals in range(min(18, len(d) - at - 3)):
         code = _REVERSE[bits & 255]
         if 48 <= code < 192 or code >= 200:
+            used += 8 + (code >= 200)
             bits >>= 8 + (code >= 200)
             continue
-        if code < 2: return not d[at] & 1   # end of a very short first block
+        if code < 2:
+            if not d[at] & 1: return True
+            if not literals: return continuation   # an empty frame can carry a pending tail forward
+            if not direct: return True
+            # A few literals alone cannot hold a program. A direct split needs
+            # another frame immediately after this one. Never probe past a sniff.
+            end = at + (used + 7) // 8
+            if end + 24 > len(d) and size is not None and len(d) < size: return True
+            return end + 5 <= len(d) and deflate_start(d, end, size, continuation=True)
         if code in (198, 199) or not literals: return False
         length = code >> 1 if code < 48 else code - 192 + 24
         bits >>= (7 if code < 48 else 8) + (0 if length == 29 else max(0, (length - 5) // 4))
@@ -267,7 +277,7 @@ def offsets(d, size=None):
     named = {v for v in words if v <= end and v not in (0, 8, 16)}
     for at in sorted(named | {0, 8, 16}) if named else (0, 8, 16):
         if at > end: continue
-        if (at + 24 > len(d) and len(d) < size) or deflate_start(d, at, size): yield at
+        if (at + 24 > len(d) and len(d) < size) or deflate_start(d, at, size, direct=True): yield at
 
 
 def inflate(d, at, budget, wbits=-15, zs=None):

@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import archive_fields, decomp, romfs, scan_cache, scan_files, scan_pool, scan_watch, shader_archives, shader_split, split_config, split_decoder, unmarked
 import nup
+from split_reader import native_digest
 
 INPUT_LIMIT = 8 << 20
 OUTPUT_LIMIT = 16 << 20
@@ -206,6 +207,7 @@ def search_tools():
     """A digest of the search itself: shader_split.py, this file and every module of the tools' folders they import, directly or not. A changed reader finds other shaders"""
     folders = (HERE, *(d for d in sorted(HERE.parent.iterdir()) if d.is_dir() and d.name != 'tests'), HERE.parents[1] / 'titles')
     done, todo, h = {}, [Path(__file__).stem, 'shader_split'], hashlib.sha256(sys.version.encode())
+    h.update(native_digest())
     while todo:
         name = todo.pop()
         path = next((p for d in folders if (p := d / f'{name}.py').is_file()), None)

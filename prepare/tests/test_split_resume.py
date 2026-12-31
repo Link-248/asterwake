@@ -40,6 +40,45 @@ class Resume(unittest.TestCase):
             r = scan_pool.pooled(scan_pool.InProcess(lambda: None, ()), jobs if jobs is not None else self.jobs, total, start, chunk, cache)
         return r, out.getvalue(), sf.call_count
 
+    def test_unchanged_digest_keeps_empty_but_new_reader_retries_it(self):
+        names = ['empty', 'full']
+        full = fake_scan(self.jobs[1])
+        c = scan_cache.ScanCache(self.d, 'first', jobs=names)
+        c.add(0, [('empty', {}, set(), {}), full])
+        c.flush()
+        with mock.patch.dict(os.environ, DM_SPLIT_MISSING='1'), contextlib.redirect_stdout(io.StringIO()):
+            same = scan_cache.ScanCache(self.d, 'first', jobs=names)
+            self.assertEqual(sorted(same.have), [0, 1])
+            updated = scan_cache.ScanCache(self.d, 'second', jobs=names[::-1])
+            self.assertEqual(updated.have, {0: full})
+
+    def test_both_caches_follow_the_packaged_reader(self):
+        import prepare_split
+        for read in (prepare_split.search_tools, lambda: scan_cache.scan_digest([], [])):
+            with self.subTest(read=read), mock.patch.dict(os.environ, NX_SPLIT_READER='first'):
+                before = read()
+                os.environ['NX_SPLIT_READER'] = 'second'
+                self.assertNotEqual(read(), before)
+
+    def test_both_caches_follow_native_readers(self):
+        import prepare_split, split_reader
+        folder = self.tmp / 'prepare/formats'
+        folder.mkdir(parents=True)
+        for name, override in [('cpk_crilayla.c', 'DM_CPK_LIB'), ('piece_lengths.c', 'DM_AES_LIB')]:
+            source = folder / name
+            lib = self.tmp / (name + '.so')
+            for read in (prepare_split.search_tools, lambda: scan_cache.scan_digest([], [])):
+                with (self.subTest(name=name, read=read), mock.patch.object(split_reader, 'REPO', self.tmp),
+                      mock.patch.dict(os.environ, {override: str(lib)})):
+                    source.write_bytes(b'first')
+                    lib.write_bytes(b'one')
+                    before = read()
+                    source.write_bytes(b'second')
+                    changed = read()
+                    self.assertNotEqual(changed, before)
+                    lib.write_bytes(b'two')
+                    self.assertNotEqual(read(), changed)
+
     def test_a_newer_version_reads_only_what_was_left_out(self):
         # a search that left a file out is finished by the version that can read it: the other files' results stay, also when the jobs have other numbers now
         def older(job): return (job[1], {}, set(), ('unreadable', 'x')) if job[1] == 'f20' else fake_scan(job)

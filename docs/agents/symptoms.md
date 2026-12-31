@@ -1129,6 +1129,13 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Shaders
 
+- The search reports a control section without code in an RDHS cache and skips compute work needed on the first frame. → [Compute records followed by metadata](../reference/shaders.md#compute-records-followed-by-metadata)
+- The search skips a single NVN program when four bytes separate the control section from its code. → [A length before each NVN section](../reference/shaders.md#a-length-before-each-nvn-section)
+- A TGP0 archive yields no shader programs and loose NHSHD members lack vertex and pixel pairs. → [Pixel variations in a shared LZ4 block](../reference/shaders.md#pixel-variations-in-a-shared-lz4-block)
+- Preparation spends time on assets full of small integers. When a file cannot be mapped, the scan reads all of it into memory even though its apparent pieces end early. → [Many small assets slow the search or force a whole-file allocation](../reference/shaders.md#many-small-assets-slow-the-search-or-force-a-whole-file-allocation)
+- A scan finds no stages in a file that stores the control and code together. → [An unversioned control lies next to its program](../reference/shaders.md#an-unversioned-control-lies-next-to-its-program)
+- The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect. → [A program crosses a compressed block boundary](../reference/shaders.md#a-program-crosses-a-compressed-block-boundary)
+- A fresh scan finds shaders that a resumed scan misses. → [A resumed search skips a file the new reader can open](../reference/shaders.md#a-resumed-search-skips-a-file-the-new-reader-can-open)
 - the split finds no shaders, and the RomFS is one huge file with a short name (`42`) whose bytes look random past a table at its start (magic `CRA.`). → [One scrambled archive indexed by the NRO](../reference/shaders.md#one-scrambled-archive-indexed-by-the-nro)
 - the split finds no shaders in `main` or RomFS, while reporting control sections in `main` with no code area. The game has `.sp4` resources and loose `.nvnbin` files rather than BNSH archives or whole GLSLC outputs. → [Sumo Ninty_NX shaders and MuxFDMR streams](../reference/shaders.md#sumo-ninty_nx-shaders-and-muxfdmr-streams)
 - the shader split finds no game programs despite loose `.fx.phyre` effects and multi-GB `.vbf` archives. → [Phyre NVN effects in Virtuos VBF archives](../reference/shaders.md#phyre-nvn-effects-in-virtuos-vbf-archives)

@@ -1,5 +1,5 @@
 """Generic program search."""
-import collections, contextvars, decomp, heapq, io, re, split_config, struct, unmarked, zlib
+import collections, contextvars, decomp, heapq, io, piece_lengths, raw_pieces, re, split_config, struct, unmarked, zlib
 from archive_fields import red, unreadable_why
 from bundle_members import PACX4, SUMO_MUX
 from decomp import LZ4_FRAME_MAGIC, ZSTD_MAGIC, _ZD, frame_size, lz4_frame, zs_dict_id, zs_frame_ok, zstd_mod
@@ -7,8 +7,10 @@ from romfs import open, os
 from scan_windows import finditer, holds, search_windows
 from shader_blob import may_hold_shaders, scan_blob
 from shader_glslc import glslc_shaders
+from shader_pieces import GLSLC, PREFIXES, ProgramTail, adjacent
 from shader_key import CTL_MAGIC, compute_facts, nvn2_ctl
-from shader_program import CS_MAGIC, GFX_MAGIC, SPH_STAGE, Shaders, check, glslc_stage, key_ctl, nvn2_ray, record_problem, shader_sig, skey
+from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, check, glslc_stage, key_ctl, nvn2_ray, record_problem, shader_sig, skey
+from shader_sections import gen_ctl, gen_header, gen_index
 from split_decoder import DecoderServiceError, ForParent
 
 
@@ -51,24 +53,6 @@ class GenState:
         if self.lost: self.short.append(f'{label}: {self.lost} control section(s) with no code area the layout gives')
         return '; '.join(self.short[:3]) + (f' (and {len(self.short) - 3} more)' if len(self.short) > 3 else '') or None
 
-def gen_ctl(d, c):
-    """The control section at c, as the generic finder takes one → (its own length, its code area's length), or None. NVN2 (version 0xc9): the code area's length at +0x44
-    and its own at +0x30 (0xd8 or 0x108 in BNSH files and in Metroid Prime 4: Beyond's records; 0 in memory and in agl's files, then 0xd8). NVN (version 1): +0x704 and +0x20
-    (0x840 on SDK 4, 0x880 on SDK 12), and the data GLSLC puts after the section (+0x7e8 / +0x7ec, as snvn_records)"""
-    if c + 0x48 > len(d) or d[c + 4] not in (1, 0xc9): return None
-    ver, gen = struct.unpack_from('<I', d, c + 4)[0], os.environ.get('DM_SPLIT_NVN')
-    if gen in ('1', '2') and (ver == 0xc9) != (gen == '2'): return None   # the other NVN generation's (generic_programs leaves its programs out): not counted as lost either
-    if ver == 0xc9:
-        own, n = struct.unpack_from('<I', d, c + 0x30)[0] or 0xd8, struct.unpack_from('<I', d, c + 0x44)[0]
-        if not 0x68 <= own < 0x10000: return None   # at least to the thread group and shared memory (compute_facts)
-    elif ver == 1 and c + 0x7f0 <= len(d):
-        own, n = struct.unpack_from('<I', d, c + 0x20)[0], struct.unpack_from('<I', d, c + 0x704)[0]
-        if not 0x760 <= own < 0x10000: return None
-        x, xn = struct.unpack_from('<II', d, c + 0x7e8)
-        if xn and own <= x < 0x10000 and xn < 0x10000: own = x + xn
-    else: return None
-    return (own, n) if 0 < n < 1 << 24 and c + own <= len(d) else None
-
 def gen_sph(ctl, code, st):
     """An NVN2 graphics header with the type, version and stage named by the control."""
     w = struct.unpack_from('<I', code)[0] if len(code) >= 0x80 else 0
@@ -87,45 +71,6 @@ def gen_stage(ctl, code, exact):
     if not nvn2_ctl(ctl): return st if code[:4] in (GFX_MAGIC, CS_MAGIC) else None
     return st if st in ('vs', 'ps') else None
 
-def gen_index(d):
-    """Control offset and size, code offset and size, expected stage, in the file's own order.
-    None for no index, [] for a recognized but invalid one. Only fixed-size tables at the start of a member.
-    No search of gaps, and no candidate data copied here."""
-    if len(d) < 16: return [] if d[:4] == b'HBH1' else None
-    a, b, x, y = struct.unpack_from('<4I', d)
-    if d[:4] == b'HBH1':   # the embedded NXGL offsets are relative to the block
-        if len(d) < 0x40: return []
-        start, size = struct.unpack_from('<II', d, 0x24)
-        if start < 0x40 or size < 32 or start + size > len(d): return []
-        magic, version, k, n, c, own = struct.unpack_from('<4s5I', d, start)
-        if magic != b'NXGL' or version != 1 or k < 32 or k + n > c or c + own > size: return []
-        return [(start + c, own, start + k, n, None)]
-    if a == 2 and len(d) >= 24 and 0 < b <= len(d) - 24 and not d[23 + b]:   # GLSLCOBJ: name and two stage records
-        first, second = struct.unpack_from('<QQ', d, 8)
-        if not (24 + b <= first < second < len(d)): return None
-        ranges = []
-        for start, end in ((first, second), (second, len(d))):
-            k = start + 16
-            if k > end: return []
-            slot, n, own, c = struct.unpack_from('<4I', d, start)
-            if slot > 1 or k + n > c or c + own > end: return []
-            ranges.append((c, own, k, n, ('vs', 'ps')[slot]))
-        return ranges if ranges[0][-1] != ranges[1][-1] else []
-    if a == 16 and d[a:a + 4] == CTL_MAGIC and not nvn2_ctl(d[a:a + 0x48]):   # same four offsets as sead_prim_shaders
-        if not a < b < x < y < len(d): return []
-        ranges = []
-        for c, end, k, stop, st in ((a, b, x, y, 'vs'), (b, x, y, len(d), 'ps')):
-            if c + 0x760 > end: return []
-            own, n = struct.unpack_from('<I', d, c + 0x20)[0], struct.unpack_from('<I', d, c + 0x704)[0]
-            if c + own > end or k + n > stop: return []
-            ranges.append((c, own, k, n, st))
-        return ranges
-    if 0x760 <= a < 0x10000 and b >= 16 and d[b:b + 4] == CTL_MAGIC:   # loose NVN: size and offset of each
-        if y < 16 or max(b + a, y + x) > len(d) or not (b + a <= y or y + x <= b): return []
-        return [(b, a, y, x, None)]
-    return None
-
-
 def gen_indexed(d, ranges, label, budget, charged=()):
     """Every extent must agree with the control and the program header. The whole pair of stages passes or neither does."""
     if (split_config.IN_WORKER or _PROBE_WORKER.get()) and not unmarked.try_ahead(): raise ForParent
@@ -137,8 +82,7 @@ def gen_indexed(d, ranges, label, budget, charged=()):
         if not (0x760 <= own < 0x10000 and 0x80 <= n < 1 << 24): return []
         ctl, code = view[c:c + own], view[k:k + n]
         if ctl[:4] != CTL_MAGIC or struct.unpack_from('<I', ctl, 4)[0] not in (0, 1): return []
-        c1 = struct.unpack_from('<I', ctl, 0x700)[0]   # start of the constants within the code area
-        if struct.unpack_from('<I', ctl, 0x20)[0] != own or c1 and not 0x80 <= c1 <= n: return []
+        if struct.unpack_from('<I', ctl, 0x20)[0] != own and gen_ctl(ctl, 0) != (own, n): return []
         st = gen_stage(ctl, code, False)   # includes the code length at control +0x704
         if not st or want and st != want: return []
         # In a tightly packed four-offset table the vertex code touches the pixel control.
@@ -147,11 +91,7 @@ def gen_indexed(d, ranges, label, budget, charged=()):
             if other == k or other < 0 or other + n > len(d): continue
             alt = gen_stage(ctl, view[other:other + n], False)
             if alt and (not want or alt == want): return []
-        if st == 'cs':
-            if n <= 0x100 or any(code[0x30:0x100]): return []
-        else:
-            w = struct.unpack_from('<I', code, 0x30)[0]
-            if w & 31 != 1 + (st == 'ps') or w >> 5 & 31 != 3 or w >> 10 & 15 not in SPH_STAGE: return []
+        if not gen_header(ctl, code, st): return []
         out.append((st, ctl, code))
     for c, own, k, n, _ in ranges:
         if c not in charged: budget.record(own + n)
@@ -253,7 +193,7 @@ def gen_sides(d, ctls, rest, used, strict, state):
 _PREFIX = re.compile(rb'\x34\x12')   # the start of the control magic and the end of both code magics
 _CODE_MARKER = re.compile(rb'\x56\x34\x12(?<=[\x78\x79]\x56\x34\x12)')   # a fixed prefix for fast search
 _CTL_MARKER = re.compile(CTL_MAGIC)
-_CONTROL = re.compile(CTL_MAGIC + rb'[\x01\xc9]\0\0\0')
+_CONTROL = re.compile(CTL_MAGIC + rb'[\x00\x01\xc9]\0\0\0')
 
 def gen_markers(d):
     """One pass over ordinary files. In data rich in 34 12, switch to full markers in the regex engine
@@ -284,33 +224,46 @@ def gen_headers(d, marks):
         else: return
     for m in finditer(_CONTROL, d, start): yield m.start()
 
-def gen_loose(d, label, known, state, *, whole_record=False, only_nvn2=False, budget=None, marks=None):
-    """Control sections no reader took (known: their key bytes), each paired with its code area by the layout around it → [(where, stage, control, code)]:
-    · a record (Retro Studios' SNVN records, Metroid Prime 4: Beyond's NVN2 ones): two or more control sections back to back, after the code areas of the same stages back to
-      back, so the code areas start their lengths' sum before the first control section. The sums pin each code area down, so a record is taken when every stage checks and
-      one of them (or, for a lone section, the whole buffer: a decoded stream holding one record) passes the stricter test too (gen_stage). Its stages are one program when
-      none repeats (var_pairs)
-    · adjacent areas, including the existing 16- and 256-byte alignments. gen_sides rejects ambiguous or already claimed areas. New probes have no alignment rule
-    · a file naming each control and code area in its own table (gen_index). No association by distance or length alone
-    With whole_record, only the first layout is taken, and only when it fills the buffer. Otherwise a control section neither pairs is counted
-    (state.lost): its program is left out, and a fallback file is then not counted as read. only_nvn2: Switch 2 control sections alone (raw_shaders has its own rules for the others)"""
-    ctls, used, claimed = {}, [], []
+def gen_controls(d, known, marks, budget, only_nvn2, legacy):
+    ctls, older, claimed = {}, {}, []
     for c in gen_headers(d, marks):
         if only_nvn2 and d[c + 4:c + 8] != b'\xc9\0\0\0': continue
-        if not (info := gen_ctl(d, c)):
+        if not (info := gen_ctl(d, c, legacy=legacy)):
             if marks is not None and len(marks) <= unmarked.FILE_MARKS: marks.append(c)
             continue
         if known and key_ctl(bytes(d[c:c + min(info[0], 0x880)])) in known:
             claimed.append((c, *info))
             continue
-        if budget: budget.record(sum(info))
-        ctls[c] = info
-    ranges = gen_index(d) if marks is not None and (ctls or marks or d[:4] == b'HBH1') and os.environ.get('DM_SPLIT_NVN') != '2' else None
-    if not ctls and ranges is None: return []
-    source, d = d, memoryview(d)   # compare views, keep the mapping for windowed searches of the file
-    for c, own, n in claimed:
-        for k in (c - n, c + own):
-            if 0 <= k and k + n <= len(d) and gen_stage(d[c:c + own], d[k:k + n], False): used.append((k, k + n))
+        if d[c + 4] == 0:
+            older[c] = info
+            if marks is not None and len(marks) <= unmarked.FILE_MARKS: marks.append(c)
+        else:
+            if budget: budget.record(sum(info))
+            ctls[c] = info
+    return ctls, older, claimed
+
+
+def gen_legacy(d, label, older, used, state, budget):
+    """Only direct neighbours with a checked header. A table or ordinary control has priority.
+    A run of controls can name separate arrays in a different order. Require an index for those."""
+    if budget:
+        for own, n in older.values(): budget.record(own + n)
+    arrays = set()
+    for c, (own, _) in older.items():
+        for k in (c + own, (c + own + 15) & ~15):
+            if k in older: arrays.update((c, k))
+    picks, _ = gen_sides(d, older, older.keys() - arrays, used, True, state)
+    out = []
+    for c, (st, k) in sorted(picks.items()):
+        own, n = older[c]
+        ctl, code = d[c:c + own], d[k:k + n]
+        if gen_header(ctl, code, st):
+            out.append((f'{label}#FOUND@{c:#x}', st, bytes(ctl), bytes(code)))
+    state.lost += len(older) - len(out)
+    return out
+
+
+def gen_records(d, label, ctls, whole_record):
     runs, run = [], []
     for c in sorted(ctls):
         if run and c not in (run[-1] + ctls[run[-1]][0], (run[-1] + ctls[run[-1]][0] + 15) & ~15): runs.append(run); run = []
@@ -330,6 +283,38 @@ def gen_loose(d, label, known, state, *, whole_record=False, only_nvn2=False, bu
             where = f'{label}#FOUND@{run[0]:#x}' + ('#var' if len(set(sts)) == len(sts) > 1 else '')
             records.append((base, run, where, sts))
         else: rest += run
+    return records, rest
+
+
+def gen_blocked(ctls, spans, used, exact):
+    """Only unambiguous claims can disqualify an otherwise complete record."""
+    claims = [(k, end, -1) for k, end in used]
+    for c, k in exact:
+        own, n = ctls[c]
+        if (c, c - n if k > c else c + own) not in exact: claims.append((k, k + n, -1))
+    return gen_conflicts(claims + [(base, c, c) for base, c in spans])
+
+
+def gen_loose(d, label, known, state, *, whole_record=False, only_nvn2=False, budget=None, marks=None):
+    """Control sections no reader took (known: their key bytes), each paired with its code area by the layout around it → [(where, stage, control, code)]:
+    · a record (Retro Studios' SNVN records, Metroid Prime 4: Beyond's NVN2 ones): two or more control sections back to back, after the code areas of the same stages back to
+      back, so the code areas start their lengths' sum before the first control section. The sums pin each code area down, so a record is taken when every stage checks and
+      one of them (or, for a lone section, the whole buffer: a decoded stream holding one record) passes the stricter test too (gen_stage). Its stages are one program when
+      none repeats (var_pairs)
+    · adjacent areas, including the existing 16- and 256-byte alignments. gen_sides rejects ambiguous or already claimed areas. New probes have no alignment rule
+    · a file naming each control and code area in its own table (gen_index). No association by distance or length alone
+    whole_record requires the first layout to fill the buffer. only_nvn2 excludes first-generation controls. Unmatched controls count towards state.lost."""
+    legacy = state.discovery and not (whole_record or only_nvn2)
+    ctls, older, claimed = gen_controls(d, known, marks, budget, only_nvn2, legacy)
+    ranges = gen_index(d) if marks is not None and (ctls or marks or d[:4] == b'HBH1') and os.environ.get('DM_SPLIT_NVN') != '2' else None
+    if not ctls and not older and ranges is None: return []
+    source, d = d, memoryview(d)   # compare views, keep the mapping for windowed searches of the file
+    used = []
+    for c, own, n in claimed:
+        for k in (c - n, c + own):
+            if 0 <= k and k + n <= len(d) and gen_stage(d[c:c + own], d[k:k + n], False): used.append((k, k + n))
+    if not ctls and ranges is None: return gen_legacy(d, label, older, used, state, budget)
+    records, rest = gen_records(d, label, ctls, whole_record)
     if whole_record and not records: return []
     # A run's lengths locate all its stages together. A conflicting claim on any one invalidates that layout.
     spans = [(base, run[0]) for base, run, *_ in records]
@@ -352,13 +337,8 @@ def gen_loose(d, label, known, state, *, whole_record=False, only_nvn2=False, bu
                 state.invalid += 1
                 state.short.append(f'{label}: conflicting or incomplete NVN section table')
                 return []
-    blocked, out = set(), []
-    if state.discovery and records and (used or exact):
-        claims = [(k, end, -1) for k, end in used]
-        for c, k in exact:
-            own, n = ctls[c]
-            if (c, c - n if k > c else c + own) not in exact: claims.append((k, k + n, -1))
-        blocked = gen_conflicts(claims + [(base, c, c) for base, c in spans])
+    blocked = gen_blocked(ctls, spans, used, exact) if state.discovery and records and (used or exact) else set()
+    out = []
     for k, run, where, sts in records:
         if run[0] in blocked:
             state.invalid += 1
@@ -453,6 +433,9 @@ def gen_stream_starts(d):
     """Merge the four searches within each window so none reads pages the others have already given back.
     A stream magic is at most four bytes long and never overlaps itself. Count it where it starts."""
     for a, b in search_windows(d):
+        if (starts := piece_lengths.frame_starts(d, a, b)) is not None:
+            yield from starts
+            continue
         end = min(b + 3, len(d))
         for i in heapq.merge(*(map(re.Match.start, r.finditer(d, a, end)) for r in GEN_STREAMS)):
             if i >= b: break
@@ -463,6 +446,7 @@ def gen_streams(d, label, state, depth):
     own (gen_buffer), against the file's budget (state.left): every decode is charged, and a stream is decoded whole only within what is left of it. A candidate inside a
     stream already decoded is skipped"""
     out, past, mv = Held(), 0, memoryview(d)
+    tail = ProgramTail(gen_ctl, gen_stage)
     over = f'its streams decode to more than {GEN_SPACE} times the file'
     for i in gen_stream_starts(d):
         if i < past: continue
@@ -473,8 +457,9 @@ def gen_streams(d, label, state, depth):
             continue
         p, n = r; state.left -= len(p)
         if state.left < 0: state.short.append(f'{label}: {over}'); break
+        last = past
         if n is not None: past = i + n
-        sign = state.whole or gen_sign(p)
+        sign = state.whole or gen_sign(p) or GLSLC in p or (n is not None and p.endswith(PREFIXES)) or (tail.pending and i - last <= 8)
         if sign and n is None:
             cap = min(GEN_STREAM, state.left)
             r = gen_decode(mv[i:], cap)
@@ -489,12 +474,16 @@ def gen_streams(d, label, state, depth):
                 if state.left <= 0: break
                 continue
             p, n = r; past = i + n
-        if sign and p: out += gen_buffer(p, f'{label}@{i:#x}', state, depth + 1)
+        if tail.pending and not adjacent(d, last, i, n, len(p)):
+            for part, where in tail.finish(state.short): out += gen_buffer(part, where, state, depth + 1)
+        if sign and p:
+            for part, where in tail.feed(p, f'{label}@{i:#x}'): out += gen_buffer(part, where, state, depth + 1)
         elif state.probes and n is not None and not i and past == len(d) and not state.ordinary:
             # A file that is one complete stream may hold raw deflate, with no visible shader or compression marker.
             # Only use bytes already decoded by the ordinary reader. Never expand a larger frame on a guess.
             # An archive's many small streams are not tried: EVERSPACE's paks spent all the file's trials on them.
             gen_unmarked(p, f'{label}@{i:#x}', state, depth + 1, [])
+    for part, where in tail.finish(state.short): out += gen_buffer(part, where, state, depth + 1)
     return out
 
 class Held(list):
@@ -511,6 +500,39 @@ _PROBE_WORKER = contextvars.ContextVar('probe_worker', default=False)
 
 UNMARKED_LIMIT = 'unmarked stream'   # a file's search of last resort that ended at a limit and had found no program
 
+def gen_trial_frames(d, state, trial, visit):
+    """Wrapped streams inside a trial pay for failures and output from the same allowance."""
+    budget, past, found = state.probes, 0, False
+    for i in gen_stream_starts(d):
+        if i < past: continue
+        where = trial(i)
+        if d[i:i + 4] == LZ4_FRAME_MAGIC:
+            try: frame = lz4_frame(memoryview(d)[i:], budget=budget)
+            except ValueError: continue
+            if not frame: continue
+            data, n = frame
+            past = i + n
+        else:
+            zs = None
+            if d[i:i + 4] == ZSTD_MAGIC:
+                h = d[i:i + 32]
+                if zs_frame_ok(h):
+                    # Single-segment frames use their content size as the window.
+                    if h[4] & 32: large = frame_size(h) > 1 << unmarked.WINDOW_LOG
+                    else: large = h[5] > (unmarked.WINDOW_LOG - 10) << 3
+                    if large: raise unmarked.Limit('zstd window')
+                try: zs = zstd_mod()
+                except SystemExit as e:
+                    state.short.append(unreadable_why(e, where))
+                    state.invalid += 1
+                    continue
+            frame = unmarked.inflate(d, i, budget, 15 if d[i] == 0x78 else 31, zs)
+            if not frame: continue
+            data, past = frame
+        if visit(data, where): found = True
+    return found
+
+
 def gen_unmarked(d, label, state, depth, marks, nested=False):
     """Last resort on a provisional scan. A successful block chain skips its own markers, including the other stages.
     Nested decodes use the same file and search budgets. Never send speculative output to arbitrary archive readers."""
@@ -522,12 +544,14 @@ def gen_unmarked(d, label, state, depth, marks, nested=False):
         if depth >= GEN_NEST: raise unmarked.Limit(f'streams nested more than {GEN_NEST} deep')
         return f'{label}@{at:#x}'
 
-    def visit(data, where):
+    def visit(data, where, joined=False):
         if not data: return False
         before, invalid, lost = len(state.extra), state.invalid, state.lost
         inner = []
         got = gen_loose(data, where, (), state, budget=budget, marks=inner)
-        if got: state.extra.extend((w + '#unmarked', st, ctl, code) for w, st, ctl, code in got)
+        if got:
+            stages = [(w + '#unmarked', st, ctl, code) for w, st, ctl, code in got]
+            state.extra.extend(raw_pieces.paired(data, where, stages) if joined else stages)
         elif state.invalid == invalid: gen_unmarked(data, where, state, depth + 1, inner, True)
         if state.lost != lost: state.invalid += 1   # incomplete controls in the newly decoded stream itself
         return len(state.extra) > before
@@ -535,36 +559,8 @@ def gen_unmarked(d, label, state, depth, marks, nested=False):
     try:
         past = previous = 0
         found = False
-        if nested:   # wrapped streams in the trial also pay for their failures or output
-            for i in gen_stream_starts(d):
-                if i < past: continue
-                where = trial(i)
-                if d[i:i + 4] == LZ4_FRAME_MAGIC:
-                    try: frame = lz4_frame(memoryview(d)[i:], budget=budget)
-                    except ValueError: continue
-                    if not frame: continue
-                    data, n = frame
-                    past = i + n
-                else:
-                    zs = None
-                    if d[i:i + 4] == ZSTD_MAGIC:
-                        h = d[i:i + 32]
-                        if zs_frame_ok(h):
-                            # Single-segment frames use their content size as the window.
-                            if h[4] & 32: large = frame_size(h) > 1 << unmarked.WINDOW_LOG
-                            else: large = h[5] > (unmarked.WINDOW_LOG - 10) << 3
-                            if large: raise unmarked.Limit('zstd window')
-                        try: zs = zstd_mod()
-                        except SystemExit as e:
-                            state.short.append(unreadable_why(e, where))
-                            state.invalid += 1
-                            continue
-                    frame = unmarked.inflate(d, i, budget, 15 if d[i] == 0x78 else 31, zs)
-                    if not frame: continue
-                    data, past = frame
-                if visit(data, where): found = True
-            if found: return
-            past = 0
+        if nested and gen_trial_frames(d, state, trial, visit): return
+        if raw_pieces.run(d, budget, trial, visit, state.short, ProgramTail(gen_ctl, gen_stage)): return
         for m in marks:
             if m < past: continue
             # A block starting before the previous marker and ending after this one was already tried.
@@ -585,7 +581,11 @@ def gen_unmarked(d, label, state, depth, marks, nested=False):
                 if at < past: continue
                 where = trial(at)
                 frame = unmarked.inflate(d, at, budget)
-                if frame and visit(frame[0], where): past = frame[1]
+                if not frame: continue
+                if frame[1] == len(d):
+                    if visit(frame[0], where): return
+                else:
+                    past = raw_pieces.direct(d, frame, where, budget, visit, state.short, ProgramTail(gen_ctl, gen_stage))
     except unmarked.Limit as e:
         if nested: raise
         # Programs found before the limit say that more may follow: that counts as an unreadable part. Without one it is a chance match (split)
@@ -619,7 +619,29 @@ def gen_buffer(d, label, state, depth, readers=True, loose=True, known=()):
         gen_unmarked(d, label, state, depth, marks)
     return out
 
-def generic_programs(d, label, readers=True, loose=True, known=(), whole=False, *, part=False):
+def gen_table(d, label, state, pieces):
+    """Use a verified directory to reach stored pieces and headers beyond the sniff."""
+    tail, out = ProgramTail(gen_ctl, gen_stage), Held()
+    for start, stored, raw in pieces:
+        where = f'{label}@{start:#x}'
+        if raw > min(state.left, GEN_STREAM):
+            state.short.append(f'{where}: piece exceeds decode budget')
+            break
+        state.left -= raw
+        if stored == raw:
+            data = d[start:start + stored]
+        else:
+            frame = gen_decode(memoryview(d)[start:start + stored], raw)
+            if not isinstance(frame, tuple) or frame[1] != stored or len(frame[0]) != raw:
+                for part, origin in tail.finish(state.short): out += gen_buffer(part, origin, state, 1)
+                state.short.append(f'{where}: invalid compressed piece')
+                continue
+            data = frame[0]
+        for part, origin in tail.feed(data, where): out += gen_buffer(part, origin, state, 1)
+    for part, origin in tail.finish(state.short): out += gen_buffer(part, origin, state, 1)
+    return out
+
+def generic_programs(d, label, readers=True, loose=True, known=(), whole=False, *, part=False, pieces=None):
     """The generic finder over one file's bytes (or a part a reader gives it) → (programs, why it did not finish or None). A program of the other NVN generation than the
     game's SDK (DM_SPLIT_NVN, set by split from the ExeFS sdk module) is left out: Metroid Prime 4: Beyond's MaterialArchive.arc holds each of its 1,740 programs twice, as
     NVN2 and as the Switch 1's NVN, and the game, built for the Switch 2, asks only for the first; translating both would double what Prepare builds"""
@@ -629,7 +651,7 @@ def generic_programs(d, label, readers=True, loose=True, known=(), whole=False, 
         state.probes, state.extra = unmarked.current(), Held()
         state.probes.left = min(state.probes.left, state.left)
         state.probes.stream = min(state.probes.stream, GEN_STREAM)
-    progs = gen_buffer(d, label, state, 0, readers, loose, known)
+    progs = gen_table(d, label, state, pieces) if pieces is not None else gen_buffer(d, label, state, 0, readers, loose, known)
     added = state.probes and not progs
     if state.probes:
         if added: progs = state.extra

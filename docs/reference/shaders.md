@@ -2,6 +2,55 @@
 
 Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `shader_job.py`, `dmsh_xlate`, `Program.cs`) and their pipelines. Each entry: symptom, cause, fix, the games it was found on. The [symptom index](../agents/symptoms.md) lists every symptom.
 
+### Compute records followed by metadata
+
+- **Symptom:** The search reports a control section without code in an RDHS cache and skips compute work needed on the first frame.
+- **Cause:** Extra bytes after the control section leave a loose compute program without a proven start.
+- **Fix:** `shader_rdhs.py` checks the record boundaries, both lengths and the number of three-byte metadata entries in versions 5, 8 and 10. Compressed records must end with the zlib stream. Loose programs keep their usual checks.
+- **Check:** `prepare/tests/test_split_rdhs.py` verifies stage order, exact bytes and keys, generation filtering and rejection of inconsistent records.
+
+### A length before each NVN section
+
+- **Symptom:** The search skips a single NVN program when four bytes separate the control section from its code.
+- **Cause:** The file gives the size of each section immediately before it. Searching only for adjacent code misses the second length.
+- **Fix:** The section table in `shader_generic.py` checks that both sizes fill the file and agree with the control section, including any declared trailing data.
+- **Check:** `prepare/tests/test_split_sized.py` covers bare and compressed records, missing or extra bytes and ordinary adjacent code.
+
+### Pixel variations in a shared LZ4 block
+
+- **Symptom:** A TGP0 archive yields no shader programs and loose NHSHD members lack vertex and pixel pairs.
+- **Cause:** The directory addresses uncompressed bytes in one block. A loose search cannot associate several pixel stages with a single vertex stage.
+- **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` verifies the directory, pairs stages only inside the same member and keeps other valid stages unpaired.
+- **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents.
+
+### Many small assets slow the search or force a whole-file allocation
+
+- **Symptom:** Preparation spends time on assets full of small integers. When a file cannot be mapped, the scan reads all of it into memory even though its apparent pieces end early.
+- **Cause:** Each plausible size started a decoder check. The streaming probe deferred the file on a single size without verifying the rest of the chain.
+- **Fix:** Follow sizes to the end first, remember failed suffixes and inspect block headers only for complete chains. A stream can seek to each next header and return to the prefix. The optional native filter checks lengths and stream signatures in bulk. Ambiguous results take the portable path.
+- **Check:** Compare mapped and streaming scans over dense lengths, valid chains beyond the prefix, split literals and truncated tails. They must agree on stages and pairs, and an incomplete chain alone must leave the file on the streaming path.
+
+### An unversioned control lies next to its program
+
+- **Symptom:** A scan finds no stages in a file that stores the control and code together.
+- **Cause:** Some controls have a zero version word but declare both section lengths.
+- **Fix:** Keep the usual readers and explicit tables first. For an otherwise unclaimed layout, accept an unversioned control only with an exact, unique neighbour whose header, constants and stage agree. Leave arrays without an index unpaired.
+- **Check:** `test_split_legacy.py` checks both orders, damaged headers, collisions and the priority of existing readers.
+
+### A program crosses a compressed block boundary
+
+- **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
+- **Cause:** A block can end inside the compiler header, control section or code. A directory can also place the first header beyond the first 64 KiB of a block.
+- **Fix:** `shader_pieces.py` keeps the unfinished program until its declared end. The next frame must be adjacent or follow its exact size words. `chunk_tables.py` checks complete size tables and FZLC end offsets before scanning stored and compressed blocks. `raw_pieces.py` checks length-delimited raw deflate and LZ4 blocks within the existing trial allowance.
+- **Check:** `prepare/tests/test_split_pieces.py` compares the control and code bytes, keys, order and pairs across cuts and rejects gaps and invalid ends.
+
+### A resumed search skips a file the new reader can open
+
+- **Symptom:** A fresh scan finds shaders that a resumed scan misses.
+- **Cause:** A result with no programs could carry across a reader change. The scan and preparation caches also missed changes to native decoders.
+- **Fix:** `scan_cache.py` retries empty jobs when the digest changes. A normal resume still keeps them. Both caches include the packaged reader identity and local decoder inputs from `split_reader.py`. Building the reader stamp also tracks the native CPK source.
+- **Check:** `prepare/tests/test_split_resume.py` changes the reader, source and library independently and moves an empty job next to a completed one.
+
 ## Containers by engine
 
 ### One scrambled archive indexed by the NRO

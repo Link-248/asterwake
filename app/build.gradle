@@ -600,7 +600,7 @@ if (nxPackEngine == 'native') {
         inputs.files(pyZip, toolsZip)
         inputs.files(fileTree(new File(stage, 'lib')) { include '*.so' })
         inputs.files(fileTree(repo) {
-            include 'prepare/formats/split_reader.py', 'third_party/ooz/*'
+            include 'prepare/formats/split_reader.py', 'prepare/formats/cpk_crilayla.c', 'third_party/ooz/*'
             ['Nup', 'DumpLayout', 'DumpCheck', 'OodleService'].each { include "app/src/*/java/**/${it}.java" }
         })
         outputs.dir out
