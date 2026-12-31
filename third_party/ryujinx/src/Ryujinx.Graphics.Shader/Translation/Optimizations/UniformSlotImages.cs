@@ -10,21 +10,32 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
     // image comes from LDG [entry + offset]. Unreal Engine 4.27 names nearly every image its compute shaders write that way. GlobalToStorage makes a storage buffer load of it, which
     // bindless elimination can only index a 32-entry array with, an array the host has nothing to bind to; an atomic was refused. The word lies at a fixed place of a slot the host
     // knows, so it is the same word as c[3 + slot][offset], a handle in the game's own uniform buffer, which the host reads when it binds.
-    static class UniformSlotImages
+    class UniformSlotImages
     {
         private const int EntryWord = 0x210 / 4;   // dmsh_abi.h DMSH_C0_CS_UBO: uniform slot r's address at 0x210 + 0x10 r
         private const int EntryWords = 4;
         private const int Slots = 14;              // c[3] to c[16], the banks a handle can name (vk_layout.py ubo_img)
         private const int HandleWords = 0x4000;    // a handle's word index has 14 bits
 
-        public static void RunPass(BasicBlock[] blocks, IGpuAccessor gpuAccessor)
+        private readonly BasicBlock[] _blocks;
+        private readonly IGpuAccessor _gpuAccessor;
+        private readonly SpilledValues _spills;
+
+        private UniformSlotImages(BasicBlock[] blocks, IGpuAccessor gpuAccessor)
         {
-            foreach (BasicBlock block in blocks)
+            (_blocks, _gpuAccessor, _spills) = (blocks, gpuAccessor, new SpilledValues(blocks));
+        }
+
+        public static void RunPass(BasicBlock[] blocks, IGpuAccessor gpuAccessor) => new UniformSlotImages(blocks, gpuAccessor).Run();
+
+        private void Run()
+        {
+            foreach (BasicBlock block in _blocks)
             {
                 foreach (INode node in block.Operations)
                 {
                     if (node is TextureOperation texOp && texOp.Inst.IsImage() && texOp.Flags.HasFlag(TextureFlags.Bindless) &&
-                        TryFindWord(texOp.GetSource(0), block, gpuAccessor, out int slot, out int word))
+                        TryFindWord(texOp.GetSource(0), block, out int slot, out int word))
                     {
                         texOp.SetSource(0, Cbuf(Constants.NxFirstUniformSlot + slot, word));
                     }
@@ -33,62 +44,123 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         }
 
         // The one uniform buffer word a handle can be. A load under a guard leaves 0 on the other path (LDG.P), or nothing: neither names an image.
-        private static bool TryFindWord(Operand handle, BasicBlock block, IGpuAccessor gpuAccessor, out int slot, out int word)
+        private bool TryFindWord(Operand handle, BasicBlock block, out int slot, out int word)
         {
             (slot, word) = (-1, 0);
+            HashSet<Operand> visited = new();
+            Stack<Operand> pending = new();
+            List<Operand> sources = new();
+            pending.Push(Utils.FindLastOperation(handle, block));
 
-            foreach (Operand leaf in BindlessElimination.PhiLeaves(Utils.FindLastOperation(handle, block)))
+            while (pending.TryPop(out Operand value))
             {
-                if (leaf.Type == OperandType.Undefined || (leaf.Type == OperandType.Constant && leaf.Value == 0))
+                if (value.Type == OperandType.Undefined || (value.Type == OperandType.Constant && value.Value == 0) || !visited.Add(value))
                 {
                     continue;
                 }
 
-                if (leaf.AsgOp is not Operation { Inst: Instruction.Load, StorageKind: StorageKind.GlobalMemory } load ||
-                    !TryFindSlotWord(load.GetSource(0), block, gpuAccessor, out int leafSlot, out int leafWord) ||
-                    (slot >= 0 && (slot, word) != (leafSlot, leafWord)))
+                if (_spills.TryStep(value, sources))
+                {
+                    sources.ForEach(pending.Push);
+                    continue;
+                }
+
+                if (value.AsgOp is not Operation { Inst: Instruction.Load, StorageKind: StorageKind.GlobalMemory } load ||
+                    !TryFindSlotWord(load.GetSource(0), block, out int valueSlot, out int valueWord) ||
+                    (slot >= 0 && (slot, word) != (valueSlot, valueWord)))
                 {
                     return false;
                 }
 
-                (slot, word) = (leafSlot, leafWord);
+                (slot, word) = (valueSlot, valueWord);
             }
 
             return slot >= 0;
         }
 
-        // The low half of an address: a uniform slot's entry in c[0], plus constants, in the instruction or in c[1], the shader's own (nearly every image atomic of Stellar Blade)
-        private static bool TryFindSlotWord(Operand address, BasicBlock block, IGpuAccessor gpuAccessor, out int slot, out int word)
+        // The low half of an address: a uniform slot's entry in c[0], plus constants, in the instruction or in c[1], the shader's own (nearly every image atomic of Stellar Blade).
+        // Every way the shader can come by the address has to lead to the same word.
+        private bool TryFindSlotWord(Operand address, BasicBlock block, out int slot, out int word)
         {
             (slot, word) = (-1, 0);
-            int offset = 0;
-            address = Utils.FindLastOperation(address, block);
+            Dictionary<Operand, int> visited = new();
+            Stack<(Operand Value, int Offset)> pending = new();
+            List<Operand> sources = new();
+            pending.Push((address, 0));
 
-            while (address.AsgOp is Operation { Inst: Instruction.Add } add)
+            while (pending.TryPop(out (Operand Value, int Offset) next))
             {
-                int index = TryReadConstant(add.GetSource(1), block, gpuAccessor, out int constant) ? 1 : 0;
+                Operand value = Utils.FindLastOperation(next.Value, block);
 
-                if (index == 0 && !TryReadConstant(add.GetSource(0), block, gpuAccessor, out constant))
+                if (value.Type == OperandType.Undefined)
+                {
+                    continue;
+                }
+
+                if (visited.TryGetValue(value, out int before))
+                {
+                    if (before != next.Offset)
+                    {
+                        return false;   // moves on with each turn of a loop
+                    }
+
+                    continue;
+                }
+
+                visited.Add(value, next.Offset);
+
+                if (_spills.TryStep(value, sources))
+                {
+                    sources.ForEach(source => pending.Push((source, next.Offset)));
+                }
+                else if (TrySplitConstant(value, block, out Operand rest, out int constant))
+                {
+                    pending.Push((rest, next.Offset + constant));
+                }
+                else if (!TryReadEntry(value, next.Offset, out int valueSlot, out int valueWord) || (slot >= 0 && (slot, word) != (valueSlot, valueWord)))
                 {
                     return false;
                 }
-
-                offset += constant;
-                address = Utils.FindLastOperation(add.GetSource(1 - index), block);
+                else
+                {
+                    (slot, word) = (valueSlot, valueWord);
+                }
             }
 
-            if (address.Type != OperandType.ConstantBuffer || address.GetCbufSlot() != 0 || offset < 0 || (offset & 3) != 0 || offset / 4 >= HandleWords)
+            return slot >= 0;
+        }
+
+        private static bool TryReadEntry(Operand value, int offset, out int slot, out int word)
+        {
+            (slot, word) = (-1, offset / 4);
+
+            if (value.Type != OperandType.ConstantBuffer || value.GetCbufSlot() != 0 || offset < 0 || (offset & 3) != 0 || word >= HandleWords)
             {
                 return false;
             }
 
-            int entry = address.GetCbufOffset() - EntryWord;
-            (slot, word) = (entry / EntryWords, offset / 4);
+            int entry = value.GetCbufOffset() - EntryWord;
+            slot = entry / EntryWords;
 
             return entry >= 0 && entry % EntryWords == 0 && slot < Slots;
         }
 
-        private static bool TryReadConstant(Operand operand, BasicBlock block, IGpuAccessor gpuAccessor, out int value)
+        private bool TrySplitConstant(Operand value, BasicBlock block, out Operand rest, out int constant)
+        {
+            (rest, constant) = (null, 0);
+
+            if (value.AsgOp is not Operation { Inst: Instruction.Add } add)
+            {
+                return false;
+            }
+
+            int index = TryReadConstant(add.GetSource(1), block, out constant) ? 1 : 0;
+            rest = add.GetSource(1 - index);
+
+            return index == 1 || TryReadConstant(add.GetSource(0), block, out constant);
+        }
+
+        private bool TryReadConstant(Operand operand, BasicBlock block, out int value)
         {
             operand = Utils.FindLastOperation(operand, block);
             value = 0;
@@ -99,12 +171,12 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 return true;
             }
 
-            if (operand.Type != OperandType.ConstantBuffer || operand.GetCbufSlot() != 1 || (operand.GetCbufOffset() + 1) * 4 > gpuAccessor.QueryConstantBuffer1Size())
+            if (operand.Type != OperandType.ConstantBuffer || operand.GetCbufSlot() != 1 || (operand.GetCbufOffset() + 1) * 4 > _gpuAccessor.QueryConstantBuffer1Size())
             {
                 return false;
             }
 
-            value = (int)gpuAccessor.ConstantBuffer1Read(operand.GetCbufOffset() * 4);
+            value = (int)_gpuAccessor.ConstantBuffer1Read(operand.GetCbufOffset() * 4);
             return true;
         }
     }
