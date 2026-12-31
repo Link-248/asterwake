@@ -334,6 +334,23 @@ VkImageView vka_tex_id_view_bits(int id, VkCommandBuffer cb, VkImageLayout *layo
     if (layout) *layout = VK_IMAGE_LAYOUT_GENERAL;
     return id_view(id, cb, 1, 1, NULL, VK_FORMAT_R32_UINT, NULL, NULL);   // (dim 1: 2D)
 }
+// A sampled or storage view of the same subresource can be cached even
+// when its format cannot inherit the attachment usage of the image.
+// Without one the image's own format is taken if it is of the same kind
+// (0 to 2, 3 = none may stand in): *fmt is then the format to declare.
+VkImageView vka_attachment_view(vka_img *im, VkFormat *fmt, int kind, uint32_t lv, uint32_t layer, uint32_t count) {
+    VkImageViewType type = count > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    VkImageUsageFlags need = im->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    t_view_strict = 1;
+    VkImageView v = image_view(im, *fmt, type, im->aspect, lv, 1, layer, count, NULL, NULL, need);
+    t_view_strict = 0;
+    if (v) return v;
+    VRED_ONCE("texture serial %llu has no attachment view in VkFormat %d", (unsigned long long)im->serial, *fmt);
+    if (kind > 2 || kind != im->f.kind || *fmt == im->f.vk) return v;
+    v = image_view(im, im->f.vk, type, im->aspect, lv, 1, layer, count, NULL, NULL, need);
+    if (v) *fmt = im->f.vk;
+    return v;
+}
 // A format fallback would mismatch the pipeline's attachment declaration.
 VkImageView vka_rect_target(vka_img *im, VkFormat fmt, uint32_t lv, uint32_t layer) {
     if (!(feats(fmt) & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) return VK_NULL_HANDLE;

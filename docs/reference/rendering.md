@@ -1732,8 +1732,15 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 
 - **Symptom:** (Android, Vulkan; Qualcomm's driver) a compute pass that writes a target through an `r32ui` shader image (an R32_UINT texture view of an RGB9E5, R11G11B10 or RGBA8 target) leaves the target as it was: with `--dump-gpu` in `nxreplay`, the target is byte-identical whether the pass runs or is skipped (`DM_VK_DISPATCH_SKIP_KEY`). No `[RED]` line: the binding is bound and the dispatch runs. What reads the target next sees the bits of an earlier pass in the wrong format (false colours).
 - **Cause:** `vka_view` (`runtime/vulkan/vka_tex.c`) left the storage use out (`VkImageViewUsageCreateInfo`) of every view in another format than the image's own. That held while the only other format was an image's sRGB twin, which has no storage support. Since views in learned formats are bound as shader images (R32_UINT over RGB9E5, through `EXTENDED_USAGE`), the storage descriptor was a view without storage use, which Vulkan does not allow, and Adreno dropped the writes.
-- **Fix:** a view's usage is the image's usage, without storage only when the view's own format has no storage feature (`vkfl_view_usage` in `runtime/vulkan/vka_fmtlist.h`, unit test `runtime/tests/t_android_fmtlist.c`). An sRGB twin, or the image's own RGB9E5 format on an image that gets its storage use through a listed format, still leaves storage out. No shader change.
+- **Fix:** a view inherits storage use only when the view's own format has the storage feature (`vkfl_view_usage` in `runtime/vulkan/vka_fmtlist.h`, unit test `runtime/tests/t_android_fmtlist.c`). An sRGB twin, or the image's own RGB9E5 format on an image that gets its storage use through a listed format, still leaves storage out. No shader change.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md): agl's NDSR pre-pass `a335c1db6270c355` packs the scene into the 1366x768 RGB9E5 target (binding 3, `r32ui`) that the upscaler network samples. Before the fix the target kept the scene's R11G11B10 bits, which the network read as RGB9E5.
+
+### A shader view inherits attachment use from another format
+
+- **Symptom:** Sampling or writing through an alternate format can fail at view creation, even though the device supports the requested shader access.
+- **Cause:** A mutable image can have more uses than one view of it. The replay dropped unsupported storage use but kept sampling and colour attachment use on every view. Vulkan checks these uses against the view format.
+- **Fix:** `vkfl_view_usage` intersects those three uses with the format features at view creation. `image_view` remembers the resulting usage and checks the requested role on cache hits too. Render targets and partial clears ask for an attachment view in their declared format.
+- **Check:** `runtime/tests/t_android_fmtlist.c` and `prepare/tests/vka_replay/wide.inc` cover sampling, storage and an attachment request after a shader view is cached.
 
 ### Block-compressed textures as render targets on the Vulkan replay
 

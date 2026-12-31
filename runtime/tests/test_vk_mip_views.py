@@ -95,7 +95,7 @@ static uint32_t view_start, view_count, view_layer, view_layers;
 static VkImageViewType view_kind;
 static VkImageView image_view(vka_img *i, VkFormat f, VkImageViewType type, VkImageAspectFlags asp,
                               uint32_t lv, uint32_t nl, uint32_t a, uint32_t na, const VkComponentMapping *m,
-                              VkFormat *actual) {
+                              VkFormat *actual, VkImageUsageFlags need) {
     view_start=lv; view_count=nl; view_kind=type; view_layer=a; view_layers=na;
     return (VkImageView)(uintptr_t)1;
 }

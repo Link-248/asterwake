@@ -47,7 +47,7 @@ static inline VkImageAspectFlags aspect_of(int kind) { return kind == 3 ? VK_IMA
 static inline int compressed(const vka_fmt *f) { return f->bw > 1 || f->bh > 1; }
 void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to);
 // ---------- Images by serial ----------
-typedef struct view_ent { struct view_ent *next; VkImageView v; VkFormat f; VkImageViewType t; VkImageAspectFlags asp; uint32_t l0, nl, a0, na; VkComponentMapping swz; } view_ent;
+typedef struct view_ent { struct view_ent *next; VkImageView v; VkFormat f; VkImageViewType t; VkImageAspectFlags asp; uint32_t l0, nl, a0, na; VkComponentMapping swz; VkImageUsageFlags usage; } view_ent;
 #define VKA_SMAP_IM vka_img
 #include "vka_smap.h"
 extern vksm_epochs g_map_epochs;
@@ -408,7 +408,7 @@ int prune_ids_gather(const prune_ent *c, int nc);
 // (2026-12-11). Ten frames: two targets that take turns in the same memory every frame are never unused that long. Compared by guest address, so never a sparse one; never a
 // level child or its parent (one image, several textures)
 int pfb_avail(void);
-VkResult image_create_view(const vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkImageView *out);
+VkResult image_create_view(const vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkImageView *out, VkImageUsageFlags *usage);
 typedef struct { uint32_t *links[3]; int failed; } drain_slots;
 typedef struct { int images, views; uint32_t visits, writes; int bounded; } load_budget;
 // Whether an image may be moved to other memory with its content (img_move): not held from outside recording (the present reads img unlocked), not a level child or a level
@@ -433,7 +433,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb);
 vka_img *vka_tex_acquire(uint64_t serial);
 void vka_tex_drop(vka_img *im);
 extern _Thread_local int t_view_strict;
-VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkFormat *actual);
+VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkFormat *actual, VkImageUsageFlags need);
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);
 // A linear texture whose GPU writes are copied back into its storage (vka_tex_writeback): one level-free, single-sample colour texture of plain texels
 static inline int img_wb_kind(const vka_img *im) { return (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) && im->mem && im->samples == 1 && im->f.kind < 3 && im->f.bw == 1; }

@@ -502,8 +502,8 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     if (vt_want >= 0 && !storage) for (int i = 0; i < g_nfb; i++) if (g_fb_im[i] == im->img && g_fb_lv[i] > l0 && g_fb_lv[i] < l0 + nl) {
         static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("a pass samples the texture it renders (serial %llu level %u) through levels %u+%u: sampled through the levels below it", (unsigned long long)im->serial, g_fb_lv[i], l0, nl);
         nl = g_fb_lv[i] - l0; }
-    VkImageAspectFlags asp = view_aspect(e, im);
-    return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, asp, l0, nl, a0, na, storage ? NULL : &m, actual);
+    VkImageUsageFlags need = storage || (vt_want < 0 && e->img) ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
+    return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, view_aspect(e, im), l0, nl, a0, na, storage ? NULL : &m, actual, need);
 }
 
 // DM_VK_IMG_UPGRADE=0: no image intent from a binding: made and kept without storage use, the binding reads as unbound (as before); live

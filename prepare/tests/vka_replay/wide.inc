@@ -1,7 +1,9 @@
 static VkImageUsageFlags usage;
+static int created;
 static VkResult wide_create(VkDevice dev, const VkImageViewCreateInfo *ci, const VkAllocationCallbacks *alloc, VkImageView *out) {
     const VkImageViewUsageCreateInfo *vu = ci->pNext;
     usage = vu ? vu->usage : 0;
+    *out = (VkImageView)(uintptr_t)++created;
     return VK_SUCCESS;
 }
 static void wide_test(const char *dir) {
@@ -36,10 +38,25 @@ static void wide_test(const char *dir) {
     assert(!tex_id_pending(1, dim, 0));
     VkComponentMapping swizzle = {0};
     VkImageView view;
-    assert(!image_create_view(&im, wide, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, &swizzle, &view));
-    assert(usage == VK_IMAGE_USAGE_STORAGE_BIT);
-    assert(!image_create_view(&im, own, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, &swizzle, &view));
-    assert(!usage);  // ordinary views inherit the original usage
+    VkImageUsageFlags actual;
+    assert(!image_create_view(&im, wide, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, &swizzle, &view, &actual));
+    assert(usage == VK_IMAGE_USAGE_STORAGE_BIT && actual == usage);
+    // This device reports sampling and storage only. The image's attachment
+    // usage would be invalid on either view, including a cached view.
+    view = image_view(&im, own, VK_IMAGE_VIEW_TYPE_2D, im.aspect, 0, 1, 0, 1, NULL, NULL, VK_IMAGE_USAGE_SAMPLED_BIT);
+    assert(view && usage == (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT));
+    assert(!vka_attachment_view(&im, &own, 1, 0, 0, 1) && own == VK_FORMAT_R32G32_UINT);
+    assert(image_view(&im, own, VK_IMAGE_VIEW_TYPE_2D, im.aspect, 0, 1, 0, 1, NULL, NULL, VK_IMAGE_USAGE_STORAGE_BIT) == view);
+    assert(created == 2);
+    free(im.views); im.views = NULL;
+    // A target whose list lacks the asked format is drawn in its own one,
+    // and the pass declares that. Another kind of number may not stand in.
+    vka_img rg = {.f = {.vk=VK_FORMAT_R8G8_UNORM, .view=VK_FORMAT_R8G8_UNORM, .bpb=2, .bw=1, .bh=1}, .aspect = im.aspect, .usage = im.usage};
+    VkFormat asked = VK_FORMAT_R8G8_SNORM;
+    assert(vka_attachment_view(&rg, &asked, 0, 0, 0, 1) && asked == VK_FORMAT_R8G8_UNORM);
+    asked = VK_FORMAT_R8G8_UINT;
+    assert(!vka_attachment_view(&rg, &asked, 1, 0, 0, 1) && asked == VK_FORMAT_R8G8_UINT);
+    free(rg.views);
     g_vl_loaded = g_nvl = 0;
     assert(vl_formats(own, 64, 16, 1, list, VKFL_MAX) == 1 && list[0] == wide);
     g_vl_loaded = g_nvl = V.image_atomic64 = 0;

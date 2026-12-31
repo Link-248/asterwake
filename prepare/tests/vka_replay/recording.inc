@@ -9,4 +9,7 @@ void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, ui
 VkCommandBuffer vka_rp_cb(void) { return (VkCommandBuffer)(uintptr_t)1; }
 static void format_properties(VkPhysicalDevice pd, VkFormat format, VkFormatProperties *out) {
     *out = (VkFormatProperties){.optimalTilingFeatures=VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT};
+    // paint.inc uses both views of its RG8 target as colour attachments.
+    if (format == VK_FORMAT_R8G8_UNORM || format == VK_FORMAT_R8G8_UINT)
+        out->optimalTilingFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
 }

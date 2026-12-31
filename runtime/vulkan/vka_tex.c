@@ -2009,7 +2009,7 @@ void vka_tex_drop_pool(const void *pool) {
 }
 
 _Thread_local int t_view_strict;   // set by id_view's class reinterpretation: a format outside the image's list gives NULL (after it is learned) instead of the image's own format, whose class the shader does not read
-VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkFormat *actual) {
+VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, VkFormat *actual, VkImageUsageFlags need) {
     VkComponentMapping id = {0}; if (!swz) swz = &id;
     pthread_mutex_lock(&g_tmu);
     int listed = img_lists(im, fmt) || fmt == raw_unorm_twin(im->f.vk);
@@ -2032,16 +2032,16 @@ VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageA
     for (view_ent **pv = &VIEWS(im), *v; (v = *pv); pv = &v->next)
         if (v->f == fmt && v->t == type && v->asp == asp && v->l0 == level && v->nl == nlevels && v->a0 == layer && v->na == nlayers && !memcmp(&v->swz, swz, sizeof *swz)) {
             if (pv != &VIEWS(im)) { *pv = v->next; v->next = VIEWS(im); VIEWS(im) = v; }
-            pthread_mutex_unlock(&g_tmu); return v->v; }
-    VkImageView view = VK_NULL_HANDLE;
-    VkResult r = image_create_view(im, fmt, type, asp, level, nlevels, layer, nlayers, swz, &view);
+            VkImageView hit = (v->usage & need) == need ? v->v : VK_NULL_HANDLE; pthread_mutex_unlock(&g_tmu); return hit; }
+    VkImageView view = VK_NULL_HANDLE; VkImageUsageFlags usage;
+    VkResult r = image_create_view(im, fmt, type, asp, level, nlevels, layer, nlayers, swz, &view, &usage);
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("image view of serial %llu format %d type %d levels %u+%u layers %u+%u: %d", (unsigned long long)im->serial, fmt, type, level, nlevels, layer, nlayers, r); }
-    else { view_ent *v = malloc(sizeof *v); *v = (view_ent){VIEWS(im), view, fmt, type, asp, level, nlevels, layer, nlayers, *swz}; VIEWS(im) = v; }
+    else { view_ent *v = malloc(sizeof *v); *v = (view_ent){VIEWS(im), view, fmt, type, asp, level, nlevels, layer, nlayers, *swz, usage}; VIEWS(im) = v; if ((usage & need) != need) view = VK_NULL_HANDLE; }
     pthread_mutex_unlock(&g_tmu);
     return view;
 }
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz) {
-    return image_view(im, fmt, type, asp, level, nlevels, layer, nlayers, swz, NULL);
+    return image_view(im, fmt, type, asp, level, nlevels, layer, nlayers, swz, NULL, 0);
 }
 
 // The object each serial was initialized in (vka_texown.h): a Finalize of a copy of a texture object whose original lives on ends nothing
