@@ -21,7 +21,7 @@ from prepare.tests.test_android_discovery import REPO, TITLE, module
 from app.tests.test_nsp import romfs as make_romfs
 from prepare.tests.test_split_generic import nvn2, zstd
 import bundle_members, decomp, kpka, scan_files, scan_windows, shader_capcom, shader_generic, shader_program, split_config
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import romfs
 import nso
 import split_romfs

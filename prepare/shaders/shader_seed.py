@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 if '--game' in sys.argv[:-1]: os.environ.setdefault('DM_GAME', sys.argv[sys.argv.index('--game') + 1])   # (shader_split.py reads the profile of DM_GAME when imported)
 os.environ['DM_SPLIT_SELECTED'] = '0'   # the records are kept whole (split_config.py keep_set)
 import decomp, nup, scan_jobs, scan_pool, shader_exefs, shader_key, shader_program, split_config   # noqa: E402

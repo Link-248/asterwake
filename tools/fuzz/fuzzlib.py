@@ -103,7 +103,7 @@ class InputFile:
         return self.path
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 def import_shader_split():
     """shader_split loads a game profile at import: any profile does (its readers do not depend on it); DM_GAME is put back after, as other tests expect no default game"""
     had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = had or '010015100B514000'

@@ -11,7 +11,7 @@ import unittest
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
 TOOLS = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 import jump_solver
 from nso_asm import ADRP, ADDI, ADDR, B, BR, NOP
 

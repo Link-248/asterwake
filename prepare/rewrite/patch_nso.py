@@ -23,7 +23,7 @@ import shlex
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import nso
 from rewrite_image import Rewrite, Progress
 from rewrite_workers import worker_count, handle_termination

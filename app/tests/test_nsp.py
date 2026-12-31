@@ -15,7 +15,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent)]   # other folders' tests i
 import launcher_src
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests'), str(REPO / 'app/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests'), str(REPO / 'app/tests')]; import prepare  # noqa: F401 (its folders)
 from encrypted_nsp_fixture import Fixture
 import nsp
 import nsp_extract

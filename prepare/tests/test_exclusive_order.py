@@ -4,7 +4,7 @@ import sys
 import struct
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from rewrite_memory import exclusive_order_sites as find
 
 def img(*w): return b''.join(struct.pack('<I', x) for x in w)

@@ -6,7 +6,7 @@ are module-relative hex offsets, never file offsets or absolute guest/Ghidra VAs
 """
 import argparse, bisect, json, re, struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: F401 (its folders)
 import nso
 from nso_code import fde_ranges
 

@@ -31,7 +31,7 @@
 import os, shutil, sys, tempfile, time
 START = time.monotonic()
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from vk_batch import bind_batch
 from vk_package import _rec, bind_package, close_packs, open_packs
 from vk_publish import bind_publish, publish

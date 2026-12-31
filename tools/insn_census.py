@@ -4,11 +4,11 @@
 counter-timer reads (cntpct/cntvct/cntfrq), and any use of x18/w18 (Apple's kernel clobbers x18).
 Linear sweep over text, leaving out the data blocks patch_nso.py leaves alone (nso_code.py); literal pools / jump tables inside text can add a few false positives.
 Usage: insn_census.py <module.nso> [--sites <tsv out>]"""
-import collections, os, sys
+import collections, sys
 import re
 import capstone
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: F401 (its folders)
 import nso, nso_code
 
 X18 = re.compile(r'\b[xw]18\b')   # not '#0x18' immediates

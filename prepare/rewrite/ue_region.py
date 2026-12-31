@@ -16,10 +16,10 @@ FINAL FANTASY RESONANCE, SHIN MEGAMI TENSEI V: Vengeance); the default stored on
 str x8 of the default with x1 set from the same constant, reached only when the variable is 0 (Pikmin 4, 4.26), the constant set before the store or after it (TRIANGLE STRATEGY, 4.27:
 the rewriter then makes that mov x1, x8, so the request takes the gate's size); str x1 of the 16 GB default, reached only when the variable is 0 (DRAGON QUEST XI S, 4.18). OCTOPATH TRAVELER (4.18 without virtual address memory) has the same code; its nninitStartup never reaches it.
 Usage on its own: ue_region.py <module>... (what the chain finds in each)"""
-import bisect, re, struct, sys, os
+import bisect, re, struct, sys
 from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_MEM, ARM64_OP_REG
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 OPTION = b'SwitchVirtualAddressSpaceSize'
 ALLOCATE = '_ZN2nn2os21AllocateAddressRegionEPmm'

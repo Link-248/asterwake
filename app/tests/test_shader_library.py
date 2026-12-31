@@ -16,7 +16,7 @@ import launcher_src
 
 REPO = Path(__file__).resolve().parents[2]
 WORDS = launcher_src.APP / 'main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
-sys.path[:0] = [str(REPO), str(REPO / 'app/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'app/tests')]; import prepare  # noqa: F401 (its folders)
 import shader_library as delta   # noqa: E402
 import versions   # noqa: E402
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start

@@ -4,9 +4,9 @@ Usage: nso2elf.py <module.nso> <out.elf>
 Keeps the NSO memory layout (vaddr = offset in the loaded image): text R-X, rodata R, data+bss RW,
 plus PT_DYNAMIC (located through MOD0) so dynsym imports/exports and RELA relocations are recovered,
 and PT_GNU_EH_FRAME (eh_frame_hdr from MOD0) as a function-start hint. No section headers."""
-import os, struct, sys
+import struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: F401 (its folders)
 import nso
 
 PAGE = 0x1000; HDR = 0x1000                     # file offset of image byte 0; keeps p_offset == p_vaddr (mod PAGE)

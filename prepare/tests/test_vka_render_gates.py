@@ -8,7 +8,7 @@ from tools.parts import take, whole
 
 GFX = Path(__file__).resolve().parents[2] / 'runtime'
 VK = GFX / 'vulkan'
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import dmsh_abi as abi
 from vk_layout import classify
 from spv_module import VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER

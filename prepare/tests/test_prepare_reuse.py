@@ -10,11 +10,10 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 with patch.dict(os.environ, DM_GAME='0400486024DEC000'):
     import prepare_shaders as shaders
     import prepare_split
-    import pack_android
     import decomp, shader_program, split_config
 
 

@@ -13,7 +13,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 VKA = HERE.parents[1] / 'runtime/vulkan'
-sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 from spv_gmem import loop_pool_search
 from spv_loads import cache_raw_loads
 from spv_locals import promote_locals
@@ -58,7 +58,7 @@ class GmemGroup(unittest.TestCase):
                 p[1], p[2] = c[1], c[2]; m.ins.remove(c)
             cls.before = Module(m.data()); (d / 'b.spv').write_bytes(m.data())
             (d / 't.c').write_text(TOOL)
-            do('cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2] / 'runtime'}', '-o', d / 't', d / 't.c', *VKA.glob('vka_spv*.c'))
+            do('cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2]}/runtime', '-o', d / 't', d / 't.c', *VKA.glob('vka_spv*.c'))
             cls.after, cls.n = {}, {}
             for mode in (1, 2):
                 cls.n[mode] = tuple(map(int, do(d / 't', d / 'b.spv', d / f'{mode}.spv', mode).split()))

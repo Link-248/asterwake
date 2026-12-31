@@ -8,7 +8,7 @@ other reader of the header, which makes the network, does not return the count. 
 Usage on its own: movie_network.py <module>... (what it finds in each)"""
 import struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 MAGIC_LO = struct.pack('<I', 0x528889C0)[1:]   # movz wD, #0x444e ('ND'), without the byte that holds D
 MAGIC_HI = 0x72A8AAC0                          # movk wD, #0x4556, lsl #16 ('VE')

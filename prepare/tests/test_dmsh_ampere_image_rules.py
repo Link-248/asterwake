@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 from test_dmsh_ampere_rules import EXIT, F, alu, cbuf, inst, load, fixture, spirv
 from test_dmsh_maxwell_rules import MASK, PT, RZ, signed
 import test_dmsh_maxwell_run as run
-from test_dmsh_maxwell_run import HANDLE, HANDLE_WORD, OFFSETS, TEXEL, c3, half, to_half
+from test_dmsh_maxwell_run import HANDLE, HANDLE_WORD, OFFSETS, TEXEL, c3, to_half
 
 BACKGROUND = 0xaaaaaaaa
 TEXTURE = (40, 14, 8), (54, 5, 2)    # c2[0x20], texture 0's handle
@@ -224,6 +224,7 @@ class Texture(run.PixelRunner):
 def shared_store(r, index, size=4): return inst(0x388, 0, RZ, [(32, 8, r), (40, 24, 4 * index), (73, 3, size)])
 
 
+@unittest.skipUnless(fixture.XLATE and fixture.VAL and fixture.DIS, 'requires dmsh_xlate and SPIR-V Tools')
 class Surfaces(run.Surfaces):
     PREDICATED = None
     """The image rules with the handle in c2 and in a register (R12)"""
@@ -244,6 +245,7 @@ class Surfaces(run.Surfaces):
         return b''.join([*load(8), inst(0xa02, 12, 0, [*cbuf(run.IMAGE, 2), (72, 4, 15)]), *(mov32(i, BACKGROUND) for i in range(4)), *code, *(shared_store(i, run.SINK + i) for i in range(4)), EXIT])
 
 
+@unittest.skipUnless(fixture.XLATE and fixture.VAL and fixture.DIS, 'requires dmsh_xlate and SPIR-V Tools')
 class Memory(unittest.TestCase):
     """Compute programs; the results are stored to shared words from SINK"""
     def test_local_and_shared(self):

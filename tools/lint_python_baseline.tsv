@@ -1,18 +1,20 @@
 # tool	file	rule	count	message   (tools/lint_python.py; shrink with --update, never edit by hand to add)
-ruff	prepare/survey/game.py	B904	1	Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
-ruff	prepare/survey/game.py	invalid-syntax	4	Cannot use an escape sequence (backslash) in f-strings on Python 3.10 (syntax was added in Python 3.12)
-ruff	prepare/shaders/dmsh_build.py	F841	1	Local variable `sb_cb` is assigned to but never used
+ruff	prepare/formats/decomp.py	F841	1	Local variable `pre` is assigned to but never used
+ruff	prepare/formats/frostbite.py	F811	1	Redefinition of unused `os` from line 24: `os` redefined here
+ruff	prepare/formats/nlg.py	B023	1	Function definition does not bind loop variable `order`
+ruff	prepare/formats/nlg.py	B023	1	Function definition does not bind loop variable `tab`
+ruff	prepare/formats/nlg.py	B023	3	Function definition does not bind loop variable `r`
+ruff	prepare/formats/nlg.py	B023	3	Function definition does not bind loop variable `sec`
+ruff	prepare/formats/nlg.py	B023	3	Function definition does not bind loop variable `secs`
+ruff	prepare/formats/nsp.py	B023	2	Function definition does not bind loop variable `files`
+ruff	prepare/formats/nup_pack.py	B023	1	Function definition does not bind loop variable `h`
+ruff	prepare/formats/uepak.py	F811	1	Redefinition of unused `os` from line 44: `os` redefined here
+ruff	prepare/formats/unityfs.py	B023	2	Function definition does not bind loop variable `buf`
+ruff	prepare/shaders/shader_exefs.py	B023	1	Function definition does not bind loop variable `c`
 ruff	prepare/shaders/shader_seed.py	B904	2	Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
 ruff	prepare/shaders/shader_seed.py	F841	1	Local variable `st` is assigned to but never used
-ruff	prepare/shaders/shader_split.py	B006	1	Do not use mutable data structures for argument defaults
-ruff	prepare/shaders/shader_split.py	B023	1	Function definition does not bind loop variable `c`
-ruff	prepare/shaders/shader_split.py	B023	1	Function definition does not bind loop variable `order`
-ruff	prepare/shaders/shader_split.py	B023	1	Function definition does not bind loop variable `tab`
-ruff	prepare/shaders/shader_split.py	B023	3	Function definition does not bind loop variable `r`
-ruff	prepare/shaders/shader_split.py	B023	3	Function definition does not bind loop variable `sec`
-ruff	prepare/shaders/shader_split.py	B023	3	Function definition does not bind loop variable `secs`
-ruff	prepare/shaders/shader_split.py	F841	1	Local variable `pre` is assigned to but never used
-ruff	prepare/formats/unityfs.py	B023	2	Function definition does not bind loop variable `buf`
+ruff	prepare/shaders/shader_unity.py	F402	3	Import `field` from line 3 shadowed by loop variable
+ruff	prepare/shaders/split_config.py	B006	1	Do not use mutable data structures for argument defaults
 ruff	prepare/shaders/spv_bindless.py	B023	1	Function definition does not bind loop variable `block`
 ruff	prepare/shaders/spv_bindless.py	B023	1	Function definition does not bind loop variable `stage`
 ruff	prepare/shaders/spv_gmem.py	B023	1	Function definition does not bind loop variable `body`
@@ -28,37 +30,37 @@ ruff	prepare/shaders/spv_lds.py	E743	1	Ambiguous function name: `I`
 ruff	prepare/shaders/spv_loads.py	B023	7	Function definition does not bind loop variable `defs`
 ruff	prepare/shaders/spv_locals.py	B023	3	Function definition does not bind loop variable `defs`
 ruff	prepare/shaders/vk_workers.py	B904	1	Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
+ruff	prepare/survey/game.py	B904	1	Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
+ruff	prepare/survey/recommend.py	B023	2	Function definition does not bind loop variable `k`
+ruff	prepare/survey/recommend.py	B023	2	Function definition does not bind loop variable `v`
+ruff	prepare/tests/test_android_discovery.py	F401	1	`capstone` imported but unused; consider using `importlib.util.find_spec` to test for availability
+ruff	prepare/tests/test_android_discovery.py	F401	2	`lz4.block` imported but unused; consider using `importlib.util.find_spec` to test for availability
+ruff	prepare/tests/test_dmsh_ampere_bmma.py	B023	2	Function definition does not bind loop variable `warp`
+ruff	prepare/tests/test_dmsh_ampere_f2ip.py	B023	1	Function definition does not bind loop variable `mode`
+ruff	prepare/tests/test_dmsh_ampere_global_wide.py	B017	1	Do not assert blind exception: `Exception`
+ruff	prepare/tests/test_dmsh_ampere_hsetp2.py	B023	3	Function definition does not bind loop variable `p`
+ruff	prepare/tests/test_dmsh_ampere_rules.py	B023	1	Function definition does not bind loop variable `pick`
+ruff	prepare/tests/test_dmsh_ampere_rules.py	PLW0108	2	Lambda may be unnecessary; consider inlining inner function
+ruff	prepare/tests/test_dmsh_ampere_untried.py	B023	1	Function definition does not bind loop variable `env`
+ruff	prepare/tests/test_dmsh_ampere_untried.py	B023	2	Function definition does not bind loop variable `want`
+ruff	prepare/tests/test_dmsh_ampere_untried.py	F841	1	Local variable `cases` is assigned to but never used
+ruff	prepare/tests/test_dmsh_maxwell_options.py	B023	1	Function definition does not bind loop variable `zero`
+ruff	prepare/tests/test_dmsh_maxwell_rules.py	PLW0108	1	Lambda may be unnecessary; consider inlining inner function
+ruff	prepare/tests/test_dmsh_maxwell_run.py	F841	1	Local variable `x` is assigned to but never used
+ruff	prepare/tests/test_dmsh_maxwell_run.py	F841	1	Local variable `y` is assigned to but never used
+ruff	prepare/tests/test_dmsh_maxwell_run.py	PIE810	1	Call `startswith` once with a `tuple`
+ruff	prepare/tests/test_dmsh_maxwell_run.py	PLW0108	1	Lambda may be unnecessary; consider inlining inner function
+ruff	prepare/tests/test_dmsh_value_ampere.py	B023	1	Function definition does not bind loop variable `form`
+ruff	prepare/tests/test_dmsh_value_ampere.py	B023	1	Function definition does not bind loop variable `load`
+ruff	prepare/tests/test_dmsh_value_ampere.py	B023	1	Function definition does not bind loop variable `source`
+ruff	prepare/tests/test_ndve.py	F841	1	Local variable `c` is assigned to but never used
+ruff	prepare/tests/test_pack_android_nro.py	PLW0108	2	Lambda may be unnecessary; consider inlining inner function
+ruff	prepare/tests/test_split_targeted.py	PIE808	1	Unnecessary `start` argument in `range`
+ruff	prepare/tests/test_uepak_lslg_nvn2.py	PLW0127	1	Self-assignment of variable `uepak`
+ruff	prepare/tests/test_vk_gmem_direct.py	F811	1	Redefinition of unused `prepare` from line 23: `prepare` redefined here
+ruff	prepare/tests/test_vka_render_gates.py	F841	1	Local variable `draw` is assigned to but never used
 ruff	tools/advanced_fix.py	B023	1	Function definition does not bind loop variable `k`
 ruff	tools/advanced_fix.py	B023	1	Function definition does not bind loop variable `n`
 ruff	tools/advanced_switches.py	B023	1	Function definition does not bind loop variable `n`
-ruff	prepare/formats/nsp.py	B023	2	Function definition does not bind loop variable `files`
-ruff	prepare/formats/nup_pack.py	B023	1	Function definition does not bind loop variable `h`
-ruff	prepare/pr_risk.py	PIE810	1	Call `startswith` once with a `tuple`
-ruff	prepare/survey/recommend.py	B023	2	Function definition does not bind loop variable `k`
-ruff	prepare/survey/recommend.py	B023	2	Function definition does not bind loop variable `v`
 ruff	tools/sdis.py	F841	1	Local variable `lo` is assigned to but never used
-ruff	prepare/tests/test_android_discovery.py	F401	1	`capstone` imported but unused; consider using `importlib.util.find_spec` to test for availability
-ruff	prepare/tests/test_android_discovery.py	F401	2	`lz4.block` imported but unused; consider using `importlib.util.find_spec` to test for availability
-ruff	app/tests/test_android_gameorder.py	F401	1	`re` imported but unused
-ruff	app/tests/test_android_logdigest.py	RUF017	1	Avoid quadratic list summation
-ruff	app/tests/test_android_profile_options.py	F401	1	`re` imported but unused
-ruff	app/tests/test_shader_library.py	F821	1	Undefined name `d`
-ruff	prepare/tests/test_gpuprof.py	F401	1	`os` imported but unused
-ruff	prepare/tests/test_gpuprof.py	F401	1	`sys` imported but unused
-ruff	prepare/tests/test_image_atomic_bounds.py	B023	1	Function definition does not bind loop variable `dependencies`
-ruff	app/tests/test_log_digest.py	ISC001	1	Implicitly concatenated string literals on one line
-ruff	prepare/tests/test_nsp_dump.py	F401	1	`io` imported but unused
-ruff	prepare/tests/test_nsp_incremental.py	B023	1	Function definition does not bind loop variable `build`
-ruff	prepare/tests/test_nsp_incremental.py	B023	1	Function definition does not bind loop variable `own`
-ruff	prepare/tests/test_nsp_incremental.py	B023	1	Function definition does not bind loop variable `roots`
-ruff	prepare/tests/test_nsp_incremental.py	B023	1	Function definition does not bind loop variable `sh`
-ruff	prepare/tests/test_pack_android_nro.py	PLW0108	2	Lambda may be unnecessary; consider inlining inner function
-ruff	app/tests/test_shader_sample.py	F401	1	`struct` imported but unused
-ruff	prepare/tests/test_split_targeted.py	PIE808	1	Unnecessary `start` argument in `range`
-ruff	runtime/tests/test_vk_ndsr_sgsr.py	B023	2	Function definition does not bind loop variable `values`
-ruff	runtime/tests/test_vka_memu.py	F401	1	`os` imported but unused
 ruff	tools/ui_strings.py	F841	1	Local variable `cur` is assigned to but never used
-ruff	prepare/pack/bananative_env.py	F401	1	`subprocess` imported but unused
-ruff	prepare/pack/bench.py	B023	1	Function definition does not bind loop variable `ok`
-ruff	prepare/pack/build_ipa_from_nsp.py	B020	1	Loop control variable `note` overrides iterable it iterates
-ruff	prepare/pack/pack_android.py	F541	1	f-string without any placeholders

@@ -6,7 +6,7 @@ import hashlib, os, struct, sys, tempfile, unittest
 from unittest import mock
 here = os.path.dirname(os.path.abspath(__file__))
 from pathlib import Path
-sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 os.environ.setdefault('DM_GAME', '0400D4201C6EA000')
 import boot_nro
 import scan_jobs, shader_archives, shader_exefs

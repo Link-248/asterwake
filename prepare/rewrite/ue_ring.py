@@ -16,9 +16,9 @@ The chain, each link unique or nothing changes:
 Checked on the mains of Unreal Engine 4.26 and 4.27 on the game drive: Pikmin 4, OCTOPATH TRAVELER II, DRAGON QUEST I & II HD-2D Remake, DRAGON QUEST VII Reimagined, Princess Peach: Showtime!,
 TRIANGLE STRATEGY.
 Usage on its own: ue_ring.py <module>... (what the chain finds in each)"""
-import re, struct, sys, os
+import re, struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 NAME = 'nvn.NumBufferedFrames'
 COPIES = 4

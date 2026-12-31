@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 import versions
 import vk_schedule
 from vk_schedule import live_groups, phase_batches, translate_live

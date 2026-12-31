@@ -13,7 +13,7 @@ import runpy
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import archive_fields, decomp, romfs, scan_cache, scan_files, scan_pool, shader_archives, shader_split, split_config, split_decoder
 import nup
 

@@ -21,7 +21,7 @@ survey gives a 39-bit game 64 GB, android_profile.py) a game with no such key ke
 Usage on its own: snowdrop_pools.py <module>... (what the search finds in each)"""
 import os, struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 G4, G12 = 0x100000000, 0x300000000
 W1_ZERO, X2_ZERO = 0x2A1F03E1, 0xAA1F03E2   # mov w1, wzr; mov x2, xzr

@@ -13,7 +13,7 @@ from unittest import mock
 import lz4.block
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import nso
 
 TEXT, RO, DATA = bytes(range(256)) * 20, b'read-only ' * 300, b'\x01\x02' * 0x900

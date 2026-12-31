@@ -56,10 +56,10 @@ On an Apple silicon Mac, use the command line developer tools, Python 3.14 and a
 python3 -m pip install -r .github/requirements/coverage.txt
 make -C runtime/tests GAME="$GAME" run
 make -C runtime/vulkan/tests GAME="$GAME" run
-DM_GAME="$GAME" python3 -m unittest discover -s prepare/tests
+python3 tools/run_tests.py
 ```
 
-The host Makefile generates the profile header. The graphics tests use a renderer stub for NVN. The Python suite includes launcher tests on the JVM. Check rendering on a device using the [Android test procedure](agents/06-dev-loop.md#checking-a-change-for-android).
+The host Makefile generates the profile header. The graphics tests use a renderer stub for NVN. The Python suite includes launcher tests on the JVM; `python3 tools/run_tests.py nup romfs` runs only the files with these words in their names. `./check` runs all of this, the lint and the rules of the architecture, `./check quick` everything but the tests. Check rendering on a device using the [Android test procedure](agents/06-dev-loop.md#checking-a-change-for-android).
 
 ## The packing script in detail
 

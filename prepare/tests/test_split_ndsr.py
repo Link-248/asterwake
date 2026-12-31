@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/fuzz'))
-import fuzz_shader_split as fz
+import fuzz_shader_split  # noqa: F401 (the preparation's folders, and shader_split with a profile)
 
 import scan_files, shader_monolith, shader_nintendo, shader_program
 

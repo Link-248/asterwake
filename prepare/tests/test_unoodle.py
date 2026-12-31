@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 OOZ = Path(__file__).resolve().parents[2] / 'third_party/ooz'
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 LOAD = 'import ctypes, sys; sys.exit(ctypes.CDLL(sys.argv[1]).unoodle_main())'
 
 

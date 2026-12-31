@@ -12,7 +12,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 import test_dmsh_ampere_image_rules as images
 import test_dmsh_ampere_rules as rules
-from test_dmsh_ampere_rules import EXIT, F, INTS, MASK, PT, RZ, SINGLES, alu, cbuf, inst, load, predicate, run, signed, spirv
+from test_dmsh_ampere_rules import EXIT, F, INTS, MASK, PT, RZ, alu, cbuf, inst, load, predicate, run, signed, spirv
 
 NONE = (81, 3, PT)
 IMM = 0x85f37f09

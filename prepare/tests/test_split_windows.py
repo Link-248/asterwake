@@ -3,7 +3,8 @@ preparation for lack of memory). The searches find what re and find do, at every
 import mmap, random, re, struct, tempfile, unittest
 from unittest import mock
 
-import prepare
+import prepare  # noqa: F401 (its folders)
+
 with mock.patch.dict('os.environ', DM_GAME='01007BB017812000'):
     import bundle_members, decomp, scan_files, scan_windows, shader_blob, shader_generic, shader_glslc, shader_key, shader_objects, shader_program, split_config
 import romfs

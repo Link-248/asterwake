@@ -4,7 +4,7 @@
 trace() against real structures (--header writes it). Needs DMSH_TEST_XLATE, spirv-val and spirv-dis."""
 import ast, json, os, shutil, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 PT, RZ = 7, 255
 NO_BARRIER = 7 << 46 | 7 << 49
 

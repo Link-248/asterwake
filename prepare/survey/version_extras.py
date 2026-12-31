@@ -46,7 +46,7 @@ BEGIN, END = '    // <table: prepare/survey/version_extras.py>\n', '    // </tab
 def patches(g):
     f = g.dir / 'patches.py'
     if not f.is_file(): return {}
-    sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+    sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
     return runpy.run_path(str(f))
 
 

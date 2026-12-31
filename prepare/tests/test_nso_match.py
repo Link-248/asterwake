@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from nso_asm import ADRP, ADDI, B, NOP
 from rewrite_image import Rewrite
 from rewrite_rules import apply_rules

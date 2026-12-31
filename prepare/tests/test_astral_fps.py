@@ -16,7 +16,7 @@ try:
 except ImportError:
     uc = arm = None
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 spec = importlib.util.spec_from_file_location('astral_patches', Path(__file__).resolve().parents[2] / 'titles/01007300020FA000/patches.py')
 patch = importlib.util.module_from_spec(spec); spec.loader.exec_module(patch)
 

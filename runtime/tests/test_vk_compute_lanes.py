@@ -797,7 +797,7 @@ class ComputeLanes(unittest.TestCase):
     @unittest.skipUnless(shutil.which('glslangValidator'), 'needs glslangValidator')
     def test_library_form(self):
         # Use the actual library builder's 32 shuffles -> two reductions pass, with distinct inputs for the two warps.
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
         import test_vk_warp_reduce as redux
         for op, (_, _, _, combine) in redux.OPS.items():
             with self.subTest(op=op):

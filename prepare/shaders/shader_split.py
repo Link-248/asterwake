@@ -22,7 +22,7 @@
 # Pair table: (vertex key, pixel key) of every BNSH variation (every Unity program); vk_android_build.py uses it to give vertex shaders the outputs their pixel shaders read but they do not write (see vk_finish.py finish)
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import collections, contextlib, functools, itertools, json, nup, re, scan_files, shader_program, split_config, split_decoder, struct, uepak, unmarked
 from archive_fields import red
 from decomp import romfs_dicts

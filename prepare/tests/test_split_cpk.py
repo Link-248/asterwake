@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 import cpk
 
 _libnxcpk = []
@@ -447,7 +447,7 @@ class ParallelCpkWorkers(unittest.TestCase):
     @unittest.skipUnless(hasattr(concurrent.futures, 'InterpreterPoolExecutor'), 'needs interpreters (Python 3.14)')
     def test_parallel_cpk_matches_serial_in_order(self):
         ps = self.prepare_split
-        import scan_cache, scan_pool, shader_archives, shader_zip, split_config
+        import scan_pool, shader_archives, split_config
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'romfs'
             root.mkdir()
@@ -481,7 +481,7 @@ class ParallelCpkWorkers(unittest.TestCase):
     @unittest.skipUnless(hasattr(concurrent.futures, 'InterpreterPoolExecutor'), 'needs interpreters (Python 3.14)')
     def test_cpk_large_entry_handoff_avoids_duplicate_red(self):
         ps = self.prepare_split
-        import scan_cache, scan_pool, shader_archives, shader_zip, split_config
+        import scan_pool, split_config
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'romfs'
             root.mkdir()
@@ -522,7 +522,7 @@ class ParallelCpkWorkers(unittest.TestCase):
     def test_mixed_cpk_and_non_cpk_archive_jobs(self):
         import zipfile
         ps = self.prepare_split
-        import scan_cache, scan_pool, shader_archives, shader_zip, split_config
+        import scan_pool, shader_archives, shader_zip, split_config
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'romfs'
             root.mkdir()
@@ -553,7 +553,7 @@ class ParallelCpkWorkers(unittest.TestCase):
 
     def test_archive_workers_skips_when_not_needed(self):
         ps = self.prepare_split
-        import scan_cache, scan_pool, shader_archives, shader_zip, split_config
+        import scan_cache
         cpk_job = ('/game/data00.cpk', 'data00.cpk', (('a.dat', 0, 10, 10),))
         other_job = ('/game/data.pak', 'data.pak', ('UE_LEGACY', ()))
         scan = ps.PrepareScan(None, 3, None)

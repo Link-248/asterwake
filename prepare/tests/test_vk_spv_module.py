@@ -3,7 +3,7 @@
 import os, shutil, subprocess, sys, tempfile, unittest
 
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from spv_caps import precise_minmax
 from spv_locals import promote_locals
 from spv_module import Module, OP_EXT_INST, OP_FUNCTION, OP_FUNCTION_END, OP_LOAD, OP_STORE, OP_SWITCH, OP_VARIABLE

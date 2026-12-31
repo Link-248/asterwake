@@ -5,7 +5,7 @@ the NRO its NRR registers (boot_nro.py's docstring); this keeps the format from 
 import hashlib, os, struct, sys, tempfile, unittest
 from unittest import mock
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import boot_nro, nro_collect
 
 

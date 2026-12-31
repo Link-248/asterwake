@@ -5,7 +5,7 @@ append counter with; SURED (0x59f), its form without a result, and UP2UR with a 
 import json, os, re, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from spv_module import DEC_BINDING, DEC_SET, Module
 
 EXIT = (0x000fea0003800000, 0x000000000000794d)   # hi, lo: EXIT

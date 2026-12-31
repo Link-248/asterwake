@@ -10,7 +10,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 VKA = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
-sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 from spv_gmem import loop_pool_search
 from spv_loads import cache_raw_loads
 from spv_locals import promote_locals
@@ -78,7 +78,7 @@ class GmemPages(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.d = d = Path(tmp.name)
         (d / 'tool.c').write_text(TOOL)
-        subprocess.run(['cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2] / 'runtime'}',
+        subprocess.run(['cc', '-g', '-fsanitize=address,undefined', *INCLUDES, f'-I{VKA}', f'-I{Path(__file__).resolve().parents[2]}/runtime',
                         '-o', d / 'tool', d / 'tool.c', *VKA.glob('vka_spv*.c')], check=True)
 
     def module(self, offsets=OFFSETS, **kw):

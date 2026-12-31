@@ -74,12 +74,6 @@ t_timestamp: t_timestamp.c ../../gpu/nvn_timestamp.h
 	$(CC) $(INCLUDE) -std=c11 -O2 -g -Wall -Wextra -Werror -o $@ $<
 t_fstep: t_fstep.c ../../nvn/nvn_fstep.h
 	$(CLANG) -O1 -Wall -o $@ t_fstep.c
-.PHONY: thermal-tsan
-thermal-tsan: 
-.PHONY: perf-order-cpu
-perf-order-cpu: 
-.PHONY: perf-order-tsan
-perf-order-tsan: 
 t_capture: t_capture.c ../../gpu/nvn_capture.c ../../gpu/nvn_capture.h ../../gpu/nvn_obj.h
 	$(CLANG) $(CFLAGS) -o $@ t_capture.c ../../gpu/nvn_capture.c
 .PHONY: check_t_capture

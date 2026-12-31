@@ -12,7 +12,7 @@ import collections, re, struct, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2] / 'titles'
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import nso_syms   # dynamic symbols, the host's hooks
 import nup
 from romfs import Path, os, open, is_image, save_heads, saved_heads, source

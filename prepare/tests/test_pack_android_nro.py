@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 from prepare.tests.test_pack_android import module_files  # noqa: E402
 
 spec = importlib.util.spec_from_file_location('pack_android', REPO / 'prepare/pack/pack_android.py')

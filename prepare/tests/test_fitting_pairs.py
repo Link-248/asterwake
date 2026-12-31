@@ -1,12 +1,11 @@
 """shader_program.fitting_pairs: programs of one stage whose files name no pairs get the pairs that can be drawn (the pixel shader reads only what the vertex shader writes)."""
 import contextlib
 import io
-import struct
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import shader_program  # noqa: E402
 
 

@@ -25,12 +25,13 @@
 from functools import lru_cache
 from itertools import product
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
-from test_dmsh_shared_store import EXIT, ampere_inst, matrix, mov, maxwell_mov_c, maxwell_pack, store_job
+from test_dmsh_shared_store import matrix, maxwell_mov_c, maxwell_pack, store_job
 from test_dmsh_maxwell_cas import mov as immediate
 from test_dmsh_ampere_atoms import STRIDE, atoms, compute, program
 from test_dmsh_ampere_atoms_cas import isolated
@@ -95,6 +96,7 @@ def shared_add(**opts):
     return atoms(0, **opts) | 3 << 73
 
 
+@unittest.skipUnless(os.environ.get('DMSH_TEST_XLATE'), 'set DMSH_TEST_XLATE to the offline translator')
 class AtomicFloat(unittest.TestCase):
     def test_shared(self):
         run = program(matrix.translate(compute(shared_add()), 1, 32))

@@ -5,7 +5,7 @@ GAME is a dump folder or .nup, COMMIT defaults to origin/main. The code of every
 Needs what a pack on a PC needs (docs/guides/pc-mac-packing.md). Run it with the Python that makes packs."""
 import argparse, hashlib, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: F401 (its folders)
 
 ROOT = Path(__file__).resolve().parents[1]
 NOT_COMPARED = ('.log', '.key', 'pack.tsv')   # times, paths, and the keys that hold the version number itself
@@ -22,7 +22,7 @@ def run(tree, script, *args, **env):
     if r.returncode: sys.exit(f'{tree}: {script} failed\n{r.stdout[-3000:]}')
 
 
-def prepare(tree, game, work):
+def prepare_game(tree, game, work):
     """The survey and the rewritten code, as the launcher makes them for a game it has no profile for."""
     run(tree, 'prepare/pack/pack_android.py', game, '--out', work / 'pack', '--code-only', DM_GAMES_DIR=str(work / 'survey'), DM_GAMES_FIRST='1')
     return files(work / 'survey'), files(work / 'pack')
@@ -49,7 +49,7 @@ def main():
         work = Path(t); before = work / 'before'
         subprocess.run(['git', '-C', ROOT, 'worktree', 'add', '--detach', '--quiet', before, a.against], check=True)
         try:
-            survey, code = zip(*(prepare(tree, game, work / name) for name, tree in (('old', before), ('new', ROOT))))
+            survey, code = zip(*(prepare_game(tree, game, work / name) for name, tree in (('old', before), ('new', ROOT))))
             bad = differs('survey', 'DM_SURVEY_VERSION', *survey) | differs('code', 'DM_CODE_VERSION', *code)
             title = next((work / 'new/survey').iterdir()).name
             if a.shaders:

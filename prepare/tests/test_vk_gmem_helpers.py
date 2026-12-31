@@ -23,7 +23,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from spv_gmem import loop_pool_search
 from spv_locals import promote_locals
 from spv_module import (LOOP_DONT_UNROLL, Module, OP_ACCESS_CHAIN, OP_ATOMIC_OR, OP_BITCAST, OP_BRANCH, OP_BRANCH_CONDITIONAL,

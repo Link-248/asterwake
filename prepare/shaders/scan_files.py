@@ -1,5 +1,5 @@
 """File dispatch, streaming probes and whole-file fallback."""
-import scan_windows, split_config, split_decoder, struct, unmarked
+import scan_windows, split_config, struct, unmarked
 from archive_fields import red, unreadable_why
 from bundle_members import BND2, MTARC, SCNE
 from decomp import LZ4_FRAME_MAGIC, ZSTD_MAGIC, gust_gz, ungzip, unsized, unzs, xnb_decompress, yaz0

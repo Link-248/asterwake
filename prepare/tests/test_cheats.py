@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import game  # noqa: E402
 
 # opcode → its length in words, from the first word (docs/reference/cheats.md: the VM), for the opcodes these files may use

@@ -34,7 +34,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 import test_dmsh_indexed_interp as fixture
 from test_dmsh_maxwell_rules import MASK, PT, RZ, i20, select, signed, unpack_predicates, word
 import spv_mesh_run as spirv

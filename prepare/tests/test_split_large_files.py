@@ -3,7 +3,8 @@ tells by its first bytes gets a large empty file; the independent archives come 
 import contextlib, io, os, tempfile, tracemalloc, unittest
 from unittest import mock
 
-import prepare
+import prepare  # noqa: F401 (its folders)
+
 with mock.patch.dict('os.environ', DM_GAME='01007BB017812000'):
     import scan_files, scan_windows, split_config
     from game_archives import PKZL, VZIP, ZIP

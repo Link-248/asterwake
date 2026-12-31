@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import shader_key, vk_package
 from vk_package import locate, open_packs, record_key
 SKEY = shader_key.skey

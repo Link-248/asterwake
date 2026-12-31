@@ -9,7 +9,7 @@
 # The game's shaders are BNSH files inside its .nnx_shaders resources (a '.CC4HSER' resource header), read by shader_split.py's scan_blob (ttdat_jobs, ttdat_shaders). Checked on all 75,792
 # files of the game's five archives.
 # Usage: ttdat.py <file.DAT> lists the files (offset, stored length, length, compressed, path).
-import os, struct, sys
+import struct, sys
 from romfs import open
 
 SIG = b'.CC40TAD'

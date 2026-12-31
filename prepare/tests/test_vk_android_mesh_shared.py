@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import shader_library as delta
 from spv_io import CAP_MESH_SHADING, per_primitive_inputs
 from spv_module import DEC_LOCATION, Module, SC_INPUT

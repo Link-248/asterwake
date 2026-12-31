@@ -4,7 +4,7 @@ import hashlib, importlib.util, os, re, struct, subprocess, sys, tempfile, unitt
 import launcher_src
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO), str(REPO / 'app/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'app/tests')]; import prepare  # noqa: F401 (its folders)
 import arm32_module, nso_syms
 
 ID = 0x0100AAAA00000000

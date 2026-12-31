@@ -13,7 +13,7 @@ from unittest.mock import patch
 import zipfile
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import romfs
 import romfs_image
 
@@ -78,7 +78,7 @@ class ReadImage(unittest.TestCase):
 
     def test_shader_split_reads_archive_and_refreshes_index(self):
         with patch.dict(os.environ, DM_GAME='010020D01AD24000'):
-            import decomp, scan_files, shader_zip
+            import scan_files, shader_zip
         jobs, paths = shader_zip.zip_jobs([(str(self.virtual / 'data/game.zip'), 'data/game.zip')])
         self.assertEqual(paths, {str(self.virtual / 'data/game.zip')})
         self.assertEqual(jobs[0][2][1], ('member',))
@@ -91,7 +91,7 @@ class ReadImage(unittest.TestCase):
     def test_zstd_file_inside_an_image(self):
         # Mario Wonder's .zs files: the zstd command cannot open a path inside the image, so unzs feeds it the bytes.
         with patch.dict(os.environ, DM_GAME='010020D01AD24000'):
-            import decomp, scan_files, shader_zip
+            import decomp
         (self.src / 'data/table.byml.zs').write_bytes(subprocess.run(['zstd', '-c', '-q'], input=self.data, capture_output=True, check=True).stdout)
         romfs_image.pack(self.src, self.image)
         self.assertEqual(decomp.unzs(str(self.virtual / 'data/table.byml.zs')), self.data)

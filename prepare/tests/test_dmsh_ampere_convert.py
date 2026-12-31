@@ -11,7 +11,6 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 from test_dmsh_ampere_rules import F, MASK, RZ, Checks, alu, from_uniform, load_uniform, spirv
-from test_dmsh_maxwell_run import to_half
 
 NEAREST, DOWN, UP, ZERO = range(4)
 FORMATS = {1: (5, 10), 2: (8, 23), 3: (11, 52)}   # by log2 of the bytes: exponent and fraction bits

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO), str(REPO / 'app/tests'), str(REPO / 'prepare/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'app/tests'), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
 import decomp, game_archives, romfs, scan_files, scan_jobs, shader_archives, shader_key, shader_program, shader_resources, time   # its magics and skey; the splits below run it as a program, on this test's own profile
 if _had is None: del os.environ['DM_GAME']

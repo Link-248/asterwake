@@ -17,9 +17,9 @@ The chain, each link unique or nothing is cut:
 Checked on the five Unreal 4 / 5 mains on the game drive (OCTOPATH TRAVELER 0 and II, DRAGON QUEST VII Reimagined, Pikmin 4, FINAL FANTASY RESONANCE), which gave the call sites of their
 registered cuts. Unreal Engine 3 (Batman: Arkham Knight) inlines the constructor; its cut stays its build's (its patches.py).
 Usage on its own: ue_malloc.py <module>... (what the chain finds in each)"""
-import re, struct, sys, os
+import re, struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 LAYOUTS = {19: ('Unreal Engine 4.26 / 4.27', 21), 22: ('Unreal Engine 5', 26), 26: ('Unreal Engine 5.6', 32)}   # getter slot → name and number of slots copied by the host
 NAME = 'Binned3'.encode('utf-16-le') + b'\0\0'

@@ -6,7 +6,7 @@ import unittest
 
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from nso_asm import ADDI, BR, LDP, LDP_POST, LDRX, NOP, STP, STP_PRE, STUR, STRX
 from rewrite_functions import tail_call, tail_call_at_end
 

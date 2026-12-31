@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import zlib
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import decomp, scan_files, shader_generic, shader_key, shader_program, shader_resources, shader_split, split_config
 
 

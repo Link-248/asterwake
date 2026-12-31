@@ -21,7 +21,7 @@ it); nothing here needs it.
   (Engine.Render.Core2.PlatformNvn.nro, NvnCustomShaderData::read): 'VNVN', u32 size, u16 version (9), …, a byte from version 3 on, four lists of register mappings {u16 count, 4 bytes
   each}, one list {u16 count, 8 bytes each}, then {u32 code offset, u32 code length, u32 control offset, u32 control length, u64 GPU code bits}, offsets from the record. The code area and
   control section are NVN's own (compiled offline); 10,401 of them in FC 27 1.8d.310c, 7,084 graphics and 3,317 compute."""
-import os, struct, sys
+import os, struct
 from romfs import os, open, mmap
 
 TOC_MAGIC, TOC_BODY = bytes.fromhex('00d1ce01'), 0x22c

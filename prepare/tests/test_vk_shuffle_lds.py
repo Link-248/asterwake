@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from spv_lds import shuffle_lds, workgroup_bytes
 from spv_module import (BUILTIN_SUBGROUP_ID, BUILTIN_SUBGROUP_SIZE, Module, OP_ACCESS_CHAIN, OP_CONTROL_BARRIER,
                         OP_GROUP_NON_UNIFORM_SHUFFLE, OP_LOAD, OP_STORE, SC_INPUT)

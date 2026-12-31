@@ -8,7 +8,7 @@
 # cannot tell, so give an NSO when you can)
 import struct, sys, collections
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 def image(path):
     d = open(path, 'rb').read()

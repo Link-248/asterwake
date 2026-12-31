@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
-from dmsh_values import Case, Translated, MASK, amp, bits, fp, halves, slots, uniform_inputs, vectors
+from dmsh_values import Case, Translated, MASK, amp, bits, fp, slots, uniform_inputs, vectors
 from test_dmsh_maxwell_rules import PT, RZ, signed
 from test_dmsh_prmt import expected as permute
 from test_dmsh_value_integer import TRIPLES, WIDE, relation

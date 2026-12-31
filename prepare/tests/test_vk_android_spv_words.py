@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(ROOT)); import prepare  # noqa: F401 (its folders)
 SOURCE = ROOT / 'platform/android/ondevice/spv_words.c'
 
 

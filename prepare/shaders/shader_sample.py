@@ -30,7 +30,6 @@ import json
 import math
 import os
 import random
-import re
 import shutil
 import struct
 import threading
@@ -45,7 +44,7 @@ def TMPWORK(game_id):
     """The translation's temporary profile folder: in the temp folder, never in the work folder (the phone's shared storage takes no symlinks, which the layer's profile uses)"""
     import tempfile
     return Path(tempfile.gettempdir()) / ('shader_sample_' + game_id)
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import shader_library   # noqa: E402
 import versions         # noqa: E402
 

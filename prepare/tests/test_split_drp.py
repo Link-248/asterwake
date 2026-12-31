@@ -9,7 +9,7 @@ from unittest.mock import patch
 from prepare.tests.test_unity_text_glslc import glslc_output
 import scan_files, split_decoder
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import drp
 
 

@@ -9,7 +9,7 @@
 import importlib.util, re, subprocess, sys, pathlib, types
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import game   # noqa: E402
 
 OUT = REPO / 'docs/agents/game-patches.md'

@@ -1,5 +1,5 @@
 # Texture sub-module unit tests (seconds): make run
-CFLAGS = -O2 -g -Wall -Wextra
+CFLAGS = -O2 -g -Wall -Wextra -I../..
 # SAN: extra compiler flags, O: the output folder (with a trailing slash) of a sanitizer or coverage build (make asan and make coverage below set both); both empty otherwise
 SAN ?=
 O ?=

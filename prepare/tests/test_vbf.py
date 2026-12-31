@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import zlib
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 os.environ.setdefault('DM_GAME', '010015100B514000')
 import shader_key, shader_objects, shader_program
 import vbf

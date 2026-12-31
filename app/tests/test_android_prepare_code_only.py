@@ -10,7 +10,7 @@ from pathlib import Path
 import launcher_src
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO), str(REPO / 'app/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'app/tests')]; import prepare  # noqa: F401 (its folders)
 import pack_android   # noqa: E402
 import game           # noqa: E402
 

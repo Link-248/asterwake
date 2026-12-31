@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import launcher_src
-sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'app/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'app/tests')]; import prepare  # noqa: F401 (its folders)
 import javatext  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]

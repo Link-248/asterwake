@@ -20,7 +20,6 @@ same, vertex padding unchanged, and mesh pixels still vertex-paired or still mes
 build starts, so the results of a run that was killed (lmkd, a Prepare that stopped it) are carried as well as those of a run that ended."""
 import argparse
 import functools
-import hashlib
 import json
 import os
 import re
@@ -33,7 +32,7 @@ from pathlib import Path
 
 T0 = time.time()
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 if '--game' in sys.argv: os.environ.setdefault('DM_GAME', sys.argv[sys.argv.index('--game') + 1])   # (shader_split.py and the build tool read the profile of DM_GAME when imported)
 import shader_key, shader_program, split_config   # noqa: E402
 import game as G           # noqa: E402

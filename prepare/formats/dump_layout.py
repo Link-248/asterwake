@@ -10,7 +10,7 @@
 # Usage: dump_layout.py <dump folder> [--apply | --undo]   (exit 1 on error)
 import argparse, re, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import gamedump
 
 SECTIONS = ('exefs', 'romfs', 'control', 'meta', 'logo')   # a content's folders as OunceCake names them (its program content: exefs, romfs, logo; meta; control)

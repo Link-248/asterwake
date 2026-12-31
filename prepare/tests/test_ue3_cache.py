@@ -7,7 +7,7 @@ import unittest
 import zlib
 
 os.environ.setdefault('DM_GAME', '010015100B514000')
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import hashlib, shader_key, shader_program, shader_unreal, split_config, ue3
 
 

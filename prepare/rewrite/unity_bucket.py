@@ -8,13 +8,13 @@ the limit sizes only the reservation); Unity 2020.3 and later pass 1 (Fire Emble
 Unity 2021 and later pass the sizes in registers from the player's settings (boot.config, one block by default: Super Mario RPG, Monster Train 2, Silksong): no cut, a plain reason.
 It fails closed: the name with more than one reference, or a branch before the call, is a [RED] reason and no cut; no name or a small limit is a plain one.
 Usage on its own: unity_bucket.py <module>... (what it finds in each)"""
-import struct, sys, os
+import struct, sys
 
 NAME = b'ALLOC_BUCKET'
 CAP = 256 << 20   # the reservation a 4.375 GB alias region can spare for it
 
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from ue_cvar import adrp_page, is_adrp, add_imm, writes
 
 def movz32(u):   # mov wD, #imm (movz, 32-bit): (d, value), or None

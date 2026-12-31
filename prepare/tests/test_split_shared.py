@@ -16,7 +16,7 @@ import weakref
 import zlib
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests'), str(REPO / 'app/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests'), str(REPO / 'app/tests')]; import prepare  # noqa: F401 (its folders)
 from test_nup import npdm
 from test_uepak_iostore import LIB, GROUP, OTHER, chunk_id, container, library
 import split_android

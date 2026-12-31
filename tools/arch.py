@@ -5,7 +5,7 @@
   arch.py --json FILE     also write every link between modules, for the map
   arch.py --only launcher one program only (runtime, prepare, launcher)
 A module is a folder below runtime/, prepare/ or the launcher's package; modules.toml says what each may use. The game process needs the Android NDK (ANDROID_NDK_HOME, or the newest one of the Android SDK)."""
-import argparse, ast, collections, json, os, re, subprocess, sys, tempfile, tomllib
+import argparse, ast, collections, json, re, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -135,5 +135,5 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: E702 (its folders)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import prepare  # noqa: F401 (its folders)
     sys.exit(main())

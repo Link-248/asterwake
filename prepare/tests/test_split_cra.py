@@ -4,7 +4,7 @@ The real archive's 8,671 files passing the game's own checksums is the check of 
 import atexit, io, lz4.block, os, shutil, struct, subprocess, sys, tempfile, unittest, zlib
 from unittest import mock
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import cra
 
 

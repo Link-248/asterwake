@@ -3,9 +3,9 @@
 # apply() puts the environment's programs first on PATH and points DOTNET_ROOT at its .NET runtime, so the packer's subprocesses (the rewriter, shader_split.py,
 # vk_android_build.py with the translator and spirv-val) find them without the environment being activated; pack_gui.py calls it at start.
 # Usage: <env python> prepare/pack/bananative_env.py [--quiet]   check the tools of the environment this Python belongs to; exit 1 when one is missing or does not run
-import os, shutil, subprocess, sys
+import os, shutil, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 REPO = Path(__file__).resolve().parents[2]
 WINDOWS = os.name == 'nt'
 

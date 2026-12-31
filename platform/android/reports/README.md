@@ -83,5 +83,5 @@ Use `--groups` to include older reports. It checks the newest open issues (100 b
 Run the offline checks with Python 3 and JDK 17.
 
 ```sh
-python3 -m unittest discover -s app/tests -p 'test*reports*.py'
+python3 tools/run_tests.py reports
 ```

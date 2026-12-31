@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import lz4.block
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import uepak
 with patch.dict(os.environ, DM_GAME='0400245021D2C000'):
     import shader_program, shader_shared, shader_unreal

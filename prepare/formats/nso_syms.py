@@ -2,9 +2,9 @@
 """Compare the SDK surface of two Switch games: dynamic symbols of NSO modules + this repo's HLE hook names.
 Usage: nso_syms.py <repo runtime dir> <gameA ExeFS | -> <gameB ExeFS>   (A = the game the host already supports, B = the new one; - = no reference game, compare with the host hooks only)
 prepare/survey/profile_guess.py imports it (dynsyms, host_hooks) to guess a provisional profile."""
-import collections, glob, os, re, struct, sys
+import collections, os, re, struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 def load(path):   # the module's image without bss (its dynamic tables lie in ro and data); nso.Error (a ValueError) on a damaged file
     import nso

@@ -16,7 +16,7 @@ import launcher_src
 REPO = Path(__file__).resolve().parents[2]
 SRC = launcher_src.APP / 'ondevice/java/dev/nxnative/android/ShaderResults.java'
 TEST = launcher_src.APP / 'jvmtest/java/dev/nxnative/android/ShaderResultsJvmTest.java'
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import vk_results
 from vk_results import RESULT_MAGIC, write_result
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """How a host function's C declaration and its mangled name say what a 32-bit caller passes (ILP32, AAPCS-VFP): arm32_thunks.py makes the calls from it."""
-import pathlib, re, sys
 
 HANDLE_TYPES = (
     'FileHandle', 'DirectoryHandle', 'CacheStorageListHandle', 'AudioRendererHandle', 'AudioOutHandle', 'AudioInHandle',

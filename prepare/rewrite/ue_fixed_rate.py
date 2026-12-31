@@ -18,9 +18,9 @@ holds at any rate, as far as the game's own code steps by the engine's delta tim
   Sparking! ZERO +0x9c4, Pikmin 4 and Princess Peach: Showtime! +0x7a4, bit 0x40). The host writes the rate only while the flag is set on the object, so a game whose engine steps by the
   time that passed (Princess Peach: Showtime!, at 60 by the present interval alone) is left as it is, and an object that is not the engine would also need the flag's bit and a frame rate.
 Usage on its own: ue_fixed_rate.py <module>... (what it finds in each)"""
-import re, struct, sys, os
+import re, struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 NAME = b'FixedFrameRate\0'
 FLOAT = 0x0A   # EPropertyGenFlags::Float (Unreal Engine 4.22 and later)

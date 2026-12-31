@@ -4,7 +4,7 @@ import sys
 import struct
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from rewrite_memory import flag_store_sites
 
 NOP, DMB_ISH, BL, RET = 0xD503201F, 0xD5033BBF, 0x94000010, 0xD65F03C0

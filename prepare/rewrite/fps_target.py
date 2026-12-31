@@ -9,9 +9,9 @@ Found on Fire Emblem Fortune's Weave v131072 (Intelligent Systems' engine, its g
 asks for interval 60 / target). Checked on 100 mains on the drives (2026-11-03): it finds 55 of those 59 readers, and not one reader in any other main, Paper Mario: The Origami King
 and The Thousand-Year Door (Intelligent Systems' older engine) among them.
 Usage on its own: fps_target.py <module>... (what it finds in each)"""
-import struct, sys, os
+import struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 
 # A reader is the division of 60.0 by the field. Fortune's Weave has 59; a lone division of 60 by an int field (a rate in a menu, a timer) must not count as the game's step
 MIN_READERS = 8

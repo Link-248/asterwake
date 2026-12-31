@@ -11,7 +11,7 @@ import launcher_src
 
 from app.tests import test_nsp as fx
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / 'prepare/tests')]
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from encrypted_nsp_fixture import Fixture, aes, xts_header
 import nup_meta
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start

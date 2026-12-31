@@ -2,7 +2,7 @@
 """dlss_use.py on a made-up module: a loader that fetches a DLSS function by name, and code that loads the pointer, or does not"""
 import struct, sys, unittest
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from dlss_use import uses_dlss
 
 NAME, GOT, SLOT = 0x9123, 0xa1e8, 0xb040

@@ -25,13 +25,12 @@
 """Maxwell register, predicate, logic, multiply, video and half comparison rules, checked on values at the fragment output."""
 import itertools
 from pathlib import Path
-from random import Random
 import struct
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
-from dmsh_sm50 import integer_vectors, operand_b
+from dmsh_sm50 import integer_vectors
 from test_dmsh_maxwell_iadd import fragment
 import test_dmsh_maxwell_video as video
 from test_dmsh_maxwell_video import MASK

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 import vk_results
 from vk_publish import gaps_of
 from vk_results import (StoredRefl, ResultCut, _tmp_owner_gone, pack_module, read_result, refl_of, report_failures,

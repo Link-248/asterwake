@@ -13,8 +13,8 @@ from unittest.mock import patch
 import zipfile
 import zlib
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests'), str(Path(__file__).resolve().parents[2] / 'app/tests')]; import prepare  # noqa: E702 (its folders)
-from test_nup import REPO, have_zstd, nup, write_nup
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests'), str(Path(__file__).resolve().parents[2] / 'app/tests')]; import prepare  # noqa: F401 (its folders)
+from test_nup import have_zstd, nup, write_nup
 with tempfile.TemporaryDirectory() as profile, patch.dict(os.environ, DM_GAME=profile):
     (Path(profile) / 'game.tsv').write_text('shader_groups\t\nshader_note\tfixture\n')
     import split_config, bundle_members, game_archives, game_freak, kpka, kt_archive, mvgl, nlg, scan_files, shader_archives, shader_capcom, shader_monolith, shader_resources, shader_unreal, shader_zip

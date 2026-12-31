@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from spv_images import lower_image_offsets, txq_extra_components
 from spv_locals import promote_locals
 from spv_module import Module, OP_COMPOSITE_EXTRACT, OP_COPY_OBJECT, OP_FUNCTION, OP_IMAGE_WRITE, OP_VARIABLE

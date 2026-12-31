@@ -8,7 +8,7 @@
 import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import game as _game   # the tables are in the current game profile folder (DM_GAME)
 TABLE = str(_game.load().table('shader_facts.tsv'))
 def load():

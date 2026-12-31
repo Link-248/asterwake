@@ -12,7 +12,7 @@ import launcher_src
 
 REPO = Path(__file__).resolve().parents[2]
 TOOLS = REPO / 'prepare'
-sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests'), str(REPO / 'app/tests')]; import prepare  # noqa: E702 (its folders)
+sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests'), str(REPO / 'app/tests')]; import prepare  # noqa: F401 (its folders)
 SRC = launcher_src.APP / 'main/java/dev/nxnative/android'
 NOP, RET, ADRP = 0xd503201f, 0xd65f03c0, 0x90000009
 STUB = 'package dev.nxnative.android; public final class BuildConfig { public static final String NX_PROFILES = "", NX_FPS_PLANS = ""; }'

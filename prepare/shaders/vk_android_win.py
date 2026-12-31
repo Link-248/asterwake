@@ -21,7 +21,7 @@ def install():
     """The four adaptations above, in this process"""
     if getattr(install, '_done', False): return
     install._done = True
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
     import dmsh_chain, tool_lock
     xlate = os.path.normcase(os.path.abspath(os.environ.get('XLATE', os.path.join(dmsh_chain.XLATE_DIR, 'dmsh_xlate'))))
 

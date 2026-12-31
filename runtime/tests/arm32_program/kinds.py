@@ -6,7 +6,7 @@ Both sides are compiled by clang, so a wrong register, stack place or width in t
 import pathlib, sys
 
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[3])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[3])); import prepare  # noqa: F401 (its folders)
 import arm32_thunks as t
 
 GUEST = dict(i='u32', s='int', u='u32', n='int', l='u64', f='float', d='double', P='void *', Z='u32 *', Q='u32 *', A='void *const *', C='void *', O='struct buf *', G='u64 *', H='void *', X='void *')

@@ -141,7 +141,7 @@ works (`/proc/self/fd/<n>` reopened by path is not reliable on every provider). 
 - A `.nup` has no `.listing` files (SPEC §6.3), so its file count differs from a folder dump's (DKB update: 77,342 against
   80,273); the shader split's output is the same.
 - `prepare/formats/nup_pack.py`: a small clean-room writer, for test fixtures (a folder dump → `.nup`), not for users.
-- Run the reader tests with `python3 -m unittest app/tests/test_nup.py`.
+- Run the reader tests with `python3 tools/run_tests.py nup`.
 
 ## App (app)
 

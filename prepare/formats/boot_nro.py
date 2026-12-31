@@ -19,7 +19,7 @@ The constants and the table's address are per build (BUILDS, keyed by main's bui
 import os, struct, sys
 
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import cra
 
 # main's build ID (first 16 bytes, hex) → (where, the table of the parts' stream ends in the image, [(key0, step, size XOR, MT19937 seed or None)] per part)

@@ -16,7 +16,7 @@
 # The title ID is the program ID in main.npdm.
 import os, re, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import cnmt, nup, romfs
 
 

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 from spv_locals import promote_locals
 from spv_module import (BUILTIN_SUBGROUP_LOCAL_INVOCATION_ID, Module, OP_ACCESS_CHAIN, OP_BITCAST, OP_COMPOSITE_EXTRACT,
                         OP_CONSTANT_COMPOSITE, OP_COPY_OBJECT, OP_EXT_INST, OP_GROUP_NON_UNIFORM_SHUFFLE, OP_LOAD, OP_SELECT, OP_STORE,
@@ -27,13 +27,13 @@ OPS = {'and': ('uint', 'acc & v', '~0u', lambda a, b: a & b), 'or': ('uint', 'ac
 
 def source(op, lanes=range(32), other=None, start=None):
     t, expr, ident, _ = OPS[op]
-    s = f'''#version 450
+    s = '''#version 450
 #extension GL_KHR_shader_subgroup_ballot : require
 #extension GL_KHR_shader_subgroup_shuffle : require
 layout(local_size_x = 64) in;
-layout(set = 0, binding = 0, std430) buffer Io {{ uint w[]; }} io;
+layout(set = 0, binding = 0, std430) buffer Io { uint w[]; } io;
 void main()
-{{
+{
     float f = uintBitsToFloat(io.w[gl_SubgroupInvocationID]), g = f + 1.0;
     uint act = mix(subgroupBallot(true).x, subgroupBallot(true).y, (gl_SubgroupInvocationID & 32u) != 0u);
 '''

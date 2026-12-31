@@ -12,7 +12,7 @@
 # backports.zstd unless --raw.
 import argparse, hashlib, os, re, struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import gamedump   # the dump layout (package_root, dlc_romfs): one reading of it for the packer and this writer
 
 KIND = {'base': 0, 'update': 1, 'addon': 2}

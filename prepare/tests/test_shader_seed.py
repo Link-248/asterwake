@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO)); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 GAME = '0400A3A01EE4C000'
 os.environ.setdefault('DM_GAME', GAME)
 import shader_seed as D   # noqa: E402

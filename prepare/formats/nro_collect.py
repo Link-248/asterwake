@@ -19,7 +19,7 @@ packer must not fork)."""
 import contextlib, hashlib, struct, sys, zlib
 from multiprocessing import Pool
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: E702 (its folders)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import decomp
 from romfs import os, open, mmap
 

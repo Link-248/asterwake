@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/fuzz'))
-import fuzz_shader_split as fz   # shader_split with a profile
+import fuzz_shader_split  # noqa: F401 (the preparation's folders, and shader_split with a profile)
 import shader_unreal, uepak
 uepak = uepak
 PIXEL = struct.pack('<I', 0x1462) + bytes(0xfc)   # a code area that starts with a pixel shader's SPH
