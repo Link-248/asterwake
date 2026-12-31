@@ -1580,13 +1580,10 @@ void vka_mem_grew(uint64_t bytes) {
     VLOGQ(mem, "memory: placed pools %.0f MiB, images %.0f MiB (%d), sparse tile blocks %.0f MiB, scratch %.0f MiB (%u blocks): %.0f MiB", pl / 1048576.0, img / 1048576.0, ni, sp / 1048576.0,
          scr / 1048576.0, ns, (pl + img + sp + scr) / 1048576.0);
 }
-// Idle blocks (their value reached) are freed (under g_smu), at a miss or upload retire, beyond what the blocks in use reached recently: the highest bytes in use
-// (open or in flight) at a trim within the last DM_VK_SCRATCH_KEEP_MS (live, default 2000; vka_hwm.h), less those in use now; up to 64 MiB of idle standard blocks fit even above the peak, as
-// before. Kept, every block stayed for the process's life: Mario Kart World 1.8.0's boot uploads (levels of up to 144 MiB, each in a block of its size) left 1.4 GB of
-// scratch before its first frame, and the phone's low-memory killer stopped it. Through 1.0.8 only those 64 MiB stayed, and a frame of Ocarina of Time takes 128-208 MiB
-// (tracked re-uploads in the submission, first contents in upload batches): each frame freed warm blocks and made fresh ones in the same frame, 4.4 a second, and the first
-// write to each page of a fresh block is a page fault (2,923 blocks and 11.7 million faults on the replay thread in 11.5 minutes of a route, 7.3 s in vkAllocateMemory,
-// 2026-12-07). Held as a flat 256 MiB for 10 s (aw321) they lowered the image cache's limit; held to recent use, the footprint is what the frames take anyway.
+// At a miss or upload retirement, keep idle blocks up to the recent peak of open and in-flight bytes less those in use now
+// (DM_VK_SCRATCH_KEEP_MS, live, default 2000, vka_hwm.h). Up to 64 MiB of standard blocks fit even above the peak.
+// Keeping every block left 1.4 GiB after boot. A flat 64 MiB caused 11.7 million repeat page faults in 11.5 minutes,
+// and keeping 256 MiB for 10 seconds lowered the image cache limit.
 // DM_VK_SCRATCH_KEEP_MS=0: the 1.0.8 rule. With it on, a request of 16 MiB or less takes no larger block (used every frame, it would never fall out of the recent peak)
 static _Atomic uint64_t g_scr_made, g_scr_made_ns, g_scr_ready;   // blocks made on the calling thread and the time it took; blocks taken ready (vka_scratch_made: the long-frame line)
 void vka_scratch_made(uint64_t *n, uint64_t *ns, uint64_t *ready) { *n = atomic_load_explicit(&g_scr_made, memory_order_relaxed); *ns = atomic_load_explicit(&g_scr_made_ns, memory_order_relaxed);
@@ -1697,7 +1694,10 @@ static inline __attribute__((always_inline)) int scratch_span(VkDeviceSize n, Vk
                 return 0;
             }
         }
-        b->used = 0; b->up = c; b->next = g_open[c]; g_open[c] = b; o = 0;
+        // A whole-block request has no tail. Keep the previous tail available
+        // at the head. Both blocks belong to the same fence.
+        sblk **link = n == b->size && g_open[c] && g_open[c]->used < g_open[c]->size ? &g_open[c]->next : &g_open[c];
+        b->up = c; b->next = *link; *link = b; o = 0;
     }
     b->used = o + n; *out = (vka_span){b->buf, b->ptr + o, o};
     if (c) g_ubytes += n;

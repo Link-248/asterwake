@@ -1735,6 +1735,29 @@ static void first_block(int saver, int enabled, int upload, VkDeviceSize expecte
     g_open[upload] = NULL; g_scratch_bytes = g_ubytes = 0;
     small = 1; test_saver = 2; vka_scr_up = 0;
 }
+static void full_blocks(int upload, int indices) {
+    uint8_t data[64], byte;
+    sblk tail = {.size=4*MB, .buf=1, .ptr=data, .up=upload, .indices=indices};
+    sblk spare = {.size=16*MB, .buf=4, .ptr=&byte, .indices=1, .fence=7};
+    sblk whole = {.size=16*MB, .buf=3, .ptr=&byte, .next=&spare, .fence=7};
+    sblk large = {.size=32*MB, .buf=2, .ptr=&byte, .next=&whole, .fence=7};
+    g_open[upload] = &tail; g_busy = &large; g_scratch_bytes = 68*MB;
+    vka_scr_up = upload;
+    vka_span s;
+    assert(vka_scratch(3, 1, &s) && s.buf == 1 && !s.off);
+    assert(vka_scratch(32*MB, 16, &s) && s.buf == 2 && !s.off);
+    assert(vka_scratch(16*MB, 16, &s) && s.buf == 3 && !s.off);
+    assert(upload ? vka_scratch(12, 16, &s) : vka_scratch_indices(12, 16, &s));
+    if (upload || indices) {
+        assert(s.buf == 1 && s.off == 16 && s.ptr == data + 16 && tail.used == 28);
+        assert(g_busy == &spare);
+    } else assert(s.buf == 4 && !s.off && !g_busy);   // the tail cannot serve indices
+    assert(g_ubytes == (upload ? 48*MB + 15 : 0));
+    retire(upload, 9);
+    assert(!g_open[upload] && !g_ubytes && tail.fence == 9 && whole.fence == 9 && large.fence == 9);
+    assert(large.up == upload && whole.up == upload && !sblk_idle(&whole, 7, 3));
+    g_busy = NULL; vka_scr_up = 0; g_scratch_bytes = 0; g_hwm = (vkhw){0};
+}
 static void small_pressure(void) {
     uint8_t byte;
     sblk ready = {.buf=7, .ptr=&byte, .size=16*MB, .indices=1};
@@ -1754,6 +1777,8 @@ static void small_pressure(void) {
 int main(void) {
     allocation_pressure();
     for (int upload = 0; upload <= 1; ++upload) {
+        full_blocks(upload, 0);
+        full_blocks(upload, 1);
         first_block(0, 1, upload, 16*MB);
         first_block(1, 1, upload, 4*MB);
         first_block(2, 1, upload, 4*MB);

@@ -584,6 +584,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Check:** `make -C runtime/gpu/tests run` (N: each band deswizzled from its own bytes only equals the whole level). On the phone, the `DM_VK_MEMLOG` lines: Mario Kart World 1.8.0's scratch peaked at 256 MiB and was 96-144 MiB when its run ended (1,488 MiB before). Donkey Kong Bananza ran unchanged: 30 fps, the same `[RED]` lines, the same PSS.
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md) 1.8.0 at boot: 1,488 MiB of scratch in flight, next to 4,494 MiB of placed pools and 3,204 MiB of images (sparse images counted at their full size). The 16 GB phone stopped it 14 s in.
 
+### Whole uploads hide unused staging space (Android)
+
+- **Symptom:** Small copies between whole texture levels each take another staging block within one submission.
+- **Cause** `scratch_span` allocates from the head of the open list. Even a transfer that filled its own block replaced the head. The next request could only take another block while the previous buffer still had space.
+- **Fix** Link a completely filled block after the open block when the latter has space left. Both belong to the same submission or upload batch. The next span still checks alignment, space and index usage. Each block keeps its own used extent, and the whole list retires on the same timeline value.
+- **Check** `runtime/tests/test_vka_texture_replay.py` exercises a small span, whole 32 MiB and 16 MiB transfers and a final aligned span on each timeline. It also checks that an ordinary buffer cannot supply index data.
+
 ### Write tracking of small textures fills the process's memory maps (Android)
 
 - **Symptom:** (Android) a game that has run for minutes stops with an allocation failure in a thread that has nothing to do with it: `scudo::reportMapError`, an `mremap` check failure in the garbage collector, `SIGABRT` on `vk-present` or `HeapTaskDaemon`, and no `-4` before it. `/proc/<pid>/maps` has about 65,530 lines (`vm.max_map_count`), most of them single pages of `/kgsl-3d0`. Or the host stops on a guest memory call: `FATAL SVC 0x2c mprotect 0x40fe420000+0x22000 errno=12` (MapPhysicalMemory in the alias region, `hle_svc.c`; ENOMEM is also Linux's answer when a split would pass the limit), then `CRASH sig=6 … pc=abort+0xa0`. Since the fix below such a stop is preceded by `[RED] MapPhysicalMemory mprotect …: ENOMEM with N memory maps in the process (vm.max_map_count M)` (also for `guest_release` and `SetHeapSize`), and the `[vk] memory maps:` lines show the count climbing.
