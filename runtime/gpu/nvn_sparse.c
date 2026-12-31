@@ -249,6 +249,24 @@ int nvn_sparse_extent(uint64_t a, uint64_t *lo, uint64_t *hi) {
     return ok;
 }
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
+// Bytes before the first mapped byte of a buffer in one reservation.
+// Zero if the binding starts mapped or has no backing anywhere in range.
+uint64_t nvn_sparse_leading_hole(uint64_t a, uint64_t n) {
+    pthread_mutex_lock(&g_vp_mu);
+    const struct vpool *v = vpool_at(NULL, a);
+    uint64_t skip = 0;
+    if (v && v->size <= v->len) {
+        uint64_t start = a - (uintptr_t)v->base;
+        if (n > v->size - start) n = v->size - start;
+        for (uint64_t o = start; o < start + n;) {
+            const vpte *e = vpt_get(v, o);
+            if (e && e->phys) { skip = o - start; break; }
+            o += vpt_run(v, o) - (o & 4095);
+        }
+    }
+    pthread_mutex_unlock(&g_vp_mu);
+    return skip;
+}
 // A virtual hole may precede live indices. Preserve its extent and collect
 // every mapped page in the requested range, never a truncated prefix.
 // Rows are {byte offset in view, physical address, byte count}. The page

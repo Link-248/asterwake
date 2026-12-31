@@ -475,9 +475,9 @@ static uint64_t ssbo_piece;   // bytes from *physical that are one physical piec
 int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi, uint64_t *physical) {
     VkBuffer b; VkDeviceSize o;
     uint64_t want = size && size < V.sb_range ? size : V.sb_range;
-    uint64_t run = vka_buffer_run(addr, want, &b, &o, physical);
-    ssbo_piece = run;
+    uint64_t run = ssbo_piece = vka_buffer_run(addr, want, &b, &o, physical);
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
+    if (!run && *physical == addr && vka_storage_after_hole(addr, want, bi, physical, &ssbo_piece)) return 1;
     if (run && *physical != addr && run < want) {
         VkBuffer vb; VkDeviceSize vo;
         uint64_t all = vka_storage_view(addr, want, &vb, &vo);
