@@ -22,7 +22,8 @@ public final class ShaderFailures {
     static final int GROUPS = 12, REASON = 160;
     private static final Pattern PATH = Pattern.compile("(?:[A-Za-z]:)?[/\\\\][^\\s'\":,;)]+");
     // Keep the opcode before the address, even when all three hex digits are decimal. Drop the full instruction word along with keys.
-    private static final Pattern NUMBER = Pattern.compile("(\\bAmpere (?:instruction )?[0-9a-f]{3} at )?0x[0-9a-fA-F]+|\\b(?:[0-9a-f]{16}){1,2}\\b|%?\\b\\d+\\b");
+    // The group always takes part, empty or not: some Android versions write a group that did not as "null".
+    private static final Pattern NUMBER = Pattern.compile("((?:\\bAmpere (?:instruction )?[0-9a-f]{3} at (?=0x))?)(?:0x[0-9a-fA-F]+|\\b(?:[0-9a-f]{16}){1,2}\\b|%?\\b\\d+\\b)");
 
     private static final class Group {
         final String example;
