@@ -569,7 +569,7 @@ static int init_once(void) {
     vka_visibility_setup(wait_mode);
     if (oq_mode) VLOG("query waits TU_OQ_WFI=%u, single-draw counts %s", wait_mode, V.query_draw_count ? "supported" : "off");
     V.sysmem_cache = pdr.driverID == VK_DRIVER_ID_MESA_TURNIP && strstr(pdr.driverInfo, "[tu-sysmem-v1]");
-    V.paired_fs = pdr.driverID == VK_DRIVER_ID_MESA_TURNIP && strstr(pdr.driverInfo, "[tu-pair-v1]");
+    if (pdr.driverID == VK_DRIVER_ID_MESA_TURNIP) V.paired_fs = strstr(pdr.driverInfo, "[tu-pair-v1]") != NULL, V.twin_fs = strstr(pdr.driverInfo, "[tu-twin-v1]") != NULL;
     V.descriptor_join = VKA_ENV("DM_VK_IMG_SAMP_MEMO", 0);
     V.ub_join = VKA_ENV("DM_VK_UB_JOIN", 0);
     V.ub_shadows = VKA_ENV("DM_VK_UB_SHADOWS", 0);

@@ -152,12 +152,12 @@ static int pt_forms(ptplan *a, ptpair p, const uint8_t *recipe) {
     if (depth) REQUEST(1, (ptform){0});
     if ((first & 1) && sh[4]) REQUEST(1, ((ptform){.depth = 1, .cp = 4}));   // quads, beside the default triangles
     if (a->typed && first) {
-        ptform all = {.kind = PT_TEXTURE, .depth = 1}, buf = all; int both = 0, buffers = 0;
+        ptform all = {.kind = PT_TEXTURE, .depth = 1}, buf = all; int both = 0, buffers = 0; buf.buffers = 1;
         for (int i = 0; i < 2; i++) if ((first >> i & 1) && vka_shader_int_uses(sh[i], &all.tex[i], &buf.tex[i])) {
             both |= 1 << i; if (buf.tex[i] && buf.tex[i] != all.tex[i]) buffers |= 1 << i;
         }
         if (p.extra && (first & 1)) {
-            int any = !!buf.tex[0], differs = buf.tex[0] != all.tex[0]; buf.buffers = 1;
+            int any = !!buf.tex[0], differs = buf.tex[0] != all.tex[0];
             for (int i = 2; i <= 4; i++) if (sh[i]) {
                 uint64_t t, b;
                 if (vka_shader_int_uses(sh[i], &t, &b)) { both |= 1; any |= !!b; differs |= b != t; }
@@ -233,6 +233,7 @@ static void pt_share(ptplan *a, const vkla_last *last, const vkla_tally *modes) 
             l.owner = first.slot; a->names[a->links++] = l;
         }
     }
+    pt_twins(a);
     for (uint32_t i = 0; i < a->n; i++) if (a->job[i].need[0] || a->job[i].need[1]) a->job[kept++] = a->job[i];
     a->n = kept;
 }
@@ -273,9 +274,15 @@ int pt_stage_list(ptplan *a) {
     if (f) { if (used || ferror(f)) a->listed = 0; fclose(f); }
     return 1;
 }
+static int pt_ordinary(ptplan *a, const ptpair *all, uint32_t n) {
+    int ok = 1;
+    for (uint32_t i = 0; i < n && ok; i++) { if (!(i % PT_WARM)) pt_warm(all + i, n - i < PT_WARM ? n - i : PT_WARM); ok = pt_forms(a, all[i], NULL); }
+    pt_warm_end();
+    return ok;
+}
 int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen) {
     *a = (ptplan){.had = g_pt_n, .retry = retry, .renew = renew, .seen = seen, .typed = vka_pass_typed(TYPED_ASK)};
-    for (uint32_t i = 0; i < n; i++) if (!pt_forms(a, all[i], NULL)) return 0;
+    if (!pt_ordinary(a, all, n)) return 0;
     a->listed = a->total != 0;   // at least one usable pair from the list or library, before adding recipes
     size_t o = 0; int ok, more = 0; pwrec r; const uint8_t *kb;
     if (g_pw_load_len) {

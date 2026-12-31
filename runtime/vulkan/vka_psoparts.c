@@ -56,7 +56,7 @@ static uint64_t pt_pre_id(const pstate *P, const gpl_parts *G) {
     const prekey *p = &G->key.pre;
     return vka_pw_fnv(&p->patch_cp, sizeof p->patch_cp, vka_pw_fnv(p, offsetof(prekey, layout), P->pre_lay.id));
 }
-static uint64_t pt_name(const pstate *P, const vka_gkey *k, const gpl_parts *G, int fs) {
+uint64_t pt_name(const pstate *P, const vka_gkey *k, const gpl_parts *G, int fs) {
     if (!fs && (P->sh[2] || P->sh[3] || P->sh[4])) return pt_pre_id(P, G);
     return pt_id(P->sh, fs ? P->fs_lay.id : P->pre_lay.id, k, fs, P->picked[fs]);
 }
@@ -457,7 +457,7 @@ static int pt_alone(const ptjob *j) {
 static int pt_larger(const void *a, const void *b) { uint32_t x = ((const ptjob *)a)->bytes, y = ((const ptjob *)b)->bytes; return (x < y) - (x > y); }
 // Workers take the pairs one after the other. The crash record on disk names all that are being made and the next ones, and is written again before they run out, so no worker waits
 // for the slowest of a group or for the storage. mu holds next, open (the first pair the record does not name), noting (a worker writes the record) and at (the pair of each worker, -1 none)
-typedef struct { ptjob *p; int n, alone, next, open, noting, stop, at[VKPG_CAP_MAX]; pthread_mutex_t mu; pthread_cond_t cv; _Atomic int id, made, none, failed, kept, oom; _Atomic uint64_t busy, drv; } pt_group;   // kept: stored parts tried that still fit; busy, drv: ns in pt_one, and of those in the driver
+typedef struct { ptjob *p; int n, alone, next, open, noting, stop, at[VKPG_CAP_MAX]; pthread_mutex_t mu; pthread_cond_t cv; _Atomic int id, made, none, failed, kept, oom, twins; _Atomic uint64_t busy, drv; } pt_group;   // kept: stored parts tried that still fit; busy, drv: ns in pt_one, and of those in the driver
 // The driver's cache of a part just made into its record: 1 stored, -1 not written
 static int pt_store(ptrec *r, VkPipelineCache c, int made) {
     if (!made && r->check && r->len) return 1;   // a refusal during renewal must not hide the working entry
@@ -468,11 +468,24 @@ static int pt_store(ptrec *r, VkPipelineCache c, int made) {
     free(b); free(z);
     return ok ? 1 : -1;
 }
+// Store the twins the driver made with a plain part. Those it did not are left in again.
+static void pt_twins_store(const uint32_t twin[2], pt_twin tw[2], int plain, pt_group *g, uint32_t again[2]) {
+    t_part_twin = NULL;
+    for (int i = 0; i < 2; i++) if (twin[i]) {
+        ptrec *rec = &g_pt[twin[i] - 1]; const int r = plain && tw[i].made ? pt_store(rec, tw[i].t.cache, 1) : 0;
+        if (r > 0) { pt_tried(rec); atomic_fetch_add(&g->made, 1); atomic_fetch_add(&g->twins, 1); }
+        else if (r < 0) atomic_fetch_add(&g->failed, 1);
+        else again[i] = twin[i];
+        if (tw[i].t.cache) vk.vkDestroyPipelineCache(V.dev, tw[i].t.cache, NULL);
+        pstate_free(tw[i].P);
+    }
+}
 static void pt_one(const ptjob *j, pt_group *g) {
     uint64_t t0 = now_ns(), t1;
     vka_shader *sh[VKA_NSTAGE] = {0}; vka_layout lay; vka_gkey k; int ok = pt_pair(&j->p, sh, &lay);
     if (ok) pt_state(&j->form, sh, &k);
     t_part_alone = g->alone;
+    uint32_t again[2] = {0};   // twins the driver did not make
     {
         ptrec *need[2] = {0}; VkPipeline part[2] = {0}; uint32_t np = 0; VkPipelineCacheCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         for (int i = 0; i < 2; i++) if (j->need[i]) need[i] = &g_pt[j->need[i] - 1];
@@ -503,9 +516,12 @@ static void pt_one(const ptjob *j, pt_group *g) {
             np = 0;
         }
         for (int q = 0; q < 2; q++) if (need[q] && vk.vkCreatePipelineCache(V.dev, &ci, NULL, &t_part_pc[q]) != VK_SUCCESS) { t_part_pc[q] = VK_NULL_HANDLE; atomic_fetch_add(&g->failed, 1); need[q] = NULL; }
+        pt_twin tw[2] = {0}; const uint32_t none[2] = {0}, *twin = j->form.kind == PT_PLAIN ? j->form.twin : none;
+        if (filled && need[1]) pt_twins_begin(tw, twin, sh, &lay, &G);
         t1 = now_ns();
         if (filled && (need[0] || need[1])) gpl_shader_parts(P, &G, part, &np, PART_STORE);
         atomic_fetch_add(&g->drv, now_ns() - t1);
+        pt_twins_store(twin, tw, part[1] != VK_NULL_HANDLE, g, again);
         pstate_free(P);
         for (int q = 0; q < 2; q++) if (need[q]) {
             int r = pt_store(need[q], t_part_pc[q], part[q] != VK_NULL_HANDLE);
@@ -515,6 +531,7 @@ static void pt_one(const ptjob *j, pt_group *g) {
         }
     }
     atomic_fetch_add(&g->busy, now_ns() - t0);
+    for (int i = 0; i < 2; i++) if (again[i]) pt_one(&(ptjob){.p = j->p, .form = pt_twin_form(sh[1], i), .need = {0, again[i]}, .bytes = j->bytes}, g);
 }
 static int pt_take(pt_group *g, int w) {   // worker w's next pair, -1 = no more
     int i = -1;
@@ -556,7 +573,7 @@ static int pt_slots(int limit, int report_stop) {
     if (limit <= 0) reason = "worker-limit";
     else if (max > 0 && maps >= max / 2) reason = "maps-limit";
     else if (mb && mb < (uint32_t)reserve) reason = "memory-reserve";
-    else return vkpg_slots(mb, maps, max, limit);
+    else return vkpg_slots(mb, maps, maps >= max / 4 ? max : 0, limit);   // (as vkpg_import_slots: five compiles of Requiem's largest shaders held 5,900 maps together)
     if (report_stop) prep_limit("parts", reason, limit, mb, reserve, maps, max);
     return 0;
 }
@@ -647,7 +664,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     if (g_unf_blocked) return vka_cache_result(-3);   // (every shader counts as held back then, so no stored part would seem used)
     vka_pass_typed(TYPED_PASS);
     pt_layouts();
-    ptpair *all = NULL; uint32_t n = pt_pairs(&all), todo = 0, at = 0, total = 0, left = 0, made = 0, none = 0, full = 0; int rc = 0, last = 0;
+    ptpair *all = NULL; uint32_t n = pt_pairs(&all), todo = 0, at = 0, total = 0, left = 0, made = 0, none = 0, twins = 0, full = 0; int rc = 0, last = 0;
     if (n == UINT32_MAX) { VLOG("prepare limit: phase=parts reason=allocation object=pairs"); free(all); return 1; }
     int opened = (n || g_pw_load_n || pt_stage_list(NULL)) && gpl_on() && !g_pre_adapt ? pt_open(1) : 0;
     if (vka_cache_full) { free(all); return -ENOSPC; }
@@ -667,6 +684,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     const uint64_t forms = g_pt_n ? pt_forms_done(0) : 1; int renew = !forms;
     uint32_t tried = retry || renew ? pt_tried_open(renew) : 0;
     ptplan plan = {0}; uint8_t *seen = calloc(g_pt_n + 1, 1);
+    g_pt_workers = pt_slots(limit(arg), 0);
     int planned = seen && pt_jobs(&plan, all, n, retry, renew, seen);
     uint64_t next = plan.staged ? plan.staged : 1;
     if (planned && forms != next) {
@@ -720,7 +738,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
         for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
         if (!g.alone) vka_pso_prep_end((uint64_t[2]){0}, 2);
         held += (now_ns() - from) * (uint64_t)(nt + 1); busy += g.busy; drv += g.drv;
-        at += g.next; made += g.made; none += g.none; kept += g.kept; left -= g.made + g.none + g.kept;
+        at += g.next; made += g.made; none += g.none; kept += g.kept; twins += g.twins; left -= g.made + g.none + g.kept;
         if (g.failed) rc = -3;
         else {
             // The other workers can finish and save parts after one allocation failed.
@@ -760,6 +778,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     pt_tried_close(!synced || (!rc && !full));
     if (!rc && !vka_cache_full && full && !pt_short(!pt_full())) { VRED("GPU preparation could not record why shader parts were skipped"); rc = -3; }
     if (retry || kept) VLOG("shader parts before play: %u stored parts still fit and stay", kept);
+    if (V.twin_fs) VLOG("shader parts before play: %u whole-number texture forms came from the compile of their plain one", twins);
     uint64_t appended = g_pt_end - start;   // compaction can shrink the store below its initial size
     if (saved && live && !vka_cache_full) pt_compact(live, 0);
     free(live);

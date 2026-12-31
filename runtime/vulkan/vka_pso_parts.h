@@ -286,6 +286,12 @@ int gpl_on(void);
 enum { PART_CACHED = 1, PART_STORE = 2 };
 extern _Thread_local VkPipelineCache t_part_pc[2];
 extern _Thread_local int t_part_try, t_part_alone;
+// Private [tu-twin-v1] contract, chained to a fragment library's create info: module is the library's own with the float textures at bindings first + n of a set, n in textures, read
+// as uints. The driver writes that module's program from the library's compile into cache, under its own key, and says so in made; if not, it has to be compiled.
+typedef struct { uint32_t type; void *next; VkShaderModule module; VkPipelineCache cache; uint64_t textures; uint32_t set, first; uint32_t *made; } vka_part_twin;
+enum { VKA_PART_TWIN = 0x41574332 };
+extern _Thread_local vka_part_twin *t_part_twin;   // the first of those for the next fragment library of this thread (its caller sets it back)
+void part_chain(VkGraphicsPipelineCreateInfo *ci, VkBaseInStructure *pair, int paired);
 extern __thread int t_part_wait;
 extern _Thread_local uint32_t t_part_raw[2];
 // The keys and create infos of P's two shader parts, pre-rasterization and fragment shader (gpl_link; la_main makes the same parts ahead through gpl_shader_parts). Its

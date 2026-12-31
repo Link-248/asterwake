@@ -1,0 +1,454 @@
+diff --git a/src/freedreno/ir3/ir3.h b/src/freedreno/ir3/ir3.h
+index c4163fb3..df78f772 100644
+--- a/src/freedreno/ir3/ir3.h
++++ b/src/freedreno/ir3/ir3.h
+@@ -477,6 +477,8 @@ struct ir3_instruction {
+          unsigned samp, tex;
+          unsigned tex_base : 3;
+          unsigned cluster_size : 4;
++         /* Twins this sample reads whole numbers in (ir3_shader_variant::twin) */
++         unsigned twins : 2;
+          type_t type;
+          enum {
+             IR3_MATCH_MODE_SAD = 0, /* Sum of Absolute Difference */
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index 5993957b..9ba89d2f 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -4087,6 +4087,16 @@ emit_tex(struct ir3_context *ctx, nir_tex_instr *tex)
+    if (tex->op == nir_texop_block_match_ssd_qcom)
+       sam->cat5.match_mode = IR3_MATCH_MODE_SSD;
+ 
++   /* Marked in tu_mark_twins. A half register result has a conversion the
++    * whole numbers must not take.
++    */
++   if (tex->backend_flags >> 1) {
++      if (type == TYPE_F32)
++         sam->cat5.twins = tex->backend_flags >> 1;
++      else if (opc != OPC_GETLOD)
++         ctx->so->twin_failed = true;
++   }
++
+    if (tex->is_sparse) {
+       info.flags |= flags;
+       struct ir3_instruction *rck =
+diff --git a/src/freedreno/ir3/ir3_shader.c b/src/freedreno/ir3/ir3_shader.c
+index 060fd584..033f6fd2 100644
+--- a/src/freedreno/ir3/ir3_shader.c
++++ b/src/freedreno/ir3/ir3_shader.c
+@@ -448,11 +448,9 @@ fail:
+    return NULL;
+ }
+ 
+-static void
+-assemble_variant(struct ir3_shader_variant *v, bool internal)
++void
++ir3_shader_variant_name(struct ir3_shader_variant *v)
+ {
+-   v->bin = ir3_shader_assemble(v);
+-
+    unsigned char blake3[BLAKE3_KEY_LEN + 1];
+ 
+    blake3_hasher ctx;
+@@ -463,6 +461,13 @@ assemble_variant(struct ir3_shader_variant *v, bool internal)
+                      sizeof(v->info.double_threadsize));
+    _mesa_blake3_final(&ctx, blake3);
+    _mesa_blake3_format(v->blake3_str, blake3);
++}
++
++static void
++assemble_variant(struct ir3_shader_variant *v, bool internal)
++{
++   v->bin = ir3_shader_assemble(v);
++   ir3_shader_variant_name(v);
+ 
+    bool dbg_enabled = shader_debug_enabled(v->type, internal) ||
+                       ir3_shader_bisect_disasm_select(v);
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index 0a67e3c1..91d35692 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -683,6 +683,17 @@ struct ir3_shader_variant {
+ 
+    struct ir3_disasm_info disasm_info;
+ 
++   /* The instructions that differ in a twin of this program: the same one with
++    * some textures read as whole numbers. word replaces the instruction at
++    * index at in each twin of the set twins.
++    */
++   struct {
++      uint64_t word;
++      uint32_t at, twins;
++   } *twin;
++   unsigned twin_count, twin_size;
++   bool twin_failed;
++
+    /*
+     * Below here is serialized when written to disk cache:
+     */
+@@ -1223,6 +1234,8 @@ ir3_exceeds_safe_constlen(const struct ir3_shader_variant *v)
+    return v->constlen > _ir3_max_const(v, true);
+ }
+ 
++/* blake3_str, from the program */
++void ir3_shader_variant_name(struct ir3_shader_variant *v);
+ void *ir3_shader_assemble(struct ir3_shader_variant *v);
+ struct ir3_shader_variant *
+ ir3_shader_create_variant(struct ir3_shader *shader,
+diff --git a/src/freedreno/isa/encode.c b/src/freedreno/isa/encode.c
+index ee9bb6ee..6a330ece 100644
+--- a/src/freedreno/isa/encode.c
++++ b/src/freedreno/isa/encode.c
+@@ -357,6 +357,29 @@ isa_assemble(struct ir3_shader_variant *v)
+ 				encoded = encode__instruction(&s, NULL, instr);
+ 			}
+ 			store_instruction(instrs, encoded);
++
++			if (is_tex(instr) && instr->cat5.twins) {
++				/* The same instruction for the twins, whose texture holds
++				 * whole numbers. Only a full float result is known to
++				 * differ in nothing else.
++				 */
++				const type_t type = instr->cat5.type;
++				if (type != TYPE_F32) {
++					v->twin_failed = true;
++				} else {
++					if (v->twin_count == v->twin_size) {
++						v->twin_size = MAX2(2 * v->twin_size, 16);
++						v->twin = reralloc_size(v, v->twin, v->twin_size * sizeof(*v->twin));
++					}
++					uint32_t words[BITMASK_WORDS];
++					instr->cat5.type = TYPE_U32;
++					store_instruction(words, encode__instruction(&s, NULL, instr));
++					instr->cat5.type = type;
++					v->twin[v->twin_count].at = (instrs - ptr) / BITMASK_WORDS;
++					v->twin[v->twin_count].twins = instr->cat5.twins;
++					memcpy(&v->twin[v->twin_count++].word, words, sizeof(uint64_t));
++				}
++			}
+ 			instrs += BITMASK_WORDS;
+ 		}
+ 	}
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 1d9e457b..d7d60fcf 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -1082,7 +1082,7 @@ tu_get_physical_device_properties_1_2(struct tu_physical_device *pdevice,
+             "turnip Mesa driver");
+    memset(p->driverInfo, 0, sizeof(p->driverInfo));
+    snprintf(p->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
+-            "Mesa " PACKAGE_VERSION MESA_GIT_SHA1 "%s%s%s%s%s",
++            "Mesa " PACKAGE_VERSION MESA_GIT_SHA1 "%s%s%s%s%s [tu-twin-v1]",
+             TU_DEBUG_START(SYSMEM) ? " [tu-sysmem-v1]" : "",
+             tu_supports_oq_wfi(pdevice->info) ? " [tu-oq-wfi]" : "",
+             pdevice->br_regs ? " [br-regs]" : "",
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 1210bebd..f1ecac96 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1868,6 +1868,18 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+       }
+    }
+ 
++   /* Private [tu-twin-v1] marker, see tu_twin_info */
++   struct tu_twins twins = {};
++   if ((builder->create_flags & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) &&
++       builder->active_stages == VK_SHADER_STAGE_FRAGMENT_BIT &&
++       builder->state == VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) {
++      for (auto *p = (const VkBaseInStructure *) builder->create_info->pNext;
++           p; p = p->pNext) {
++         if (unsigned(p->sType) == TU_TWIN_STYPE && twins.count < TU_MAX_TWINS)
++            twins.info[twins.count++] = (const struct tu_twin_info *) p;
++      }
++   }
++
+    if ((builder->state &
+         VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) &&
+        builder->graphics_state.ial &&
+@@ -2088,11 +2100,30 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+                                   executable_info ? nir_initial_disasm : NULL,
+                                   pipeline->executables_mem_ctx,
+                                   retain_nir ? post_link_nir : NULL,
+-                                  stage_feedbacks);
++                                  stage_feedbacks,
++                                  twins.count ? &twins : NULL);
+ 
+       if (result != VK_SUCCESS)
+          goto fail;
+ 
++      for (unsigned i = 0; i < twins.count; i++) {
++         /* The key a pipeline with the twin's module looks for */
++         const struct tu_twin_info *twin = twins.info[i];
++         const VkPipelineShaderStageCreateInfo *twin_stages[MESA_SHADER_MESH_STAGES] = {};
++         nir_shader *no_nir[MESA_SHADER_MESH_STAGES] = {};
++         VkPipelineShaderStageCreateInfo stage = *stage_infos[MESA_SHADER_FRAGMENT];
++         stage.module = twin->module;
++         twin_stages[MESA_SHADER_FRAGMENT] = &stage;
++         unsigned char twin_blake3[BLAKE3_KEY_LEN + 1];
++         tu_hash_shaders(twin_blake3, builder->create_flags, twin_stages, no_nir,
++                         &builder->layout, keys, builder->state);
++         twin_blake3[BLAKE3_KEY_LEN] = MESA_SHADER_FRAGMENT;
++         *twin->made =
++            tu_shader_make_twin(builder->device, shaders[MESA_SHADER_FRAGMENT], i,
++                                twin_blake3, sizeof(twin_blake3),
++                                vk_pipeline_cache_from_handle(twin->cache));
++      }
++
+       if (retain_nir) {
+          nir_shaders =
+             tu_nir_shaders_init(builder->device, &nir_blake3, sizeof(nir_blake3));
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index ed571a77..18772307 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3758,6 +3758,129 @@ tu_lower_nir(struct tu_device *dev,
+       lower_alpha_to_coverage(nir);
+ }
+ 
++static bool
++tu_twin_binding(const struct tu_twin_info *twin, nir_deref_instr *deref)
++{
++   const nir_variable *var = nir_deref_instr_get_variable(deref);
++   /* Unknown: may be one of them */
++   if (!var)
++      return true;
++   return var->data.descriptor_set == twin->set &&
++          var->data.binding >= twin->first &&
++          var->data.binding - twin->first < 64 &&
++          (twin->textures >> (var->data.binding - twin->first) & 1);
++}
++
++/* Mark the texture instructions whose type differs in a twin, before the
++ * descriptors are lowered. Bit 0 says that the instruction was looked at.
++ * Return false if a twin would differ in more than those types.
++ */
++static bool
++tu_mark_twins(nir_shader *nir, const struct tu_twins *twins)
++{
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type == nir_instr_type_tex) {
++               nir_tex_instr *tex = nir_instr_as_tex(instr);
++               int src = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
++               tex->backend_flags = 1;
++               if (src < 0)
++                  return false;
++               /* Sizes and levels are whole numbers already */
++               if (nir_alu_type_get_base_type(tex->dest_type) != nir_type_float ||
++                   tex->op == nir_texop_lod)
++                  continue;
++               for (unsigned i = 0; i < twins->count; i++) {
++                  if (tu_twin_binding(twins->info[i], nir_src_as_deref(tex->src[src].src)))
++                     tex->backend_flags |= 2u << i;
++               }
++            } else if (instr->type == nir_instr_type_deref) {
++               /* Storage images have a type in more than the instruction */
++               nir_deref_instr *deref = nir_instr_as_deref(instr);
++               if (deref->deref_type != nir_deref_type_var ||
++                   !(deref->modes & nir_var_image))
++                  continue;
++               for (unsigned i = 0; i < twins->count; i++) {
++                  if (tu_twin_binding(twins->info[i], deref))
++                     return false;
++               }
++            }
++         }
++      }
++   }
++   return true;
++}
++
++/* Whether every texture instruction kept its mark: a lowering that makes a
++ * new one may have dropped it.
++ */
++static bool
++tu_twins_marked(nir_shader *nir)
++{
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type == nir_instr_type_tex &&
++                !nir_instr_as_tex(instr)->backend_flags)
++               return false;
++         }
++      }
++   }
++   return true;
++}
++
++static void
++tu_swap_twin(struct ir3_shader_variant *v, unsigned twin)
++{
++   for (unsigned i = 0; v && i < v->twin_count; i++) {
++      if (!(v->twin[i].twins >> twin & 1))
++         continue;
++      uint64_t word;
++      memcpy(&word, &v->bin[2 * v->twin[i].at], sizeof(word));
++      memcpy(&v->bin[2 * v->twin[i].at], &v->twin[i].word, sizeof(word));
++      v->twin[i].word = word;
++   }
++   if (v)
++      ir3_shader_variant_name(v);
++}
++
++bool
++tu_shader_make_twin(struct tu_device *dev,
++                    struct tu_shader *shader,
++                    unsigned twin,
++                    const void *key_data,
++                    size_t key_size,
++                    struct vk_pipeline_cache *cache)
++{
++   auto *main = const_cast<struct ir3_shader_variant *>(shader->variant);
++   auto *safe = const_cast<struct ir3_shader_variant *>(shader->safe_const_variant);
++   if (main->twin_failed || (safe && safe->twin_failed))
++      return false;
++
++   struct blob blob;
++   blob_init(&blob);
++   tu_swap_twin(main, twin);
++   tu_swap_twin(safe, twin);
++   tu_shader_serialize(&shader->base, &blob);
++   tu_swap_twin(main, twin);
++   tu_swap_twin(safe, twin);
++
++   struct vk_pipeline_cache_object *object = NULL;
++   if (!blob.out_of_memory) {
++      struct blob_reader reader;
++      blob_reader_init(&reader, blob.data, blob.size);
++      object = tu_shader_deserialize(cache, key_data, key_size, &reader);
++   }
++   blob_finish(&blob);
++   if (!object)
++      return false;
++
++   object = vk_pipeline_cache_add_object(cache, object);
++   vk_pipeline_cache_object_unref(&dev->vk, object);
++   return true;
++}
++
+ VkResult
+ tu_shader_create(struct tu_device *dev,
+                  struct tu_shader **shader_out,
+@@ -3768,7 +3891,8 @@ tu_shader_create(struct tu_device *dev,
+                  const void *key_data,
+                  size_t key_size,
+                  struct tu_pipeline_layout *layout,
+-                 bool executable_info)
++                 bool executable_info,
++                 const struct tu_twins *twins)
+ {
+    struct tu_shader *shader = tu_shader_init(dev, key_data, key_size);
+ 
+@@ -3797,6 +3921,8 @@ tu_shader_create(struct tu_device *dev,
+       }
+    }
+ 
++   bool twins_ok = twins && tu_mark_twins(nir, twins);
++
+    struct ir3_const_allocations const_allocs = {};
+    NIR_PASS(_, nir, tu_lower_io, dev, shader, ir3_key, layout,
+             key->read_only_input_attachments, key->dynamic_renderpass,
+@@ -3840,11 +3966,16 @@ tu_shader_create(struct tu_device *dev,
+       .nir_options = nir_options,
+    };
+ 
++   if (twins_ok)
++      twins_ok = tu_twins_marked(nir);
++
+    struct ir3_shader *ir3_shader =
+       ir3_shader_from_nir(dev->compiler, nir, &options);
+ 
+    shader->variant =
+       ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);
++   if (twins && !twins_ok)
++      const_cast<struct ir3_shader_variant *>(shader->variant)->twin_failed = true;
+ 
+    /* ir3_trim_constlen first trims the largest stage. With only VS
+     * and FS and a total of 512, an FS of at most 256 can never be
+@@ -4057,7 +4188,8 @@ tu_compile_shaders(struct tu_device *device,
+                    char **nir_initial_disasm,
+                    void *nir_initial_disasm_mem_ctx,
+                    nir_shader **nir_out,
+-                   VkPipelineCreationFeedback *stage_feedbacks)
++                   VkPipelineCreationFeedback *stage_feedbacks,
++                 const struct tu_twins *twins)
+ {
+    struct ir3_shader_key ir3_key = {};
+    struct tu_shader_info info[MESA_SHADER_MESH_STAGES] = {};
+@@ -4224,7 +4356,8 @@ tu_compile_shaders(struct tu_device *device,
+                                 &shaders[stage], nir[stage], &keys[stage],
+                                 &info[stage],
+                                 &ir3_key, shader_blake3, sizeof(shader_blake3),
+-                                layout, !!nir_initial_disasm);
++                                layout, !!nir_initial_disasm,
++                                stage == MESA_SHADER_FRAGMENT ? twins : NULL);
+       if (result != VK_SUCCESS) {
+          goto fail;
+       }
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index 90968ec5..8d9c6bb7 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -242,6 +242,40 @@ tu_lower_nir(struct tu_device *dev,
+              const struct ir3_shader_key *ir3_key,
+              struct tu_shader_info *info);
+ 
++/* Private [tu-twin-v1] marker from the app, for an isolated fragment library
++ * (up to TU_MAX_TWINS of them in pNext). module is the fragment module with
++ * the float textures of a descriptor set at bindings first + n, n in
++ * textures, read as unsigned whole numbers, and nothing else changed. Its
++ * program is then this one with another type in those sample instructions, so
++ * it is written from this compile into cache, under its own key. made says
++ * whether it was: if not, the app compiles it.
++ */
++#define TU_TWIN_STYPE 0x41574332
++#define TU_MAX_TWINS 2
++
++struct tu_twin_info {
++   uint32_t sType;
++   const void *pNext;
++   VkShaderModule module;
++   VkPipelineCache cache;
++   uint64_t textures;
++   uint32_t set, first;
++   uint32_t *made;
++};
++
++struct tu_twins {
++   const struct tu_twin_info *info[TU_MAX_TWINS];
++   unsigned count;
++};
++
++bool
++tu_shader_make_twin(struct tu_device *dev,
++                    struct tu_shader *shader,
++                    unsigned twin,
++                    const void *key_data,
++                    size_t key_size,
++                    struct vk_pipeline_cache *cache);
++
+ VkResult
+ tu_shader_create(struct tu_device *dev,
+                  struct tu_shader **shader_out,
+@@ -252,7 +286,8 @@ tu_shader_create(struct tu_device *dev,
+                  const void *key_data,
+                  size_t key_size,
+                  struct tu_pipeline_layout *layout,
+-                 bool executable_info);
++                 bool executable_info,
++                 const struct tu_twins *twins = NULL);
+ 
+ void
+ tu_shader_key_subgroup_size(struct tu_shader_key *key,
+@@ -277,7 +312,8 @@ tu_compile_shaders(struct tu_device *device,
+                    char **nir_initial_disasm,
+                    void *nir_initial_disasm_mem_ctx,
+                    nir_shader **nir_out,
+-                   VkPipelineCreationFeedback *stage_feedbacks);
++                   VkPipelineCreationFeedback *stage_feedbacks,
++                   const struct tu_twins *twins = NULL);
+ 
+ VkResult
+ tu_init_empty_shaders(struct tu_device *device);
