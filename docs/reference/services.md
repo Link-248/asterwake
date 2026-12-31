@@ -567,6 +567,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../titles/01006BB00C6F0000/README.md).
 - **Check:** `t_hid` (a change of operation mode signals No1's and Handheld's events).
 
+### Style event for a single Joy-Con assignment
+
+- **Symptom:** a game waits for a controller style update after changing which single Joy-Con it accepts, even though querying the controller already returns the new style.
+- **Cause:** the whole controller still qualified as a pair. The style check missed the assigned player's change of side or return to a pair when the last single style went away.
+- **Fix:** `h_hid_SetStyles` in `runtime/input/hle_hid.c` compares the player's effective style under the old and new supported sets. It stops the old rumble and signals the affected controller.
+- **Check:** `t_hid` changes the supported sides with one single assignment and one pair. The pair stays quiet. Restoring an unused side also leaves the single controller's event quiet.
+
 ### A game that takes no full-key controller
 
 - **Symptom:** docked (and for players 2 to 8), the game ignores the controller and the keyboard: it opens the controller applet again and again, or waits at its title.

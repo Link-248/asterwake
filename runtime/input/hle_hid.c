@@ -316,23 +316,22 @@ static int styles_set(void) {
 // pair (Nintendo Switch Sports Resort supports Handheld | JoyDual in its lobby, and with FullKey on No1 its player check found no player 1 and opened the controller applet
 // every frame, upstream nxnative), then one Joy-Con, the right one first since it has the pad's own A / B / X / Y (Pokémon: Let's Go supports Handheld, JoyLeft, JoyRight and
 // Palma: docked it ignored the keyboard and the pad, upstream nxnative PR #3086). A game with none of these keeps FullKey. The Handheld npad stays Handheld
-static uint32_t pad_style(void) {
-    uint32_t s = g_styles_supported;
+static uint32_t pad_style(uint32_t s) {
     return s & STYLE_FULLKEY ? STYLE_FULLKEY : s & STYLE_JOYDUAL ? STYLE_JOYDUAL : s & STYLE_JOYRIGHT ? STYLE_JOYRIGHT : s & STYLE_JOYLEFT ? STYLE_JOYLEFT : STYLE_FULLKEY;
 }
 // SetNpadJoyAssignmentMode*: 0 a pair is one player, else 1 + the Joy-Con this npad keeps (0 left, 1 right). A whole controller shown as a pair becomes that single Joy-Con, as a pair is split on the console.
 // ponytail: the other half goes to no other npad, and two real Joy-Con (dm_pad_pairs) stay a pair; both need the front end to hand a half to another player
 static _Atomic uint8_t g_joy_assign[DM_PLAYERS];
-static uint32_t player_style(int p) {
-    if (pairs_shown(g_styles_supported) >> p & 1) return STYLE_JOYDUAL;   // two separate Joy-Con are a pair whenever the game takes one
-    uint32_t st = pad_style(), one = g_styles_supported & (STYLE_JOYLEFT | STYLE_JOYRIGHT); int as = atomic_load(&g_joy_assign[p]);
+static uint32_t player_style(int p, uint32_t styles) {
+    if (pairs_shown(styles) >> p & 1) return STYLE_JOYDUAL;   // two separate Joy-Con are a pair whenever the game takes one
+    uint32_t st = pad_style(styles), one = styles & (STYLE_JOYLEFT | STYLE_JOYRIGHT); int as = atomic_load(&g_joy_assign[p]);
     if (st != STYLE_JOYDUAL || !as || !one) return st;
     uint32_t want = as == 1 ? STYLE_JOYLEFT : STYLE_JOYRIGHT;
     return one & want ? want : one;
 }
 static _Atomic uint32_t g_hold_type;   // SetNpadJoyHoldType: 0 upright, 1 sideways (libnx HidNpadJoyHoldType)
 static int single_joy(uint32_t style) { return style == STYLE_JOYLEFT || style == STYLE_JOYRIGHT; }
-static uint32_t style_for_player(uint32_t id, int p) { return p < 0 || !styles_set() ? 0 : id == NPAD_HANDHELD ? STYLE_HANDHELD : player_style(p); }
+static uint32_t style_for_player(uint32_t id, int p) { return p < 0 || !styles_set() ? 0 : id == NPAD_HANDHELD ? STYLE_HANDHELD : player_style(p, g_styles_supported); }
 static uint32_t style_of(uint32_t id) { return style_for_player(id, player_of(id)); }
 static int32_t ax(uint64_t v, int i) { return (int16_t)(v >> (16 * i)); }
 static int32_t pick(int32_t a, int32_t b) { return (a < 0 ? -a : a) >= (b < 0 ? -b : b) ? a : b; }   // whichever of two sources is deflected more
@@ -600,13 +599,14 @@ HLE_FORCE("_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", "supported controller ids; 
     usable_changed();   // controllers on players the game no longer reads move to free ones it reads
 }
 HLE_FORCE("_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", "supported controller styles; the host records them and picks the reported style from them", void, h_hid_SetStyles, uint32_t styles) {
-    uint32_t was = pad_style(), one = connected_id(), pairs = pairs_shown(g_styles_supported);
-    if (styles != g_styles_supported) LOGQ(input, "hid supported controller styles %#x", styles); g_styles_supported = styles;
-    uint32_t shown = pad_style();
-    if ((shown != was || pairs != pairs_shown(styles)) && styles_set()) {   // the controllers on No1..No8 change their style: the style events tell the game, and rumble sent to the old style's motors stops
-        LOGQ(input, "hid: whole controllers are shown as %s (style %#x)", shown == STYLE_FULLKEY ? "full-key controllers" : shown == STYLE_JOYDUAL ? "Joy-Con pairs" : shown == STYLE_JOYRIGHT ? "right Joy-Cons" : "left Joy-Cons", shown);
-        for (int p = 0; p < DM_PLAYERS; p++) dm_haptics_clear(p);
-        for (uint32_t id = 0; id < DM_PLAYERS; id++) if (style_of(id)) style_changed(id);
+    uint32_t was = g_styles_supported, one = connected_id(), shown = pad_style(styles);
+    if (styles != was) LOGQ(input, "hid supported controller styles %#x", styles); g_styles_supported = styles;
+    if (((was ^ styles) & STYLES_DETACHED) && styles_set()) {   // a single assignment can switch sides even while whole controllers stay pairs
+        int all = shown != pad_style(was) || pairs_shown(was) != pairs_shown(styles);
+        if (all) LOGQ(input, "hid: whole controllers are shown as %s (style %#x)", shown == STYLE_FULLKEY ? "full-key controllers" : shown == STYLE_JOYDUAL ? "Joy-Con pairs" : shown == STYLE_JOYRIGHT ? "right Joy-Cons" : "left Joy-Cons", shown);
+        for (int p = 0; p < DM_PLAYERS; p++) if (all || (player_of(p) >= 0 && player_style(p, was) != player_style(p, styles))) {
+            dm_haptics_clear(p); if (style_of(p)) style_changed(p);
+        }
     }
     if (one != connected_id() && styles_set()) dm_hid_opmode_changed();   // player 1's controller moved between No1 and Handheld, as with the mode
     atomic_store(&g_undock_at, dm_opmode() == 1 && styles & STYLE_HANDHELD && !(styles & STYLES_DETACHED) ? now_ns() + UNDOCK_NS : 0);

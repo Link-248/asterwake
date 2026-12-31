@@ -788,6 +788,14 @@ static void t_joy_assignment(void) {   // one Joy-Con or two for a player
     CHECK(h_hid_GetStyle(&no1) == STYLE_JOYLEFT && h_hid_GetStyle(&no2) == STYLE_JOYDUAL, "a pair on a single npad is its left Joy-Con, the other player keeps the pair");
     g_signals = 0; h_hid_JoySingleT(&no1, 1);
     CHECK(h_hid_GetStyle(&no1) == STYLE_JOYRIGHT && g_signals == 1, "the right one when the game asks for it, and the game is told");
+    g_signals = 0; h_hid_SetStyles(STYLE_HANDHELD | STYLE_JOYDUAL | STYLE_JOYLEFT);
+    CHECK(h_hid_GetStyle(&no1) == STYLE_JOYLEFT && g_signals == 1 && g_signalled == ev, "dropping the assigned side wakes the player whose style changed");
+    g_signals = 0; h_hid_SetStyles(STYLE_HANDHELD | STYLE_JOYDUAL);
+    CHECK(h_hid_GetStyle(&no1) == STYLE_JOYDUAL && g_signals == 1 && g_signalled == ev, "dropping the last single style wakes the player now using a pair");
+    g_signals = 0; h_hid_SetStyles(STYLE_HANDHELD | STYLE_JOYDUAL | STYLE_JOYRIGHT);
+    CHECK(h_hid_GetStyle(&no1) == STYLE_JOYRIGHT && g_signals == 1 && g_signalled == ev, "restoring the assigned side wakes the player");
+    g_signals = 0; h_hid_SetStyles(STYLE_HANDHELD | STYLE_JOYDUAL | STYLE_JOYLEFT | STYLE_JOYRIGHT);
+    CHECK(h_hid_GetStyle(&no1) == STYLE_JOYRIGHT && !g_signals, "adding the other side keeps the same assigned style quiet");
     dm_input_set(DM_BTN_A, 0, 0, 0, 0); fill(&s, 0, STYLE_JOYRIGHT); CHECK(s.buttons & DM_BTN_A, "it plays");
     CHECK(h_hid_Merge(&no1, &no2) == (202 | 601 << 9), "merging with a pair is refused");
     h_hid_JoySingleT(&no2, 1); CHECK(h_hid_Merge(&no1, &no2) == (202 | 602 << 9), "and two right ones");
