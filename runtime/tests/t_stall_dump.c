@@ -1,6 +1,7 @@
 // Advance the watchdog clock without waiting forty seconds for the final dump.
 #include "guest/crash.c"
 #include <assert.h>
+#include <sys/wait.h>
 
 static uint64_t ticket;
 static unsigned threads, graphics;
@@ -13,7 +14,42 @@ static void poll_at(unsigned seconds, unsigned expected) {
     assert(threads == expected && graphics == expected);
 }
 
+// Give the fatal handler an unaligned argument in rodata, one at the start of data and one past the image.
+static void null_write(int write_fault) {
+    int fds[2], status;
+    assert(!pipe(fds));
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        close(fds[0]);
+        assert(dup2(fds[1], 2) == 2);
+        close(fds[1]);
+        uint8_t image[128] = {0};
+        module_t mod = {.name="sample", .base=image, .size=sizeof image, .ro_off=32, .data_off=64};
+        g_mod = &mod; g_nmod = 1;
+        siginfo_t si = {.si_code=SEGV_MAPERR};
+        ucontext_t uc = {0};
+        __typeof__(*uc.uc_mcontext) state = {0};
+        uc.uc_mcontext = &state;
+        PLAT_UC_ESR(&uc) = (0x24u << 26) | (write_fault << 6);
+        PLAT_UC_X(&uc, 2) = (uintptr_t)image + 35;
+        PLAT_UC_X(&uc, 3) = (uintptr_t)image + 64;
+        PLAT_UC_X(&uc, 4) = (uintptr_t)image + sizeof image;
+        on_crash(SIGSEGV, &si, &uc);
+        _exit(1);
+    }
+    close(fds[1]);
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 128 + SIGSEGV);
+    char log[4096] = {0};
+    assert(read(fds[0], log, sizeof log - 1) > 0);
+    close(fds[0]);
+    const char *args = strstr(log, "[dm] null write, module arguments");
+    if (write_fault) assert(args && strstr(args, " x2=sample+0x23 (ro) x3=sample+0x40\n"));
+    else assert(!args);
+}
+
 int main(void) {
+    null_write(1); null_write(0);
     unsetenv("DM_STALL_DUMP");
     crash_watch_stalls(frame, dump_threads);
     assert(!g_dump_epoch && !g_dump_frame);

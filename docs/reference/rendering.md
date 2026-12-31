@@ -1184,6 +1184,13 @@ Each is logged once when a game uses it, and `runtime/vulkan/tests/t_vk_nvn.c` c
 - **Fix:** the surface lists INHERIT; the host keeps the crop (`hle_vi.c`) and the Vulkan present shows only that rectangle.
 - **Found on:** [Super Mario Galaxy](../../titles/010099C022B96000/README.md).
 
+### A Vulkan game frees a driver allocation
+
+- **Symptom:** during graphics setup the game's allocator rejects an address outside its heap, or the driver tries to free a game allocation.
+- **Cause:** Vulkan requires compatible allocation callbacks on creation and destruction. The host created command pools and pipeline caches with the device allocator but forwarded the game's callbacks on destruction. Images and pipeline layouts crossed in the other direction. A layout may even be released by a worker after the callbacks expire.
+- **Fix:** use the device allocator on both calls for these four objects, as for render passes and shaders. Calls forwarded in both directions still take the game's callbacks.
+- **Check:** `test_guest_alloc.py` compiles the guest calls with a driver that frees through the callbacks on destruction and a guest allocator that accepts only its own block. It checks both allocators and deferred layout destruction.
+
 ### Present modes a Vulkan game's surface lists
 
 - **Symptom:** (Android) an SDL3 GPU game that draws with Vulkan itself aborts right after its first swapchain: `guest swapchain 1920x1080 format 44, 2 images`, then `game called nn::diag abort`.

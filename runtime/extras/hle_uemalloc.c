@@ -48,10 +48,15 @@ static void used(int64_t d) {
     while (after > peak && !atomic_compare_exchange_weak(&g_peak, &peak, after)) {}
     if (after > peak && after >> 28 != peak >> 28) LOGQ(mem, "[mem] Unreal heap (host malloc zone) up to %.2f GB in use", after / 1073741824.0);
 }
-static size_t align_of(uint32_t a) { return a > 16 ? a : 16; }   // 0 = DEFAULT_ALIGNMENT, 16 bytes as Binned3 gives
+// A guest allocator can use a large page-aligned block as a run of 64 KiB spans.
+// It stores the first header at the base and finds it by masking a payload pointer.
+// With only 4 KiB alignment that lookup can land before the block in a guard page.
+static size_t page_alignment(size_t n, uint32_t a) {
+    return n >= 65536 && a >= 4096 && a < 65536 && !(a & (a - 1)) ? 65536 : a;
+}
 static size_t malloc16_size(size_t n) { return n < 16 ? 16 : n; }   // tiny host allocations can have less than 16-byte alignment
 static void *alloc(size_t n, uint32_t a) {
-    void *p = align_of(a) == 16 ? plat_zone_malloc(g_zone, malloc16_size(n)) : plat_zone_memalign(g_zone, align_of(a), n ? n : 1);
+    void *p = a <= 16 ? plat_zone_malloc(g_zone, malloc16_size(n)) : plat_zone_memalign(g_zone, page_alignment(n, a), n ? n : 1);
     if (p) used((int64_t)plat_malloc_size(p));
     return p;
 }
@@ -71,8 +76,8 @@ static void *realloc_aligned(void *p, size_t n, uint32_t a) {
     if (!n) { release(p); return NULL; }
     size_t old = plat_malloc_size(p);
     if (free_check()) check_freed(p, "reallocated");
-    if (align_of(a) == 16) { void *q = plat_zone_realloc(g_zone, p, malloc16_size(n)); if (q) used((int64_t)plat_malloc_size(q) - (int64_t)old); return q; }
-    if (!((uintptr_t)p & (align_of(a) - 1)) && old >= n) return p;
+    if (a <= 16) { void *q = plat_zone_realloc(g_zone, p, malloc16_size(n)); if (q) used((int64_t)plat_malloc_size(q) - (int64_t)old); return q; }
+    if (!((uintptr_t)p & (page_alignment(n, a) - 1)) && old >= n) return p;
     void *q = alloc(n, a); if (!q) return NULL;
     memcpy(q, p, old < n ? old : n); release(p); return q;
 }

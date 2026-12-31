@@ -1190,10 +1190,10 @@ int thr_find_by_name(const char *name, pthread_t *out) {
     pthread_mutex_unlock(&G);
     return ok;
 }
-// State dump (called from crash.c on watchdog / crash; read-only, takes no lock): what each guest thread is waiting on and where its most recent SVC was issued from
-// During a state dump, take the backtrace of other guest threads: suspend → read registers → walk the frame pointer chain (both guest code and gate blocks keep the x29 chain) → resume; only main / sdk frames are printed
+// Identify the caller of the dump and walk the other guest threads' frame chains while suspended.
 static void thr_bt(thr_t *t) {
-    if (!t->mport || t->exited || t->mport == plat_thread_self()) return;
+    if (!t->mport || t->exited) return;
+    if (t->mport == plat_thread_self()) { fprintf(stderr, "[dm] thread dump on guest handle %#x\n", t->handle); return; }
     if (plat_thread_suspend(t->mport)) return;
     plat_regs_t st;
     if (!plat_thread_get_regs(t->mport, &st)) {

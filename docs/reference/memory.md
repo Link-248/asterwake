@@ -12,6 +12,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md).
 - **Check:** measure before sizing (`DM_SVC=1`: the `SetHeapSize` request and the highest `MapPhysicalMemory` address).
 
+### Memory state at a null field access
+
+- **Symptom:** a loader reads a field through a null pointer. The fault address is outside the alias region so its mapping history gives no clue about an earlier allocation failure.
+- **Cause:** the size of the alias reservation alone tells neither how much physical memory was mapped nor whether the application pool refused a request.
+- **Check:** on Android a fault in the first 4 KiB now prints `fault memory`. It uses existing counters for the open heap and its capacity, live alias bytes and capacity, highest mapped end relative to the alias base, application pool and last map refused by the pool. Compare its monotonic timestamp with the fault. The counters can change independently, a refusal can be recovered and an SDK address reservation can fail before any map. Use the region and file traces to identify the missing resource.
+- **Test:** `test_memory_profile.py` exercises a full pool followed by a partial unmap. The high point remains above the live count.
+
 ### A library requests the process heap
 
 - **Symptom:** SetHeapSize returns 0x10801 for a request above 256 MiB that fits the application pool. The NPDM declares no system resource and main has no SetMemoryHeapSize import.
@@ -311,6 +318,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
   - [OCTOPATH TRAVELER II](../../titles/0100A3501946E000/README.md) (Unreal Engine 4.27, SDK 12.3.2): `main+0xbec3b4`.
 
 - **Note:** without virtual address memory there is no engine region: [OCTOPATH TRAVELER](../../titles/010057D006492000/README.md) (Unreal Engine 4.18, SDK 3.5.1, no system resource in its NPDM) has `nninitStartup` set a heap of pool − used (3.08 GB) and the engine runs on it, so it takes the 4 GB heap layout. The provisional profile used to give every Unreal game the 64 GB alias layout, which left this one no heap region (`SetHeapSize OOM: req 0xc5400000 > cap 0` and a `Break` in `nninitStartup`); `profile_guess.py` now gives it only with virtual address memory.
+
+### A page header before an Unreal heap allocation
+
+- **Symptom:** a guest allocator reads an inaccessible page before a large block from the host's Unreal heap while aligning a payload.
+- **Cause:** a guest can divide a page-backed block into 64 KiB spans, keep the header at the beginning and look it up by clearing the low 16 bits of a payload address. The host zone honored only the requested alignment. A 4 KiB boundary midway into a span puts the lookup before the allocation.
+- **Fix:** for blocks of at least 64 KiB requested with page alignment (4 KiB or more), `hle_uemalloc.c` gives the zone at least 64 KiB alignment. A resize can reuse a block only if it meets that same constraint. The guest still owns the header and returns the allocation through the host's FMalloc methods.
+- **Check:** `t_uemalloc.c` runs an allocator inside the block through the installed vtable. A test zone gives exactly the requested alignment and accepts only the original base for size and free. Check header lookup after growth and shrinkage, small blocks, ordinary buffers and larger alignments.
 
 ### Unreal's FMallocBinned3 replaced by the host allocator
 

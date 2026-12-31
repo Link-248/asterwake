@@ -68,6 +68,12 @@ def cross(cx, cy, half, arm):   # D-pad outline (one closed ring)
     return [(cx - a, cy + h, 1), (cx + a, cy + h, 1), (cx + a, cy + a, 1), (cx + h, cy + a, 1), (cx + h, cy - a, 1), (cx + a, cy - a, 1),
             (cx + a, cy - h, 1), (cx - a, cy - h, 1), (cx - a, cy - a, 1), (cx - h, cy - a, 1), (cx - h, cy + a, 1), (cx - a, cy + a, 1)]
 
+# Some clients dereference the result of every extension lookup. Share one
+# unlabelled outline across the gaps so even a small engine can load it.
+def unmarked(pen, cx):
+    contour(pen, rect(cx - 350, CY - 350, cx + 350, CY + 350))
+    contour(pen, rect(cx - 280, CY - 280, cx + 280, CY + 280), hole=True)
+
 def build(out, letter_font):
     L = Letters(letter_font); glyphs = {}; adv = {}; cmap = {}
     def glyph(name, codes, width, draw):
@@ -114,6 +120,8 @@ def build(out, letter_font):
     for c, (nm, deg) in zip(range(0xE090, 0xE098), [('right', 0), ('left', 180), ('up', 90), ('down', 270), ('rightup', 45), ('rightdown', 315), ('leftdown', 225), ('leftup', 135)]):
         glyph('arrow_' + nm, [c], 1000, arrow(deg))
     glyph('stick', [0xE100], 1000, stick(None)); glyph('stickL', [0xE101, 0xE0C1], 1000, stick('L')); glyph('stickR', [0xE102, 0xE0C2], 1000, stick('R'))
+
+    glyph('unmarked', (c for c in range(0xE000, 0xE153) if c not in cmap), EM, unmarked)
 
     order = ['.notdef'] + sorted(n for n in glyphs if n != '.notdef')
     fb = FontBuilder(EM, isTTF=True)

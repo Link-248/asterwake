@@ -225,6 +225,20 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Fix:** `crash.c` lets only the first crashing thread print (`crash_gate`); the others stop in `pause()`, and a 15 s alarm ends the process if the dump itself stalls.
 - **Found on:** Unity titles in general.
 
+### Identifying the worker that took a fault
+
+- **Symptom:** several workers are running when a crash is reported. Matching the faulting registers to one worker's last system calls is ambiguous.
+- **Cause:** the thread taking the dump cannot suspend itself for a second backtrace. Another thread can also have no backtrace if suspension fails.
+- **Check:** `thr_bt` in `hle_thread.c` prints the guest handle running the dump. On a fatal signal that handle identifies the worker whose registers are at the top. Use its history for the last completed waits and wakeups. A dump taken on a host watchdog has no guest caller.
+- **Test:** `t_thread_answers` checks that only the live caller gets the marker even when an exited thread has the same host thread identifier.
+
+### Arguments at a write to address zero
+
+- **Symptom:** a store to zero at the same instruction on each launch. Some argument registers have different addresses each time and no corresponding memory dump.
+- **Cause:** the image moves between runs. The register dump reads only aligned words, so it can miss a pointer to a message. A deliberate failure path and an absent object can both end in this store.
+- **Check:** for a fatal write to zero, `crash.c` gives the module offsets of x0 through x7 that point into images. `(ro)` marks the interval from the read-only segment to the start of writable data. It never reads the message. Check the instructions up to the fault for where the address and value came from. A repeated offset alone does not identify the reason for the failure.
+- **Test:** `t_stall_dump` passes a synthetic fault to the handler with an unaligned read-only pointer, a writable pointer and one just outside the image. A read fault leaves out the line.
+
 ### The game's process ends and the player sees nothing (Android)
 
 - **Symptom:** on Android the game "crashes instantly with no error": its screen goes away and the launcher shows as if nothing happened. The game's log has no line about the end (a Java exception in `dev.nxnative.android:game` is only in logcat's crash buffer), or ends in `CRASH sig=`, `FATAL`, `GPU hang` lines nobody sees; Android's own kills (out of memory, not responding) leave nothing at all.
