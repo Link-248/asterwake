@@ -8,6 +8,7 @@ static int hid_usleep(useconds_t usec);
 #define clock_gettime hid_clock_gettime
 #define usleep hid_usleep
 #include "input/hle_hid.c"
+#include "input/hid_record.c"
 #undef clock_gettime
 #undef usleep
 #include "input/pad_slots.h"
@@ -569,7 +570,7 @@ static void t_rec(void) {
     live_to(55); dm_input_set(0, 0, 0, 0, 0);
     live_to(60); dm_input_set(DM_BTN_Y, 0, 0, 0, 0);                         // still held at exit: ends at the exit's frame
     live_to(REC_END); dm_rec_finish();
-    atomic_store(&g_rec_on, 0); atomic_store(&dm_touch_observer, NULL); fclose(g_rec_file); g_rec_file = NULL;
+    atomic_store(&dm_rec_on, 0); atomic_store(&dm_touch_observer, NULL); fclose(g_rec_file); g_rec_file = NULL;
     dm_input_set(0, 0, 0, 0, 0); game_reads();
 
     char text[1024] = {0}; FILE *f = fopen(path, "r"); size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0; if (f) fclose(f); text[n] = 0; unlink(path);

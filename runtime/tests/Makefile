@@ -421,9 +421,9 @@ $(B)/t_pad_motion: t_pad_motion.c ../input/pad_motion.h | $(B)
 run: $(B)/t_account
 $(B)/t_account: t_account.c ../services/hle_account.c ../guest/hle_bigstack.c ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_account.c ../guest/hle_bigstack.c
-$(B)/t_hid: t_hid.c ../input/kbd_us.h ../input/hle_hid.c ../input/motion_fusion.h ../input/hle_haptics.c ../input/hle_haptics.h ../input/pad_slots.h ../input/pad_join.h ../input/dm_input.h ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
+$(B)/t_hid: t_hid.c ../input/kbd_us.h ../input/hle_hid.c ../input/hid_record.c ../input/motion_fusion.h ../input/hle_haptics.c ../input/hle_haptics.h ../input/pad_slots.h ../input/pad_join.h ../input/dm_input.h ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_hid.c ../input/hle_haptics.c
-$(B)/t_hid_tsan: t_hid.c ../input/kbd_us.h ../input/hle_hid.c ../input/motion_fusion.h ../input/hle_haptics.c ../input/hle_haptics.h ../input/pad_slots.h ../input/pad_join.h ../input/dm_input.h ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
+$(B)/t_hid_tsan: t_hid.c ../input/kbd_us.h ../input/hle_hid.c ../input/hid_record.c ../input/motion_fusion.h ../input/hle_haptics.c ../input/hle_haptics.h ../input/pad_slots.h ../input/pad_join.h ../input/dm_input.h ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -fsanitize=thread -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_hid.c ../input/hle_haptics.c
 $(B)/t_haptics: t_haptics.c ../input/hle_haptics.c ../input/hle_haptics.h ../input/dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -o $@ t_haptics.c ../input/hle_haptics.c

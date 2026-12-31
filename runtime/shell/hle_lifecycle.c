@@ -20,7 +20,7 @@ void dm_host_shutdown(const char *why) {
     uint64_t t0 = now_ns(); LOG("received %s: graceful exit", why);
     plat_after_ns(1500000000ull, shutdown_late, NULL);
     hlecount_flush();                               // DM_HLECOUNT: _exit does not run atexit, write a copy here
-    dm_rec_finish();                                // DM_REC: the held state and the buffered steps (hle_hid.c)
+    dm_rec_finish();                                // DM_REC: the held state and the buffered steps (hid_record.c)
     dm_cheats_exit();                               // the cheats' saved states land (atexit does not run either)
     dm_audio_suspend(1);
     dm_gfx_suspend(1);

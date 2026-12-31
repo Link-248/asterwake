@@ -8,6 +8,7 @@
 #include "hle_haptics.h"
 #include "dm_input.h"
 #include "kbd_us.h"
+#include "hid_record.h"
 #include "base/front.h"
 #include <stdatomic.h>
 #include <unistd.h>
@@ -31,7 +32,7 @@ _Static_assert(sizeof(NpadState) == 0x28, "NpadState");
 // Front-end publishing: the keyboard / touch path (dm_input_set), the scripted path (script_set: DM_KEYS and DM_CTL) and player 1's physical controller path (dm_pad_set) are ORed;
 // each further player has a controller path of its own (dm_pad_set_player). Press edges are latched until the game's next read so short presses are not lost. Scripted presses have
 // their own path because a connected controller publishes its whole state on every change (a DualShock 4's sticks change all the time), which overwrote them on the shared one;
-// the separate paths also keep scripted input out of DM_REC, which records the physical ones (rec_read)
+// the separate paths also keep scripted input out of DM_REC, which records the physical ones (dm_rec_read)
 static _Atomic uint64_t g_btn, g_axes, g_latch, g_sc_btn, g_sc_axes, g_sc_latch, g_pad_btn[DM_PLAYERS], g_pad_axes[DM_PLAYERS], g_pad_latch[DM_PLAYERS], g_mouse_btn;   // g_mouse_btn: a mouse as the right Joy-Con (dm_mouse)
 static _Atomic int64_t g_sampling = 1 << 16;   // starts high so the history entries below the newest keep positive sampling numbers
 // A controller read and a publication must see a whole state, including its sticks. Save the state being
@@ -133,7 +134,7 @@ static void *keys_main(void *arg) {
 }
 // A list of frame steps that are all held in frames (what DM_REC writes) is not played by keys_main, whose thread presses within 5 ms after a present, before or after the game's read
 // of that frame: player 1's reads (fill, the touch screen, gestures) call keys_sync first, which applies on the reading thread every step due in the frame the read is in. Every read
-// in frame N then sees the state stamped on frame N, as DM_REC stamps a state with the frame of the reads that saw it (rec_read). A list with a step in seconds goes through keys_main
+// in frame N then sees the state stamped on frame N, as DM_REC stamps a state with the frame of the reads that saw it (dm_rec_read). A list with a step in seconds goes through keys_main
 static _Atomic int g_sync_on; static pthread_mutex_t g_sync_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_sync_next, g_sync_held;   // the next step to press; whether g_steps[g_sync_next - 1] is held
 static int keys_framed(void) { for (int i = 0; i < g_nsteps; i++) if (!g_steps[i].frame || !g_steps[i].fhold) return 0; return g_nsteps > 0; }
@@ -163,12 +164,10 @@ static void keys_sync(void) {
     }
     pthread_mutex_unlock(&g_sync_mu);
 }
-// The key names of NpadButton bits 0..15 (dm_input.h): DM_KEYS and DM_CTL read them, DM_REC writes them
-static const char *const key_names[16] = {"A", "B", "X", "Y", "LS", "RS", "L", "R", "ZL", "ZR", "Plus", "Minus", "Left", "Up", "Right", "Down"};
 // The keys of one step, "key[+key]" (the hold and repeat already cut off), into st
 static void parse_keys(char *spec, key_step *st) {
     for (char *k = spec; k && *k;) { char *plus = strchr(k, '+'); if (plus) *plus = 0;
-        int found = 0; for (int b = 0; b < 16; b++) if (!strcasecmp(k, key_names[b])) { st->btn |= 1ull << b; found = 1; }
+        int found = 0; for (int b = 0; b < 16; b++) if (!strcasecmp(k, dm_key_names[b])) { st->btn |= 1ull << b; found = 1; }
         // left stick fully pushed: LLeft LUp LRight LDown (for games that move on the map by stick only, such as Super Mario 3D World)
         static const char *const sticks[4] = {"LLeft", "LUp", "LRight", "LDown"};
         static const int sx[4] = {-32767, 0, 32767, 0}, sy[4] = {0, 32767, 0, -32767};
@@ -217,9 +216,8 @@ static char *keys_file(const char *path) {
          n = fread(text + len, 1, cap - len - 1, f); len += n; } while (n);
     fclose(f); text[len] = 0; return text;
 }
-static void rec_start(void);
 void hid_keys_init(void) {
-    rec_start();
+    dm_rec_start();
     const char *e = getenv("DM_KEYS"); if (!e || !*e) return;
     if (e[0] == '@') {
         char *text = keys_file(e + 1); if (!text) { LOG("[RED] DM_KEYS: cannot read %s", e + 1); return; }
@@ -412,110 +410,6 @@ static void (*_Atomic g_usable_fn)(void);
 void dm_pad_usable_callback(void (*fn)(void)) { atomic_store(&g_usable_fn, fn); }
 static void usable_changed(void) { void (*fn)(void) = atomic_load(&g_usable_fn); if (fn) fn(); }
 
-// DM_REC=<file>: player 1's physical input (keyboard / touch, its controller and the controllers merged into it, as fill reads them) written as DM_KEYS steps, so a run plays again
-// with DM_KEYS=@<file> from the same save and build: a bug report's path without the game's data, or a regress route recorded instead of written. DM_KEYS and DM_CTL have
-// paths of their own (script_set, dm_touch_script) and are never recorded. Each step is one state of player 1, from the presented frame it began to the frame it ended:
-// "f<frame>:<keys>~f<frames>," on a line of its own, the idle states between them left out. Frames, not seconds: under DM_DETCLOCK the guest clock and the game follow the
-// presents, while seconds from host start drift with load. A state is stamped with the frame of the game's reads that saw it (rec_read, called by fill for player 1), not with the
-// moment it arrived, and the replay applies it at the reads of that frame (keys_sync): frame N of the replay reads what frame N of the recording read. Within one frame the
-// buttons of all its reads are ORed (a press that came and went between two reads reached the game through the press latch) and the sticks and the touch are the last read's.
-// Sticks in hundredths of full tilt (L<x>/<y>, R<x>/<y>, what DM_KEYS reads back exactly), recorded again when an axis moves REC_STICK_STEP hundredths or leaves or comes back to the
-// centre; the touchscreen as its first finger (T<x>x<y> in thousandths of the picture), recorded again when it moves REC_TOUCH_STEP thousandths, taken at player 1's controller reads
-// (a touch that came and went between two of them counts once). The reading thread takes a mutex, compares and formats into memory; a writer thread appends that to the file every
-// REC_FLUSH_MS (no file I/O on an input or guest thread). Off, a read costs one branch
-enum { REC_STICK_STEP = 2, REC_TOUCH_STEP = 5, REC_FLUSH_MS = 250 };
-typedef struct { uint64_t btn; int32_t q[4]; int touch; int32_t tx, ty; } rec_state;   // q: the sticks in hundredths; tx, ty: thousandths
-static _Atomic int g_rec_on;
-static pthread_mutex_t g_rec_mu = PTHREAD_MUTEX_INITIALIZER, g_rec_io = PTHREAD_MUTEX_INITIALIZER;
-static rec_state g_rec_cur; static uint64_t g_rec_from;   // the open state and the frame it began
-static rec_state g_rec_frame; static uint64_t g_rec_at; static int g_rec_have;   // the state the reads of frame g_rec_at saw so far (g_rec_have: there were reads)
-static int g_rec_touch, g_rec_tlatch; static float g_rec_tx, g_rec_ty;   // the front end's first finger (rec_touch); tlatch: put down since the last read
-static char *g_rec_buf; static size_t g_rec_len, g_rec_cap;   // text not written yet
-static FILE *g_rec_file;
-extern void (*_Atomic dm_touch_observer)(const dm_touch *t, int n);   // hle_touch.c: called by dm_touch_set (the front ends), not by dm_touch_script
-static int rec_idle(const rec_state *s) { return !s->btn && !s->q[0] && !s->q[1] && !s->q[2] && !s->q[3] && !s->touch; }
-static int rec_same(const rec_state *a, const rec_state *b) {   // within the recording's steps
-    if (a->btn != b->btn || a->touch != b->touch) return 0;
-    if (a->touch && (abs(a->tx - b->tx) >= REC_TOUCH_STEP || abs(a->ty - b->ty) >= REC_TOUCH_STEP)) return 0;
-    for (int i = 0; i < 4; i++) if (!a->q[i] != !b->q[i] || abs(a->q[i] - b->q[i]) >= REC_STICK_STEP) return 0;
-    return 1;
-}
-// One state as DM_KEYS keys ("A+ZR+L0.50/-0.25+T0.250x0.750"); returns the length
-static int rec_keys(const rec_state *s, char *out, size_t cap) {
-    int n = 0;
-    #define PUT(fmt, ...) do { int w_ = snprintf(out + n, cap - (size_t)n, "%s" fmt, n ? "+" : "", ##__VA_ARGS__); if (w_ > 0 && (size_t)(n + w_) < cap) n += w_; } while (0)
-    for (int b = 0; b < 16; b++) if (s->btn >> b & 1) PUT("%s", key_names[b]);
-    if (s->btn & DM_BTN_SHAKE) PUT("Shake");
-    if (s->q[0] || s->q[1]) PUT("L%.2f/%.2f", s->q[0] / 100.0, s->q[1] / 100.0);
-    if (s->q[2] || s->q[3]) PUT("R%.2f/%.2f", s->q[2] / 100.0, s->q[3] / 100.0);
-    if (s->touch) PUT("T%.3fx%.3f", s->tx / 1000.0, s->ty / 1000.0);   // fixed decimals: "0x…" would read as a hexadecimal number
-    #undef PUT
-    return n;
-}
-static void rec_step(const rec_state *s, uint64_t from, uint64_t to) {   // appends one step to the text buffer (g_rec_mu held)
-    char keys[160], line[200]; rec_keys(s, keys, sizeof keys);
-    int n = snprintf(line, sizeof line, "f%llu:%s~f%llu,\n", (unsigned long long)from, keys, (unsigned long long)(to - from));
-    if (n <= 0 || (size_t)n >= sizeof line) return;
-    if (g_rec_len + (size_t)n > g_rec_cap) { size_t cap = g_rec_cap ? g_rec_cap * 2 : 4096; while (cap < g_rec_len + (size_t)n) cap *= 2; char *b = realloc(g_rec_buf, cap); if (!b) return; g_rec_buf = b; g_rec_cap = cap; }
-    memcpy(g_rec_buf + g_rec_len, line, (size_t)n); g_rec_len += (size_t)n;
-}
-static void rec_frame_done(void) {   // the reads of frame g_rec_at are over: its state ends the open one when it differs (g_rec_mu held)
-    if (!g_rec_have) return;
-    if (!rec_same(&g_rec_frame, &g_rec_cur)) {
-        if (!rec_idle(&g_rec_cur)) rec_step(&g_rec_cur, g_rec_from, g_rec_at);
-        g_rec_cur = g_rec_frame; g_rec_from = g_rec_at;
-    }
-    g_rec_have = 0;
-}
-// A read of player 1 (fill): btn and a are what it composed from the physical sources, before the scripted path joins
-static void rec_read(uint64_t btn, const int32_t a[4]) {
-    rec_state s = {btn};
-    for (int i = 0; i < 4; i++) { long q = lrint(a[i] * 100.0 / DM_STICK_MAX); s.q[i] = (int32_t)(q < -100 ? -100 : q > 100 ? 100 : q); }
-    pthread_mutex_lock(&g_rec_mu);
-    uint64_t f = dm_guest_frame();
-    if (g_rec_have && f != g_rec_at) rec_frame_done();
-    if ((s.touch = g_rec_touch || g_rec_tlatch)) { s.tx = (int32_t)lrintf(g_rec_tx * 1000); s.ty = (int32_t)lrintf(g_rec_ty * 1000); }
-    g_rec_tlatch = 0;
-    if (!g_rec_have) { g_rec_frame = s; g_rec_at = f; g_rec_have = 1; }
-    else { s.btn |= g_rec_frame.btn; g_rec_frame = s; }   // buttons over all the frame's reads, the sticks and the touch as the last read saw them
-    pthread_mutex_unlock(&g_rec_mu);
-}
-static void rec_touch(const dm_touch *t, int n) {
-    pthread_mutex_lock(&g_rec_mu); g_rec_touch = n > 0; if (n > 0) { g_rec_tx = t[0].x; g_rec_ty = t[0].y; g_rec_tlatch = 1; } pthread_mutex_unlock(&g_rec_mu);
-}
-static void rec_flush(void) {   // the text so far to the file, outside the input lock
-    pthread_mutex_lock(&g_rec_io);
-    pthread_mutex_lock(&g_rec_mu); char *b = g_rec_buf; size_t n = g_rec_len; g_rec_buf = NULL; g_rec_len = g_rec_cap = 0; pthread_mutex_unlock(&g_rec_mu);
-    if (n && g_rec_file) { fwrite(b, 1, n, g_rec_file); fflush(g_rec_file); }
-    free(b);
-    pthread_mutex_unlock(&g_rec_io);
-}
-// At exit (exit, SIGTERM through dm_host_shutdown): the open state ends at the current frame, or after the last frame read when that is later (a state its reads saw lasts through
-// them), and everything goes to the file. A kill loses at most the last REC_FLUSH_MS
-void dm_rec_finish(void) {
-    if (!atomic_load(&g_rec_on)) return;
-    pthread_mutex_lock(&g_rec_mu);
-    uint64_t last = g_rec_have ? g_rec_at + 1 : 0; rec_frame_done();
-    uint64_t f = dm_guest_frame(); if (f < last) f = last;
-    if (!rec_idle(&g_rec_cur)) rec_step(&g_rec_cur, g_rec_from, f);
-    g_rec_cur = (rec_state){0}; g_rec_from = f;
-    pthread_mutex_unlock(&g_rec_mu);
-    rec_flush();
-}
-static void *rec_main(void *arg) { (void)arg; for (;;) { usleep(REC_FLUSH_MS * 1000); rec_flush(); } return NULL; }
-static int rec_open(const char *path) {   // a new recording (the file starts empty: one file, one run's timeline)
-    if (!(g_rec_file = fopen(path, "w"))) { LOG("[RED] DM_REC: cannot write %s", path); return 0; }
-    atomic_store(&dm_touch_observer, rec_touch);
-    atomic_store(&g_rec_on, 1);
-    return 1;
-}
-static void rec_start(void) {
-    const char *e = getenv("DM_REC"); if (!e || !*e || !rec_open(e)) return;
-    pthread_t th; if (!pthread_create(&th, NULL, rec_main, NULL)) pthread_detach(th);
-    atexit(dm_rec_finish);
-    LOG("DM_REC: recording player 1's input to %s as DM_KEYS steps in presented frames", e);
-}
-
 // A whole controller shown as one Joy-Con (pad_style): the other half's buttons count as the ones in the same place on the shown side (the D-pad as A / B / X / Y on a right
 // Joy-Con, and the other way round), and the more deflected stick is that side's stick; the other half reads nothing
 // Sideways (the game set the horizontal hold), the player turns the Joy-Con until its rail with SL and SR is on top, and the console still reports it as if upright: what the player
@@ -564,7 +458,7 @@ static NpadState pad_snapshot(int pl, uint32_t id, uint32_t shown, uint32_t src,
         uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
     }
     if (!pl) {   // the physical sources so far (DM_REC records them, DM_BTN_SHAKE only from player 1's own controller and the keyboard, as shake_note), then the scripted path
-        if (deferred && atomic_load_explicit(&g_rec_on, memory_order_relaxed)) rec_read(((b | pressed) & 0xffffull) | ((atomic_load(&g_btn) | atomic_load(&g_pad_btn[0])) & DM_BTN_SHAKE), a);
+        if (deferred && atomic_load_explicit(&dm_rec_on, memory_order_relaxed)) dm_rec_read(((b | pressed) & 0xffffull) | ((atomic_load(&g_btn) | atomic_load(&g_pad_btn[0])) & DM_BTN_SHAKE), a);
         b |= atomic_load(&g_sc_btn);
         if (deferred) pressed |= atomic_exchange(&g_sc_latch, 0);
         uint64_t c = atomic_load(&g_sc_axes); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(c, i));
