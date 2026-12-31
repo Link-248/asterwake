@@ -143,22 +143,41 @@ def atomic_write(path, body):
     tmp.replace(path)
 
 
+def retag_result(path, src, offset, h, inputs, checksums):
+    """Rewrite one verified header while it is in memory. Close the source before replacing it."""
+    h['inputs'] = inputs
+    head = json.dumps(h, separators=(',', ':')).encode()
+    tmp = path.with_suffix('.tmp')
+    with tmp.open('wb') as dst:
+        src.seek(offset)
+        prefix = b'DMVKRES1' + struct.pack('<I', len(head)) + head
+        dst.write(prefix)
+        if h['key'] in checksums: checksums[h['key']] = stream_hash(src, prefix, dst)
+        else: shutil.copyfileobj(src, dst)
+        dst.flush()
+        os.fsync(dst.fileno())
+    return tmp
+
+
 def retained_results(folder, proofs, pairs, inputs):
     marker = folder / 'proofs.json'
     try: old = json.loads(marker.read_bytes())
     except (FileNotFoundError, ValueError): old = {}
     paths = {p.stem: p for p in folder.glob('*.r')}
     if not isinstance(old, dict) or not isinstance(old.get('keys'), dict): old = {}
-    kept, retag = set(), {}
+    kept, retag = set(), old.get('inputs') != inputs
     # A completed build certifies every result. An interrupted build can also have
     # new results from the builder, but must still check all hashes it inherited.
     complete = 'results' in old
     checksums = old.get('results', old.get('retained', {}))
     if not isinstance(checksums, dict): complete, checksums = True, {}
-    for key, path in paths.items():
+    # On an update check pixels first, so a failed pixel costs no write for its vertices.
+    # Keeping every decoded reflection until the last pixel check can take several GiB.
+    for key in sorted(paths, key=pairs.__contains__) if retag and pairs else paths:
         if key not in proofs: continue
         if old.get('keys', {}).get(key) != proofs[key]: continue
         if complete and key not in checksums: continue
+        path = paths[key]
         with path.open('rb') as f:
             pre = f.read(12)
             if len(pre) != 12 or pre[:8] != b'DMVKRES1': continue
@@ -171,34 +190,22 @@ def retained_results(folder, proofs, pairs, inputs):
             if key in checksums and stream_hash(f, pre + head) != checksums[key]: continue
             try:
                 h = json.loads(head)
-                if (h['inputs'] == old.get('inputs') and h['key'] == key and h['st'] == 'ok' and not h.get('reused')
-                        and offset + sum(m[2] for m in h['modules']) == os.fstat(f.fileno()).st_size):
-                    kept.add(key)
-                    if h['inputs'] != inputs: retag[key] = (h, offset)
-            except (ValueError, KeyError, TypeError, IndexError): pass
+                if not (h['inputs'] == old.get('inputs') and h['key'] == key and h['st'] == 'ok' and not h.get('reused')
+                        and offset + sum(m[2] for m in h['modules']) == os.fstat(f.fileno()).st_size): continue
+            except (ValueError, KeyError, TypeError, IndexError): continue
+            kept.add(key)
+            if not retag or any(p not in kept and p not in pairs for p in pairs.get(key, ())): continue
+            tmp = retag_result(path, f, offset, h, inputs, checksums)
+        tmp.replace(path)
     # A previous failed pixel shader may succeed on Retry and change vertex output padding.
     kept = {k for k in kept if k not in pairs or pairs[k] <= kept}
     # If the builder stops during an unchanged warm run, its last completed checksums
     # must still protect the next retry. Nothing has changed that needs publishing.
-    if (complete and not retag and old.get('inputs') == inputs and old.get('keys') == proofs
+    if (complete and not retag and old.get('keys') == proofs
             and len(kept) == len(paths) == len(proofs) == len(checksums)):
         return len(kept)
     for k in paths.keys() - kept: paths[k].unlink()
     retained = {k: checksums[k] for k in kept if k in checksums}
-    for k in kept & retag.keys():
-        h, offset = retag[k]
-        h['inputs'] = inputs
-        head = json.dumps(h, separators=(',', ':')).encode()
-        tmp = paths[k].with_suffix('.tmp')
-        with paths[k].open('rb') as src, tmp.open('wb') as dst:
-            src.seek(offset)
-            prefix = b'DMVKRES1' + struct.pack('<I', len(head)) + head
-            dst.write(prefix)
-            if k in retained: retained[k] = stream_hash(src, prefix, dst)
-            else: shutil.copyfileobj(src, dst)
-            dst.flush()
-            os.fsync(dst.fileno())
-        tmp.replace(paths[k])
     # Old results are gone before the new generation can publish its first .r by rename.
     pending = {'inputs': inputs, 'keys': proofs}
     if retained: pending['retained'] = retained

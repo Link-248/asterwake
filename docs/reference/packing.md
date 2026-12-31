@@ -283,6 +283,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Before resuming a pending pack, check the library header, game, version, compatibility and file bounds. Reject offsets and lengths outside the signed file range. The existing missing-output transition rebuilds the library from saved results. A library just verified by the builder needs no second header read.
 - **Check:** `test_android_outputs` cuts the last byte with the stamp still present, checks an impossible length and a different game or library version, then restores the complete file.
 
+### An update keeps every old shader reflection in memory
+
+- **Symptom:** Android can end translation for memory before the first new shader when an update changes the library inputs.
+- **Cause:** `prepare_shaders.py` checked the old results and held their decoded headers until it could stamp all the retained files together. The reflections alone can take several GiB.
+- **Fix:** Check pixels before dependent vertices on an update. Rewrite each retained header from the same open source, flush the copy and close the source before replacement. Keep the checksums for the next interrupted build.
+- **Check:** `test_prepare_reuse.py` changes the stamp under large reflections, measures peak allocations and checks the retained files against their new checksums.
+
 ### An interrupted copy loses its place when the source is offline
 
 - **Symptom:** After an interruption, opening Home without the original file or folder available makes Copy into the app start over on the next pick. The partial copy still takes space.
