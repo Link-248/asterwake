@@ -17,8 +17,8 @@ def native():
     if sys.byteorder != 'little': return None
     path = os.environ.get('DM_AES_LIB')
     if sys.platform == 'darwin' and not path:
-        import piece_host
-        lib = piece_host.load()
+        import reader_host
+        lib = reader_host.load('piece_lengths.c')
         if lib is None: return None
     else:
         try: lib = ctypes.CDLL(path or 'libnxaes.so')
@@ -52,11 +52,12 @@ def search(find, data, *args):
 
 
 def frame_starts(data, start, end):
-    """All GEN_STREAMS offsets in a window, or None for the ordinary merged searches."""
+    """Offsets and the next unsearched byte, or None for the portable search."""
     if not (lib := native()): return None
     starts = (ctypes.c_size_t * 256)()
     n = search(lib.nx_piece_frames, data, start, end, starts, len(starts))
-    return starts[:n] if n >= 0 else None
+    if n == -2: return starts[:], starts[-1] + 1   # full batch, resume after its last match
+    return (starts[:n], end) if n >= 0 else None
 
 
 class Source:

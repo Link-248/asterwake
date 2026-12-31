@@ -16,26 +16,46 @@ from scan_windows import holds, map_file
 from shader_apf import apf
 from shader_archives import (CPK, CRA, DRP, SMASH_ARC, TTDAT, bea_shaders, cpk_shaders, cra_shaders, drp_shaders, gfpak_shaders,
                              mvgl_shaders, pkz_shaders, smash_arc_shaders, trinity_shaders, ttdat_shaders)
+from shader_blte import blte
+from shader_bpak import bpak
 from shader_blob import may_hold_shaders, scan_blob
+from shader_cache_blocks import cache_blocks
 from shader_capcom import kpka_shaders, mtarc_file
 from shader_containers import chunked, read_container
+from shader_cpck import cpck
+from shader_datnx import DATNX, datnx, datnx_range
+from shader_dbx import dbx
 from shader_generic import GEN_STREAMS, gen_add, gen_more, generic_file
 from shader_glslc import glslc_shaders
 from shader_godot import godot
+from shader_haxe import MARK as HAXE_MARK
+from shader_kpk import contents as kpk
+from shader_lnk import lnk
+import shader_local_zip
 from shader_lspk import lspk
+from shader_members import indexed_stream
 from shader_monolith import arh_shaders
 from shader_nintendo import shn_shaders
+from shader_mt import MT, mt_file, ordered
+from shader_mvgl import NARROW, narrow
+from shader_nxsd import nxsd
 from shader_objects import phyre_shaders
+from shader_octane import OCTANE
+from shader_parc import parc
+from shader_phyre import clusters
+from shader_pools import prefixed_frames, shader_pools
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, uniq_keys, var_pairs
 from shader_rdhs import rdhs
 from shader_resources import (FB_CAS, PDAT, bdt_shaders, bnd2_file, frostbite_shaders, heaps_file, idrk_shaders, iga_shaders,
                               kt_file, linkdata_shaders, nlg_shaders, pdat_shaders, snowdrop_file, vbf_shaders, vfs3_shaders)
 from shader_retro import retro_file
 from shader_rpkg import rpkg
+from shader_sharc import sharc
 from shader_tgp import tgp
+from shader_tiger import TAFS, tiger
 from shader_unity import unity_shaders
 from shader_unreal import UE_IO, UE_LEGACY, _PAKS, close_paks, ue3_file, ue_io_shaders, ue_legacy_shaders
-from shader_zip import zip_shaders
+from shader_zip import local_range, zip_shaders
 from split_decoder import DecoderServiceError, ForParent, restart_decoder
 from ue3 import ue3_package
 
@@ -43,11 +63,19 @@ from ue3 import ue3_package
 # Independent files. A reader adds stages to found and may return a loss report.
 # NotImplemented lets a tentative match (Heaps) continue as an ordinary file.
 INDEXED_STREAMS = {
+    b'BLTE': blte,
+    b'BPAK': bpak,
+    b'CPCK': cpck,
     b'FPUV': apf,
+    b'KPKl': indexed_stream(kpk), b'bKPK': indexed_stream(kpk),
+    b'b000': lnk,
     b'2KPR': rpkg,
+    b'RAHS': sharc,
+    b'PARC': parc,
 }
 
 INDEXED_SUFFIXES = {
+    '.nx': cache_blocks,
     '.pak': lspk,
 }
 
@@ -139,9 +167,21 @@ def scan_open(args, ext, stream):
     found = Shaders(); trees = {}
     if head and ext.lower() == '.ucas' and len(args) == 2:
         return scan_partition(path, rel, head, found, trees)
+    if len(args) == 2 and split_config.GENERIC and ext.lower() == '.datnx':
+        extra = datnx(stream, os.path.getsize(path), '/' + rel, found)
+        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
     if len(args) > 2 and args[2][0] == b'ARH':   # ARH1 and ARH2 share archive jobs
         arh_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if len(args) > 2 and args[2][0] == MT:
+        extra = clusters(ordered(*args[2][1:]), '/' + rel, found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
+    if len(args) == 2 and split_config.GENERIC and ext == '.mt' and head[:4] != b'RYHP':
+        extra = mt_file(stream, head, os.path.getsize(path), '/' + rel, found)
+        if extra is not NotImplemented: return rel, uniq_keys(found), var_pairs(found), extra or trees
+    if len(args) > 2 and args[2][0] == TAFS:
+        extra = tiger(path, rel, args[2], found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
     if len(args) > 2 and args[2][0] == TTDAT:   # files of a TT Games DAT archive (ttdat_jobs), told by the job's tag: the archive's first bytes are its index's place, not a magic
         ttdat_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
@@ -154,46 +194,58 @@ def scan_open(args, ext, stream):
     if head[:8] in (IDRK, PDRK):
         idrk_shaders(path, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:8] == ONEPACK:   # a range of Trinity packs (trpfs_jobs)
-        lost = trinity_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), lost or trees
-    if len(args) > 2 and head[:4] == PDAT:   # a byte range of a phx archive (pdat_jobs)
-        pdat_shaders(path, rel, args[2][1], args[2][2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] in (ZIP, VZIP) and args[2][0] == ZIP:   # members of a zip archive (zip_jobs)
-        lost = Lost(); disputed = zip_shaders(path, rel, args[2][1], found, lost)
-        return rel, uniq_keys(found), var_pairs(found), lost.extra() or (('zip_pairs', disputed) if disputed else trees)
-    if len(args) > 2 and args[2][0] == UE_LEGACY:   # files of a legacy Unreal pak (ue_legacy_jobs)
-        lost = ue_legacy_shaders(path, rel, args[2][1], found, *args[2][2:])
-        return rel, uniq_keys(found), var_pairs(found), lost or trees
-    if len(args) > 2 and args[2][0] == UE_IO:   # export bundles of an IoStore container beside such a pak (ue_legacy_jobs)
-        lost = ue_io_shaders(path, rel, args[2][1], found, *args[2][2:])
-        return rel, uniq_keys(found), var_pairs(found), lost or trees
-    if len(args) > 2 and args[2][0] == FB_CAS:   # CompiledBytecode resources of a Frostbite cas file (frostbite_jobs)
-        frostbite_shaders(path, rel, args[2][1], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == PKZL:   # entries of a PlatinumGames PKZ (pkz_jobs)
-        pkz_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == CRA:   # files of Camelot's archive (cra_jobs)
-        cra_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == CPK:   # entries of a CRI CPK (cpk_jobs)
-        pairs, lost = cpk_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found) | {(*x, 'prog') if len(x) == 2 else x for x in pairs}, lost or trees
-    if len(args) > 2 and head[:4] == KPKA:   # entries of an RE Engine PAK (kpka_jobs)
-        lost = kpka_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), lost or trees
-    if len(args) > 2 and head[:8] == SMASH_ARC:   # files of Super Smash Bros. Ultimate's data.arc (smash_arc_jobs)
-        smash_arc_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == b'BDF3':   # entries of a FromSoftware dvdbnd archive (bdt_jobs)
-        bdt_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2:   # a range of LINKDATA entries (linkdata_jobs)
-        linkdata_shaders(path, rel, args[2], found)
-        return rel, uniq_keys(found), var_pairs(found), trees
+    if len(args) > 2: return scan_range(path, rel, head, args[2], found, trees)
     return scan_independent(stream, path, rel, head, found, trees, ext)
+
+
+def scan_range(path, rel, head, job, found, trees):
+    if job[0] == shader_local_zip.LOCAL:
+        extra = local_range(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
+    if job[0] == DATNX:
+        extra = datnx_range(path, rel, job[1], found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
+    if head[:4] == MVGL and job[0] == NARROW:
+        extra = narrow(path, rel, job[1], found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
+    if head[:8] == ONEPACK:   # a range of Trinity packs (trpfs_jobs)
+        lost = trinity_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), lost or trees
+    if head[:4] == PDAT:   # a byte range of a phx archive (pdat_jobs)
+        pdat_shaders(path, rel, job[1], job[2], found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] in (ZIP, VZIP, OCTANE) and job[0] == ZIP:   # members of a zip archive (zip_jobs)
+        lost = Lost(); disputed = zip_shaders(path, rel, job[1], found, lost, indexed=head[:4] == OCTANE)
+        return rel, uniq_keys(found), var_pairs(found), lost.extra() or (('zip_pairs', disputed) if disputed else trees)
+    if job[0] == UE_LEGACY:   # files of a legacy Unreal pak (ue_legacy_jobs)
+        lost = ue_legacy_shaders(path, rel, job[1], found, *job[2:])
+        return rel, uniq_keys(found), var_pairs(found), lost or trees
+    if job[0] == UE_IO:   # export bundles of an IoStore container beside such a pak (ue_legacy_jobs)
+        lost = ue_io_shaders(path, rel, job[1], found, *job[2:])
+        return rel, uniq_keys(found), var_pairs(found), lost or trees
+    if job[0] == FB_CAS:   # CompiledBytecode resources of a Frostbite cas file (frostbite_jobs)
+        frostbite_shaders(path, rel, job[1], found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == PKZL:   # entries of a PlatinumGames PKZ (pkz_jobs)
+        pkz_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == CRA:   # files of Camelot's archive (cra_jobs)
+        cra_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == CPK:   # entries of a CRI CPK (cpk_jobs)
+        pairs, lost = cpk_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found) | {(*x, 'prog') if len(x) == 2 else x for x in pairs}, lost or trees
+    if head[:4] == KPKA:   # entries of an RE Engine PAK (kpka_jobs)
+        lost = kpka_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), lost or trees
+    if head[:8] == SMASH_ARC:   # files of Super Smash Bros. Ultimate's data.arc (smash_arc_jobs)
+        smash_arc_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == b'BDF3':   # entries of a FromSoftware dvdbnd archive (bdt_jobs)
+        bdt_shaders(path, rel, job, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    linkdata_shaders(path, rel, job, found)  # a range of LINKDATA entries (linkdata_jobs)
+    return rel, uniq_keys(found), var_pairs(found), trees
 
 
 def scan_independent(stream, path, rel, head, found, trees, ext):
@@ -219,6 +271,7 @@ def scan_independent(stream, path, rel, head, found, trees, ext):
     # a file read whole: one of LARGE_FILE bytes or more is read by one worker at a time (LARGE_LOCK). Orbitals Deluxe Edition has a 6.4 GB IoStore container and
     # 0.1 to 0.9 GB videos; with every worker holding one, its full scan ran a 32 GB PC out of memory. Their shader markers occur in them by chance, so they are read
     large = head[:4] != ZSTD_MAGIC and split_config.LARGE_LOCK is not None and os.path.getsize(path) >= split_config.LARGE_FILE
+    if lost: unmarked.current().issue = lost[1]
     if large: split_config.LARGE_LOCK.acquire()
     try:
         *result, extra = scan_whole(path, rel, head, found, trees, stream)
@@ -249,15 +302,19 @@ def stream_empty(stream, head, path):
         prefix += stream.read(unmarked.BACK - len(prefix))
         if raw_pieces.possible(prefix, size, stream): return False
     # Read to EOF even for a texture so a short read or damaged frame still fails the scan.
+    local = split_config.GENERIC and (head[:4] == shader_local_zip.SIGNATURE or path.endswith('/main') or shader_local_zip.store(path))
+    overlap = shader_local_zip.OVERLAP if local else 15
     n, piece = len(prefix), prefix
     while True:
         if not texture:
             if may_hold_shaders(piece): return False
+            if local and shader_local_zip.ENTRY.search(piece): return False
+            if split_config.GENERIC and path.endswith('/main') and (HAXE_MARK in piece or b'KPKl' in piece or b'bKPK' in piece): return False
             if split_config.GENERIC and (GFX_MAGIC in piece or CS_MAGIC in piece or any(r.search(piece) for r in GEN_STREAMS)): return False
         chunk = stream.read(min(scan_windows.SCAN_WINDOW, 1 << 20))
         if not chunk: return n == size
         n += len(chunk)
-        piece = piece[-15:] + chunk if not texture else b''   # SUMO_NX, the longest marker, has 16 bytes
+        piece = piece[-overlap:] + chunk if not texture else b''   # retain every possible split marker
 
 def scan_whole(path, rel, head, found, trees, stream):   # scan_file_in for a file no archive reader took: mapped when large, else read whole, decoded by its first bytes, then scanned
     if head and head[:4] != ZSTD_MAGIC and (path.lower().endswith('.pak') or os.path.getsize(path) >= min(split_config.LARGE_FILE, split_config.WORKER_FILE)):
@@ -293,11 +350,14 @@ def scan_partition(path, rel, head, found, trees):
 
 INDEXED = {
     b'GDPC': godot,
+    b'SHAD': dbx,
+    b'NXSD': nxsd,
 }
 
 CONTAINERS = (
     rdhs,
     tgp,
+    shader_pools,
     chunked,
 )
 
@@ -314,10 +374,14 @@ def scan_buffer(d, path, rel, head, found, trees):
     if d[:4] in (b'HCPS', b'xbc1', b'DRSM') or d[:8] == b'cmp\0zlib':
         scan_blob(d, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if split_config.GENERIC and d[:4] == b'RYHP' and d[12:16] == b' NVN':
+        extra = clusters((d,), '/' + rel, found)
+        return rel, uniq_keys(found), var_pairs(found), extra or trees
     if d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC:
         found += phyre_shaders(d, '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC): d = unsized(d, '/' + rel)   # HAL's .cmp containers (Kirby and the Forgotten Land: 7,201 of them, 5,121 zstd frames with 19,364 BNSH inside and 2,080 LZ4 frames). Read raw, the split found 121 shaders and the game asked for 900 it did not have ("[RED] shader ... is not in the shader map")
+    if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC) and not (split_config.GENERIC and prefixed_frames(d)):
+        d = unsized(d, '/' + rel)   # HAL's .cmp containers (Kirby and the Forgotten Land: 7,201 of them, 5,121 zstd frames with 19,364 BNSH inside and 2,080 LZ4 frames). Read raw, the split found 121 shaders and the game asked for 900 it did not have ("[RED] shader ... is not in the shader map")
     if d[:4] == b'Yaz0': d = yaz0(d, '/' + rel, fail=red)
     if d[:3] == b'XNB' and d[4] == 5 and d[5] & 0xC0 and len(d) > 14:   # a compressed XNB (Stardew Valley: 3,535 LZ4 files, 8 LZX): only effects (EffectReader) carry MGFX shaders, and for LZX the reader names sit in the first block, so it decides whether the rest is worth decoding
         if d[5] & 0x80:
@@ -339,6 +403,7 @@ def scan_buffer(d, path, rel, head, found, trees):
         reader = INDEXED.get(d[:4])
         lost, done = read_container(d, '/' + rel, found, (reader, *CONTAINERS) if reader else CONTAINERS)
         if done: return rel, uniq_keys(found), var_pairs(found), lost or trees
+        if lost: unmarked.current().issue = lost[1]
     if not may_hold_shaders(d):
         if not split_config.GENERIC: return rel, {}, set(), {}
         gen_more(found, d, '/' + rel)   # no marker in its bytes: its streams may hold programs

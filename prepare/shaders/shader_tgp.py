@@ -6,8 +6,9 @@ import split_config
 import unmarked
 from lz4_members import lz4_members
 from scan_errors import Lost
-from shader_generic import GEN_FLOOR, GEN_SPACE, GEN_STREAM, Held, gen_add, gen_ctl, gen_stage, gen_why
+from shader_generic import GEN_FLOOR, GEN_SPACE, GEN_STREAM, Held, gen_add, gen_stage, gen_why
 from shader_key import CTL_MAGIC
+from shader_sections import gen_ctl, gen_header
 from split_decoder import ForParent
 
 
@@ -36,16 +37,17 @@ def directory(d, label, count, total):
 def stages(data):
     at = 0
     while at < len(data):
-        if data[at:at + 8] != CTL_MAGIC + b'\1\0\0\0':
+        if data[at:at + 4] != CTL_MAGIC or data[at + 4:at + 8] not in (bytes(4), b'\1\0\0\0'):
             raise OtherLayout(f'NHSHD expected a control section at {at:#x}')
-        sizes = gen_ctl(data, at)
+        sizes = gen_ctl(data, at, legacy=True)
         if not sizes: raise ValueError(f'NHSHD invalid control section at {at:#x}')
         own, n = sizes
         start, end = at + own, at + own + n
         if end > len(data): raise ValueError(f'NHSHD short code at {start:#x}')
         ctl, code = bytes(data[at:start]), bytes(data[start:end])
         stage = gen_stage(ctl, code, False)
-        if not stage or gen_why(stage, ctl, code, probe=True): raise ValueError(f'NHSHD invalid program at {at:#x}')
+        if not stage or gen_why(stage, ctl, code, probe=True) or (not ctl[4] and not gen_header(ctl, code, stage)):
+            raise ValueError(f'NHSHD invalid program at {at:#x}')
         yield stage, ctl, code
         at = end
 

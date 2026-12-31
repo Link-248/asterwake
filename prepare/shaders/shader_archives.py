@@ -13,6 +13,7 @@ from shader_blob import scan_blob
 from shader_generic import gen_index, gen_indexed, gen_why
 from shader_glslc import glslc_shaders
 from shader_key import CTL_MAGIC
+from shader_mvgl import ranges as legacy_ranges
 from shader_program import CS_MAGIC, GFX_MAGIC, check, sph_stage
 from shader_unity import unity_shaders
 from split_decoder import DecoderServiceError, ForParent, restart_decoder
@@ -31,7 +32,7 @@ from split_decoder import DecoderServiceError, ForParent, restart_decoder
 #       decoder (oodle) and checked against its seed, then scanned like a loose file (the shaders are GLSLC outputs in the SSBH shader databases of its .nushdb entries), see the DRPF branch of scan_file_in
 #   · TT Games' DAT archives (LEGO CITY UNDERCOVER): BNSH files in the .nnx_shaders resources of its RFPK-compressed files, found by the archive's index (ttdat.py), see ttdat_jobs
 #   · MVGL (Media.Vision, Digimon Story Time Stranger, The Hundred Line -Last Defense Academy-): NXVS / NXFS containers in the LZ4 'shad' entries of the 64-bit archives, see mvgl_jobs and
-#       nxsh_shader; the same containers inside main, see nxsh_in. The 32-bit layout (mvgl.py, Digimon Story Cyber Sleuth, an OpenGL game) is scanned as any file
+#       nxsh_shader; the same containers inside main, see nxsh_in. 32-bit archives with shader entries use the narrow index and Doboz (shader_mvgl)
 
 def pkz_jobs(files, parts=64):
     """Every entry of every PKZ in ranges of about equal stored length (all of Bayonetta 3's shaders are in root_000.pkz, but no file name is relied on). → ([(path, rel, entries), …], the PKZ paths)"""
@@ -133,26 +134,32 @@ def cpk_shaders(path, rel, ents, out):
     return pairs, lost.extra()
 
 def mvgl_jobs(files, parts=64):
-    """Every 'shad' entry of every 64-bit MVGL archive, in ranges of about equal stored length. → ([(path, rel, (MVGL, ((entry name, offset, length, stored length), …))), …], the archive
+    """Ranges of 32-bit archives with shader entries and every 'shad' entry of a 64-bit MVGL archive. → ([(path, rel, (MVGL, ((entry name, offset, length, stored length), …))), …], the archive
     paths): each range carries its entries' places, so a job does not read the tables again (Digimon Story Time Stranger's are 28 MB). An archive whose tables do not read is left out
     with a red line, as ue_legacy_jobs leaves out a pak, and is not scanned as a loose file either (a 6.2 GB read fails)"""
-    arcs, bad = [], set()
+    arcs, jobs, taken = [], [], set()
     for p, r in files:
         if not p.lower().endswith('.mvgl'): continue
         with open(p, 'rb') as f:
-            if not mvgl_wide(f.read(0x20)): continue   # the 32-bit layout, and Cyber Sleuth's CRI AFS2 sound banks under the same extension: scanned as before
-            try: es = mvgl_index(f)
+            head = f.read(0x20)
+            try:
+                if not mvgl_wide(head):
+                    if split_config.GENERIC and (ranges := legacy_ranges(f, head, p, r)):
+                        taken.add(p)
+                        jobs.extend(ranges)
+                    continue
+                es = mvgl_index(f)
             except (OSError, ValueError, struct.error) as e:
-                print(f'[RED] /{r}: the MVGL archive cannot be read ({e}); its shaders are left out', flush=True); bad.add(p); continue
+                print(f'[RED] /{r}: the MVGL archive cannot be read ({e}); its shaders are left out', flush=True); taken.add(p); continue
         arcs.append((p, r, [(n, *es[n]) for n in sorted(es) if n.endswith('.shad')]))
-    jobs, step = [], max(1, sum(e[3] for _, _, es in arcs for e in es) / parts)
+    step = max(1, sum(e[3] for _, _, es in arcs for e in es) / parts)
     for p, r, es in arcs:
         cur, size = [], 0
         for e in es:
             cur.append(e); size += e[3]
             if size >= step: jobs.append((p, r, (MVGL, tuple(cur)))); cur, size = [], 0
         if cur: jobs.append((p, r, (MVGL, tuple(cur))))
-    return jobs, {p for p, _, _ in arcs} | bad
+    return jobs, {p for p, _, _ in arcs} | taken
 
 def nxsh_shader(d, label):
     """One NX?S container (NXVS vertex, NXFS pixel): +0x04 its length, +0x0c / +0x10 the control section's offset and length, +0x14 / +0x18 the code area's"""

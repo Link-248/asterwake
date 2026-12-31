@@ -18,10 +18,24 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 
 ### Pixel variations in a shared LZ4 block
 
-- **Symptom:** A TGP0 archive yields no shader programs and loose NHSHD members lack vertex and pixel pairs.
-- **Cause:** The directory addresses uncompressed bytes in one block. A loose search cannot associate several pixel stages with a single vertex stage.
-- **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` verifies the directory, pairs stages only inside the same member and keeps other valid stages unpaired.
-- **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents.
+- **Symptom:** TGP0 archives and loose NHSHD members lose shader programs or their vertex and pixel pairs, including records whose control version is zero.
+- **Cause:** The directory addresses uncompressed bytes in one block. A loose search cannot associate several pixel stages with a single vertex stage. Requiring a version of one also discards older controls.
+- **Fix:** `lz4_members.py` keeps the LZ4 dictionary and one selected range. `shader_tgp.py` checks the directory and pairs stages only within a member. A zero version requires a complete program header and adjacent code of exactly the declared length.
+- **Check:** `prepare/tests/test_split_tgp.py` covers dictionary references across members, memory, pair ownership and incorrect extents. `prepare/tests/test_split_legacy.py` checks older controls and rejects inconsistent headers.
+
+### A finished search can miss programs that a fresh search finds
+
+- **Symptom:** A prepared game still lacks programs that a fresh search of the same files finds after an update.
+- **Cause:** An earlier scan could finish with some programs missing and no unreadable files. The reader digest protects resumed searches, but a completed library can still appear current.
+- **Fix:** After an app update, the search runs again for games with files it could not read. Other missing programs are made while playing or by a new preparation. `DM_SHADERS_VERSION` stays: raising it makes every game translate all its shaders again.
+- **Check:** Compare a known archive and the same stages in a previously unreadable container. Check the program keys and pairs as well as the translated bytes for matching inputs.
+
+### Large archives repeat the search for compressed data
+
+- **Symptom:** Scanning large files slows down when they contain many apparent stream headers, including chance matches in unrelated data.
+- **Cause:** Once the offset buffer filled, the native search discarded its matches. The portable search then repeated the work from the start of the window.
+- **Fix:** Return each full batch in order. Resume one byte after the last match, keeping both the buffer size and the mapped window unchanged.
+- **Check:** Compare every offset with the portable search at 255, 256 and 257 matches and over several batches. If the native helper becomes unavailable, the portable search must cover only the remaining bytes.
 
 ### Many small assets slow the search or force a whole-file allocation
 
@@ -32,10 +46,10 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 
 ### An unversioned control lies next to its program
 
-- **Symptom:** A scan finds no stages in a file that stores the control and code together.
-- **Cause:** Some controls have a zero version word but declare both section lengths.
-- **Fix:** Keep the usual readers and explicit tables first. For an otherwise unclaimed layout, accept an unversioned control only with an exact, unique neighbour whose header, constants and stage agree. Leave arrays without an index unpaired.
-- **Check:** `test_split_legacy.py` checks both orders, damaged headers, collisions and the priority of existing readers.
+- **Symptom:** A scan misses a shader whose control and code are adjacent, even when a compressed piece ends inside the control.
+- **Cause:** Some controls have a zero version word but declare both section lengths. A split can hide those lengths from the reader.
+- **Fix:** Keep the usual readers and explicit tables first. For an otherwise unclaimed layout, accept an unversioned control only with an exact, unique neighbour whose header, constants and stage agree. Join a leading control to its code across consecutive pieces only when the declared end matches a piece boundary. Leave arrays without an index unpaired.
+- **Check:** `test_split_legacy.py` checks both orders, cuts through the control and code, damage, generation selection, collisions and the priority of existing readers.
 
 ### NNDX graphics stages fail the program header check
 
@@ -71,6 +85,188 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Cause:** The resource table holds compressed sizes while a second table gives the bounds of each program inside a material.
 - **Fix:** Check both tables and the program's relative control offset, size and stage. Read each resource within the shared file budget.
 - **Check:** `test_split_rpkg` checks stored and LZ4 resources, invalid index sizes and incorrect program lengths.
+
+### Compressed resources hide an inner stream
+
+- **Symptom:** A shader inside a compressed RSC0 resource is missed.
+- **Cause:** The inner zlib stream begins after the fixed resource header, outside the stream signature check.
+- **Fix:** Recognize the resource compression method, bounded sizes and zlib header before letting the normal search inspect the nested stream.
+- **Check:** `test_split_resource` checks stored and compressed programs, exact pairs and false prefixes.
+
+### An NX cache block cuts through a program
+
+- **Symptom:** Some stages in a version 13 or 28 cache disappear while later records remain visible.
+- **Cause:** The length header, code and trailing control section can all cross zlib block boundaries.
+- **Fix:** Read bounded blocks in order. Carry the unfinished record and validate its lengths, control and stage before adding it.
+- **Check:** `test_split_cache_blocks` checks both versions, cuts through every field, many blocks, unrelated files and inconsistent lengths.
+
+### BLTE blocks interrupt the code and control sections
+
+- **Symptom:** Short blocks break a SHAD stream into fragments with no visible programs.
+- **Cause:** Block kinds, checksums and compressed lengths sit outside the logical record.
+- **Fix:** Check the directory, SHAD extent and block checksums when present. Feed stored and zlib pieces to the bounded code-first record reader.
+- **Check:** `test_split_blte` checks very small blocks, an invalid table, a changed checksum and a damaged record followed by a valid stage.
+
+### An LNK shader crosses an aligned chunk boundary
+
+- **Symptom:** A material loses a program when its header, control or code is split.
+- **Cause:** The compression flag is packed into the length and padding separates consecutive chunks.
+- **Fix:** Check the directory and the length of every piece, using a fresh unfinished-program buffer for each member.
+- **Check:** `test_split_lnk` checks mixed stored and compressed pieces, padding, malformed entries and the next intact member.
+
+### A SHARC member ends without an LZMA marker
+
+- **Symptom:** The search misses compiler outputs in version 11 archives.
+- **Cause:** The directory separates compressed programs with variable property, side and name records. A compressed stream can omit its end marker.
+- **Fix:** Walk the checked tables and expand one bounded member at a time. Require the complete compiler output length, including when the end marker is absent.
+- **Check:** `test_split_sharc` checks marker variants, truncated names, damaged members and exact program pairs.
+
+### Executable shader records are serialized as text
+
+- **Symptom:** The executable search misses programs inside Haxe byte strings.
+- **Cause:** The encoded control and code have no binary markers.
+- **Fix:** At a matching serialized header, decode one bounded string and cross-check the embedded control and code lengths. Ignore reflection bytes after the code.
+- **Check:** `test_split_haxe` covers both executable entry points, damaged sizes and an intact neighbour.
+
+### SLLZ shader members disappear from PARC archives
+
+- **Symptom:** A compressed effect can be missing while an adjacent stored effect is found.
+- **Cause:** Version 2 PARC uses a directory and a separate back-reference stream. Its next flag byte precedes the previous group's last token.
+- **Fix:** Validate both tables and decode each selected effect within its advertised size, including overlapping references.
+- **Check:** `test_split_parc` checks both byte orders, damaged streams, directory bounds and exact variations.
+
+### A ZIP member reports a different local name
+
+- **Symptom:** A member with a forward slash in the directory and a backslash in its local header is skipped.
+- **Cause:** The two names differ byte for byte despite referring to the same path.
+- **Fix:** Accept exactly that separator substitution on a copy of the entry. Keep all other ZIP checks.
+- **Check:** `test_split_zip_names` covers both storage methods, another name and a damaged checksum.
+
+### Compressed CPCK entries yield no program
+
+- **Symptom:** The search sees stored records but misses compressed entries in a cache or ZIP member.
+- **Cause:** A v10 directory gives stored sizes. The inner LZSS stream uses a space-filled history window and a separate output size.
+- **Fix:** Validate every extent first and reset the bounded history for each entry. Keep readable neighbours if one entry is damaged.
+- **Check:** `test_split_cpck` checks both paths, an overlapping copy and the initial history bytes.
+
+### Shader caches in padded ZIP entries are rejected
+
+- **Symptom:** The ZIP reader interprets zero padding after a stored SDC member as a compressed block.
+- **Cause:** The stored length counts padding, while the checksum and logical length cover just the cache.
+- **Fix:** Check the local header, padding and checksum. Read one indexed or dated zlib stream at a time and verify each stage descriptor. Accept the alternate NVN2 fragment ordinal only here.
+- **Check:** `test_split_sdc` checks both headers, both generations, control tails, checksums, malformed indexes and unrelated members.
+
+### A ZIP directory follows a count and member index
+
+- **Symptom:** Indexed ZIP files are omitted from the archive jobs.
+- **Cause:** An eight-byte entry per member precedes the local headers. A complete stage begins with a repeated control length.
+- **Fix:** Check the count and first local offset against the central directory. Split work into ordinary ZIP ranges. Only accept a program whose control and code exactly fill its member.
+- **Check:** `test_split_octane` checks directory counts, graphics, headerless compute, empty code and a damaged neighbour.
+
+### KPK libraries are stored in compressed blocks
+
+- **Symptom:** A library is missed in an archive or inside the executable.
+- **Cause:** An aligned directory names members whose aPLib blocks each restart their dictionary.
+- **Fix:** Validate the directory in its declared byte order and every block length. Feed one bounded member at a time to the existing program readers.
+- **Check:** `test_split_kpk` checks both byte orders, embedded data, repeated matches, truncated blocks, overlaps and an intact neighbour.
+
+### TAFS references a shader library in another volume
+
+- **Symptom:** The file search skips stages in a multi-volume archive.
+- **Cause:** The part number and aligned location are in a resource collection. Separate CDRM blocks contain portions of the same stage.
+- **Fix:** Use the index to schedule each unique library once. Check stored and zlib block spans, then locate code and control by their lengths at the end of each record.
+- **Check:** `test_split_tiger` checks both versions, repeated references, targeted scans, variable metadata and a damaged neighbour.
+
+### A program table and its code occupy separate pools
+
+- **Symptom:** The search returns an unrelated control and code combination or misses a whole shader library.
+- **Cause:** Self-relative pointers in the first pool reference controls. Code offsets start at the next pool, which can occupy many independently sized frames.
+- **Fix:** Validate both tables, each control extent and each code range. Walk the code frames once in offset order and emit the stages in program order.
+- **Check:** `test_split_pools` checks shared pool layouts, reversed code order, matching size prefixes, a damaged pointer and independent graphics beside a bad compute record.
+
+### A refused shader directory hides intact records
+
+- **Symptom:** A bad offset leaves out even the programs which can be read without the index.
+- **Cause:** The reader stops the search when it rejects the directory before returning its first record.
+- **Fix:** Let the ordinary search inspect the independent records. Preserve the first error for the job and avoid reporting the same file twice.
+- **Check:** `test_split_refused` checks adjacent frames, an unverified gap, truncated data, exact keys and one diagnostic. The RDHS, LNK and cache tests also check valid neighbours.
+
+### A damaged program table can join unrelated shader sections
+
+- **Symptom:** A damaged pool index gives a plausible program with a control from one entry and code from another.
+- **Cause:** When a confirmed table fails, searching across the boundary of the two pools can accept coincidentally equal lengths.
+- **Fix:** Report the damage within the pool reader. Keep the ordinary search available for an unrelated file with the same four leading bytes.
+- **Check:** `test_split_pools` checks reversed sections, an invalid offset in stored and framed data, and a prefix before an independent record.
+
+### NXSD controls and code can occur in different orders
+
+- **Symptom:** A whole shader library is missing or a stage takes its neighbour’s code.
+- **Cause:** The control and code regions use independent offsets from a descriptor table.
+- **Fix:** Verify both region sizes, the control permutation and complete non-overlapping code ranges before reading in descriptor order.
+- **Check:** `test_split_nxsd` covers different permutations, damaged offsets, a matching prefix, compute dimensions and the boundary between separate arrays.
+
+### Phyre object arrays can assign code to the following control
+
+- **Symptom:** Two programs of the same stage give one unfamiliar key. Other stages with padding disappear.
+- **Cause:** The original effect layout has code first. An NVN cluster can store a control blob before each code area, with separate object sizes.
+- **Fix:** Read the instance lists by class and stride, check the stage, and advance by the two aligned sizes. Keep earlier effects within their own arrays.
+- **Check:** `test_split_phyre` checks multiple lists, both section orders, repeated stage types, invalid extents and headerless compute with a declared local size.
+
+### A Phyre cluster spans several volumes
+
+- **Symptom:** The individual files of an MT archive have no complete programs.
+- **Cause:** A length-prefixed index names the files in stream order. A raw deflate block can cross any part boundary.
+- **Fix:** Resolve the listed siblings within the scan. Feed one bounded stream to the cluster reader and verify the last block before keeping the stages.
+- **Check:** `test_split_mt` cuts headers and payloads, changes the file order and checks targets, missing parts, limits and truncated or trailing data.
+
+### Unversioned graphics in a SHADERS library
+
+- **Symptom:** Older graphics records are absent or a scan reports a control section without code.
+- **Cause:** The code precedes its control and the uniform count moves the start of the code. The directory also declares the stage.
+- **Fix:** Check both uniform tables, ranges and counts in physical order. Require the declared stage and lengths to agree with the record.
+- **Check:** `test_split_dbx` reverses the directory, mixes versions and breaks references, ranges and stage tags.
+
+### A BPAK shader archive has no visible records
+
+- **Symptom:** The scan misses the programs of a compressed SBC library.
+- **Cause:** Raw LZ4 blocks have no markers. Their sizes and offsets are stored after the payload.
+- **Fix:** Check the directory before loading any block. Decode one member at a time and check the stage number and both lengths against its program.
+- **Check:** `test_split_bpak` exercises graphics and compute, stage mismatches, bad dimensions, truncated headers and overlapping members.
+
+### A narrow MVGL archive hides its NX shader records
+
+- **Symptom:** A stored record with an older header is missed. Compressed stages have no visible program markers.
+- **Cause:** The 32-bit index has smaller tree and name slots. Its compressed members use Doboz.
+- **Fix:** Check the table boundaries, split work by size and visit stored and Doboz members in physical order. Verify NX stage tags and ranges independently.
+- **Check:** `test_split_mvgl_legacy` mixes ordinary data, both codecs and broken entries. `test_split_mvgl_wide` covers the other two index layouts.
+
+### A DATNX archive gives only its stored programs
+
+- **Symptom:** A scan misses stages in compressed members or accepts bytes inside a damaged raw block.
+- **Cause:** The index separates stored and LZHAM members. The compression wrapper alone cannot establish either the decoded size or the end of the member.
+- **Fix:** Validate the index and disjoint ranges, then process members in physical order. Decode one checked 32 KiB dictionary stream per compressed entry and verify its exact extent, length and Adler-32. Split large archives into jobs.
+- **Check:** `test_split_datnx` covers both block types and the surrounding stored programs, empty entries, large ranges, truncation and damaged checksums. `test_split_resume` covers both search identities.
+
+### Compute networks after a single pack
+
+- **Symptom:** The movie shader search finds a Switch 2 pack and leaves its enhancement programs out.
+- **Cause:** A directory with no first pack fell through to a different layout that requires a specific control version.
+- **Fix:** Read the network extent after the one NDSR pack. The ROUL wrapper and a standalone network table use the same checks on the compute stage, workgroup and code lengths.
+- **Check:** `prepare/tests/test_split_networks.py` covers nested tables, overlap, workgroup limits and the distinction between pack and network programs.
+
+### Local ZIP shader records outside the directory
+
+- **Symptom:** A store or executable contains individual ZIP entries, but preparation misses their shaders.
+- **Cause:** A central directory can be absent or cover only the entries after a shader record. The compressed body has its own stage and two lengths.
+- **Fix:** Read complete local entries within the search budget. Check the entry name, decompressed size, checksum, wrapper, control and stage together. Split large indexed stores into ranges and give each header one owner.
+- **Check:** A record split across a range boundary appears once. A bad checksum produces one `[RED]` line with the record offset and leaves the neighboring programs available.
+
+### Independent SHADERS records lose their inferred pairs
+
+- **Symptom:** Preparation finds every stage in a library but stops making compatible vertex and pixel pairs before play.
+- **Cause:** Reading the directory replaced the single-stage location with a record offset. The pairing code no longer recognized those stages as independent.
+- **Fix:** Keep the control section offset and the same single-stage marker the general search uses. The directory has no explicit pairs.
+- **Check:** With zero, one or two uniforms per record, two compatible vertex and two pixel stages yield four inferred pairs and no declared pairs.
 
 ### A program crosses a compressed block boundary
 

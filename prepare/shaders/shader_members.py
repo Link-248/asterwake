@@ -45,22 +45,39 @@ def decode(stream, m, state):
     raise ValueError(f'invalid {m.codec} member')
 
 
-def scan_members(stream, size, label, found, reader, visit):
+def scan_members(stream, size, label, found, reader, visit, *, load=decode, lost=None):
     """Check the whole directory first. One damaged member costs only itself."""
-    lost, programs = Lost(), Held()
+    if lost is None: lost = Lost()
+    programs = Held()
     state = GenState(size, False)
     with lost.part(label):
         members = reader(stream, size)
         for m in members:
             where = f'{label}#{m.start:#x}'
             with lost.part(where):
-                data = decode(stream, m, state)
+                data = load(stream, m, state)
                 programs += visit(m, data, where, state)
                 del data
         result, short = gen_results(state, programs, label)
         gen_add(found, result)
         if short: raise ValueError(short)
     return lost.extra()
+
+
+def indexed_stream(reader):
+    """Adapt a decoded member iterator shared by file and executable scans."""
+    def scan(stream, size, label, found):
+        if label.endswith('/main'): return NotImplemented  # executable data can contain multiple archives
+        state, programs, lost = GenState(size, False), Held(), Lost()
+        with lost.part(label):
+            for data, where in reader(lambda at, n: read_at(stream, at, n), size, label, state):
+                with lost.part(where): programs += gen_buffer(data, where, state, 1)
+                del data
+            result, short = gen_results(state, programs, label)
+            gen_add(found, result)
+            if short: raise ValueError(short)
+        return lost.extra()
+    return scan
 
 
 def ordinary(m, data, where, state):

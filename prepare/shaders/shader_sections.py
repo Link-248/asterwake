@@ -6,23 +6,30 @@ from shader_key import CTL_MAGIC, nvn2_ctl
 from shader_program import CS_MAGIC, GFX_MAGIC, SPH_STAGE
 
 
+def control_header_size(version, *, legacy):
+    """Bytes needed to read the section lengths. Ignore the other SDK generation even on a cut header."""
+    if version not in (1, 0xc9) and not (legacy and version == 0): return 0
+    gen = os.environ.get('DM_SPLIT_NVN')
+    if gen in ('1', '2') and (version == 0xc9) != (gen == '2'): return 0
+    return 0x48 if version == 0xc9 else 0x7f0
+
+
 def gen_ctl(d, c, *, partial=False, legacy=False):
     """The control section at c, as the generic finder takes one → (its own length, its code area's length), or None. NVN2 (version 0xc9): the code area's length at +0x44
     and its own at +0x30 (0xd8 or 0x108 in BNSH files and in Metroid Prime 4: Beyond's records; 0 in memory and in agl's files, then 0xd8). NVN (version 1, or zero where allowed): +0x704 and +0x20
     (0x840 on SDK 4, 0x880 on SDK 12), and the data GLSLC puts after the section (+0x7e8 / +0x7ec, as snvn_records)"""
     if c + 0x48 > len(d): return None
-    if d[c + 4] not in (1, 0xc9) and not (legacy and d[c + 4] == 0): return None
-    ver, gen = struct.unpack_from('<I', d, c + 4)[0], os.environ.get('DM_SPLIT_NVN')
-    if gen in ('1', '2') and (ver == 0xc9) != (gen == '2'): return None   # the other NVN generation's (generic_programs leaves its programs out): not counted as lost either
+    ver, = struct.unpack_from('<I', d, c + 4)
+    header = control_header_size(ver, legacy=legacy)
+    if not header or c + header > len(d): return None
     if ver == 0xc9:
         own, n = struct.unpack_from('<I', d, c + 0x30)[0] or 0xd8, struct.unpack_from('<I', d, c + 0x44)[0]
         if not 0x68 <= own < 0x10000: return None   # at least to the thread group and shared memory (compute_facts)
-    elif (ver == 1 or legacy and ver == 0) and c + 0x7f0 <= len(d):
+    else:
         own, n = struct.unpack_from('<I', d, c + 0x20)[0], struct.unpack_from('<I', d, c + 0x704)[0]
         if not 0x760 <= own < 0x10000: return None
         x, xn = struct.unpack_from('<II', d, c + 0x7e8)
         if xn and own <= x < 0x10000 and xn < 0x10000: own = x + xn
-    else: return None
     return (own, n) if 0 < n < 1 << 24 and (partial or c + own <= len(d)) else None
 
 

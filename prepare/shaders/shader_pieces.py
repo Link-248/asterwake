@@ -3,6 +3,7 @@ import struct
 
 from shader_glslc import glslc_layout
 from shader_key import CTL_MAGIC
+from shader_sections import control_header_size
 from unmarked import STREAM_BYTES
 
 
@@ -35,22 +36,26 @@ class ProgramTail:
         self.origin = None
         self.control, self.stage = control, stage
 
-    def required(self, data):
+    def required(self, data, remaining=0):
         """Zero rejects the prefix. Check a loose control's declared layout only at a piece boundary."""
         if len(data) < 4: return 4 if data in PREFIXES else 0
         if data[:4] == GLSLC: return target(data, 0)
         if not self.control or data[:4] != CTL_MAGIC: return 0
         if len(data) < 8: return 8
         version = int.from_bytes(data[4:8], 'little')
-        if version not in (1, 0xc9): return 0
-        header = 0x7f0 if version == 1 else 0x48
-        if len(data) < header: return header
-        sizes = self.control(data, 0, partial=True)
-        if not sizes or sum(sizes) > STREAM_BYTES: return 0
-        if len(data) == sum(sizes):
+        header = control_header_size(version, legacy=True)
+        if not header or len(data) < header: return header
+        sizes = self.control(data, 0, partial=True, legacy=True)
+        if not sizes: return 0
+        size = sum(sizes)
+        if size > STREAM_BYTES: return 0
+        # Only submit an unversioned record ending at the piece boundary to gen_legacy.
+        # It checks the program header and reports damage. A suffix could claim the same code.
+        if version == 0: return size if size >= len(data) + remaining else 0
+        if len(data) == size:
             view = memoryview(data)
             if not self.stage(view[:sizes[0]], view[sizes[0]:], False): return 0
-        return sum(sizes)
+        return size
 
     def finish(self, short):
         """An interrupted program can still contain complete stages. Keep their normal scan."""
@@ -65,7 +70,7 @@ class ProgramTail:
         part = self.pending
         used = 0
         while True:
-            need = self.required(part)
+            need = self.required(part, len(data) - used)
             if need <= len(part): break
             n = min(need - len(part), len(data) - used)
             part.extend(memoryview(data)[used:used + n])

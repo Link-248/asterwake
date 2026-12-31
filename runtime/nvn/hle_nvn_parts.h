@@ -1,4 +1,4 @@
-// What the parts of NVN, the console's graphics API, share: hle_nvn.c (device, programs, events, queue), hle_nvnpool.c, hle_nvntex.c, hle_nvncmd.c, hle_nvnwindow.c, hle_nvnstate.c, hle_nvndlss.c. Only these include it
+// What the parts of NVN, the console's graphics API, share: hle_nvn.c (device, programs, events, queue), hle_nvnpool.c, hle_nvntex.c, hle_nvncmd.c, hle_nvnwindow.c, hle_nvnstate.c, hle_nvndlss.c, hle_nvntiles.c. Only these include it
 #pragma once
 #include "guest/hle.h"
 #include "gpu/nvn_protos.h"
@@ -83,6 +83,8 @@ static inline void shp_bind(int k, uint64_t a, uint64_t n) {
         sparse_buffer_need(a, n);
 }
 void shp_report(uint64_t presents);
+void h_nvnCommandBufferClearBuffer(NVNcommandBuffer *c, NVNbufferAddress dst, size_t n, uint32_t value);
+void h_nvnCommandBufferUpdateUniformBuffer(NVNcommandBuffer *c, NVNbufferAddress buf, size_t size, ptrdiff_t off, size_t n, const void *data);
 NVNboolean h_nvnMemoryPoolInitialize(NVNmemoryPool *p, const NVNmemoryPoolBuilder *b);
 void hostseg_release(uintptr_t lo, uintptr_t hi);   // host-lent command segments (nvnCommandBufferAddCommandMemory)
 // (uploads are queued to helpers under the read lock: with the write lock held none is added, and the helpers need no pool lock to finish theirs)

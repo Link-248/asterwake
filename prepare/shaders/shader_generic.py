@@ -7,6 +7,9 @@ from romfs import open, os
 from scan_windows import finditer, holds, search_windows
 from shader_blob import may_hold_shaders, scan_blob
 from shader_glslc import glslc_shaders
+from shader_haxe import haxe
+from shader_kpk import executable as kpk_executable
+import shader_local_zip
 from shader_pieces import GLSLC, PREFIXES, ProgramTail, adjacent
 from shader_key import CTL_MAGIC, compute_facts, nvn2_ctl
 from shader_program import CS_MAGIC, GFX_MAGIC, Shaders, check, glslc_stage, key_ctl, nvn2_ray, record_problem, shader_sig, skey
@@ -54,12 +57,12 @@ class GenState:
         if self.lost: self.short.append(f'{label}: {self.lost} control section(s) with no code area the layout gives')
         return '; '.join(self.short[:3]) + (f' (and {len(self.short) - 3} more)' if len(self.short) > 3 else '') or None
 
-def gen_sph(ctl, code, st):
+def gen_sph(ctl, code, st, pixel_tags=(1,)):
     """An NVN2 graphics header with the type, version and stage named by the control."""
     w = struct.unpack_from('<I', code)[0] if len(code) >= 0x80 else 0
-    return w & 31 == 1 + (st == 'ps') and w >> 5 & 31 in (3, 4) and ctl[0x56] == (st == 'ps')
+    return w & 31 == 1 + (st == 'ps') and w >> 5 & 31 in (3, 4) and ctl[0x56] in (pixel_tags if st == 'ps' else (0,))
 
-def gen_stage(ctl, code, exact):
+def gen_stage(ctl, code, exact, *, pixel_tags=(1,)):
     """The stage of a control section and the code area the generic finder pairs with it, or None when the code area is not its: check()'s test, no control magic in the code
     area (record_problem), a compute shader's thread group filled (split_tables stops the split on a 0), and an NVN2 vertex or pixel code area (no code header) that starts
     with an SPH of that stage's type (1 vertex, 2 pixel) and version (3, 4), as the control section's stage byte says (+0x56: 0 vertex, 1 pixel). Where the layout does not
@@ -67,7 +70,7 @@ def gen_stage(ctl, code, exact):
     compute, task and mesh code has no SPH that names its stage, so it is taken only where the layout is exact"""
     st = glslc_stage(ctl, code) if not re.search(CTL_MAGIC, code) else None   # "in" on a memoryview tests single bytes
     if not st or nvn2_ray(ctl) or check(None, st, ctl, code) or st == 'cs' and not all(compute_facts(ctl)['local']): return None
-    if nvn2_ctl(ctl) and st in ('vs', 'ps') and not gen_sph(ctl, code, st): return None
+    if nvn2_ctl(ctl) and st in ('vs', 'ps') and not gen_sph(ctl, code, st, pixel_tags): return None
     if exact: return st
     if not nvn2_ctl(ctl): return st if code[:4] in (GFX_MAGIC, CS_MAGIC) else None
     return st if st in ('vs', 'ps') else None
@@ -364,6 +367,11 @@ def gen_sign(p):
     larger than the sniff shows only its code at first"""
     if CTL_MAGIC in p or may_hold_shaders(p) or p[:4] in GEN_HEADS or p[:8] in (PACX4, SUMO_MUX) or p[:4] in (GFX_MAGIC, CS_MAGIC) or any(r.match(p) for r in GEN_STREAMS): return True
     if len(p) < 4: return False
+    if p[:4] == b'RSC0' and len(p) >= 34:
+        # A resource can have its own zlib stream behind the fixed header.
+        stored, raw, method = struct.unpack_from('<3I', p, 4)
+        return (method == 1 and 6 <= stored <= GEN_STREAM and 0 < raw <= GEN_STREAM
+                and p[32] == 0x78 and not (0x7800 + p[33]) % 31)
     w = struct.unpack_from('<I', p)[0]; t, s = w & 0x1f, w >> 10 & 0xf
     return t in (1, 2) and w >> 5 & 0x1f in (3, 4) and 1 <= s <= 5 and (t == 2) == (s == 5)
 
@@ -434,9 +442,10 @@ def gen_stream_starts(d):
     """Merge the four searches within each window so none reads pages the others have already given back.
     A stream magic is at most four bytes long and never overlaps itself. Count it where it starts."""
     for a, b in search_windows(d):
-        if (starts := piece_lengths.frame_starts(d, a, b)) is not None:
+        while a < b and (batch := piece_lengths.frame_starts(d, a, b)) is not None:
+            starts, a = batch
             yield from starts
-            continue
+        if a == b: continue
         end = min(b + 3, len(d))
         for i in heapq.merge(*(map(re.Match.start, r.finditer(d, a, end)) for r in GEN_STREAMS)):
             if i >= b: break
@@ -657,6 +666,14 @@ def generic_programs(d, label, readers=True, loose=True, known=(), whole=False, 
         state.probes.left = min(state.probes.left, state.left)
         state.probes.stream = min(state.probes.stream, GEN_STREAM)
     progs = gen_table(d, label, state, pieces) if pieces is not None else gen_buffer(d, label, state, 0, readers, loose, known)
+    executable = label == 'main' or label.endswith('/main') or label.startswith('main@')
+    if state.discovery and (executable or shader_local_zip.store(label) or d[:4] == shader_local_zip.SIGNATURE):
+        progs += shader_local_zip.entries(d, 0, len(d), None, label, state, gen_stage)
+    if executable:
+        progs += haxe(d, label, state, gen_stage)
+        for data, where in kpk_executable(d, label, state):
+            progs += gen_buffer(data, where, state, 1)
+            del data
     return gen_results(state, progs, label, part)
 
 def gen_results(state, progs, label, part=False):
@@ -716,10 +733,13 @@ def gen_add(found, progs, dropped=None):
 def gen_more(found, d, label, readers=False, loose=True):
     """What the generic finder adds to a scan of d that its readers made (scan_buffer, main): a part it did not finish is a red line, and the scan still counts, as before (no reader read it then either)"""
     known = {key_ctl(v[2]) for v in found.uniq.values()} if isinstance(found, Shaders) else {key_ctl(c) for _, _, c, _ in found}
+    # A refusal already named this file. The follow-up scan can see the same damaged stream.
+    reported = unmarked.current().issue
     try: progs, short = generic_programs(d, label, readers, loose, known)
     except DecoderServiceError: raise
     except Exception as e: progs, short = [], f'{type(e).__name__}: {e}'   # the readers' result stands, as without the finder
-    if short: print(f'[RED] {label}: the generic program finder left a part out and went on: {short}', flush=True)
+    if short and not (reported and reported.startswith(label + ':')):
+        print(f'[RED] {label}: the generic program finder left a part out and went on: {short}', flush=True)
     return gen_add(found, progs)
 
 def generic_part(d, label):

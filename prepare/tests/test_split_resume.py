@@ -64,7 +64,7 @@ class Resume(unittest.TestCase):
         import prepare_split, split_reader
         folder = self.tmp / 'prepare/formats'
         folder.mkdir(parents=True)
-        for name, override in [('cpk_crilayla.c', 'DM_CPK_LIB'), ('piece_lengths.c', 'DM_AES_LIB')]:
+        for name, override in [('cpk_crilayla.c', 'DM_CPK_LIB'), ('piece_lengths.c', 'DM_AES_LIB'), ('lzham.c', 'DM_AES_LIB')]:
             source = folder / name
             lib = self.tmp / (name + '.so')
             for read in (prepare_split.search_tools, lambda: scan_cache.scan_digest([], [])):

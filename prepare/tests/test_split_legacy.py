@@ -4,7 +4,8 @@ import unittest
 import zlib
 
 from test_split_apart import replace
-from test_split_pieces import g, scan, words
+from test_split_pieces import block, chunks, deflate, g, scan, words
+from test_split_tgp import archive, member
 
 
 def stage(kind, tag, n=256, own=2176):
@@ -52,6 +53,53 @@ class Legacy(unittest.TestCase):
         self.exact(b''.join(v) + b'unrelated' + b''.join(p), [v, p])
         self.exact(packed(v, p), [v, p], indexed=True)
         self.reject(replace(packed(v, p), 28, 1))
+
+    def test_control_first_across_pieces(self):
+        raw = b''.join(self.pixel)
+        for encode, layout in ((zlib.compress, 'size'), (g.zstd.compress, 'both'),
+                               (block, 'both'), (deflate, 'table'), (bytes, 'table')):
+            for cut in (2, 42, 750, len(self.pixel[0]), len(raw) - 12):
+                with self.subTest(encode=encode, cut=cut):
+                    data = chunks([raw[:cut], raw[cut:]], encode, layout)
+                    self.exact(data, [self.pixel])
+                    self.assertEqual(scan(data, '2'), ({}, set(), {}, ''))
+
+    def test_split_control_needs_the_whole_program(self):
+        ctl, code = self.pixel
+        for body in (code[:-1], replace(code, 0x30, 0x1402)):
+            self.reject(chunks([ctl[:42], ctl[42:] + body], zlib.compress, 'size'))
+        other, _ = g.nvn1('ps', 23)
+        found, pairs, extra, log = scan(chunks([ctl, code + other], zlib.compress, 'size'))
+        self.assertEqual(found, {g.shader_program.skey(other, code): (other, code)})
+        self.assertFalse(pairs or extra)
+        self.assertEqual(log.count('[RED]'), 1, log)
+
+    def test_split_damage_only_warns_for_the_selected_generation(self):
+        ctl, code = self.pixel
+        for parts in ([ctl[:42], ctl[42:] + bytes(len(code))], [ctl[:750], b'end']):
+            with self.subTest(size=len(parts[0])):
+                data = chunks(parts, zlib.compress, 'size')
+                self.reject(data)
+                self.assertEqual(scan(data, '2'), ({}, set(), {}, ''))
+
+    def test_member_controls_without_a_version(self):
+        stages = [self.vertex, self.pixel, stage('ps', 16)]
+        keys = [g.shader_program.skey(*s) for s in stages]
+        raw = member(stages)
+        for name, data in (('scene.nhshd', raw), ('scene.arc', archive([(b'path/a.nhshd', raw)]))):
+            with self.subTest(name=name):
+                found, links, extra, log = scan(data, rel=name)
+                self.assertEqual(list(found.items()), list(zip(keys, stages)), log)
+                self.assertEqual(links, {(keys[0], k) for k in keys[1:]})
+                self.assertEqual((extra, log), ({}, ''))
+                self.assertEqual(scan(data, '2', name), ({}, set(), {}, ''))
+
+    def test_member_still_requires_a_complete_program_header(self):
+        ctl, code = self.pixel
+        for bad in (replace(code, 0x30, 0x1401), replace(code, 0x30, 0x1461),
+                    code[:-1], code + bytes(1)):
+            with self.subTest(size=len(bad), header=bad[0x30:0x34]):
+                self.reject(archive([(b'a.nhshd', member([self.vertex, (ctl, bad)]))]))
 
     def test_disputed_area_and_control_array(self):
         (a, b), (c, d) = self.vertex, self.pixel

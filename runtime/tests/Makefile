@@ -147,6 +147,7 @@ run: $(B)/t_android_share $(B)/t_android_used $(B)/t_oodle_stream $(B)/t_languag
 	$(B)/t_android_rcgpu
 	$(B)/t_android_wbfollow
 	$(B)/t_nvn_levelof
+	$(B)/t_nvn_tiles
 	$(B)/t_android_pckeep
 	$(B)/t_android_reskeep
 	$(B)/t_android_deaddraw
@@ -750,6 +751,12 @@ run: $(B)/t_android_rcgpu
 $(B)/t_nvn_levelof: t_nvn_levelof.c ../gpu/nvn_tex.c ../gpu/nvn_tex.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_nvn_levelof.c ../gpu/nvn_tex.c
 run: $(B)/t_nvn_levelof
+# Record through the real entry points with a null device. The test reads the list without a driver.
+NVN_RECORDER = ../vulkan/tests/renderer_stub.c ../vulkan/tests/t_host_stubs.c ../base/host.c ../guest/crash.c ../guest/hle_bigstack.c \
+               $(sort $(wildcard ../nvn/hle_nvn*.c ../nvn/nvn_*.S ../gpu/nvn_*.c))
+$(B)/t_nvn_tiles: t_nvn_tiles.c $(NVN_RECORDER) $(wildcard ../nvn/*.h ../gpu/*.h) $(GAME_H) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function $(GINC) -o $@ $(NVN_RECORDER) $< -framework CoreFoundation
+run: $(B)/t_nvn_tiles
 # The background pipeline compiles' gate: slots by MemAvailable and the maps' headroom, the frame's compiles before prewarm's and the optimizer's (vka_psogate.h; vka_pso.c gate_enter)
 # A tracked texture the GPU wrote follows the CPU's writes again once its copy-back into the storage has run (vka_wbfollow.h; vka_tex.c, the prepare's scan)
 $(B)/t_android_wbfollow: t_android_wbfollow.c $(VKA)/vka_wbfollow.h | $(B)

@@ -103,6 +103,8 @@ int nx_piece_lengths(const uint8_t *d, size_t size, size_t end, uint32_t marker,
 
 // The exact GEN_STREAMS signatures in shader_generic.py. Count a frame where
 // it starts, even if the remaining bytes are in the next search window.
+// -2 means the output is full. Resume one byte after the last match.
+// Older readers treat any negative result as a request for a portable scan.
 static inline int frame(const uint8_t *p, size_t left)
 {
     switch (*p) {
@@ -117,6 +119,7 @@ static inline int frame(const uint8_t *p, size_t left)
 int nx_piece_frames(const uint8_t *d, size_t size, size_t i, size_t end, size_t *starts, unsigned capacity)
 {
     unsigned count = 0;
+    if (!capacity) return -1;
     if (end > size) end = size;
 #ifdef __aarch64__
     for (; i + 16 <= end; i += 16) {
@@ -128,8 +131,8 @@ int nx_piece_frames(const uint8_t *d, size_t size, size_t i, size_t end, size_t 
             unsigned lane = __builtin_ctzll(bits) / 4;
             size_t at = i + lane;
             if (frame(d + at, size - at)) {
-                if (count == capacity) return -1;
                 starts[count++] = at;
+                if (count == capacity) return -2;
             }
             bits &= ~(UINT64_C(15) << (lane * 4));
         }
@@ -137,8 +140,8 @@ int nx_piece_frames(const uint8_t *d, size_t size, size_t i, size_t end, size_t 
 #endif
     for (; i < end; ++i) {
         if (!frame(d + i, size - i)) continue;
-        if (count == capacity) return -1;
         starts[count++] = i;
+        if (count == capacity) return -2;
     }
     return count;
 }

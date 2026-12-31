@@ -256,6 +256,15 @@ Modern C++, unordered_dense, BC and ASTC decoders, Noto Sans, the Vulkan headers
 [zbic](https://github.com/kinnay/zbic), [nup](https://github.com/a55uka/nup), [NSP Box](https://github.com/smarkyie/NSP-Box),
 [ard-tools](https://github.com/roccodev/ard-tools), [xc3_lib](https://github.com/ScanMountGoat/xc3_lib) and
 [FPSLocker Warehouse](https://github.com/masagrator/FPSLocker-Warehouse).
+The [nxnative contributors](https://github.com/seedds/nxnative/tree/f89d14ef6ea23aecca34471f5d67f0d0a3f7b006/dm/tools/tests)
+and [shirai91](https://github.com/shirai91/nx2android/tree/5d0089634004202e909e46f44c8f9043c62f28c3/tests)
+documented shader containers, split programs and their links. Their renderer tests also informed
+the checks for attachment masks, texture views and late texture handles. Richard Geldreich's
+[LZHAM encoder](https://github.com/richgel999/lzham_codec/tree/d379b1f9121e2197881c61cfc4713c78848bdfe7) supplied independent decoder checks.
+The dirty tile layout follows [seedds](https://github.com/seedds/nxnative/blob/f89d14ef6ea23aecca34471f5d67f0d0a3f7b006/dm/gfx/nvn/hle_nvn.c#L6650-L6676),
+[notsapinho](https://github.com/notsapinho/nx2native/blob/4d7d7601d84dd9103d620321976f16c7befcdd1e/engine/nvn/api/nvn_small.cpp#L279-L297),
+[Dimitris Zervas in Lichii](https://github.com/zortos293/Lichii/blob/1328294732c0905fe72e8a6ee21fc9cb264fc421/src/video_core/nvn_direct/bananative/dm/gfx/nvn/hle_nvn.c#L2614-L2652)
+and the [NVN2 trace recorded in swnative](https://github.com/dank33r/swnative/blob/47f2d1d5c8298a562190dd0493da8a4eb18e4626/docs/reference/nvn2.md#L1552).
 [Alpine Dev](https://github.com/AlpineBuilds/alpine-releases/releases) pointed out the causes of the Orbitals picture faults: the order of texture IDs, the memory pools and the size of
 3D textures.
 
