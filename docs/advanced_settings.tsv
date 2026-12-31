@@ -729,6 +729,7 @@ DM_VK_PARTS_FRAME_MS	developer	Performance			text			both
 DM_VK_PARTS_KEEP	developer	Performance			text			both							
 DM_VK_PARTS_MB	developer	Performance			text			both							
 DM_VK_PART_SERIAL	developer	Diagnostics			text			both							
+DM_VK_PART_TWINS	developer	Diagnostics			text			both							
 DM_VK_PASS_CLEARS	developer	Graphics			text			both							
 DM_VK_PASS_KEEP	developer	Graphics			text			both							
 DM_VK_PCACHE	developer	Diagnostics			text			both							

@@ -397,6 +397,7 @@
     X(DM_VK_PARTS_KEEP,        VKS_AT_USE, live, pso, "", 0, "=<n> newest shader parts to keep. Under pressure keep 2048, or after a large prewarm 512 on Strong and 8 GB Normal, 1024 on other Normal setups. An explicit count always applies. -1 keeps all") \
     X(DM_VK_PARTS_MB,            4096, restart, pso, "", 0, "=<MiB> (default 4096): the most the store of shader parts may hold; 0 no limit") \
     X(DM_VK_PART_SERIAL,         0, live, sync, "", 0, "1: the queue is idle before each submission and each continuation of one is recorded, so the GPU never runs...") \
+    X(DM_VK_PART_TWINS,          1, live, pso, "", 0, "0: before play, a pixel shader's whole-number texture forms are compiled one by one instead of with the plain one ([tu-twin-v1])") \
     X(DM_VK_PASS_CLEARS,         1, live, sync, "", 0, "0: clears of the bound targets are made outside the render pass instead of inside the pass over them (each...") \
     X(DM_VK_PASS_KEEP,           1, live, draw, "", 0, "0: a render target change ends the open pass at once instead of only when the next draw's targets differ") \
     X(DM_VK_PCACHE,              VKS_AT_USE, restart, pso, "", 0, "=<file>: the Vulkan pipeline cache file; 0 no file; default $DM_TEMP/vk_pipelines-fp0.bin...") \
