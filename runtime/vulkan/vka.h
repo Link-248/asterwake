@@ -1048,13 +1048,13 @@ void vka_rc_transfer(uint64_t addr, uint64_t n);
 void vka_rc_unlogged(void);
 int vka_counter_source(uint64_t addr);   // single placed byte without a pending counter report
 uint64_t vka_tex_counter_mark(void);
-// A null count checks for any overlapping pending write without reading a value.
-int vka_tex_counter_read(uint64_t addr, uint64_t since, uint64_t done, uint64_t *count);
+int vka_tex_counter_read(uint64_t addr, uint64_t since, uint64_t done, uint64_t *count);   // NULL checks only for overlapping pending writes
 void vka_tex_gw_update(uint64_t dst, uint64_t n, const void *data);
 void vka_tex_gw_apply(VkCommandBuffer cb);   // before a draw, dispatch or texture copy: images over buffer copies and fills recorded since get their content
 void vka_tex_gw_opaque(uint64_t dst, uint64_t n);   // bytes the host does not know at recording (shader stores, texture → buffer copies)
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out);   // [addr, addr + n) as the GPU sees it now (guest RAM + pending gw_t writes); out NULL = only whether known (no opaque write)
 int vka_tex_storage_pointer(uint64_t addr, void *out);   // 64-bit pointer in a uniform buffer, including pending transfers, 0 if unknown
+int vka_tex_compute_handle(uint64_t addr, void *out);   // 32-bit handle after pending transfers, 0 if unknown
 #if defined(DM_VK_GEOM_TRIAL) && DM_VK_GEOM_TRIAL
 int vka_tex_generated_indices(uint64_t addr, void *out, size_t n);   // resolved CPU bytes plus known pending transfers
 #endif

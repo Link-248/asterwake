@@ -1054,6 +1054,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - the game closes on its "Compiling pipelines" screen with gigabytes of RAM free; the allocator reports out of memory. → [Pipeline compiles run out of memory maps (Turnip)](../reference/rendering.md#pipeline-compiles-run-out-of-memory-maps-turnip)
 - compute reads an old texture ID from a uniform buffer when a GPU update or copy is still pending. → [Compute texture handles after GPU writes](../reference/rendering.md#compute-texture-handles-after-gpu-writes)
 - A compute pass updates a lower-resolution mip through the image pool or fails to write through a view with channel remapping. → [Storage slots taking the sampled texture's first complete mip](../reference/rendering.md#storage-slots-taking-the-sampled-textures-first-complete-mip)
+- a compute shader's stores or atomics reach the previous buffer texture after the game writes a new image handle into a uniform slot. → [A dispatch writes to the previous image after a uniform update (Android)](../reference/rendering.md#a-dispatch-writes-to-the-previous-image-after-a-uniform-update-android)
 
 ## Shaders
 
