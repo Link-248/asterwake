@@ -8,9 +8,13 @@ from sarc import sarc_members
 from scan_windows import finditer, holds, locate
 from shader_key import CTL_MAGIC
 from shader_monolith import monolith_shaders, slct_shaders
+from shader_networks import table as network_table
 from shader_nintendo import bahs_shaders, bnsh_shaders, ndsr_shaders, ndve_shaders, rouleau_shaders, sead_prim_shaders, shn_shaders
 from shader_objects import (MGFX, NEEDLE, PG_STAGES, TFXO, mgfx_shaders, mshd_shaders, needle_shaders, nndx_shader, pg_shader, pg_sized_shader,
                             sumo_shaders, tfxo_shaders, viper_shader)
+
+
+MOVIES = {b'NDVE': ndve_shaders, b'ROUL': rouleau_shaders}
 
 
 def scan_blob(d, label, out, depth=0, left=None):
@@ -56,8 +60,8 @@ def scan_blob(d, label, out, depth=0, left=None):
         return
     if d[:4] == b'BAHS': out.extend(bahs_shaders(d, label)); return
     if d[:4] == b'NDSR': out.extend(ndsr_shaders(d, label)); return
-    if d[:4] == b'NDVE': out.extend(ndve_shaders(d, label)); return
-    if d[:4] == b'ROUL': out.extend(rouleau_shaders(d, label)); return
+    if reader := MOVIES.get(bytes(d[:4])): out.extend(reader(d, label)); return
+    if stages := network_table(d, label): out.extend(stages); return
     if shaders := sead_prim_shaders(d, label): out.extend(shaders); return
     if d[:len(TFXO)] == TFXO: out.extend(tfxo_shaders(d, label)); return
     if d[:4] == b'MSHD': out.extend(mshd_shaders(d, label)); return

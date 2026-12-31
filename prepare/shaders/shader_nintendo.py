@@ -1,5 +1,6 @@
 """NintendoWare and engine program containers and neural networks."""
-import collections, re, split_config, struct
+import collections, re, split_config, struct, unmarked
+from shader_networks import networks
 from archive_fields import field, red, span
 from shader_key import CTL_MAGIC, NVN2_KEY_CTL, ctl_len, nvn2_ctl
 from shader_program import BAHS_VAR, CS_MAGIC, GFX_MAGIC, NVN2_CTL_STAGE, NVN2_SLOTS, STAGES, check, nvn2_stage, sph_stage
@@ -181,6 +182,9 @@ def ndve_shaders(d, label):
         # black. Only the networks get the NDVE label, which leaves a shader out on Android (film-networks.tsv): the previews need one of the packs' shaders. After BananaNative dff7c0c5af22 (MIT) through d3e1f6348 (GPL-3.0-or-later)
         version, nx_size, sw2_size, net_size, count = struct.unpack_from('<5I', d, 4)
         nx = 0x18 + 8 * count; sw2 = nx + nx_size; nets = sw2 + sw2_size; end = nets + net_size
+        if (version == 0x0ff00005 and nx_size == 0 and 0x20 <= sw2_size <= unmarked.FILE_RECORD_BYTES and end <= len(d)
+                and d[sw2:sw2 + 4] == b'NDSR'):
+            return ndsr_shaders(d[sw2:nets], label + '#SW2') + networks(d, nets, end, label, 'NDVE')
         if version == 0x0ff00005 and min(nx_size, sw2_size) >= 0x20 and end <= len(d) and d[nx:nx + 4] == d[sw2:sw2 + 4] == b'NDSR':
             return ndsr_shaders(d[nx:sw2], label + '#NX') + ndsr_shaders(d[sw2:nets], label + '#SW2') + movie_networks(d[nets:end], 0, label, 'NDVE', None)
     out = []
@@ -201,7 +205,9 @@ def rouleau_shaders(d, label):
     if len(d) < 16 or d[:6] != b'ROUL\x01\x00' or d[12:16] != b'NDSR': return []
     end = 12 + struct.unpack_from('<I', d, 8)[0]
     if not 12 + 0x20 <= end <= len(d): return []
-    return ndsr_shaders(d[12:end], label + '#ROUL') + movie_networks(d, end, label, 'ROUL')
+    pack = ndsr_shaders(d[12:end], label + '#ROUL')
+    if d[6:8] == b'\xf0\x0f': return pack + networks(d, end, len(d), label, 'ROUL')
+    return pack + movie_networks(d, end, label, 'ROUL')
 
 def movie_networks(d, start, label, tag, version=0x14):   # version None: any (the networks after two packs)
     out = []

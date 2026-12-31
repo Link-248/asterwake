@@ -233,6 +233,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Validate the index and disjoint ranges, then process members in physical order. Decode one checked 32 KiB dictionary stream per compressed entry and verify its exact extent, length and Adler-32. Split large archives into jobs.
 - **Check:** `test_split_datnx` covers both block types and the surrounding stored programs, empty entries, large ranges, truncation and damaged checksums. `test_split_resume` covers both search identities.
 
+### Compute networks after a single pack
+
+- **Symptom:** The movie shader search finds a Switch 2 pack and leaves its enhancement programs out.
+- **Cause:** A directory with no first pack fell through to a different layout that requires a specific control version.
+- **Fix:** Read the network extent after the one NDSR pack. The ROUL wrapper and a standalone network table use the same checks on the compute stage, workgroup and code lengths.
+- **Check:** `prepare/tests/test_split_networks.py` covers nested tables, overlap, workgroup limits and the distinction between pack and network programs.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
