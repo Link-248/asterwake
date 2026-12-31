@@ -11,7 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <pthread.h>
+#include "base/cond_wait.h"
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -376,11 +376,6 @@ static void *fetch_thread(void *p) {
     if (late) { unlink(j->local); pthread_mutex_destroy(&j->mu); pthread_cond_destroy(&j->cv); free(j); }
     return NULL;
 }
-static void deadline(int ms, struct timespec *ts) {
-    clock_gettime(CLOCK_REALTIME, ts);
-    ts->tv_sec += ms / 1000; ts->tv_nsec += (long)(ms % 1000) * 1000000;
-    if (ts->tv_nsec >= 1000000000) { ts->tv_sec++; ts->tv_nsec -= 1000000000; }
-}
 static int fetch_timed(const char *cloud, const char *local, int ms) {   // front_save_sync_fetch's answer, or -1 at the time limit (or with no thread to wait on)
     fetch_job *j = calloc(1, sizeof *j); pthread_t t;
     if (!j) return -1;
@@ -389,9 +384,9 @@ static int fetch_timed(const char *cloud, const char *local, int ms) {   // fron
     int e = pthread_create(&t, NULL, fetch_thread, j);
     if (e) { pthread_mutex_destroy(&j->mu); pthread_cond_destroy(&j->cv); free(j); SRED("no thread to fetch the cloud's save (error %d)", e); return -1; }   // not fetched on this thread: a download that never finishes would hold the game
     pthread_detach(t);
-    struct timespec ts; deadline(ms, &ts);
+    struct timespec ts = dm_wait_deadline((uint64_t)ms * 1000000);
     pthread_mutex_lock(&j->mu);
-    while (!j->done && pthread_cond_timedwait(&j->cv, &j->mu, &ts) != ETIMEDOUT) {}
+    while (!j->done && dm_cond_wait_until(&j->cv, &j->mu, &ts) != ETIMEDOUT) {}
     int r = j->done ? j->result : -1, mine = j->done;
     if (!mine) j->abandoned = 1;   // the thread frees it when it ends
     pthread_mutex_unlock(&j->mu);
@@ -507,9 +502,9 @@ static void *sender(void *arg) {
     for (;;) {
         while (g_commits == g_sent && !g_want) pthread_cond_wait(&g_cv, &g_mu);
         for (uint64_t seen = g_commits; !g_want; ) {   // quiet for QUIET_MS since the last Commit (a flush does not wait)
-            struct timespec ts; deadline(QUIET_MS, &ts);
+            struct timespec ts = dm_wait_deadline(QUIET_MS * 1000000ull);
             int r = 0;
-            while (!g_want && g_commits == seen && r != ETIMEDOUT) r = pthread_cond_timedwait(&g_cv, &g_mu, &ts);
+            while (!g_want && g_commits == seen && r != ETIMEDOUT) r = dm_cond_wait_until(&g_cv, &g_mu, &ts);
             if (g_commits == seen) break;
             seen = g_commits;
         }
@@ -582,10 +577,10 @@ void save_sync_committed(void) {
 
 int save_sync_flush(int timeout_ms) {
     if (!atomic_load(&g_on)) return 1;
-    struct timespec ts; deadline(timeout_ms, &ts);
+    struct timespec ts = dm_wait_deadline((uint64_t)timeout_ms * 1000000);
     pthread_mutex_lock(&g_mu);
     if (g_commits != g_sent || g_failed || g_busy) { g_want = 1; pthread_cond_broadcast(&g_cv); }
-    while ((g_want || g_busy || g_commits != g_sent) && pthread_cond_timedwait(&g_cv, &g_mu, &ts) != ETIMEDOUT) {}
+    while ((g_want || g_busy || g_commits != g_sent) && dm_cond_wait_until(&g_cv, &g_mu, &ts) != ETIMEDOUT) {}
     int ok = !g_want && !g_busy && g_commits == g_sent && !g_failed;
     pthread_mutex_unlock(&g_mu);
     return ok;

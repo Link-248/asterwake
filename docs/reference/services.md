@@ -12,6 +12,13 @@ SDK calls and system services the host answers (`runtime/hle_*.c`). Each entry: 
 - **Found on:** [Super Mario Galaxy](../../titles/010099C022B96000/README.md) (SDK 18): `nn::hid::InitializeTouchScreen(int, int)`, the SDK 18 overload of the hooked `InitializeTouchScreen()`; [Super Mario Odyssey](../../titles/0100000000010000/README.md) (SDK 7): `account::OpenPreselectedUser`, then `bcat::Initialize`, then `audio::AcquireAudioDeviceSwitchNotification`, and a null read in `account::GetLastOpenedUser`.
 - **Note:** the same abort from other services: `ec::InitializeForShopServiceAccessors` ([Shop service accessors](#shop-service-accessors)), `pctl::IsFreeCommunicationAvailable` ([Parental controls and free communication](#parental-controls-and-free-communication)), `oe::FinishStartupLogo` ([The startup logo](#the-startup-logo)), `hid::VibrationNode::Update` ([Vibration values flushed by the SDK's vibration graph](#vibration-values-flushed-by-the-sdks-vibration-graph)), `audio::GetAudioDeviceOutputVolume` ([Audio device output volume and names](audio.md#audio-device-output-volume-and-names)), `capsrv::InitializeForApplication` ([Album calls fail with no album](#album-calls-fail-with-no-album)), `settings::LanguageCode` ([Language codes](#language-codes)), and the rest of this file.
 
+### Sending a request directly on a host service session
+
+- **Symptom:** a 64-bit client opens a service through the SDK, then rejects the reply to a direct `svcSendSyncRequest` or `svcSendSyncRequestWithUserBuffer`. The message still starts with the request's `SFCI` where the client expects `SFCO`.
+- **Cause:** the kernel dispatcher answered success without forwarding the message. The client checks the reply even when the kernel call succeeds.
+- **Fix:** `guest/hle_svc.c` passes the first 0x100 bytes of the calling thread's TLR for 0x21 and the buffer and length from x0 and x1 for 0x22 to the same service transport as the SDK and 32-bit clients. w0 holds the kernel Result. The service Result travels in the reply. This requires an open session. Opening a named port directly with 0x1f remains unsupported.
+- **Check:** `t_arm32_load.c` exercises both 64-bit calls before the test switches to 32-bit addresses. It checks the TLR boundary, a file service refusal in the reply and an invalid handle after close.
+
 ### SDK 3.6.0 answered as SDK 4
 
 - SDK 3.6.0 booted to its frame loop with the provisional profile as generated and no host change: the services, the NVN API version (53, as for every SDK up to 10), the audio output and the heap all answered as for SDK 4.
@@ -47,6 +54,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** diff the undefined dynamic symbols of the two `main` modules before the first run, and read the call sites before choosing answers: Mario only reads the count from `PopOpenUsers` and falls back to `TryOpenPreselectedUser` on 0, and only counts add-on content when running on a Switch 2. The host answers as a Switch 1 with no amiibo and no add-on content (`hle_sdk16.c`, `hle_account.c`, `hle_misc.c`).
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md) (update 1.2.1).
 
+### A service answered another command with the same low bits
+
+- **Symptom:** a file service can report success with no object, or a camera service can hand out a copied event on an unrelated request.
+- **Cause:** CMIF carries a 32-bit command ID at SFCI +8. `sf_send_locked` passed only its low 16 bits to the service. For example, 0x10001 became SetCurrentProcess and 0x10015 became the camera event request.
+- **Fix:** `hle_sf.c` dispatches the entire word, as the audio service already does. The shortened value is only for suppressing repeated log lines.
+- **Check:** `t_sf` sends both pairs of commands. Only 1 sets the process and only 21 returns the camera event.
+
 ### Game-linked HIPC clients of system services
 
 - **Symptom:** abort in `sm::Initialize` under `sf::hipc::InitializeHipcServiceResolution`, right after the first frames (from `main+0x5b8198`); since that fix, `[RED] sf: the game connects to service <name> itself, which the host does not serve`, then an abort with `Result=0xe15` (`caps:su` in Super Smash Bros. Ultimate's single-player mode, `notif:a` when Fit Boxing 3 opens its Settings).
@@ -57,6 +71,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Capture services:** Super Smash Bros. Ultimate links clients of `caps:su` and `caps:u` (screenshots and clips) and aborts with `Result=0xe15` when `sm` refuses them at the start of its single-player mode. The host has no album, so `caps:su`, `caps:u`, `caps:a`, `caps:c`, `caps:sc` and `caps:ss` get host sessions too: a list reads as empty and a save does nothing.
 - **Reminder alarms:** `nn::notification`'s alarm calls (`ListAlarmSettings`, `RegisterAlarmSetting`, `UpdateAlarmSetting`, `DeleteAlarmSetting`, `LoadApplicationParameter`), which most SDKs link, connect to `notif:a` on their first call and abort on any failure: Fit Boxing 3 2.0.0 (SDK 21.4.4) lists them when its Settings open. The client sends only commands 1000 (Initialize, with the process ID), 500, 510, 520, 530 and 540 (SDK 21: `sdk+0x58ac80`..`0x58ad10` in Splatoon Raiders 1.1's `sdk`); the notification event comes from `am`, not from this service. The host schedules no alarms, so `notif:a` is served: a list is empty and leaves the caller's array as it is, a registration succeeds with ID 0 and never fires, a parameter loads 0 bytes.
 - **Found on:** [Animal Crossing: New Horizons](../../titles/01006F8002326000/README.md) (SDK 20.5.4); [Super Smash Bros. Ultimate](../../titles/01006A800016E000/README.md) (capture services); Fit Boxing 3 2.0.0 (`0100AC101BFA2000`, a provisional profile, no note: `notif:a`, PR #1974).
+
+### A stale service session reaches another service
+
+- **Symptom:** a request on a closed session succeeds, or closing it a second time breaks the next connection.
+- **Cause:** the service layer reused numbers independently of the kernel. `CloseHandle` could not release a session and the SDK's close could remove its replacement.
+- **Fix:** `hle_sf.c` gives every connection and duplicate a [kernel handle](threads.md#a-closed-handle-names-a-new-object). Both close paths remove it. A request keeps the session alive until its reply is complete. Dropping the last reference runs the service cleanup outside the kernel lock.
+- **Check:** `t_sf` closes and replaces the session during a request and checks stale calls, the ordinary empty replies and the camera. `t_audren_service` uses the same table for duplicate and domain sessions.
 
 ### Mission events through `mnpp:app`
 

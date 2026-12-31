@@ -777,8 +777,8 @@ static uint64_t program_id(void) { static uint64_t pid; if (!pid) { const char *
 // The calls a program may make and the host does not answer, by name for the log (switchbrew.org/wiki/SVC)
 static const char *svc_name(int num) {
     static const struct { uint8_t num; const char *name; } k[] = {
-        {0x13, "MapSharedMemory"}, {0x14, "UnmapSharedMemory"}, {0x15, "CreateTransferMemory"}, {0x1F, "ConnectToNamedPort"}, {0x20, "SendSyncRequestLight"}, {0x21, "SendSyncRequest"},
-        {0x22, "SendSyncRequestWithUserBuffer"}, {0x23, "SendAsyncRequestWithUserBuffer"}, {0x24, "GetProcessId"}, {0x28, "ReturnFromException"}, {0x2A, "FlushEntireDataCache"}, {0x2B, "FlushDataCache"},
+        {0x13, "MapSharedMemory"}, {0x14, "UnmapSharedMemory"}, {0x15, "CreateTransferMemory"}, {0x1F, "ConnectToNamedPort"}, {0x20, "SendSyncRequestLight"},
+        {0x23, "SendAsyncRequestWithUserBuffer"}, {0x28, "ReturnFromException"}, {0x2A, "FlushEntireDataCache"}, {0x2B, "FlushDataCache"},
         {0x2E, "GetDebugFutureThreadInfo"}, {0x2F, "GetLastThreadInfo"}, {0x30, "GetResourceLimitLimitValue"}, {0x31, "GetResourceLimitCurrentValue"}, {0x36, "SynchronizePreemptionState"},
         {0x37, "GetResourceLimitPeakValue"}, {0x40, "CreateSession"}, {0x41, "AcceptSession"}, {0x43, "ReplyAndReceive"}, {0x44, "ReplyAndReceiveWithUserBuffer"},
         {0x4B, "CreateCodeMemory"}, {0x4C, "ControlCodeMemory"}, {0x50, "CreateSharedMemory"}, {0x51, "MapTransferMemory"}, {0x52, "UnmapTransferMemory"},
@@ -1257,11 +1257,11 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         _exit(42);
     }
     case 0x1E: guest_clock_read_wait(); regs[0] = guest_ticks(); return 0;   // GetSystemTick: no result code, the count is in x0 (Atmosphere svc_definition_macro.hpp, int64_t)
+    case 0x21: regs[0] = sf_send_sync_request(regs[0], (uint32_t *)dm_guest_local.tlr.base, 0x100); return 0;   // SendSyncRequest(handle)
+    case 0x22: regs[0] = sf_send_sync_request(regs[2], (uint32_t *)regs[0], regs[1]); return 0;   // SendSyncRequestWithUserBuffer(buf, size, handle)
     case 0x24: regs[0] = 0; regs[1] = 0x51 /* the first process number the kernel gives to one that is not its own */; return 0;   // GetProcessId; it left the caller's x1
-    case 0x27: {  // OutputDebugString(str, len)
-        if (g_flag.dbg) fprintf(stderr, "[guest] %.*s\n", (int)regs[1], (char *)regs[0]);
+    case 0x27: if (g_flag.dbg) fprintf(stderr, "[guest] %.*s\n", (int)regs[1], (char *)regs[0]);   // OutputDebugString(str, len)
         regs[0] = 0; return 0;
-    }
     case 0x29: {  // GetInfo(out*, id, handle, subid) → x1 = value
         uint64_t id = regs[1], v = 0;
         switch (id) {

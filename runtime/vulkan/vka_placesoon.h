@@ -3,7 +3,7 @@
 // Free of Vulkan, so t_android_placesoon.c runs it with real threads
 #ifndef VKA_PLACESOON_H
 #define VKA_PLACESOON_H
-#include <pthread.h>
+#include "base/cond_wait.h"
 #include <stdatomic.h>
 #include <stdint.h>
 #include <time.h>
@@ -45,7 +45,7 @@ static inline void vkps_cancel(vkps *p, uintptr_t a, uintptr_t e) {
     for (uint64_t k = atomic_load(&p->out) + (uint64_t)p->busy, in = atomic_load(&p->in); k < in; k++) { vkps_ask *q = &p->q[k % VKPS_N]; if (a <= q->a && q->e <= e) q->a = q->e = 0; }
     pthread_mutex_unlock(&p->mu);
 }
-static inline void vkps_in(struct timespec *t, long ms) { clock_gettime(CLOCK_REALTIME, t); t->tv_nsec += ms % 1000 * 1000000; t->tv_sec += ms / 1000 + t->tv_nsec / 1000000000; t->tv_nsec %= 1000000000; }
+static inline void vkps_in(struct timespec *t, long ms) { *t = dm_wait_deadline(ms * 1000000ull); }
 // Until the first seq asks are placed; with e > a only until those among them that touch [a, e) are. 0 = not within secs, or VKPS_STUCK_MS once the helper is stuck (the caller goes on without them)
 static inline int vkps_wait(vkps *p, uint64_t seq, uintptr_t a, uintptr_t e, int secs) {
     if (atomic_load_explicit(&p->out, memory_order_acquire) >= seq) return 1;
@@ -58,7 +58,7 @@ static inline int vkps_wait(vkps *p, uint64_t seq, uintptr_t a, uintptr_t e, int
         if (k >= last) break;
         if (p->stuck && !was) vkps_in(&s, VKPS_STUCK_MS);
         was = p->stuck;
-        if (pthread_cond_timedwait(&p->cv, &p->mu, was && (s.tv_sec < t.tv_sec || (s.tv_sec == t.tv_sec && s.tv_nsec < t.tv_nsec)) ? &s : &t)) { ok = 0; break; }
+        if (dm_cond_wait_until(&p->cv, &p->mu, was && (s.tv_sec < t.tv_sec || (s.tv_sec == t.tv_sec && s.tv_nsec < t.tv_nsec)) ? &s : &t)) { ok = 0; break; }
     }
     pthread_mutex_unlock(&p->mu);
     return ok;

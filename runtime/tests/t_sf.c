@@ -6,6 +6,7 @@
 #define HLE_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG HLE_FORCE
+#include "guest/handle_table.h"
 #include "services/hle_sf.c"
 
 // Audio sessions have their own command and lifetime tests.
@@ -41,6 +42,22 @@ static Result domain_request(uint32_t h, uint32_t *m, unsigned cmd, int pid, voi
     d[4] = 0x49434653; d[5] = 0; d[6] = cmd; d[7] = 0;
     return h_sf_Send(h, m, 0x100);
 }
+// The request owns the old session until the reply has been written.
+// Close and replace it at a known point inside the dispatch.
+static uint32_t closing, replacement;
+static Result close_in_call(unsigned cmd, uint32_t *copy) {
+    h_sf_Close(closing);
+    replacement = dm_sf_host_session("olsc:u");
+    return 0x7c4;
+}
+static void session_lifetime(void) {
+    uint32_t m[0x40];
+    closing = sf_new("test", 0, 0, close_in_call, NULL);
+    CHECK(closing && !request(closing, m, 3) && m[6] == 0x7c4, "a close during a request leaves its reply intact");
+    CHECK(replacement && closing != replacement && h_index(closing) == h_index(replacement), "session slot reused");
+    CHECK(!request(replacement, m, 3) && !m[6], "the next service answers independently");
+    h_sf_Close(replacement);
+}
 int main(void) {
     uint32_t m[0x40], h = 0;
     CHECK(h_sf_Connect(&h, "olsc:u") == RES_OK && h, "olsc:u is served");
@@ -63,10 +80,18 @@ int main(void) {
     h_sf_Close(copy); h_sf_Close(any);
     CHECK(h_sf_Connect(&any, "fsp-srv") == RES_OK && any, "the file system service opens");
     CHECK(request(any, m, 1) == RES_OK && m[6] == RES_OK, "and takes the process");
+    CHECK(request(any, m, 0x10001) == RES_OK && m[6] == 0x202u, "a full command word ending in 1 is not SetCurrentProcess");
     CHECK(request(any, m, 51) == RES_OK && m[6] == 0x202u && request(any, m, 51) == RES_OK && m[6] == 0x202u, "but nothing else: path not found, which a game survives"); h_sf_Close(any);
     setenv("DM_SF_REFUSE", "1", 1);
     CHECK(h_sf_Connect(&any, "chat:u") == 0xe15u && h_sf_Connect(&any, "olsc:u") == RES_OK, "DM_SF_REFUSE: only the services with answers are served");
     unsetenv("DM_SF_REFUSE"); h_sf_Close(any);
+
+    uint32_t stale = any;
+    CHECK(h_sf_Connect(&any, "olsc:u") == RES_OK && any != stale, "a replacement session has a new number");
+    CHECK(request(stale, m, 7) == 0xe401, "stale session cannot reach a new service");
+    h_sf_Close(stale);
+    CHECK(request(any, m, 7) == RES_OK, "stale close leaves the new service alone");
+    h_sf_Close(any);
 
     uint32_t mn = 0;
     CHECK(h_sf_Connect(&mn, "mnpp:app") == RES_OK && mn && mn != h, "mnpp:app is served");
@@ -114,6 +139,7 @@ int main(void) {
     CHECK(h_cam_Context(&cam) == RES_OK && cam, "the camera context is a host session");
     CHECK(request(cam, m, 3) == RES_OK && m[4] == 0x4f434653 && m[6] == RES_OK && !(m[1] >> 31), "initializing the camera library: success");
     CHECK(request(cam, m, 29) == RES_OK && m[6] == 0x7c4u && !(m[1] >> 31), "querying the device: 0x7c4, no camera device");
+    CHECK(request(cam, m, 0x10015) == RES_OK && m[6] == 0x7c4u && !(m[1] >> 31), "only command 21 returns an event");
     CHECK(events == 0, "no event made for a failing command");
     CHECK(request(cam, m, 21) == RES_OK, "the camera's event");
     CHECK(m[1] >> 31 && (m[2] >> 1 & 15) == 1 && (m[2] & 1) == 0 && (m[2] >> 5 & 15) == 0, "special header: one copy handle, no process ID, no move handle");
@@ -125,6 +151,9 @@ int main(void) {
     CHECK(request(dup, m, 5) == RES_OK && m[6] == 0x7c4u, "the duplicate answers as the camera");
     CHECK(request(dup, m, 4) == RES_OK && m[6] == RES_OK, "finalizing the camera library: success");
     h_sf_Close(dup); h_sf_Close(cam); h_sf_Close(h);
+    h_sf_Close(notif);
+    session_lifetime();
+    for (unsigned i = 1; i < MAX_H; i++) if (g_h[i].type) CHECK(0, "session left open");
     printf("t_sf: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

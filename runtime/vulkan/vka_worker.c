@@ -240,7 +240,7 @@ int vka_rp_resume(const qs_cont *c, uint64_t fence, qs_cont *out);
 static qs g_qs;
 static int g_qs_on = -1;   // DM_VK_EVENT_WAIT (default: the profile's event_wait, on unless it says off; read when the worker starts)
 static _Thread_local int t_worker;
-static _Atomic uint64_t g_cpu_want; static _Atomic int g_cpu_nwait; static uint64_t g_stuck_t;   // the highest fence the host's own waits for everything before it block on; CPU threads that block; since when the worker is stuck
+static _Atomic uint64_t g_cpu_want; static uint64_t g_stuck_t;   // highest fence a host wait needs in full, and since when the worker is stuck
 static int g_kick;   // (under g_mu) an event word written on the CPU
 static uint64_t g_ctick[VKA_NSLOT * 2], g_landed;   // the scheduler's last commits' ticks (at most one a command buffer slot is on its way); how many have landed
 static uint64_t qs_done_cb(void *c) {
@@ -451,29 +451,56 @@ void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v) {
 // (issue #98). The game's own waits (SyncWait, QueueFinish, an acquire's sync) release no park: they need their own submission only, and when that one is parked the
 // console's thread waits for the event too (its park time still ends it)
 enum { QS_STUCK_NS = 2000000 };
-uint64_t vka_worker_cpu_blocked(void) { return atomic_load(&g_cpu_nwait) > 0 ? atomic_load(&g_cpu_want) : 0; }   // the fence CPU threads block on (0: none)
+uint64_t vka_worker_cpu_blocked(void) { return atomic_load(&g_cpu_want); }   // the fence CPU threads block on (0: none)
 // The same for the gates (vka_dev.c gate_poll_locked): a game's own sync wait (VKA_WAIT_SYNC) counts one fence back, so the gate on the submission it waits for stays shut
 static _Atomic uint64_t g_cpu_want_gate;
-uint64_t vka_worker_cpu_blocked_gate(void) { return atomic_load(&g_cpu_nwait) > 0 ? atomic_load(&g_cpu_want_gate) : 0; }
-// Who raised the CPU wait a gate opened on (vka_dev.c gate_poll_locked, sync log): the thread and the code that waited (vka_wait_done's caller, else this one's)
-_Thread_local void *vka_cw_site; static _Atomic(void *) g_cw_ra; static _Atomic uint64_t g_cw_fence; static char g_cw_name[16];
-void vka_worker_cpu_who(void **ra, uint64_t *fence, char name[16]) { *ra = atomic_load(&g_cw_ra); *fence = atomic_load(&g_cw_fence); memcpy(name, g_cw_name, 16); name[15] = 0; }
+uint64_t vka_worker_cpu_blocked_gate(void) { return atomic_load(&g_cpu_want_gate); }
+// All entries are live blocking calls. One per sleeping thread, linked under
+// g_mu. The worker and the gate thread read just the two published maxima.
+typedef struct cpu_wait {
+    struct cpu_wait *next;
+    uint64_t fence, all, gate;
+    pthread_t thread;
+    void *site;
+} cpu_wait;
+static cpu_wait *g_waits;
+static _Thread_local cpu_wait t_wait;
+_Thread_local void *vka_cw_site;
+void vka_worker_cpu_who(void **ra, uint64_t *fence, char name[16]) {
+    *ra = NULL; *fence = 0; name[0] = 0;
+    pthread_mutex_lock(&g_mu);
+    for (cpu_wait *p = g_waits; p; p = p->next) if (p->gate == g_cpu_want_gate) {
+        *ra = p->site; *fence = p->fence; pthread_getname_np(p->thread, name, 16); break;
+    }
+    pthread_mutex_unlock(&g_mu);
+}
 int vka_worker_cpu_wait(uint64_t fence, int how) {
     if (t_worker || g_qs_on <= 0) return 0;
-    atomic_fetch_add(&g_cpu_nwait, 1);
-    if (fence >= atomic_load(&g_cw_fence) || !atomic_load(&g_cpu_want)) {
-        atomic_store(&g_cw_ra, vka_cw_site ? vka_cw_site : __builtin_return_address(0)); atomic_store(&g_cw_fence, fence); pthread_getname_np(pthread_self(), g_cw_name, sizeof g_cw_name); }
     vka_qtrace(QT_CPU_WAIT, 0, fence, 0, 1, 0, 0, 0, NULL);
-    uint64_t w = atomic_load(&g_cpu_want); while (how == VKA_WAIT_ALL && w < fence && !atomic_compare_exchange_weak(&g_cpu_want, &w, fence)) {}
-    uint64_t gf = fence - (how == VKA_WAIT_SYNC); w = atomic_load(&g_cpu_want_gate); while (w < gf && !atomic_compare_exchange_weak(&g_cpu_want_gate, &w, gf)) {}
-    vka_gate_cpu_wait(fence);   // a gate before that fence opens if the GPU waits at it with nothing before it (vka_dev.c)
-    pthread_mutex_lock(&g_mu); g_kick = 1; pthread_cond_broadcast(&g_cv); pthread_mutex_unlock(&g_mu);
+    t_wait = (cpu_wait){.fence = fence, .all = how == VKA_WAIT_ALL ? fence : 0, .gate = fence - (how == VKA_WAIT_SYNC),
+                       .thread = pthread_self(), .site = vka_cw_site ? vka_cw_site : __builtin_return_address(0)};
+    pthread_mutex_lock(&g_mu);
+    t_wait.next = g_waits; g_waits = &t_wait;
+    if (t_wait.all > g_cpu_want) g_cpu_want = t_wait.all;
+    if (t_wait.gate > g_cpu_want_gate) g_cpu_want_gate = t_wait.gate;
+    g_kick = 1; pthread_cond_broadcast(&g_cv); pthread_mutex_unlock(&g_mu);
+    vka_gate_cpu_wait(fence);
     return 1;
 }
 void vka_worker_cpu_wait_end(int was) {
     if (!was) return;
     vka_qtrace(QT_CPU_WAIT, 0, 0, 0, 0, 0, 0, 0, NULL);
-    if (atomic_fetch_sub(&g_cpu_nwait, 1) == 1) { atomic_store(&g_cpu_want, 0); atomic_store(&g_cpu_want_gate, 0); }   // (the last waiter: what it waited for is no longer waited for)
+    pthread_mutex_lock(&g_mu);
+    uint64_t all = 0, gate = 0;
+    for (cpu_wait **pp = &g_waits; *pp;) {
+        cpu_wait *p = *pp;
+        if (p == &t_wait) { *pp = p->next; continue; }
+        if (p->all > all) all = p->all;
+        if (p->gate > gate) gate = p->gate;
+        pp = &p->next;
+    }
+    g_cpu_want = all; g_cpu_want_gate = gate;
+    pthread_mutex_unlock(&g_mu);
 }
 static void qs_step(int have) {   // the parked queues whose waits hold now; with nothing to replay, a CPU wait's release once stuck
     if (!qs_parked(&g_qs)) { g_stuck_t = 0; return; }
@@ -521,8 +548,8 @@ static void *worker_main(void *arg) {
             if (!parked) { pthread_cond_wait(&g_cv, &g_mu); continue; }
             if (g_kick) break;
             // Parked with nothing to replay: a word may change through a plain store to mapped pool memory, and the park time runs: looked at every millisecond
-            struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 1000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-            pthread_cond_timedwait(&g_cv, &g_mu, &dl);
+            struct timespec dl = dm_wait_deadline(1000000);
+            dm_cond_wait_until(&g_cv, &g_mu, &dl);
             break;
         }
         g_kick = 0;

@@ -6,6 +6,7 @@
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG HLE_FORCE
 void dm_host_helper_qos(plat_qos_t q) { (void)q; }
+#include "guest/handle_table.h"
 #include "services/hle_sf.c"
 #include "media/hle_audren.c"
 #include "media/hle_audren_svc.c"
@@ -450,7 +451,9 @@ static void session(int domain) {
     events_full = 0;
     assert(simple(renderer, object, 0x10000) == SF_UNKNOWN_COMMAND);
     if (domain) assert(simple(renderer, 123, 0) == SF_NO_OBJECT);
-    sf_audio *session = g_sf[sf_slot(renderer)].audio;
+    sf_session *owner = dm_handle_get(renderer, DM_SESSION);
+    sf_audio *session = owner->audio;
+    dm_object_release(owner);
     aud_renderer *r = session->objects[domain ? 1 : 0].object.renderer;
     play(r);
     stereo_ring(r);
@@ -510,7 +513,9 @@ static void lower_rate(void) {
     u64(raw+14, value(0));
     assert(!call(manager, 0, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}));
     renderer = msg[3]; object = 0;
-    aud_renderer *r = g_sf[sf_slot(renderer)].audio->objects[0].object.renderer;
+    sf_session *owner = dm_handle_get(renderer, DM_SESSION);
+    aud_renderer *r = owner->audio->objects[0].object.renderer;
+    dm_object_release(owner);
     fixture(2);
     u32(input, REV1); u32(input+0x40, REV1); u32(input+VOICE+12, 32000);
     for (int i = 0; i < 3; i++) u32(input+MIX+i*0x930+4, 32000);

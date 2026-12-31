@@ -103,6 +103,28 @@ static void tokens(void) {   // what the game holds for host pointers and 64-bit
     uint32_t text = arm32_dup_str("some text"); char same[] = "some text"; assert(text == arm32_dup_str(same) && !strcmp(arm32_ptr(text), same));
 }
 
+// The same sessions from a 64-bit client that issues SVC directly. Test on
+// the host thread's original Horizon TLR before switching to 32-bit addresses.
+static void service_requests(void) {
+    uint32_t h, *tlr = dm_slot_get(tlr);
+    assert(!h_sf_Connect(&h, "fsp-srv"));
+    _Alignas(4096) uint32_t page[1024] = {4, 8, 0, 0, 0x49434653, 0, 1};
+    memcpy(tlr, page, 0x100);
+    tlr[64] = 0x12345678;
+    uint64_t r[31] = {h};
+    svc_dispatch(0x21, r, 0);
+    assert(!r[0] && tlr[4] == 0x4f434653 && !tlr[6] && tlr[64] == 0x12345678);
+    tlr[64] = 0;
+    page[6] = 51;   // no file system at that path: service error in the reply
+    r[0] = (uintptr_t)page; r[1] = sizeof page; r[2] = h;
+    svc_dispatch(0x22, r, 0);
+    assert(!r[0] && page[4] == 0x4f434653 && page[6] == 0x202 && !tlr[6]);
+    h_sf_Close(h);
+    r[0] = h;
+    svc_dispatch(0x21, r, 0);
+    assert(r[0] == 0xe401);   // kernel error in w0
+}
+
 static void audio_request(void) {
     uint32_t handle;
     assert(!h_sf_Connect(&handle, "audren:u"));
@@ -236,6 +258,7 @@ int main(int argc, char **argv) {
     assert(g_is_arm32 && g_nmod == 3 && !g_mod[2].loaded && g_mod[0].is_arm32 && g_mod[0].guest_base32 == ARM32_MOD_START && !(g_mod[1].guest_base32 & 0xFFFF));
     assert(module_of(g_mod[1].base + 4) == &g_mod[1] && dm_game_imports("sdk_") && !dm_game_imports("nothing_"));
     guest_thread_init(); svc_thread_main_init();
+    service_requests();
     arm32_thread_init(ARM32_STACK_START + g_arm32_main_stack);
     main_stack(expected);
     run_module_inits();

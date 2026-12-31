@@ -38,6 +38,8 @@ static module_t test_modules[2];
 module_t *g_mod = test_modules;
 int g_nmod;
 struct dm_flags g_flag;
+__thread dm_guest_local_memory dm_guest_local;
+uint32_t sf_send_sync_request(uint32_t h, uint32_t *m, uint64_t size) { abort(); }
 void hlecount_svc(int num) { (void)num; }
 int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 void dm_backtrace(uint64_t fp) { (void)fp; }

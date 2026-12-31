@@ -476,8 +476,8 @@ static int gate_wait(int frame, int heavy, int *cached, int hold) {
         if (hold && !hold_live()) break;
         if (!held && (long_alone() ? vkpg_may_enter : vkpg_may_enter_beside)(&o, slots, frame, heavy)) break;   // (with the lock held)
         if (!waited) { waited = 1; if (frame) { if (heavy) g_gate.frame_heavy_wait++; else g_gate.frame_wait++; } else { if (heavy) g_gate.spec_heavy_wait++; else g_gate.spec_wait++; } }
-        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 250000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
-        pthread_cond_timedwait(&g_gate_cv, &g_gate_mu, &ts);   // (timed: memory freed elsewhere raises the slots without a gate_leave)
+        struct timespec ts = dm_wait_deadline(250000000);
+        dm_cond_wait_until(&g_gate_cv, &g_gate_mu, &ts);   // (timed: memory freed elsewhere raises the slots without a gate_leave)
         pthread_mutex_unlock(&g_gate_mu);
         pause_point();
     }
@@ -914,7 +914,7 @@ static void *la_main(void *a) {
         pause_point();
         pthread_mutex_lock(&g_la_qmu);
         if (!g_la_head && !slot && parts_on()) {   // a draw can install stored parts while the worker is idle
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec++; pthread_cond_timedwait(&g_la_cv, &g_la_qmu, &ts);
+            struct timespec ts = dm_wait_deadline(1000000000); dm_cond_wait_until(&g_la_cv, &g_la_qmu, &ts);
         } else while (!g_la_head) pthread_cond_wait(&g_la_cv, &g_la_qmu);
         if (!g_la_head) { pthread_mutex_unlock(&g_la_qmu); la_sweep(); continue; }
         la_job *j = g_la_head; g_la_head = j->next; if (!g_la_head) g_la_tail = &g_la_head;

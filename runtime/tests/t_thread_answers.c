@@ -38,6 +38,33 @@ static void tick_rate(int core, uint64_t rate) {
     want("one CPU second on its core", dm_thread_ticks(SELF, core, &res), rate);
     fixed_us = 0;
 }
+static void closed_handles(void) {
+    uint32_t old_write, old = hle_new_event(&old_write);
+    want("close read end", svc(0x16, old, 0, 0, 0, 0, 0), 0);
+    want("close write end", svc(0x16, old_write, 0, 0, 0, 0, 0), 0);
+    uint32_t write_end, fresh = hle_new_event(&write_end);
+    want("replacement read end has a new number", fresh != old, 1);
+    want("replacement write end has a new number", write_end != old_write, 1);
+    want("stale signal", svc(0x11, old_write, 0, 0, 0, 0, 0), R_BAD_HANDLE);
+    want("replacement is still clear", svc(0x18, 0, (uintptr_t)&fresh, 1, 0, 0, 0), R_TIMEOUT);
+    want("stale wait", svc(0x18, 0, (uintptr_t)&old, 1, 0, 0, 0), R_BAD_HANDLE);
+    want("stale copy", hle_try_dup_readable_handle(old), 0);
+    want("stale close", svc(0x16, old, 0, 0, 0, 0, 0), 0);
+    want("pseudo handle close", svc(0x16, SELF, 0, 0, 0, 0, 0), 0);
+    want("waiter bit is not a handle bit", svc(0x16, fresh | WAITERS_BIT, 0, 0, 0, 0, 0), 0);
+    want("the replacement is still open", svc(0x18, 0, (uintptr_t)&fresh, 1, 0, 0, 0), R_TIMEOUT);
+    want("close new read end", svc(0x16, fresh, 0, 0, 0, 0, 0), 0);
+    want("close new write end", svc(0x16, write_end, 0, 0, 0, 0, 0), 0);
+
+    // Exercise all generations. Even on the last reuse the mutex bit stays
+    // free and a saved copy of the very first number cannot alias the slot.
+    for (unsigned i = 0; i < 32768; i++) {
+        uint32_t h = hle_new_event(NULL);
+        assert(h && h != old && !(h >> 30));
+        assert(!svc(0x16, h, 0, 0, 0, 0, 0));
+    }
+}
+
 static void masks(uint32_t h, int ideal, uint64_t mask) { want("GetThreadCoreMask", svc(0x0E, 0, 0, h, 0, 0, 0), 0); want("ideal core", (uint32_t)R[1], (uint32_t)ideal); want("core mask", R[2], mask); }
 // A Switch 2 game's file names cores 0 to 5: every one of them takes a thread and is told back, and the next one is refused (Red Dead Redemption turned forever on its search for one)
 static int six_cores(void) {
@@ -73,6 +100,7 @@ int main(void) {
     tick_rate(1, 19200000);
     address_types();
 
+    closed_handles();
     // The main thread is where the file puts it
     want("main thread's priority", (svc(0x0C, 0, SELF, 0, 0, 0, 0), R[1]), 45); masks(SELF, 1, 2);
     want("its core number", svc(0x10, 0, 0, 0, 0, 0, 0), 1);

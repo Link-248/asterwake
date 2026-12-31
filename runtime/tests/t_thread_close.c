@@ -78,15 +78,16 @@ int main(void) {
 
     no_thread = 1; create(R_OUT_OF_RES); no_thread = 0;
     no_memory = 1; create(R_OUT_OF_RES); no_memory = 0;
-    for (int i = 2; i < MAX_H - 1; i++) assert(hle_try_new_event(NULL) == 0x1000 + i);
+    uint32_t events[MAX_H];
+    for (int i = 2; i < MAX_H - 1; i++) assert((events[i] = hle_try_new_event(NULL)));
     cannot_create_event(0xD201);   // one free slot cannot hold both ends
-    assert(hle_try_new_event(NULL) == 0x1000 + MAX_H - 1);
+    assert((events[MAX_H - 1] = hle_try_new_event(NULL)));
     cannot_create_event(0xD201);
     create(R_OUT_OF_HANDLES);
-    for (int i = 2; i < MAX_H; i++) call(0x16, 0x1000 + i);
+    for (int i = 2; i < MAX_H; i++) call(0x16, events[i]);
     no_memory = 1; cannot_create_event(0xCE01); no_memory = 0;
     uint64_t event[31] = {0};
-    assert(svc_thread(0x45, event) && !event[0] && event[1] == 0x1002 && event[2] == 0x1003);
+    assert(svc_thread(0x45, event) && !event[0] && event[1] && event[2] && event[1] != event[2]);
     call(0x11, event[1]); call(0x17, event[2]);
     call(0x16, event[1]); call(0x16, event[2]);
     run(0, 1);   // creation works again, no handles or workers left behind

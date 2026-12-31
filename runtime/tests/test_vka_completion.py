@@ -11,6 +11,85 @@ VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 
 class CompletionOrder(unittest.TestCase):
+    def test_overlapping_fence_waits(self):
+        worker = (VK / "vka_worker.c").read_text()
+        code = r"""
+#define _GNU_SOURCE
+#include <assert.h>
+#include <dlfcn.h>
+#include <sched.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <string.h>
+#define vka_qtrace(...) ((void)0)
+#define vka_gate_cpu_wait(f) ((void)0)
+#define vka_hung() 0
+#define vka_tick_done() 1
+#define VKA_ENVF(name, def) (def)
+#define VLOGQ(...) ((void)0)
+#define VRED(...) ((void)0)
+typedef int VkEvent;
+enum { NGATE = 1, VKA_WAIT_ALL = 1, VKA_WAIT_SYNC, VKA_WAIT_ACQ };
+static int g_qs_on = 1;
+static _Atomic int g_gate_hold;
+static uint64_t now = 1;
+static uint64_t now_ns(void) { return now; }
+"""
+        code += take(VK / 'vka_worker.c', 'g_mu g_kick t_worker g_cpu_want')
+        code += worker[worker.index('uint64_t vka_worker_cpu_blocked('):worker.index('static void qs_step(')]
+        code += take(VK / 'vka_dev.c', 'gate_t g_gate gate_pred')
+        code += 'static void gate_open_locked(int why) { g_gate_out++; }\n'
+        code += take(VK / 'vka_dev.c', 'gate_poll_locked')
+        code += r"""
+static void *brief_wait(void *which) {
+    int how = *(int *)which;
+    int was = vka_worker_cpu_wait(17, how);
+    assert(vka_worker_cpu_blocked() == (how == VKA_WAIT_ALL ? 17 : 0));
+    assert(vka_worker_cpu_blocked_gate() == (how == VKA_WAIT_SYNC ? 16 : 17));
+    vka_worker_cpu_wait_end(was);
+    return NULL;
+}
+static void *acquire(void *p) {
+    _Atomic int *stage = p;
+    int was = vka_worker_cpu_wait(12, VKA_WAIT_ACQ);
+    atomic_store(stage, 1);
+    while (atomic_load(stage) != 2) sched_yield();
+    assert(vka_worker_cpu_blocked_gate() == 12 && !vka_worker_cpu_blocked());
+    vka_worker_cpu_wait_end(was);
+    return NULL;
+}
+int main(void) {
+    for (int how = VKA_WAIT_ALL; how <= VKA_WAIT_ACQ; how++) {
+        uint32_t word = 0;
+        g_gate[0] = (gate_t){.fence = 10, .w = &word, .value = 1};
+        g_gate_in = 1; g_gate_out = 0;
+        int was = vka_worker_cpu_wait(10, VKA_WAIT_SYNC);
+        pthread_t t;
+        assert(!pthread_create(&t, NULL, brief_wait, &how));
+        assert(!pthread_join(t, NULL));
+        // The larger wait ended. SyncWait(10) alone must not open its own gate.
+        gate_poll_locked(); now += 3000000; gate_poll_locked();
+        assert(!g_gate_out && !vka_worker_cpu_blocked() && vka_worker_cpu_blocked_gate() == 9);
+        word = 1; gate_poll_locked(); assert(g_gate_out == 1);
+        vka_worker_cpu_wait_end(was);
+        assert(!vka_worker_cpu_blocked_gate() && !vka_worker_cpu_blocked());
+    }
+    // The oldest waiter can leave first. Its park release must disappear
+    // while the acquire still holds the larger gate threshold.
+    _Atomic int stage = 0; pthread_t t;
+    int was = vka_worker_cpu_wait(7, VKA_WAIT_ALL);
+    assert(!pthread_create(&t, NULL, acquire, &stage));
+    while (!atomic_load(&stage)) sched_yield();
+    assert(vka_worker_cpu_blocked() == 7 && vka_worker_cpu_blocked_gate() == 12);
+    vka_worker_cpu_wait_end(was);
+    atomic_store(&stage, 2);
+    assert(!pthread_join(t, NULL));
+    assert(!vka_worker_cpu_blocked_gate() && !vka_worker_cpu_blocked());
+}
+"""
+        self.run_fixture(code)
+
     def test_each_commit(self):
         dev = (VK / "vka_dev.c").read_text()
 
@@ -44,18 +123,20 @@ static int logged;
 // Measure the deadlines requested by wait_done. A descheduled test process can
 // take arbitrarily long to return from even a single 100 ms timed wait.
 static uint64_t now;
+static int wall_back;
 static uint64_t ns(void) { return now; }
 static uint64_t now_ns(void) { return now; }
 static int test_clock(clockid_t clock, struct timespec *t) {
-    assert(clock == CLOCK_REALTIME);
-    t->tv_sec = now / 1000000000; t->tv_nsec = now % 1000000000; return 0;
+    assert(clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC);
+    t->tv_sec = now / 1000000000 + (clock == CLOCK_REALTIME ? wall_back : 0);
+    t->tv_nsec = now % 1000000000; return 0;
 }
 static int test_wait(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
 """
         code += part("enum { POST_RING =", "uint64_t vka_fence_last(")
-        code += "#define clock_gettime test_clock\n#define pthread_cond_timedwait test_wait\n"
+        code += '#define clock_gettime test_clock\n#include "base/cond_wait.h"\n#define dm_cond_wait_until test_wait\n'
         code += part("void vka_tick_post(", "extern _Thread_local void *vka_cw_site;")
-        code += "#undef pthread_cond_timedwait\n#undef clock_gettime\n"
+        code += "#undef dm_cond_wait_until\n#undef clock_gettime\n"
         code += part("void vka_after(", "// ---------- Gates")
         # Complete exactly the requested value, as on a successful timeline wait.
         code += "static void step(void) { pthread_mutex_lock(&g_fmu);\n    assert(g_post[(g_tick + 1) % POST_RING].tick == g_tick + 1);\n"
@@ -105,6 +186,12 @@ static int test_wait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct times
     return 0;
 }
 int main(void) {
+    // The wall clock drops an hour between making the deadline and
+    // entering the wait. No thread will signal this fence.
+    wall_back = 3600;
+    assert(!wait_done(1, 2000000, VKA_WAIT_SYNC));
+    assert(now == 2000000);
+    wall_back = 0;
     for (int mode = 0; mode <= 1; mode++) for (int at = 0; at <= 1; at++) {
         uint64_t t = V.tl_queued = g_submitted = g_tick = at ? POST_RING - 2 : 0, f = g_done = g_sent = at ? POST_RING - 3 : 0;
         memset(g_ended, 0, sizeof g_ended); memset(g_handed, 0, sizeof g_handed); writes = seen = 0; last = mode;

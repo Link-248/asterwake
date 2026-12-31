@@ -6,7 +6,7 @@
 #include <vulkan/vulkan_core.h>
 #include <android/native_window.h>
 #include <vulkan/vulkan_android.h>
-#include <pthread.h>
+#include "base/cond_wait.h"
 #include <stdatomic.h>
 #include "gpu/nvn_obj.h"
 #include "base/dm.h"

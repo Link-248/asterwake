@@ -1,6 +1,7 @@
 #include "gpu/nvn_sparse.h"
 #include "gpu/nvn_dirty.h"
 #include "base/dm.h"
+#include "base/cond_wait.h"
 
 _Atomic int nvn_sparse_copies_on;
 // Cheap rejection for ordinary bindings. These bounds only expand; the live reservation is checked under g_vp_mu.
@@ -106,13 +107,13 @@ void nvn_geometry_retry(int begin) {
 void geometry_publish_wait(void) {
     if (!geometry_readers) return;
     struct timespec end;
-    if (clock_gettime(CLOCK_REALTIME, &end)) return;
+    if (clock_gettime(CLOCK_MONOTONIC, &end)) return;
     end.tv_nsec += 1000000;
     if (end.tv_nsec >= 1000000000) { ++end.tv_sec; end.tv_nsec -= 1000000000; }
     // A slow queue cannot stop the mapper. The reader checks generations
     // again and discards the result if this deadline expires under churn.
     while (geometry_readers)
-        if (pthread_cond_timedwait(&geometry_idle, &g_vp_mu, &end)) break;
+        if (dm_cond_wait_until(&geometry_idle, &g_vp_mu, &end)) break;
 }
 #endif
 

@@ -122,11 +122,11 @@ static void late_wait(late_t *l, unsigned most) {
     static struct { unsigned n; double ms, longest; } g_once[2]; static unsigned g_out; static uint64_t g_frame; static double g_spent;   // under g_late_mu
     pthread_mutex_lock(&g_late_mu); if (atomic_load(&l->state) || (most && l->gave_up)) { pthread_mutex_unlock(&g_late_mu); return; }
     uint64_t t0 = now(), f = atomic_load(&g_shown); if (f != g_frame) { g_frame = f; g_spent = 0; }
-    double left = most > g_spent ? most - g_spent : 0; struct timespec end; clock_gettime(CLOCK_REALTIME, &end); end.tv_nsec += (long)(left * 1e6); end.tv_sec += end.tv_nsec / 1000000000; end.tv_nsec %= 1000000000;
+    double left = most > g_spent ? most - g_spent : 0; struct timespec end = dm_wait_deadline((uint64_t)(left * 1e6));
     late_t **p = &g_late_q; while (*p && *p != l) p = &(*p)->next;
     if (*p) { if (!(*p = l->next)) g_late_end = p; l->next = g_late_q; g_late_q = l; if (!l->next) g_late_end = &l->next;
         pthread_t th; if (g_late_thr <= g_late_max && g_late_thr < g_late_n && !pthread_create(&th, NULL, late_main, NULL)) { pthread_detach(th); g_late_thr++; } }
-    int late = 0; while (!atomic_load(&l->state) && !late) { if (most) late = pthread_cond_timedwait(&g_late_done, &g_late_mu, &end) != 0; else pthread_cond_wait(&g_late_done, &g_late_mu); }
+    int late = 0; while (!atomic_load(&l->state) && !late) { if (most) late = dm_cond_wait_until(&g_late_done, &g_late_mu, &end) != 0; else pthread_cond_wait(&g_late_done, &g_late_mu); }
     int k = l->compute, first = 0; double t = (double)(now() - t0) / 1e6; g_spent += t; g_once[k].n++; g_once[k].ms += t; if (t > g_once[k].longest) g_once[k].longest = t;
     if (!atomic_load(&l->state)) { first = !l->gave_up; l->gave_up = 1; g_out++; }
     unsigned n = g_once[k].n; double ms = g_once[k].ms, longest = g_once[k].longest; unsigned out = g_out; pthread_mutex_unlock(&g_late_mu);

@@ -21,7 +21,7 @@ class MotionTest(unittest.TestCase):
     def run_c(self, program):
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder) / 'test'
-            subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-pthread", "-x", "c", "-", "-o", str(exe)],
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-pthread", "-I", SRC.parent, "-x", "c", "-", "-o", str(exe)],
                            input=program, text=True, check=True)
             subprocess.run([str(exe)], check=True, timeout=8)
 
@@ -78,10 +78,10 @@ static void pthread_mutex_unlock(int *m) {
     if (m == &V.qmu) { clock_ns += preempt_ns; preempt_ns = 0; }
 }
 static int fake_clock(int id, struct timespec *p) {
-    (void)id; p->tv_sec = 0; p->tv_nsec = 999900000; return 0;
+    assert(id == CLOCK_MONOTONIC); p->tv_sec = 0; p->tv_nsec = 999900000; return 0;
 }
 #define clock_gettime fake_clock
-static int pthread_cond_timedwait(int *c, int *m, const struct timespec *t) {
+static int dm_cond_wait_until(int *c, int *m, const struct timespec *t) {
     assert(c == &g_gidle && m == &g_gmu && locked == 2);
     uint64_t dt = t->tv_sec * 1000000000ull + t->tv_nsec - 999900000;
     assert(clock_ns < budget && dt && dt <= budget - clock_ns && dt <= 500000);
@@ -111,12 +111,14 @@ int main(void) {
 
     def test_present_deadline_and_source_release(self):
         self.run_c(r"""
+#define _DARWIN_C_SOURCE
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdint.h>
 #include <stdatomic.h>
 #include <time.h>
-#include <pthread.h>
+#include "base/cond_wait.h"
 static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_pcv = PTHREAD_COND_INITIALIZER;
 static uint64_t g_win_ack, g_win_gen, g_pq_read, g_pq_fill, g_pq_in, g_pq_done, g_pq_released;
