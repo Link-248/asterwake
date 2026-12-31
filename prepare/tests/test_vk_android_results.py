@@ -1,6 +1,7 @@
 """vk_android_build.py's result files (<RES>/<key>.r): written whole (temporary name, fsync, rename), and a file shorter or longer than its head says, what a stop left
 on storage that lost the end of a renamed file (#82), is not a result: the start's check (result_file) has it translated again, and read_result raises ResultCut for one
 cut later, which the build translates again instead of stopping."""
+import errno
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
+import vk_batch
 import vk_results
 from vk_publish import gaps_of
 from vk_results import (StoredRefl, ResultCut, _tmp_owner_gone, pack_module, read_result, refl_of, report_failures,
@@ -67,6 +69,16 @@ class Results(unittest.TestCase):
         os.link(old, saved)
         with self.assertRaises(ValueError): files(self.res, self.res)
         self.assertEqual(old.read_bytes(), b'previous')
+
+    def test_a_shader_lost_on_full_storage_names_the_storage(self):
+        key, full = '00000000000000aa', OSError(errno.ENOSPC, 'No space left on device')
+        job = mock.Mock(job_for=lambda *a: ({'code': ''}, None))
+        with mock.patch.multiple(vk_batch, create=True, w=str(self.res), loc={key: ('pack', 0)}, _rec=lambda *a: b'', FACTS=None, ANSWERS={}, STAGE_OF={key: 'ps'}, PS_INPUTS={}, TWINS={},
+                                 BATCH=1, shader_job=job, stopped=lambda: False, translate=lambda *a: mock.Mock(stderr='', returncode=1),
+                                 fin=lambda k, *a: (k, 'translation failed', 'no spv', None)):
+            vk_batch.run_batch([key], False)   # room left: the shader has no result, a rerun translates it
+            with mock.patch('os.fsync', side_effect=full), self.assertRaisesRegex(OSError, 'No space left'): vk_batch.run_batch([key], False)
+        self.assertEqual(os.listdir(self.res), [])
 
     def test_whole_file(self):
         p = self.write('00000000000000aa')

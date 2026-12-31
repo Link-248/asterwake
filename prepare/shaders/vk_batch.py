@@ -103,6 +103,12 @@ def write_twins(key, r):
     return out
 
 
+def check_storage(folder):
+    """The translator lost a module and the reason too: full storage takes neither. The error of a small write names it now, not after every other shader was lost the same way"""
+    with open(os.path.join(folder, 'probe'), 'wb') as f:
+        f.write(bytes(1 << 20)); f.flush(); os.fsync(f.fileno())
+
+
 def run_batch(batch, count=True):
     """Translate a batch of shaders in one translator call, finish each (fin) and write its result file and its twins' (count: they are in the progress's total)"""
     bd = tempfile.mkdtemp(prefix='b_', dir=w); jobs, c1s = {}, {}
@@ -128,17 +134,19 @@ def run_batch(batch, count=True):
     if r.returncode not in (0, 1):   # the translator itself failed (killed, crashed): nothing of this batch is a result
         shutil.rmtree(bd, ignore_errors=True)
         raise RuntimeError(f'translator exit code {r.returncode} on {len(batch)} shaders from {batch[0]}: ' + (r.stderr.strip().splitlines() or [''])[-1][:200])
-    shared, alone = [], []
+    shared, alone, lost = [], [], False
     for key in batch:
         if stopped(): break   # a worker told to stop (Pool.close): the shaders left have no result, a rerun translates them
         res = fin(key, bd, jobs[key], c1s[key], xerr)
-        if res[1] == 'translation failed' and key not in xerr: continue   # neither a module nor the translator's reason: not a result (a rerun translates it again)
+        if res[1] == 'translation failed' and key not in xerr: lost = True; continue   # neither a module nor the translator's reason: not a result (a rerun translates it again)
         write_result(key, *res[1:], PS_INPUTS.get(key) if STAGE_OF[key] != 'vs' else None,
                      arch={None: 'Maxwell', 'sm86': 'Ampere'}.get(jobs[key].get('arch'), '?') if res[1] != 'ok' else None)
         if res[1] == 'ok': shared += write_twins(key, res[3])
         else: alone += TWINS.get(key, ())   # a failure names its shader: each has its own
     sync_results(shared)
-    shutil.rmtree(bd, ignore_errors=True)
+    try:
+        if lost: check_storage(bd)
+    finally: shutil.rmtree(bd, ignore_errors=True)
     for i in range(0, len(alone), BATCH):
         if stopped(): break
         run_batch(alone[i:i + BATCH], False)

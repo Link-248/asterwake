@@ -132,7 +132,8 @@ def validate(data, w, tag):
 
 
 def translate(jobs_list, w, tag):
-    jp = os.path.join(w, f'job_{tag}.json'); json.dump(jobs_list, open(jp, 'w'))
+    jp = os.path.join(w, f'job_{tag}.json')
+    with open(jp, 'w') as f: json.dump(jobs_list, f)
     with XLATE_GATE:
         if XLATE_LIB: return XLATE_LIB([jp, w], os.path.join(w, f'log_{tag}.txt'))
         return subprocess.run([XLATE, jp, w], capture_output=True, text=True)
