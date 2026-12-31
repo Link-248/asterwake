@@ -207,7 +207,7 @@ class GameSettingsPage(unittest.TestCase):
     def test_edition_takes_over_the_page_s_choices_once(self):
         """Setting.carry as it is: what the page kept under the Switch game's ID goes to its Switch 2 Edition, the Edition's own choices win, and it happens once"""
         s = (SRC / 'Setting.java').read_text(encoding='utf-8')
-        body = s[s.index('static synchronized void carry('):s.index('    /** Takes a game\'s own values away')]
+        body = s[s.index('static synchronized void carry('):s.rindex('}')]
         code = '''import java.util.*;
 class Carry {
     static class Context {}
