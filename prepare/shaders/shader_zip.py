@@ -1,5 +1,5 @@
 """Zip jobs and disputed program pairs."""
-import split_config, struct
+import copy, split_config, struct, zipfile
 from game_archives import ZIP, zip_member
 from romfs import open
 from shader_blob import scan_blob
@@ -13,7 +13,6 @@ from shader_program import CS_MAGIC, shader_sig, skey, stage_pairs
 def zip_jobs(candidates, parts=64):
     """Every member of every zip archive in ranges of about equal length (Portal: the whole game in game.zip, 41,416 members, 4.6 GB inflated, Deflate or stored; its GLSLC outputs are the
     221 nxcontent/nvsb/*.nvsb files, but no name is relied on). → ([(path, rel, (ZIP, members)), …], the zip paths). An archive zipfile cannot read is scanned as one file, as before"""
-    import zipfile
     zs = []
     for p, r in candidates:
         try:
@@ -39,17 +38,34 @@ def zip_stage_ok(st, ctl, code):
     if code[:4] != CS_MAGIC: return len(code) >= 16
     return len(code) >= 0x110 and not any(code[0x30:0x100])
 
+def read_member(z, name):
+    """Some directories use forward slashes and the matching local header uses backslashes.
+    Accept only that spelling. Keep the normal ZIP size, overlap and CRC checks."""
+    try: return zip_member(z, name)
+    except zipfile.BadZipFile:
+        if not split_config.GENERIC or '/' not in name: raise
+        info = copy.copy(z.getinfo(name))
+        if info.orig_filename != name: raise
+        other = name.replace('/', '\\')
+        expected = other.encode('utf-8' if info.flag_bits & 0x800 else 'cp437')
+        z.fp.seek(info.header_offset + 26)
+        header = z.fp.read(4)
+        if len(header) != 4 or int.from_bytes(header[:2], 'little') != len(expected) or z.fp.read(len(expected)) != expected:
+            raise
+        info.orig_filename = other
+        return z.read(info)
+
+
 def zip_shaders(path, rel, names, out, lost):
     """A range of zip members (zip_jobs), each inflated and scanned like a loose file: scan_blob, then whole GLSLC outputs (Portal's .nvsb files: a 0x60-byte 'NVSB' header, then one
     GLSLC output of a vertex and a pixel shader). On a generic split, also take complete raw program records from otherwise unclaimed members"""
-    import zipfile
     raw, controls, codes = [], {}, {}
     # Both GLSLC (check) and raw records require a control section. Search unrelated members once for the common magic.
     magic = CTL_MAGIC if split_config.GENERIC else VIPER_GLSLC
     with open(path, 'rb') as source, zipfile.ZipFile(source) as z:
         for nm in names:
             label, d, n = f'/{rel}/{nm}', b'', len(out)
-            with lost.part(label): d = zip_member(z, nm)
+            with lost.part(label): d = read_member(z, nm)
             scan_blob(d, label, out)
             if len(out) != n or magic not in d: continue
             if d[:4] != b'MSHD': out += glslc_shaders(d, label, need=False)

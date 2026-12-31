@@ -121,6 +121,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Validate both tables and decode each selected effect within its advertised size, including overlapping references.
 - **Check:** `test_split_parc` checks both byte orders, damaged streams, directory bounds and exact variations.
 
+### A ZIP member reports a different local name
+
+- **Symptom:** A member with a forward slash in the directory and a backslash in its local header is skipped.
+- **Cause:** The two names differ byte for byte despite referring to the same path.
+- **Fix:** Accept exactly that separator substitution on a copy of the entry. Keep all other ZIP checks.
+- **Check:** `test_split_zip_names` covers both storage methods, another name and a damaged checksum.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.
