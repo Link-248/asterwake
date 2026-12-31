@@ -59,8 +59,7 @@ static struct { dmsh_vk_header *h; dmsh_vk_entry *ent; } g_lib = {&header, entri
 static int vka_importing, g_lib_empty;
 static vka_shader shaders[107];
 static pthread_t caller;
-static int samples, stop, fail, saved, write_error, rays;
-static int cs_no_rays(const void *lib, const dmsh_vk_entry *e) { return rays && (int)e->key == rays; }   // traces rays, which are off: never made
+static int samples, stop, fail, saved, write_error;
 static _Atomic int active, seen[110], started, big, beside;
 static void vka_fp_host(const char *who) {}
 static int vka_init(void) { return 1; }
@@ -190,12 +189,11 @@ int main(int argc, char **argv) {
     stop = 1;
     assert(nxhost_vk_prepare_compute(limit, NULL) == 1 && saved == 11);   // up to the matrix kernel, 12
     stop = 0;
-    scenario = atoi(argv[5]);
+    scenario = atoi(argv[4]);
     fail = atoi(argv[2]);
-    write_error = atoi(argv[3]); rays = atoi(argv[4]);
+    write_error = atoi(argv[3]);
     int rc = nxhost_vk_prepare_compute(limit, NULL);
     unsigned cursor = compute_cursor_read(argv[1], 42, 109, 106, &skipped, &old);
-    if (rays) { assert(rc == 0 && cursor == 109 && skipped == 3); return 0; }   // left out, not failed: the preparation ends
     if (write_error) assert(rc == (write_error == ENOSPC ? -ENOSPC : -3) && cursor == 11 && saved == 100);
     else if (fail) assert(rc == -2 && cursor == 100);
     else {
@@ -262,8 +260,8 @@ int main(int argc, char **argv) {
             exe = Path(temp, 'import')
             subprocess.run(['clang', '-std=gnu11', '-Werror', *INCLUDES, '-I', str(DM / 'third_party/vulkan-headers/include'), '-I', str(VK), '-o', str(exe),
                             str(path), '-pthread'], check=True)
-            cases = [(0, 0, 0, mode) for mode in range(4)]
-            cases += [(104, 0, 0, 0), (0, 1, 0, 0), (0, errno.ENOSPC, 0, 0), (104, 0, 104, 0)]
+            cases = [(0, 0, mode) for mode in range(4)]
+            cases += [(104, 0, 0), (0, 1, 0), (0, errno.ENOSPC, 0)]
             for i, args in enumerate(cases):
                 subprocess.run([exe, Path(temp, str(i)), *map(str, args)], check=True, timeout=10)
 

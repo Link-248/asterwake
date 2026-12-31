@@ -129,6 +129,9 @@ uint32_t *vka_spv_lowbits(const uint32_t *w, size_t nw, size_t *out_nw, int *fol
 // A pixel shader's reads of a 2D picture at a screen-linear (NoPerspective) input's own position, at the pixel's exact place where the two are the same but for the hardware's
 // interpolation error (vka_spv_samesize.c, DM_VK_SAME_SIZE): a malloc'd copy (*sites reads); NULL: nothing to change
 uint32_t *vka_spv_samesize(const uint32_t *w, size_t nw, size_t *out_nw, int *sites);
+// Whether a module has ray queries, and such a module made for a device without them (vka_spv_norays.c): malloc'd, every ray hits nothing; NULL: not a module it can read
+int vka_spv_rays(const uint32_t *w, size_t nw);
+uint32_t *vka_spv_no_rays(const uint32_t *w, size_t nw, size_t *out_nw);
 // A pixel shader's early discards ahead of implicit derivatives (texture levels) made demotions to a helper invocation, which stays in its quad for its neighbours
 // (vka_spv_demote.c, DM_VK_KILL_DEMOTE): a malloc'd copy (*out_nw words, *changed discards); NULL with err empty: nothing to do, else why the module was not read
 uint32_t *vka_spv_kill_demote(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn);

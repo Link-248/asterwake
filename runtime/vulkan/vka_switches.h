@@ -510,7 +510,7 @@
     X(DM_VK_RAWGROUP,            0, restart, shader, "", 0, "1 or 2: a shader's raw global memory loads are checked and read in groups (docs/reference/shaders.md, Raw global memory loads one...") \
     X(DM_VK_RAWLOAD,             0, restart, shader, "", 0, "1 or 9: the 16-byte raw global memory loads of a shader (docs/reference/shaders.md, Raw global memory loads...") \
     X(DM_VK_RAWLOAD_SPV,         VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<file>: a SPIR-V module with a 16-byte raw global memory load helper that t_android_spvpatch rewrites with...") \
-    X(DM_VK_RAY,                 0, restart, draw, "", 0, "experimental. 1: ray tracing for Switch 2 games that ask for it, with the GPU's own ray queries (vka_accel.c). 0: their shaders with rays are left out") \
+    X(DM_VK_RAY,                 0, restart, draw, "", 0, "experimental. 1: ray tracing for Switch 2 games that ask for it, with the GPU's own ray queries (vka_accel.c). 0: their rays hit nothing") \
     X(DM_VK_RC_GPU,              0, live, sync, "", 0, "=1: render conditions on occlusion reports still in flight are decided on the GPU (VK_EXT_conditional_rendering) instead of drawing as unknown on the CPU") \
     X(DM_VK_RC_LOG,              0, restart, sync, "", 0, "=<lines>: logs render conditions as the replay decides them (rc lines): counter resets and query reports,...") \
     X(DM_VK_RC_LOG_FROM,         0, live, sync, "", 0, "=<frame>: with DM_VK_RC_LOG, logs only from that frame on (reports before it are still recorded for the rc...") \

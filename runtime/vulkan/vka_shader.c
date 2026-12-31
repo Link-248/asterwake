@@ -779,13 +779,6 @@ static void fs_nan_zero(uint64_t key, int clear_only, uint32_t **w, size_t *nb) 
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("pixel shader %016llx: NaN / infinite colour outputs written as 0 at %d stores%s (DM_VK_FS_NAN_ZERO=0: off)", (unsigned long long)key, sites, clear_only ? " where alpha is 0" : "");
     free(*w); *w = o; *nb = on * 4;
 }
-static int spv_rays(const uint32_t *w, size_t n) { for (size_t i = 5; i + 1 < n && w[i] == (2u << 16 | 17); i += 2) if (w[i + 1] == 4472) return 1; return 0; }
-// Whether a compute program is refused only because this device traces no rays (lib_words): no failure of a preparation
-static int cs_no_rays(const vka_shlib *L, const dmsh_vk_entry *e) {
-    const dmsh_vk_module *m = V.ray ? NULL : vka_shlib_module(L, e, 0); char err[256]; size_t nb = 0;
-    uint32_t *w = m ? vka_shlib_spirv(L, m, &nb, err, sizeof err) : NULL; int r = w && spv_rays(w, nb / 4);
-    free(w); return r;
-}
 // Only while updating a pass made before the compute rewrite. Most entries do not need their words read at all.
 // A read failure must not change the order of a partial pass the next time it opens.
 static int cs_lanes_changed(const dmsh_vk_entry *e) {
@@ -817,8 +810,11 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
             return NULL;
         }
     }
-    // A program that traces rays (OpCapability RayQueryKHR) on a device made without them: left out, as before there were any
-    if (w && !V.ray && spv_rays(w, *nb / 4)) { snprintf(err, errn, "it traces rays, and ray tracing is off (DM_VK_RAY) or not offered by the driver"); free(w); return NULL; }
+    if (w && !V.ray && vka_spv_rays(w, *nb / 4)) {   // it traces rays on a device made without them: they hit nothing, and the program's other work is done
+        size_t n = 0; uint32_t *o = vka_spv_no_rays(w, *nb / 4, &n); free(w); w = o; *nb = n * 4;
+        if (!o) { snprintf(err, errn, "it traces rays, which are off, and its words cannot be read"); return NULL; }
+        static _Atomic int once; if (!atomic_exchange(&once, 1)) VLOG("shader %016llx traces rays, and ray tracing is off (DM_VK_RAY) or not offered by the driver: they hit nothing", (unsigned long long)e->key);
+    }
     if (w && (m->variant & ~DMSH_VK_MOD_MESH) == DMSH_VK_MOD_DUAL) { size_t n = *nb / 4; vka_spv_dual_source(&w, &n); *nb = n * 4; }   // (made from the base module: fs_module)
     if (w && e && e->stage == DMSH_VK_STAGE_FS) { int named = fs_nan_zero_key(e->key); if (named || !g_fnz_off) fs_nan_zero(e->key, !named, &w, nb); }
     if (w && V.memu && e && e->stage == DMSH_VK_STAGE_FS && (e->flags & DMSH_VK_F_MESH_PRIM)) {
@@ -1954,7 +1950,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
                 vka_shader *sh[VKA_NSTAGE] = {0};
                 sh[5] = vka_shader_make(&g_lib, e->key);
                 job->cs = sh[5] && vka_layout_of(sh, 1, &job->layout) ? sh[5] : NULL;
-                job->result = job->cs || cs_no_rays(&g_lib, e) ? 0 : -1;
+                job->result = job->cs ? 0 : -1;
                 if (job->cs && (vka_pso_prep_skip(key) || vka_pso_prep_skip(e->key) || vka_pso_crash_skip(job->cs))) job->cs = NULL;
                 uint64_t buf; if (job->cs && it->form == FORM_INT && !vka_shader_int_uses(job->cs, &job->umask, &buf)) job->cs = NULL;
                 if (it->form == FORM_INT && !job->cs) job->result = 0;   // (a shader that cannot be made failed as itself)
@@ -1966,7 +1962,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
         import_run(jobs, count, two && slots > 1 ? slots / 2 : slots);   // (a long one among them: two slots each)
         for (int j = 0; j < count; j++) {
             if (jobs[j].result > 0) made++;
-            else if (jobs[j].result < 0 && !(jobs[j].cs && cs_no_rays(&g_lib, jobs[j].cs->e))) failed++;
+            else if (jobs[j].result < 0) failed++;
             else if (vka_compute_repeated_skip(&old, ordinal - count + j)) made++;   // one more retained item was made
             else skipped++;
         }
