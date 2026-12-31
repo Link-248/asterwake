@@ -88,6 +88,9 @@ class Wiring(unittest.TestCase):
         self.assertIn("new ProcessBuilder('python3', tool.path, '--check-lib', lib.path)", g)
         jni = g[g.index("tasks.register('nxPackJni', Sync)"):]
         self.assertIn('dependsOn xlateCheck', jni[:jni.index('}')], 'the library is checked before it is packed')
+        self.assertIn("site-packages/_dmsh_spv.cpython-314-aarch64-linux-android.so']", g, 'no app without the C part of the shader conversion')
+        zipped = g[g.index("tasks.register('nxPackPython', Zip)"):]
+        self.assertIn('dependsOn xlateCheck', zipped[:zipped.index('from(')], 'nor with one made from other sources')
 
     def test_stage_build_checks_what_it_copies(self):
         sh = (REPO / 'platform/android/ondevice/build.sh').read_text(encoding='utf-8')

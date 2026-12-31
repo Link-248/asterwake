@@ -508,7 +508,8 @@ if (nxPackEngine == 'native') {
     if (!stageProp) throw new GradleException('The APK carries the on-device packer: pass -PnxPackStage=<platform/android/ondevice/build.sh work dir>/stage (or set NX_PACK_STAGE); -PnxPackEngine=fake builds a simulated one instead')
     def stage = file(stageProp)
     def nxPack = layout.buildDirectory.dir('nxpack')
-    def need = ['lib/libpython3.14.so', 'lib/libnxpack.so', 'lib/libzbicdec.so', 'lib/libcra.so', 'lib/libnxaes.so', 'lib/libdmsh_xlate.so', 'lib/libSPIRV-Tools-shared.so', 'python/lib/python3.14/os.py']
+    def need = ['lib/libpython3.14.so', 'lib/libnxpack.so', 'lib/libzbicdec.so', 'lib/libcra.so', 'lib/libnxaes.so', 'lib/libdmsh_xlate.so', 'lib/libSPIRV-Tools-shared.so', 'python/lib/python3.14/os.py',
+                'python/lib/python3.14/site-packages/_dmsh_spv.cpython-314-aarch64-linux-android.so']
     need.each { if (!new File(stage, it).isFile()) throw new GradleException("$stage has no $it: run platform/android/ondevice/build.sh <work dir> (it makes <work dir>/stage)") }
     // The stage's translator must be built from this tree: vk_tools.py check_translator refuses any other on the phone, so an APK with a stale one fails
     // every Prepare at the shaders step (2026-11-10: a stage made before a translator change). xlate_tree.py --check-lib reads the digests the library embeds
@@ -522,6 +523,11 @@ if (nxPackEngine == 'native') {
             def out = p.inputStream.text.trim()
             if (p.waitFor() != 0) throw new GradleException("The stage's translator was not built from this tree; the APK would fail every Prepare at the shaders step:\n$out")
             logger.lifecycle(out)
+            // The shader conversion's C part: spv_module.py takes only the one made from this source, and does the work much slower in Python otherwise
+            // (2026-12-31: five test builds had none, and Ocarina of Time's conversion took 13:00 minutes instead of 8:33)
+            def digest = new File(repo, 'platform/android/ondevice/spv_words.c').bytes.digest('SHA-256')
+            if (!new String(new File(stage, need.last()).bytes, 'ISO-8859-1').contains(digest))
+                throw new GradleException("The stage's _dmsh_spv was not built from this tree's spv_words.c; every Prepare would be slower: run platform/android/ondevice/build.sh <work dir>")
         }
     }
     def jni = tasks.register('nxPackJni', Sync) {
@@ -530,6 +536,7 @@ if (nxPackEngine == 'native') {
         into nxPack.map { it.dir('jni/arm64-v8a') }
     }
     def pyZip = tasks.register('nxPackPython', Zip) {
+        dependsOn xlateCheck
         from(new File(stage, 'python')) {
             exclude '**/__pycache__/**'
             exclude '**/site-packages/zbic.*', '**/site-packages/zbic-*/**'   // PyPI's zbic (GPL-2.0) from a stage made by 0.2.2's first build.sh: the APK carries libzbicdec.so instead

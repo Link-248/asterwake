@@ -549,6 +549,14 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Check:** `prepare/tests/test_xlate_tree.py` (synthetic libraries: this tree, a stale tree, none, another `Program.cs`, a stale lock; the Gradle and `build.sh` wiring); `PrepareTextJvmTest` and `test_android_preparetext.py` (the card's text and offer for every refusal form; the tool's line and PrepareText's match are the same text). `./gradlew nxPackXlateCheck` with the stale stage stops with the message, with a stage of this tree passes (2026-11-10). Not yet run on the phone.
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md#found-on-this-game); applies to every game prepared on the phone.
 
+### Shader conversion takes much longer than in the last release (test builds)
+
+- **Symptom:** the same shaders at the same number of busy cores, but fewer a second. On the Thor, Ocarina of Time's conversion took 13:00 minutes in a test build (Dev 947) and 8:33 in an earlier one (Dev 907). Newer apps write `slower: no _dmsh_spv made from this spv_words.c` in `shaders.log`.
+- **Cause:** the build's packer stage had no `_dmsh_spv` (`platform/android/ondevice/spv_words.c`), because its Python home came from an older app. `spv_module.py` then does the same work in Python, and said nothing. How much of the difference this explains is not measured yet. The released 2.0.5 has the part.
+- **Fix:** Gradle refuses a stage without `_dmsh_spv` or with one made from another `spv_words.c` (`nxPackXlateCheck`), in every build, and the shader log says when Python does the work.
+- **Check:** `prepare/tests/test_xlate_tree.py`; `gradle nxPackPython` with a stage without the part, with an outdated one and with the right one: refused, refused, built.
+- **Found on:** [Ocarina of Time](../../titles/0400486024DEC000/README.md); applies to every game prepared on the phone.
+
 ### The Windows shader build stops at the first package read (`os.pread`)
 
 - **Symptom:** on Windows, `prepare/pack/pack_android.py` rewrites the modules and finishes the shader split, then stops at `progress 0 <n> translate` in `vk_android_win.py` → `vk_package.py` `open_packs` → `locate` → `_rec` with `AttributeError: module 'os' has no attribute 'pread'`.
