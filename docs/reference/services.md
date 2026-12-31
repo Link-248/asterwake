@@ -1291,6 +1291,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Note:** to find which code points a title uses, scan the `TXT2` sections of its MSBT files for U+E000–F8FF.
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md).
 
+### Missing codes in the extension font
+
+- **Symptom:** the extension font loads, but a private-use lookup finds no glyph. A client that expects the glyph can dereference a null result during startup.
+- **Cause:** the type 5 stand-in had drawings for 46 codes. The rest of U+E000–U+E152 were absent from its character map. A successful font load says nothing about coverage.
+- **Fix:** `tools/make_ext_font.py` maps all remaining codes to one hollow square. This keeps the original buttons and adds a single outline, with no assumed button meaning. With the bundled letters the TTF is 4,500 bytes plus eight for the BFTTF form.
+- **Check:** `tools/test_ext_font.py` checks the full block, the separate button drawings and the size with the header. `t_shared_font` checks the two ways of passing the font to the engine. To confirm a particular crash, check which face was selected and the result of its lookup.
+
 ### A shared font larger than the game's font engine memory
 
 - **Symptom:** a crash after the shared fonts load, looking up the "?" glyph (`nro0+0xaef8a8`, a null pointer from nn::font's texture cache), with `ScalableFontEngine::LoadFont` returning 201 on one engine and 0 on another, and `SetFont` 301; or `[RED] more than 16 font engines with a small work buffer: this one keeps the game's`.
