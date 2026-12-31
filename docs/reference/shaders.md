@@ -128,6 +128,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** Accept exactly that separator substitution on a copy of the entry. Keep all other ZIP checks.
 - **Check:** `test_split_zip_names` covers both storage methods, another name and a damaged checksum.
 
+### Compressed CPCK entries yield no program
+
+- **Symptom:** The search sees stored records but misses compressed entries in a cache or ZIP member.
+- **Cause:** A v10 directory gives stored sizes. The inner LZSS stream uses a space-filled history window and a separate output size.
+- **Fix:** Validate every extent first and reset the bounded history for each entry. Keep readable neighbours if one entry is damaged.
+- **Check:** `test_split_cpck` checks both paths, an overlapping copy and the initial history bytes.
+
 ### A program crosses a compressed block boundary
 
 - **Symptom:** The generic search finds only some stages or loses a vertex and pixel pair when a shader spans compressed blocks. The first draw can pause or omit the effect.

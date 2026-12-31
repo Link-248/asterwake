@@ -1,8 +1,9 @@
 """Zip jobs and disputed program pairs."""
-import copy, split_config, struct, zipfile
+import copy, io, split_config, struct, zipfile
 from game_archives import ZIP, zip_member
 from romfs import open
 from shader_blob import scan_blob
+from shader_cpck import cpck
 from shader_generic import GenState, gen_add, gen_loose, gen_why
 from shader_glslc import glslc_shaders
 from shader_key import CTL_MAGIC, nvn2_ctl
@@ -66,6 +67,8 @@ def zip_shaders(path, rel, names, out, lost):
         for nm in names:
             label, d, n = f'/{rel}/{nm}', b'', len(out)
             with lost.part(label): d = read_member(z, nm)
+            if split_config.GENERIC and d[:4] == b'CPCK':
+                if cpck(io.BytesIO(d), len(d), label, out, lost=lost) is not NotImplemented: continue
             scan_blob(d, label, out)
             if len(out) != n or magic not in d: continue
             if d[:4] != b'MSHD': out += glslc_shaders(d, label, need=False)

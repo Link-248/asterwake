@@ -45,9 +45,10 @@ def decode(stream, m, state):
     raise ValueError(f'invalid {m.codec} member')
 
 
-def scan_members(stream, size, label, found, reader, visit, *, load=decode):
+def scan_members(stream, size, label, found, reader, visit, *, load=decode, lost=None):
     """Check the whole directory first. One damaged member costs only itself."""
-    lost, programs = Lost(), Held()
+    if lost is None: lost = Lost()
+    programs = Held()
     state = GenState(size, False)
     with lost.part(label):
         members = reader(stream, size)
