@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
 /**
  * A game's picture and name from the internet by title ID, for a game whose own files have none: where they come from, and when they are asked for again.
  * {@link #PICTURES} are asked one after the other until one has a usable picture, {@link #KNOWN} first; {@link #NAME} is the only source of names. All take a title ID
- * and need no account or key, so a picture is never guessed from a name. No usage terms were found for them (docs/reference/packing.md). A request is a plain https GET
+ * and need no account or key, so a picture is never guessed from a name. A request is a plain https GET
  * with the title ID in the path and a fixed User-Agent (not Android's default, which names the phone's model and Android version), no cookies, nothing else about the
  * player. What was found is kept by the caller (NetIcons) or here (a name, as &lt;title ID&gt;.name), so it is asked for once. What was not found is looked for again
  * whenever Home or the game's page asks, at most every five minutes (PAUSE), so that no source gets a flood of requests; a title a source hangs on waits an hour there.
