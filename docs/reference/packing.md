@@ -241,6 +241,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 
 ## Packing on the phone
 
+### The split marker outlives a shader package
+
+- **Symptom:** Prepare says the shader search finished but the next step cannot open `shader_map.tsv` or find a record in `pkg/`. Retry reaches the same step.
+- **Cause:** A folder listing that failed looked like an empty folder to `Outputs.syncTree`. The launcher could mark the split complete without syncing its contents. A marker also survived the loss or truncation of a file after a stop.
+- **Fix:** `Outputs.begin` requires an empty directory. `finish` refuses an unreadable tree or missing tables and records file lengths during the existing sync. The next start checks them before using the split. A marker from an older app still needs the package directory and four tables. A fresh split uses the marker directly.
+- **Check:** `test_android_outputs.py` simulates a refused listing, a short package, a missing table and an older marker on the JVM.
+
 ### An interrupted copy loses its place when the source is offline
 
 - **Symptom:** After an interruption, opening Home without the original file or folder available makes Copy into the app start over on the next pick. The partial copy still takes space.

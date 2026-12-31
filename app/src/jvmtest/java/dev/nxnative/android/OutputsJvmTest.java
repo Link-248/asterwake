@@ -101,8 +101,42 @@ public final class OutputsJvmTest {
         check(Outputs.codeComplete(pack, Outputs.codeModules(pack)), "after the rewrite the code is complete");
     }
 
+    private static void interruptedSplit(File root) throws IOException {
+        File dir = new File(root, "resumed");
+        Outputs.begin(dir);
+        tool(dir);
+        File unavailable = new File(dir.getPath()) {
+            @Override public File[] listFiles() { return null; }
+            @Override public String[] list() { return null; }
+        };
+        try {
+            Outputs.finish(unavailable);
+            check(false, "cannot finish a folder whose files could not be synced");
+        } catch (IOException e) {
+            check(!Outputs.complete(dir), "no marker when listing failed");
+        }
+        try {
+            Outputs.begin(unavailable);
+            check(false, "cannot mix earlier and new outputs when listing failed");
+        } catch (IOException e) {
+            check(!Outputs.complete(dir), "the old split remains unmarked");
+        }
+        Outputs.finish(dir);
+        check(Outputs.complete(dir), "the intact split survives a restart");
+        write(new File(dir, "pkg/ps_0.bin"), "");
+        check(!Outputs.complete(dir), "a short package needs another split");
+        tool(dir);
+        check(new File(dir, "shader_map.tsv").delete() && !Outputs.complete(dir), "a lost map needs another split");
+        tool(dir);
+        write(new File(dir, "complete"), "complete\n");
+        check(Outputs.complete(dir), "an intact split from an earlier app is usable");
+        Outputs.deleteTree(new File(dir, "pkg"));
+        check(!Outputs.complete(dir), "a marker alone cannot replace a missing package");
+    }
+
     public static void main(String[] a) throws Exception {
         File root = new File(a[0]), split = new File(root, "split");
+        interruptedSplit(root);
 
         Outputs.begin(split);
         check(split.isDirectory() && !Outputs.complete(split), "begin makes the folder, not complete");
