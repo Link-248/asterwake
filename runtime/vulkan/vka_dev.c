@@ -842,9 +842,8 @@ VkResult vka_submit_gate(VkCommandBuffer cb, uint64_t *tick, uint64_t gate) {
     return vka_submit(cb, tick, gs ? 1 : 0, &gs, &gate, &st, VK_NULL_HANDLE);
 }
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
-// Only fresh buffers are bound. Chain their timeline values so waiting for
-// the newest one covers all geometry views, even if sparse binds reorder.
-// The replay's queue submission waits before any command can read a view.
+// Only fresh buffers are bound. Chain the binds so the replay's wait for
+// the newest value covers all geometry views, even if sparse binds reorder.
 static VkSemaphore geo_order;
 static uint64_t geo_value;
 int vka_geometry_capable(void) {
@@ -852,7 +851,7 @@ int vka_geometry_capable(void) {
 }
 int vka_geometry_queue(VkBuffer buf, const VkSparseMemoryBind *binds, unsigned count) {
     pthread_mutex_lock(&V.qmu);
-    int ok = 0;
+    int ok = 0; VkResult r = VK_SUCCESS;
     if (!vka_hung() && !geo_order) {
         VkSemaphoreTypeCreateInfo type = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
         VkSemaphoreCreateInfo info = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &type};
@@ -866,7 +865,7 @@ int vka_geometry_queue(VkBuffer buf, const VkSparseMemoryBind *binds, unsigned c
             .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &idle};
         VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .waitSemaphoreCount = !!geo_value, .pWaitSemaphores = &geo_order, .pWaitDstStageMask = &at,
             .signalSemaphoreCount = 1, .pSignalSemaphores = &geo_order};
-        VkResult r = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE);
+        r = vk.vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE);
         if (r == VK_SUCCESS) geo_value = idle;
         else { VRED_ONCE("geometry sparse bind: the submission before it %d", r); count = 0; }   // (no view then: the caller's fallback)
     }
@@ -879,11 +878,12 @@ int vka_geometry_queue(VkBuffer buf, const VkSparseMemoryBind *binds, unsigned c
         VkBindSparseInfo info = {VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .pNext = &order,
             .waitSemaphoreCount = !!geo_value, .pWaitSemaphores = &geo_order,
             .bufferBindCount = 1, .pBufferBinds = &bind, .signalSemaphoreCount = 1, .pSignalSemaphores = &geo_order};
-        VkResult r = vk.vkQueueBindSparse(V.q, 1, &info, VK_NULL_HANDLE);
+        r = vk.vkQueueBindSparse(V.q, 1, &info, VK_NULL_HANDLE);
         if (r == VK_SUCCESS) { geo_value = next; ok = 1; }
         else VRED_ONCE("geometry sparse bind rejected %d", r);
     }
     pthread_mutex_unlock(&V.qmu);
+    if (r == VK_ERROR_DEVICE_LOST) vka_device_lost(count ? "a sparse buffer bind" : "the submission before a sparse buffer bind");
     return ok;
 }
 #endif

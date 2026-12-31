@@ -4,13 +4,59 @@ import subprocess
 import tempfile
 import unittest
 from tools.parts import take, whole
-INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
+INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.', 'third_party/vulkan-headers/include')]
 
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 
 class CompletionOrder(unittest.TestCase):
+    def test_sparse_buffer_queue_loss(self):
+        code = r"""
+#include <assert.h>
+#include <pthread.h>
+#include <vulkan/vulkan_core.h>
+static struct { VkDevice dev; VkQueue q; pthread_mutex_t qmu; } V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
+static int calls, lost, wait_first;
+static VkResult result;
+#define VKA_ENV(k, d) wait_first
+#define VRED_ONCE(...) ((void)0)
+static int vka_hung(void) { return lost; }
+static void vka_device_lost(const char *what) { lost++; }
+static VkResult bind_view(VkQueue q, uint32_t n, const VkBindSparseInfo *b, VkFence f) {
+    calls++;
+    return result;
+}
+static VkResult before(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) {
+    calls++;
+    return result;
+}
+static struct {
+    PFN_vkCreateSemaphore vkCreateSemaphore;
+    PFN_vkQueueBindSparse vkQueueBindSparse;
+    PFN_vkQueueSubmit vkQueueSubmit;
+} vk = {NULL, bind_view, before};
+"""
+        code += take(VK / "vka_dev.c", "geo_order geo_value vka_geometry_queue")
+        code += r"""
+int main(void) {
+    geo_order = (VkSemaphore)1;
+    VkSparseMemoryBind page = {.size = 4096};
+    result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    assert(!vka_geometry_queue((VkBuffer)1, &page, 1) && !lost && !geo_value);
+    result = VK_SUCCESS;
+    assert(vka_geometry_queue((VkBuffer)1, &page, 1) && geo_value == 1);
+    result = VK_ERROR_DEVICE_LOST;
+    for (wait_first = 0; wait_first < 2; wait_first++) {
+        calls = lost = 0;
+        assert(!vka_geometry_queue((VkBuffer)1, &page, 1));
+        assert(lost == 1 && geo_value == 1);
+        assert(!vka_geometry_queue((VkBuffer)1, &page, 1) && calls == 1);
+    }
+}
+"""
+        self.run_fixture(code)
+
     def test_overlapping_fence_waits(self):
         worker = (VK / "vka_worker.c").read_text()
         code = r"""
