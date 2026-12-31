@@ -2,6 +2,7 @@
 import ast
 import collections
 import contextlib
+import copy
 import functools
 import concurrent.futures
 import hashlib
@@ -14,7 +15,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
-import archive_fields, decomp, romfs, scan_cache, scan_files, scan_pool, shader_archives, shader_split, split_config, split_decoder
+import archive_fields, decomp, romfs, scan_cache, scan_files, scan_pool, shader_archives, shader_split, split_config, split_decoder, unmarked
 import nup
 
 INPUT_LIMIT = 8 << 20
@@ -43,17 +44,19 @@ class NoLz4:
 
 
 def start_worker(s):
-    split_config.IN_WORKER = True
+    split_config.IN_WORKER, split_config.WORKER_LARGEST = True, s['largest']
     sys.meta_path.insert(0, NoLz4)
     split_config.KEEP, split_config.GENERIC = s['keep'], s['generic']
     split_config._pool_init(s['common'], {}, s['zdicts'])
     split_config.PREPARE_SCAN = PrepareScan(scan_pool.InProcess(int, ()), 1, s['cache'], s['share'], s['sources'])
 
 
-def scan_in_worker(jobs):
-    """→ pickled (results with None for a file only the main interpreter may scan, frames decoded, cached results used, what the scan printed)"""
+def scan_in_worker(jobs, ahead=False):
+    """→ pickled (results with None for a file only the main interpreter may scan, frames decoded, cached results used, what the scan printed, files tried ahead).
+    ahead: also try a loose file for unmarked streams → its None goes with {index: (result, what it printed, *Search.spent)}, for the main interpreter to take in file order"""
     scan = split_config.PREPARE_SCAN
     hits, decoded, results, said = scan.hits, scan.decoded, [], io.StringIO()
+    tried = {}
     with nup.held():
         for job in jobs:
             if len(job) > 2 and not shader_archives.is_cpk_job(job):
@@ -61,37 +64,90 @@ def scan_in_worker(jobs):
                 continue
             job_said = io.StringIO()
             try:
-                with contextlib.redirect_stdout(job_said):
-                    results += scan.batch([job])
+                with contextlib.redirect_stdout(job_said), unmarked.search(ahead and len(job) == 2) as own:
+                    result, = scan.batch([job])
+                    spent = own.spent(job[0])
             except split_decoder.ForParent:
                 results.append(None)
             else:
+                if spent:
+                    tried[len(results)] = result, log_text(job_said), *spent
+                    results.append(None)
+                    continue
+                results.append(result)
                 said.write(job_said.getvalue())
-    text = ''.join(l for l in said.getvalue().splitlines(True) if not l.startswith(('stage:', 'progress')))
-    return pickle.dumps((results, scan.decoded - decoded, scan.hits - hits, text), pickle.HIGHEST_PROTOCOL)
+    return pickle.dumps((results, scan.decoded - decoded, scan.hits - hits, log_text(said), tried), pickle.HIGHEST_PROTOCOL)
+
+
+def log_text(said):
+    return ''.join(l for l in said.getvalue().splitlines(True) if not l.startswith(('stage:', 'progress')))
+
+
+RESERVE = 5 << 29           # bytes left to Android and the app beside large files in the workers
+LARGE_SHARE = 1 << 30       # and for each such file: its pages, the shaders in it and their way back
+SHORT = 3 << 29             # with less than this available one batch goes to the workers at a time, and none tries files ahead
+
+
+def free_memory():
+    """Bytes available on the device now, or None where the system does not say (a Mac or a Windows PC)"""
+    try:
+        with open('/proc/meminfo') as f: return next(int(l.split()[1]) << 10 for l in f if l.startswith('MemAvailable:'))
+    except (OSError, StopIteration): return None
 
 
 class FileWorkers:
     """n interpreters that scan batches of loose files (the app's process must not fork). A stop drops the batches not begun and waits for those in hand.
-    Whatever the workers cannot do, all of it when they cannot start, is scanned here"""
+    Whatever the workers cannot do, all of it when they cannot start, is scanned here. How many work at once follows the memory available before each batch; the results do not depend on it"""
     def __init__(self, scan, n, setup):
-        self.scan_here, self.ahead = scan, 2 * n
-        self.ex = concurrent.futures.InterpreterPoolExecutor(n, initializer=exec, initargs=(WORKER_SETUP, {'setup': pickle.dumps(setup)}))
+        self.scan_here, self.n, self.setup = scan, n, setup
+        self.here, self.completed, self.why = [], 0, None   # (index, job, what a worker tried ahead) for this interpreter; files finished; what stopped the workers
+        self.start(n, split_config.WORKER_FILE)
+
+    def start(self, n, largest):
+        self.ex = concurrent.futures.InterpreterPoolExecutor(n, initializer=exec, initargs=(WORKER_SETUP, {'setup': pickle.dumps(self.setup | dict(largest=largest))}))
 
     def __enter__(self): return self
 
     def __exit__(self, *exc): self.ex.shutdown(cancel_futures=True)
 
     def scan(self, todo, progress=lambda n, handoff=False: None):
-        completed = 0   # files, including those in a batch still waiting for the main interpreter
-        futures, here, why, todo, pending = {}, [], None, collections.deque(todo), set()
+        search = unmarked.split_search()
+        self.forecast = copy.copy(search)   # counts the trials as they finish, in any order: once the allowance must be spent, no file is tried in vain
+        def batches(running):   # not all at once: results the workers finish before this interpreter takes them would pile up in memory
+            return running < (1 if self.short() else 2 * self.n)
+        yield from self.spread(todo, progress, batches)
+        self.ex.shutdown()   # the workers' memory goes back before the large files
+        if large := self.large_files():
+            self.start(min(self.n, len(large)), split_config.LARGE_FILE)
+            yield from self.spread(large, progress, lambda running: running < self.n and self.room(running + 1))
+            self.ex.shutdown()
+        if self.why: print(f'split: the file workers stopped ({type(self.why).__name__}: {str(self.why)[:200]}); the rest is scanned by one', flush=True)
+        yield from self.finish(search, progress)
+
+    def short(self): return (free := free_memory()) is not None and free < SHORT
+
+    def room(self, n): return (free := free_memory()) is None or free >= RESERVE + n * LARGE_SHARE
+
+    def large_files(self):
+        """The files the workers left for their size, the largest first, when there is memory for two at once. They are mapped, not read whole"""
+        if self.why or not self.room(2): return []
+        sizes = {i: romfs.os.path.getsize(job[0]) for i, job, tried in self.here if len(job) == 2 and not tried}
+        large = sorted((h for h in self.here if split_config.WORKER_FILE <= sizes.get(h[0], 0) < split_config.LARGE_FILE), key=lambda h: -sizes[h[0]])
+        if len(large) < 2: return []
+        taken = {i for i, _, _ in large}
+        self.here = [h for h in self.here if h[0] not in taken]
+        return [(i, [job]) for i, job, _ in large]
+
+    def spread(self, todo, progress, more):
+        """Results from the workers as they finish; what they leave goes to self.here. more(running) → whether another batch may start beside those"""
+        futures, todo, pending = {}, collections.deque(todo), set()
         while todo or pending:
-            while todo and len(pending) < self.ahead:   # not all at once: results the workers finish before this interpreter takes them would pile up in memory
+            while todo and (not pending or more(len(pending))):
                 first, jobs = todo.popleft()
-                try: f = self.ex.submit(scan_in_worker, jobs)
+                try: f = self.ex.submit(scan_in_worker, jobs, self.forecast.fits({}) and not self.short())
                 except concurrent.futures.BrokenExecutor as e:
-                    why = e
-                    here.extend(enumerate(jobs, first))
+                    self.why = e
+                    self.here.extend((i, job, None) for i, job in enumerate(jobs, first))
                     continue
                 futures[f] = first, jobs
                 pending.add(f)
@@ -99,32 +155,45 @@ class FileWorkers:
             finished, pending = concurrent.futures.wait(pending, timeout=0.5, return_when=concurrent.futures.FIRST_COMPLETED)
             for f in finished:
                 first, jobs = futures.pop(f)
-                try: results, decoded, hits, text = pickle.loads(f.result())
-                except Exception as e:   # whatever stopped it there: a fault of the files themselves shows again below, in this interpreter
-                    why = e
-                    results, decoded, hits, text = [None] * len(jobs), 0, 0, ''
-                if text: print(text, end='', flush=True)
-                self.scan_here.decoded += decoded
-                self.scan_here.hits += hits
-                deferred = results.count(None)
-                completed += len(results) - deferred
-                if deferred:
-                    for i, result in enumerate(results):
-                        if result is None: here.append((first + i, jobs[i]))
-                        else: yield first + i, [result]
-                else: yield first, results
-                f = results = None
+                yield from self.take(f, first, jobs)
+                f = None
             finished = None
-            progress(completed)
-        self.ex.shutdown()   # the workers' memory goes back before the large files, which are scanned here
-        if why: print(f'split: the file workers stopped ({type(why).__name__}: {str(why)[:200]}); the rest is scanned by one', flush=True)
+            progress(self.completed)
+
+    def take(self, f, first, jobs):
+        try: results, decoded, hits, text, tried = pickle.loads(f.result())
+        except Exception as e:   # whatever stopped it there: a fault of the files themselves shows again below, in this interpreter
+            self.why = e
+            results, decoded, hits, text, tried = [None] * len(jobs), 0, 0, '', {}
+        if text: print(text, end='', flush=True)
+        self.scan_here.decoded += decoded
+        self.scan_here.hits += hits
+        for _, _, spent, _ in tried.values(): self.forecast.spend(spent)
+        deferred = results.count(None)
+        self.completed += len(results) - deferred
+        if not deferred:
+            yield first, results
+            return
+        for i, result in enumerate(results):
+            if result is None: self.here.append((first + i, jobs[i], tried.get(i)))
+            else: yield first + i, [result]
+
+    def finish(self, search, progress):
+        """What the workers left, in file order: that is how the allowance for unmarked streams is spent"""
         handoff = True   # show the count before the first large file, which can take minutes
-        for first, job in sorted(here):   # spend the shared allowance for unmarked streams in file order
-            progress(completed, handoff)
+        here, self.here = collections.deque(sorted(self.here, key=lambda h: h[0])), []
+        while here:
+            first, job, tried = here.popleft()
+            progress(self.completed, handoff)
             handoff = False
-            yield first, self.scan_here.batch([job])
-            completed += 1
-        if here: progress(completed)
+            if tried and search.take(job[0], *tried[2:]):
+                if tried[1]: print(tried[1], end='', flush=True)
+                yield first, [tried[0]]
+            else:
+                tried = None
+                yield first, self.scan_here.batch([job])
+            self.completed += 1
+        if not handoff: progress(self.completed)
 
 
 @functools.lru_cache(maxsize=8)

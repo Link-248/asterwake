@@ -389,6 +389,33 @@ class Prepare(unittest.TestCase):
                 self.assertEqual(len(t['bad']), 1)
                 self.assertIn('search tries', t['bad'][0])
 
+    def test_files_tried_in_the_workers_spend_the_allowance_in_file_order(self):
+        import prepare_split
+        r = random.Random(7)
+        jobs = []
+        for i in range(140):
+            data = (b'plain', b'\3' + r.randbytes(900), raw_deflate(g.record([g.nvn2('cs', i, n=256)])), block(g.record([prog('vs', i), prog('ps', 1000 + i)])),
+                    raw_deflate(b'text ' * 500) + r.randbytes(40))[i % 5]
+            jobs.append(self.job(str(i), data))
+        again = [(jobs[i][0], f'again {i}') for i in (2, 3)]   # a second job for a file spends what the first left
+        def scan(width, **limits):
+            one, here = prepare_split.PrepareScan(None, width, None), []
+            batch = one.batch
+            with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(sys, 'argv', ['split', str(self.tmp)]), mock.patch.multiple(unmarked, **limits), \
+                 mock.patch.object(split_config, 'PREPARE_SCAN', one), mock.patch.object(one, 'batch', lambda j, *a: here.extend(j) or batch(j, *a)), unmarked.search() as split:
+                with one.file_workers(jobs, None, {}) or scan_pool.InProcess(split_config._pool_init, (None, {})) as ex:
+                    results = scan_pool.pooled(ex, jobs + again, 142, chunk=16)
+                spent = {p: {k: v for k, v in vars(b).items() if isinstance(v, int)} for p, b in split.files.items()}
+                return results, {k: getattr(split, k) for k in unmarked.SHARED}, spent, here
+        for limits in ({'SEARCH_TRIES': unmarked.SEARCH_TRIES}, {'SEARCH_TRIES': 60}, {'SEARCH_INPUT': 20000}, {'SEARCH_BYTES': unmarked.FILE_BYTES + 60000}, {'SEARCH_BYTES': 60000}, {'SEARCH_PROGRAMS': 31}, {'SEARCH_RECORD_BYTES': 90000}, {'SEARCH_FILES': 30}):
+            with self.subTest(**limits):
+                expected, left, files, _ = scan(1, **limits)
+                results, now, spent, here = scan(2, **limits)
+                self.assertTrue(results == expected)   # a difference would print every shader
+                self.assertEqual((now, spent), (left, files))
+                if limits == {'SEARCH_TRIES': unmarked.SEARCH_TRIES}: self.assertEqual(here, again)   # the main interpreter scans no other file
+                elif limits.get('SEARCH_BYTES', 0) < unmarked.FILE_BYTES: self.assertTrue(any(isinstance(x[3], tuple) and 'search' in x[3][1] for x in results))
+
     def test_exhausted_probe_budget_is_unreadable(self):
         job = self.job('packed', raw_deflate(g.record(Unmarked.ONE)))
         with mock.patch.object(unmarked, 'FILE_TRIES', 0):

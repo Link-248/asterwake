@@ -89,6 +89,29 @@ class Workers(unittest.TestCase):
         for fast in (False, True):
             with self.subTest(fast=fast): self.check_file_progress(fast)
 
+    def test_large_files_go_to_as_many_workers_as_there_is_memory_for(self):
+        data = Path(self.files[0][0]).read_bytes()
+        for i in (3, 9, 20):
+            path = Path(self.files[i][0]).with_suffix('.big')
+            path.write_bytes(data + bytes((2 << 20) + i))
+            self.files[i] = str(path), path.name
+        self.files.pop()
+        expected, _, _ = self.scan(1)
+        gib, starts, batch = 1 << 30, [], prepare_split.PrepareScan.batch
+        class Pool(prepare_split.concurrent.futures.InterpreterPoolExecutor):
+            def __init__(self, n, **k): starts.append(n); super().__init__(n, **k)
+            def submit(self, f, jobs, ahead): asked.append(ahead); return super().submit(f, jobs, ahead)
+        # Memory unknown (a PC), plenty, none for two large files, and short from the start.
+        for free, pools, here in ((None, [2, 2], 0), (12 * gib, [2, 2], 0), (4 * gib, [2], 3), (gib, [2], 3)):
+            starts.clear(); asked, left = [], []
+            with self.subTest(free=free), patch.dict(os.environ, DM_SPLIT_LARGE=str(8 << 20)), patch.object(split_config, 'WORKER_FILE', 2 << 20), \
+                 patch.object(prepare_split, 'free_memory', lambda free=free: free), patch.object(prepare_split.concurrent.futures, 'InterpreterPoolExecutor', Pool), \
+                 patch.object(prepare_split.PrepareScan, 'batch', lambda scan, jobs, *a, left=left: left.extend(jobs) or batch(scan, jobs, *a)):
+                many, _, _ = self.scan(2)
+                self.assertTrue(many == expected)   # whatever the memory
+                self.assertEqual((starts, len(left)), (pools, here))
+                self.assertEqual(set(asked), {free != gib})
+
     def test_worker_handoff_saves_the_first_large_file_before_the_second(self):
         files = list(self.files)
         files[2] = files[4] = files.pop()

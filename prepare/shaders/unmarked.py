@@ -1,5 +1,6 @@
 """Last resort for the shader split. A length can name an LZ4 block. The first words of a file can name raw deflate.
-Only a complete decode is offered to the program finder. All trials in a split run in its parent, including retries."""
+Only a complete decode is offered to the program finder. A split spends one allowance in file order. A worker may try a file ahead on
+an allowance of its own; the parent takes that result only if the split's allowance would have given the same one (Search.take)."""
 import contextlib
 import contextvars
 from decomp import FileLimit, Limit, STEP, _CONTINUATION, lz4_append
@@ -26,14 +27,38 @@ SEARCH_PROGRAMS, SEARCH_RECORD_BYTES = 65536, 128 << 20
 # One bytearray per stream. A repeating LZ4 match can briefly hold its pattern, repetitions and a slice.
 MAX_WORK_BYTES = FILE_BYTES + (1 << WINDOW_LOG) + 4 * STEP
 MAX_FILE_PAYLOAD = MAX_WORK_BYTES + FILE_RECORD_BYTES
-MAX_SEARCH_PAYLOAD = MAX_WORK_BYTES + SEARCH_RECORD_BYTES   # trials run one at a time
+MAX_SEARCH_PAYLOAD = MAX_WORK_BYTES + SEARCH_RECORD_BYTES   # trials run one at a time in each interpreter
+SHARED = 'left', 'tries', 'input', 'programs', 'records'   # what a file spends of the split's allowance
 
 
 class Search:
-    def __init__(self):
+    def __init__(self, ahead=False):
+        self.ahead, self.tried = ahead, False   # one file in a worker, and whether it needed a trial
         self.left, self.tries, self.input = SEARCH_BYTES, SEARCH_TRIES, SEARCH_INPUT
         self.programs, self.records = SEARCH_PROGRAMS, SEARCH_RECORD_BYTES
         self.files = {}
+
+    def spent(self, path):
+        """In a worker, after its file → (what the trials spent, the file's own counters or None), or None without a trial"""
+        if not self.tried: return None
+        full, file = Search(), self.files.get(path)
+        return {k: getattr(full, k) - getattr(self, k) for k in SHARED}, file and {k: v for k, v in vars(file).items() if isinstance(v, int)}
+
+    def fits(self, spent):
+        """Whether trials that spent this much never met a limit of the split. An output limit is passed to the decoder, so a whole file's must be left."""
+        return self.left >= FILE_BYTES and all(getattr(self, k) > spent.get(k, 0) for k in SHARED)
+
+    def spend(self, spent):
+        for k, n in spent.items(): setattr(self, k, getattr(self, k) - n)
+
+    def take(self, path, spent, file):
+        """Spend what a worker's trials of a file spent → False when the file must be scanned here instead"""
+        if path in self.files or len(self.files) >= SEARCH_FILES or not self.fits(spent): return False
+        self.spend(spent)
+        if file:
+            budget = self.files[path] = Budget()
+            vars(budget).update(file, search=self)
+        return True
 
 
 _search = contextvars.ContextVar('unmarked_search', default=None)
@@ -41,17 +66,29 @@ _file = contextvars.ContextVar('unmarked_file', default=None)
 
 
 @contextlib.contextmanager
-def search():
-    """A split, including its main, targeted pass, full pass and any decoder retry."""
+def search(ahead=False):
+    """A split, including its main, targeted pass, full pass and any decoder retry; or one file a worker tries ahead."""
     if _search.get() is not None:
         yield _search.get()
         return
-    budget = Search()
+    budget = Search(ahead)
     token = _search.set(budget)
     try: yield budget
     finally:
         budget.files.clear()
         _search.reset(token)
+
+
+def split_search():
+    return _search.get() or Search()
+
+
+def try_ahead():
+    """Whether a trial may run in this worker"""
+    split = _search.get()
+    if not split or not split.ahead: return False
+    split.tried = True
+    return True
 
 
 def current():
@@ -69,7 +106,7 @@ class Budget:
     """A file, including every part its reader hands over and a whole-file retry."""
     def __init__(self, path=None):
         self.path = path
-        self.search = _search.get() or Search()
+        self.search = split_search()
         self.stream = STREAM_BYTES
         self.left, self.tries, self.input = FILE_BYTES, FILE_TRIES, FILE_INPUT
         self.look, self.marks, self.lengths = FILE_LOOK, FILE_MARKS, FILE_LENGTHS

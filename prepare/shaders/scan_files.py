@@ -117,7 +117,7 @@ def scan_open(args, ext, stream):
     path, rel = args[:2]
     # Before any reader: a pack of materials is mapped and small in memory, but what is found in it is not (Metroid Prime 4's DuplicateData.pak gives 1.3 GB, which a worker
     # hands over in copies; four such packs at once filled the phone's preparation, 4.7 GB)
-    if split_config.IN_WORKER and len(args) == 2 and os.path.getsize(path) >= min(split_config.LARGE_FILE, split_config.WORKER_FILE): raise ForParent
+    if split_config.IN_WORKER and len(args) == 2 and os.path.getsize(path) >= min(split_config.LARGE_FILE, split_config.WORKER_LARGEST): raise ForParent
     head = stream.read(16)
     if len(args) > 2: stream.close()   # archive ranges have their own readers
     found = Shaders(); trees = {}

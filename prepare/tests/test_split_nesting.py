@@ -1,5 +1,6 @@
 """shader_split: the budgets of archives in archives (scan_blob, NEST). A Yaz0 member that expands is not overlap (GitHub issue #640: Mario Kart 8 Deluxe's UI/<lang>/race.sarc,
 one layout archive that expands 9 times, was left out), while members that overlap and Yaz0 members that expand without end are still stopped early. No game files needed."""
+import random
 import struct
 import sys
 import time
@@ -66,6 +67,26 @@ class Nesting(unittest.TestCase):
                 try: shader_blob.scan_blob(d, '/fanout', [])
                 finally: calls.append(m.call_count)
         self.assertLess(calls[0], 200)
+
+    def test_yaz0_groups_of_every_kind(self):
+        r = random.Random(1)
+        body, raw, ends = bytearray(), bytearray(), []
+        for i in range(600):   # every group header, then random ones
+            flags = i if i < 256 else r.randrange(256)
+            if not raw: flags |= 0x80
+            body.append(flags)
+            for bit in range(7, -1, -1):
+                if flags >> bit & 1: raw.append(r.randrange(256)); body.append(raw[-1]); continue
+                far, n = r.randint(1, min(len(raw), 0x1000)), r.choice((3, 17, 18, 0x111))
+                body += (far - 1 | (n - 2 << 12 if n < 18 else 0)).to_bytes(2, 'big') + (bytes([n - 18]) if n > 17 else b'')
+                for _ in range(n): raw.append(raw[-far])
+            ends.append(len(body))
+        def packed(body, n): return b'Yaz0' + n.to_bytes(4, 'big') + bytes(8) + body
+        self.assertEqual(decomp.yaz0(packed(body, len(raw))), raw)
+        for n in (1, 7, len(raw) // 2, len(raw) - 5): self.assertEqual(decomp.yaz0(packed(body, n)), raw[:n])
+        for end in (1, 40, ends[300], len(body) - 1):
+            with self.assertRaisesRegex(ValueError, 'the Yaz0 stream ends at'): decomp.yaz0(packed(body[:end], len(raw)))
+        with self.assertRaisesRegex(ValueError, 'reaches 0x1 bytes before the start'): decomp.yaz0(packed(bytes(40), 0x4000))
 
     def test_yaz0_expansion_is_charged_before_it_is_decoded(self):
         # one member, no overlap, that expands about 87 times: the second budget stops it from its header, without decoding it

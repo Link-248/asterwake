@@ -128,7 +128,7 @@ def gen_index(d):
 
 def gen_indexed(d, ranges, label, budget, charged=()):
     """Every extent must agree with the control and the program header. The whole pair of stages passes or neither does."""
-    if split_config.IN_WORKER or _PROBE_WORKER.get(): raise ForParent
+    if (split_config.IN_WORKER or _PROBE_WORKER.get()) and not unmarked.try_ahead(): raise ForParent
     if budget.short: return []
     view, out = memoryview(d), []
     controls = {c for c, *_ in ranges}
@@ -518,7 +518,7 @@ def gen_unmarked(d, label, state, depth, marks, nested=False):
     if budget.short or len(d) < 16: return
     budget.left = min(budget.left, max(0, state.left))
     def trial(at):
-        if split_config.IN_WORKER or _PROBE_WORKER.get(): raise ForParent
+        if (split_config.IN_WORKER or _PROBE_WORKER.get()) and not unmarked.try_ahead(): raise ForParent
         if depth >= GEN_NEST: raise unmarked.Limit(f'streams nested more than {GEN_NEST} deep')
         return f'{label}@{at:#x}'
 
