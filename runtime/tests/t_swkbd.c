@@ -21,6 +21,7 @@ static const char *g_second; // the reply from the second box on (NULL: the firs
 static const char *g_reply; static int g_ret, g_called; static char g_title[256], g_init[256]; static int g_max;
 static int stub(const char *t, const char *s, const char *g, const char *i, int m, char *o, int c) {
     (void)g; if (g_called++ && g_second) g_reply = g_second; snprintf(g_sub, sizeof g_sub, "%s", s); g_kind = g_swkbd_kind; snprintf(g_title, sizeof g_title, "%s", t); snprintf(g_init, sizeof g_init, "%s", i); g_max = m;
+    if (g_called > 3) return 0;   // cancel a repeating question so the test can report it
     if (g_ret > 0) snprintf(o, c, "%s", g_reply);
     return g_ret;
 }
@@ -51,13 +52,13 @@ static int bytes_eq(const uint8_t *want, size_t n) {   // the first n bytes equa
     return 1;
 }
 
-// The game's text check: refuses "bad" with a message, asks about "odd", refuses "shh" silently; the text comes in the String with its byte count
+// The game's text check refuses "bad" with a message, asks about "odd" or clearing the field and refuses "shh" silently.
 static int g_checked;
 static int check(void *msg, uint64_t *n, void *s_) {
     struct { char *p; uint64_t n; } *s = s_; g_checked++;
     CHECK(s->n == strlen(s->p), "the check got %llu bytes for '%s'", (unsigned long long)s->n, s->p);
     if (!strcmp(s->p, "bad")) { strcpy(msg, "taken"); *n = 5; return 1; }
-    if (!strcmp(s->p, "odd")) { strcpy(msg, "sure?"); *n = 5; return 2; }
+    if (!s->n || !strcmp(s->p, "odd")) { strcpy(msg, "sure?"); *n = 5; return 2; }
     return !strcmp(s->p, "shh") ? 3 : 0;
 }
 static int check_user(void *msg, uint64_t *n, void *s, void *user) { CHECK(user == work, "user pointer differs"); return check(msg, n, s); }
@@ -195,6 +196,9 @@ int main(void) {
         CHECKED("good", NULL); CHECK(!r && g_called == 1 && g_checked == 1 && !strcmp((char *)sbuf, "good") && str.n == sizeof sbuf, "accepted text: %#x, %d boxes", r, g_called);
         CHECKED("bad", "good"); CHECK(!r && g_called == 2 && !strcmp(g_sub, "taken") && !strcmp(g_init, "bad") && !strcmp((char *)sbuf, "good"), "refused: %d boxes, '%s', from '%s'", g_called, g_sub, g_init);
         CHECKED("odd", NULL); CHECK(!r && g_called == 2 && !strcmp(g_sub, "sure?") && !strcmp((char *)sbuf, "odd"), "asked, then confirmed: %d boxes, '%s'", g_called, g_sub);
+        CHECKED("", NULL); CHECK(!r && g_called == 2 && g_checked == 2 && !strcmp(g_sub, "sure?") && !g_init[0] && !sbuf[0], "confirm clearing the text: %#x, %d boxes", r, g_called);
+        CHECKED("odd", ""); CHECK(!r && g_called == 3 && !sbuf[0], "ask again after clearing the text: %#x, %d boxes", r, g_called);
+        CHECKED("bad", ""); CHECK(!r && g_called == 3 && !sbuf[0], "confirm clearing a refused answer: %#x, %d boxes", r, g_called);
         CHECKED("shh", "good"); CHECK(!r && g_called == 2 && !g_sub[0], "refused silently: %d boxes, '%s'", g_called, g_sub);
         setenv("DM_KBD", "bad", 1); CHECKED("", NULL); CHECK(r == 0x29F, "DM_KBD's refused text: %#x", r); unsetenv("DM_KBD");
     }

@@ -128,18 +128,19 @@ Result swkbd_show(void *out, const void *arg_, swkbd_input_fn input) {
     uint32_t type, password, form; uint16_t left, right; memcpy(&type, arg + ARG_TYPE, 4); memcpy(&password, arg + ARG_PASSWORD, 4); memcpy(&form, arg + ARG_FORM, 4); memcpy(&left, arg + ARG_LEFT_KEY, 2); memcpy(&right, arg + ARG_RIGHT_KEY, 2);
     // ponytail: the default preset allows line breaks even for names; a box of 32 characters or fewer stays one line, so Enter confirms it
     int kind = swkbd_kind(type, password, arg[ARG_RETURN] && form == 1 && (maxlen <= 0 || maxlen > 32), left, right), r;
-    static uint16_t u16[1003]; static char msg[0x7d4 * 3 + 1], asked[sizeof text]; size_t n = 0; asked[0] = 0; const char *from = init, *note = sub;   // off the guest stack, as text
+    static uint16_t u16[1003]; static char msg[0x7d4 * 3 + 1], retry[sizeof text]; size_t n = 0; const char *from = init, *note = sub;   // off the guest stack, as text
+    bool confirming = false;   // The game can ask for confirmation even when the player cleared the field.
     for (;;) {
         g_swkbd_kind = kind;
         r = script ? (snprintf(text, sizeof text, "%s", script), 1) : (g_swkbd_min_chars = minlen > 0 ? minlen : -1, input(title, note, guide, from, maxlen > 0 ? maxlen : 0, text, sizeof text));
         if (r <= 0) break;
         n = swkbd_u8_to_u16(text, maxlen > 0 ? (size_t)maxlen : 1002, u16, 1003);   // truncate to the character limit (counted in UTF-16 units)
         int c = swkbd_check(out, arg, sdk, work_off, u16, n, msg, sizeof msg);
-        if (c == CHECK_OK || (c == CHECK_ASK && asked[0] && !strcmp(asked, text))) break;
+        if (c == CHECK_OK || (c == CHECK_ASK && confirming && !strcmp(from, text))) break;
         if (script) { r = 0; break; }   // the same text would be refused for ever
         // Refused: the box comes back with the text and the game's message. A question is answered the same way: OK on the same text again is a yes, changing it or Cancel a no
-        snprintf(init, sizeof init, "%s", text); from = init; note = msg[0] ? msg : sub;
-        snprintf(asked, sizeof asked, "%s", c == CHECK_ASK ? text : "");
+        snprintf(retry, sizeof retry, "%s", text); from = retry; note = msg[0] ? msg : sub;
+        confirming = c == CHECK_ASK;
     }
     g_swkbd_kind = 0;
     g_swkbd_numeric_max = -1;   // the numeric box mark applies to this one time only
