@@ -72,7 +72,16 @@ static VkDeviceSize view_align(uint32_t bpb) {
 }
 VkBufferView vka_tbuf_view(int id, int writes) {
     int mode = tbuf_mode(); if (!mode || (writes && mode == 2)) return VK_NULL_HANDLE;
-    tb_t t; if (!tb_of(id, &t)) return VK_NULL_HANDLE;
+    tb_t t = {.id = id};
+    if (!vka_tex_id_buffer(id, &t.addr, &t.elems, &t.format) || !t.elems) return VK_NULL_HANDLE;
+    VkFormatFeatureFlags features = vka_texel_format(t.format, &t.f);
+    VkFormatFeatureFlags need = writes ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;
+    if (!(features & need)) {
+        static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)
+            VRED("buffer texture ID %d: NVN format %#x (VkFormat %d) is not a %s texel buffer format on this device: not bound", id, t.format, t.f.vk, writes ? "storage" : "uniform");
+        return VK_NULL_HANDLE;
+    }
+    t.bytes = (uint64_t)t.elems * t.f.bpb;
     uint64_t max = V.props.limits.maxTexelBufferElements, n = t.elems < max ? t.elems : max;
     if (n < t.elems) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 4) VRED("buffer texture ID %d: %u elements, the device's texel buffers hold %llu: the rest reads as zero", id, t.elems, (unsigned long long)max); }
     VkDeviceSize range = (VkDeviceSize)n * t.f.bpb, off = 0; VkBuffer buf = VK_NULL_HANDLE;
@@ -85,13 +94,6 @@ VkBufferView vka_tbuf_view(int id, int writes) {
     }
     if ((t.format >= NVN_FORMAT_RGBX8 && t.format <= NVN_FORMAT_RGBX32I) || t.format == NVN_FORMAT_BGRX8) VRED_ONCE("buffer texture of format %#x, which has no alpha: a shader that reads its alpha gets the stored bits, not 1", t.format);   // (Vulkan's buffer views have no swizzle)
     VkFormat fmt = t.f.vk;   // (an sRGB format's raw twin: a texel buffer has no sRGB decode)
-    VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fmt, &fp);
-    VkFormatFeatureFlags need = writes ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;
-    if (!(fp.bufferFeatures & need)) {
-        static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)
-            VRED("buffer texture ID %d: VkFormat %d is not a %s texel buffer format on this device: not bound", id, fmt, writes ? "storage" : "uniform");
-        return VK_NULL_HANDLE;
-    }
     if (writes) vka_tex_gw_opaque(t.addr, range);   // the shader may store into the memory: images over it are uploaded again (vka_tex.c)
     uint64_t now = vka_frame();
     pthread_mutex_lock(&g_mu);

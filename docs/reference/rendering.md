@@ -129,6 +129,12 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 - **Symptom:** with `DM_VK_ID_LOG` covering a buffer texture the replay crashes in `write_tex` when the pool gets its first filled view.
 - **Cause:** a buffer copy has its own view in `vka_tbuf.c`. The slot log read the serial and upload state through a missing `vka_img`.
 - **Fix:** identify the buffer copy by the registered texture serial. The ordinary image log still includes upload state.
+### Texel buffers on a device without images of that format
+
+- **Symptom:** A shader fetches zeros from a buffer of three-component vectors even on a device with texel buffer support for the format.
+- **Cause:** `vka_tbuf_view` first checked the optimal image features. Vulkan reports texel buffer features separately. A format can support a direct `VkBufferView` and no image.
+- **Fix:** `vka_texel_format` keeps the raw colour format and buffer features per NVN format. A buffer-only format needs both texel usages of the placed segment. The copied 1D and 2D images still need image support.
+- **Check:** `prepare/tests/vka_replay/texel.c` binds a 12-byte RGB32F texel for reading and writing, checks the written range and rejects the same format for an image.
 
 ### More buffer textures read as images in a frame than the list kept (Android)
 

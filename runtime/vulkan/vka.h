@@ -397,11 +397,11 @@ uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan mem
 typedef struct {
     VkFormat vk;           // the image's own format (8-bit sRGB formats are stored as their UNORM twin: the present and copies move raw bytes, views add the sRGB decode)
     VkFormat view;         // the format views and clears use
-    uint8_t kind;          // 0 float / unorm / snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil
-    uint8_t srgb;          // stored as UNORM, cleared with an sRGB-encoded colour
+    uint8_t kind, srgb;    // 0 float / unorm / snorm, 1 uint, 2 sint, 3 depth, 4 stencil, 5 depth-stencil. sRGB is stored as UNORM.
     uint8_t bpb, bw, bh;
 } vka_fmt;
 int vka_fmt_of(int nvn_format, vka_fmt *f);         // 0 = no Vulkan format (logged once per format)
+VkFormatFeatureFlags vka_texel_format(int nf, vka_fmt *f);   // direct buffer views, independent of image support
 // An image's memory (vka_imgmem.c): space in a shared block (blk, at off, units of 256 bytes) or a dedicated allocation (blk NULL, off 0); size = its memory requirements' size
 // z: zero-shared memory (vka_imem_bind_zero; dm is the shared allocation, freed with its last image). zb (with z, no dm): every piece bound to one block of zeros (vks_zero), size its address space
 typedef struct { VkDeviceMemory dm; uint64_t off, size; void *blk; uint32_t units, align_units; int z; uint32_t spare; struct vks_img *zb; } vka_imem;   // spare: the memory type + 1 of a dedicated allocation that may hold another image later (0: freed with this one)

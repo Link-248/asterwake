@@ -2075,6 +2075,9 @@ int main(void) {
     def test_buffer_image_numeric_class(self):
         run_replay("tbuf", "numeric")
 
+    def test_texel_buffer_without_image_support(self):
+        run_replay("texel", sources=(DM / 'runtime/gpu/nvn_tex.c',))
+
     def test_buffer_images_drop_move_and_limits(self):
         run_replay("tbuf", "limits")
 

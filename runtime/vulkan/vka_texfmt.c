@@ -76,6 +76,39 @@ VkFormatFeatureFlags feats(VkFormat f) {
     pthread_mutex_unlock(&mu);
     return p.optimalTilingFeatures;
 }
+// A direct buffer view needs the raw texel format and bufferFeatures.
+// Its format may have no optimal image features at all. Keep the result
+// per NVN format so repeated bindings do not query the driver.
+VkFormatFeatureFlags vka_texel_format(int nf, vka_fmt *o) {
+    typedef struct { vka_fmt fmt; VkFormatFeatureFlags features; } entry;
+    static entry memo[512];
+    static _Atomic uint8_t state[512];
+    *o = (vka_fmt){0};
+    if ((unsigned)nf >= 512) return 0;
+    if (atomic_load_explicit(&state[nf], memory_order_acquire) == 2) {
+        *o = memo[nf].fmt;
+        return memo[nf].features;
+    }
+    fmt_ent e = fmt_ent_of(nf);
+    int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
+    VkFormatProperties p = {0};
+    if (e.vk && bpb && bw == 1 && bh == 1 && e.kind < 3) {
+        *o = (vka_fmt){e.vk, e.vk, e.kind, 0, (uint8_t)bpb, 1, 1};
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, e.vk, &p);
+        // seg_buffer carries both texel usages and the view inherits them.
+        // Admit a buffer-only format only when both are advertised.
+        VkFormatFeatureFlags both = VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT | VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT;
+        if (!(p.optimalTilingFeatures & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) &&
+            (p.bufferFeatures & both) != both) p.bufferFeatures = 0;
+    }
+    uint8_t empty = 0;
+    if (atomic_compare_exchange_strong(&state[nf], &empty, 1)) {
+        memo[nf] = (entry){*o, p.bufferFeatures};
+        atomic_store_explicit(&state[nf], 2, memory_order_release);
+    }
+    return p.bufferFeatures;
+}
+
 static int fmt_of_slow(int nf, vka_fmt *o);
 // By NVN format, answered once (the draws ask for every target and texture view: ~3% of the replay thread in format lookups and the feature cache's lock)
 int vka_fmt_of(int nf, vka_fmt *o) {
