@@ -695,6 +695,11 @@
     <string name="game_save_copied_to_app">Dein Spielstand wurde in den Speicher der App kopiert (%1$s). Der alte Ordner %2$s bleibt unverändert.</string>
     <string name="err_save_record">Der Spielstand in %1$s konnte nicht registriert werden.</string>
     <string name="game_save_copy_failed">Dein Spielstand konnte nicht in den Speicher der App kopiert werden (%1$s). Dieser Start spielt ihn dort, wo er liegt: %2$s.</string>
+    <string name="game_driver_device">Der gewählte Treiber hat den Grafikchip nicht erkannt. Das Spiel verwendet %1$s.</string>
+    <string name="game_driver_load">Der gewählte Grafiktreiber konnte nicht geladen werden. Das Spiel verwendet %1$s.</string>
+    <string name="game_driver_stopped">Der gewählte Grafiktreiber wurde beim Start beendet. Das Spiel verwendet %1$s.</string>
+    <string name="game_driver_missing_feature">Dem gewählten Grafiktreiber fehlt eine für das Spiel nötige Funktion. Das Spiel verwendet %1$s.</string>
+    <string name="game_driver_none">Keiner der installierten Grafiktreiber kann dieses Spiel starten. Suche nach Updates für das System oder den Grafiktreiber.</string>
     <string name="game_name_checking_gpu">%1$s: Die GPU dieses Handys wird geprüft…</string>
     <string name="game_details_also_in_readiness">Details stehen auch unter Einstellungen › Läuft es auf diesem Handy?.</string>
     <string name="game_name_starting">%1$s: wird gestartet…</string>

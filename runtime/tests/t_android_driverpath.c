@@ -1,6 +1,8 @@
 // Whether a custom GPU driver is what runs (runtime/vulkan/vka_driverpath.h; vka_driver.c vka_driver_mapped, vka_dev.c's [RED] line): the lines of /proc/self/maps
 // that map the custom driver's library, and the ones that must not count (the system's driver of the same file name, another driver folder, a name that only ends alike)
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
 #include <string.h>
 #include "vulkan/vka_driverpath.h"
 
@@ -8,7 +10,47 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static int maps(const char *line, const char *folder, const char *name) { return vkdp_line_maps(line, strlen(line), folder, name); }
 
+static int opens;
+static void *load(void) { static char handles[5]; return &handles[opens++]; }
+
+static void check_loader(void) {
+    vkdp_loader s = {0};
+    void *first = vkdp_open(&s, "custom", "1", load);
+    CHECK(first == vkdp_open(&s, "custom", "1", load) && opens == 1, "checked driver reopened");
+    void *system = vkdp_open(&s, "system", "1", load);
+    CHECK(first != system && system == vkdp_open(&s, NULL, "1", load) && opens == 2, "failed driver reused for the system");
+    void *another = vkdp_open(&s, "another", "1", load);
+    CHECK(system != another && opens == 3, "another candidate opened the same loader");
+    CHECK(another != vkdp_open(&s, "another", "2", load) && opens == 4, "a package update reused the old loader");
+}
+
+static void check_death(void) {
+    const char *tmp = getenv("TMPDIR");
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", tmp ? tmp : ".", "vkload-XXXXXX");
+    int fd = mkstemp(path);
+    CHECK(fd >= 0, "no temporary file");
+    if (fd < 0) return;
+    close(fd);
+    pid_t pid = fork();
+    if (!pid) _exit(vkdp_begin(path) < 0);   // process ends inside startup with no cleanup
+    int status;
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && status == 0, "driver child");
+    fd = open(path, O_RDONLY);
+    char c;
+    CHECK(fd >= 0 && read(fd, &c, 1) == 1 && c == '+', "lost driver death");
+    close(fd);
+    vkdp_finish(vkdp_begin(path), path, 0);
+    fd = open(path, O_RDONLY);
+    CHECK(fd >= 0 && read(fd, &c, 1) == 1 && c == '!', "lost explicit device failure");
+    close(fd);
+    vkdp_finish(vkdp_begin(path), path, 1);
+    CHECK(access(path, F_OK) != 0, "successful device still has a marker");
+}
+
 int main(void) {
+    check_loader();
+    check_death();
     char f[64];
     vkdp_last("/data/user/0/dev.bananative.android/files/gpu_drivers/Qualcomm_Adreno_842.8/", f, sizeof f);
     CHECK(!strcmp(f, "Qualcomm_Adreno_842.8"), "the folder's last component, trailing slash ignored: %s", f);

@@ -147,8 +147,7 @@ static int init_once(void) {
     { extern int nx_linux_vk_instance_exts(const char **out, int max); niext = (uint32_t)nx_linux_vk_instance_exts(iext, 4); V.has_android_surface = niext > 0; }
 #endif
     free(ie);
-    const char *layer = "VK_LAYER_KHRONOS_validation"; uint32_t nlayer = 0;
-    const char *ve = getenv("DM_VK_VALIDATE");
+    const char *layer = "VK_LAYER_KHRONOS_validation", *ve = getenv("DM_VK_VALIDATE"); uint32_t nlayer = 0;
     if (ve && atoi(ve)) {
         uint32_t nl = 0; vk.vkEnumerateInstanceLayerProperties(&nl, NULL); VkLayerProperties *lp = calloc(nl ? nl : 1, sizeof *lp); vk.vkEnumerateInstanceLayerProperties(&nl, lp);
         for (uint32_t i = 0; i < nl; i++) if (!strcmp(lp[i].layerName, layer)) nlayer = 1;
@@ -159,7 +158,7 @@ static int init_once(void) {
                                 .enabledLayerCount = nlayer, .ppEnabledLayerNames = &layer};
     const VkAllocationCallbacks *vka_hostmem_callbacks(void);   // DM_VK_HOSTMEM=1: the driver's host memory counted (vka_hostmem.c); NULL otherwise
     VkResult r = vk.vkCreateInstance(&ici, vka_hostmem_callbacks(), &V.inst);
-    if (r) { VRED("vkCreateInstance %d", r); return 0; }
+    if (r) { if (r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY) vka_driver_finish(1); VRED("vkCreateInstance %d", r); return 0; }
 #define I(f) vk.f = (PFN_##f)vk.vkGetInstanceProcAddr(V.inst, #f);
     VKA_INSTANCE_FNS(I)
 #undef I
@@ -170,7 +169,7 @@ static int init_once(void) {
     if (V.props.apiVersion < VK_API_VERSION_1_3) { VRED("device %s is Vulkan %u.%u: the replay needs 1.3", V.props.deviceName, VK_API_VERSION_MAJOR(V.props.apiVersion), VK_API_VERSION_MINOR(V.props.apiVersion)); return 0; }
     uint32_t nq = 0; vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &nq, NULL);
     VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp); vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &nq, qp);
-    V.qf = UINT32_MAX; for (uint32_t i = 0; i < nq && V.qf == UINT32_MAX; i++) if ((qp[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) V.qf = i;
+    V.qf = vka_graphics_queue(qp, nq);
     { VkPhysicalDeviceFeatures pf; vk.vkGetPhysicalDeviceFeatures(V.pd, &pf); const VkPhysicalDeviceSparseProperties *sp = &V.props.sparseProperties;   // sparse residency: for sparse NVN
       VLOGQ(dev, "sparse: binding %d, residency buffer %d image2D %d image3D %d aliased %d, standard 2D block shape %d, non-resident strict %d, address space %llu MiB, sparse binding on queue family %u: %s; "
            "buffer / image granularity %llu",   // pools' textures (docs/reference/nvn-objects.md "Sparse texture arrays made at their full size")
@@ -205,8 +204,13 @@ static int init_once(void) {
     if (swap) dext[ndext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (map2) dext[ndext++] = VK_KHR_MAP_MEMORY_2_EXTENSION_NAME;
     if (placed) dext[ndext++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;
-    int x_fd = has_ext(de, nde, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+    int x_fd = has_ext(de, nde, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT : 0;
     if (x_fd) dext[ndext++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+    const char *dma = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+    if (x_fd && has_ext(de, nde, dma)) { dext[ndext++] = dma; x_fd |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT; }
+    const char *e_ahb = "VK_ANDROID_external_memory_android_hardware_buffer", *e_foreign = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;   // guest memory in shared buffers (vka_ahb_alias.c)
+    int x_ahb = has_ext(de, nde, e_ahb) && has_ext(de, nde, e_foreign);   // any driver can reject an advertised placed remap
+    if (x_ahb) dext[ndext++] = e_ahb, dext[ndext++] = e_foreign;
     if (V.display_timing) dext[ndext++] = VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME;
     // The draw path (vka_draw.c): each one optional, with a fallback when absent
     int x_mask = has_ext(de, nde, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
@@ -322,46 +326,38 @@ static int init_once(void) {
     const char *fg_engine = getenv("DM_FG_ENGINE");
     if ((VKA_ENV("DM_VK_FSR4_NPU", 0) && VKA_ENV("DM_VK_FSR4_AHB", 1)) ||
         (fg_engine && !strcmp(fg_engine, "fsr4"))) {
-        const char *ahb = "VK_ANDROID_external_memory_android_hardware_buffer";
-        const char *foreign = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
         PFN_vkGetPhysicalDeviceExternalBufferProperties query = (PFN_vkGetPhysicalDeviceExternalBufferProperties)
             vk.vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceExternalBufferProperties");
         VkPhysicalDeviceExternalBufferInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO,
             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
         VkExternalBufferProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
-        int advertised = has_ext(de, nde, ahb) && has_ext(de, nde, foreign);
-        if (advertised && query) query(V.pd, &info, &props);
+        if (x_ahb && query) query(V.pd, &info, &props);
         VkExternalMemoryProperties p = props.externalMemoryProperties;
         // Both slots share one allocation, which rules out dedicated imports.
         if ((p.compatibleHandleTypes & info.handleType) &&
             (p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) &&
             !(p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT)) {
-            dext[ndext++] = ahb;
-            dext[ndext++] = foreign;
             V.fsr_ahb = 1;
         }
         VLOG("FSR4 AHB | extensions %d features 0x%x compatible 0x%x enabled %d",
-             advertised, p.externalMemoryFeatures, p.compatibleHandleTypes, V.fsr_ahb);
+             x_ahb, p.externalMemoryFeatures, p.compatibleHandleTypes, V.fsr_ahb);
     }
 #endif
 #ifdef NX_HEXAGON
     V.motion_dmabuf = 0;
     if (VKA_ENV("DM_LSFG_NPU", 0) && VKA_ENV("DM_LSFG_NPU_ASYNC", 0) && VKA_ENV("DM_LSFG_NPU_SHARED", 0)) {
-        const char *dma = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
-        const char *foreign = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
         PFN_vkGetPhysicalDeviceExternalBufferProperties query = (PFN_vkGetPhysicalDeviceExternalBufferProperties)
             vk.vkGetInstanceProcAddr(V.inst, "vkGetPhysicalDeviceExternalBufferProperties");
         VkPhysicalDeviceExternalBufferInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO,
             .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
         VkExternalBufferProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
-        if (x_fd && query && has_ext(de, nde, dma) && has_ext(de, nde, foreign)) query(V.pd, &info, &props);
+        if ((x_fd & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) && query && has_ext(de, nde, e_foreign)) query(V.pd, &info, &props);
         VkExternalMemoryProperties p = props.externalMemoryProperties;
         if ((p.compatibleHandleTypes & info.handleType) && (p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT)
             && !(p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT)) {
-            dext[ndext++] = dma;
-            if (!V.fsr_ahb) dext[ndext++] = foreign;
+            if (!V.fsr_ahb && !x_ahb) dext[ndext++] = e_foreign;
             V.motion_dmabuf = 1;
         }
         VLOG("LSFG DSP DMA-BUF: import support %d", V.motion_dmabuf);
@@ -369,7 +365,6 @@ static int init_once(void) {
 #endif
     const int x_db = has_ext(de, nde, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);   // (not switched on: only its sizes are read, below)
     free(de);
-
     // Every feature the device has, but robustness and capture-replay (they cost and nothing needs them); the shader side takes what it needs from the same device
     static VkPhysicalDeviceMapMemoryPlacedFeaturesEXT fmp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
     static VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT fvin = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
@@ -501,7 +496,9 @@ static int init_once(void) {
     qci.queueFamilyIndex = V.qf;
     g_dci = (VkDeviceCreateInfo){VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); V.driver_id = (int)pdr0.driverID; vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
-    if ((r = vk.vkCreateDevice(V.pd, &g_dci, vka_hostmem_callbacks(), &V.dev))) { VRED("vkCreateDevice %d", r); return 0; }
+    r = vk.vkCreateDevice(V.pd, &g_dci, vka_hostmem_callbacks(), &V.dev);
+    vka_driver_finish(!r || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    if (r) { VRED("vkCreateDevice %d", r); return 0; }
 #define D(f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f);
     VKA_DEVICE_FNS(D)
     if (vka_unseen() || vka_importing) { g_submit = vk.vkQueueSubmit; vk.vkQueueSubmit = submit_empty; }
@@ -534,9 +531,9 @@ static int init_once(void) {
         const char *e = getenv("DM_VK_PLACED_PROBE");
         if (!e || strcmp(e, "0")) V.placed = vka_placed_probe();
     }
-    if (!V.placed && x_fd && vka_fd_enabled()) {
-        char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
-        VLOGQ(dev, "exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
+    if (!V.placed && vka_fd_enabled()) {
+        char why[512]; V.fd_alias = vka_alias_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda | V.ray << 1, x_fd, x_ahb, why, sizeof why);
+        VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
     }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
@@ -663,23 +660,22 @@ static int init_once(void) {
     // Background give-backs (DM_VK_UNPLACE_ASYNC, vka_mem.c) run only on the exported alias: with them asked for, the alias goes ahead of a driver's placed maps when it
     // works. On placed maps every give-back ran on the frame (Turnip c5ef4bd: 19 s of long frames in a 12-minute Ocarina route, against 0.4 s on the alias)
     if (placed && V.placed && VKA_ENV("DM_VK_UNPLACE_ASYNC", V.driver_id == VK_DRIVER_ID_MESA_TURNIP) && x_fd && vka_fd_enabled()) {
-        char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
+        char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda | V.ray << 1, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, why, sizeof why);
         VLOGQ(dev, "exported guest memory alias: %s (%s), ahead of placed maps for background give-backs", V.fd_alias ? "on" : "unavailable", why);
         // Placed maps stay on beside it for the memory behind virtual pools, which sparse buffers bind (vka_mem.c place_exported): exported memory is not bound to them
         if (V.fd_alias && !V.sparse_geom) V.placed = V.placed_range = V.unmap_reserve = 0;
     }
     // An advertised placed-map feature can still refuse the guest pools' remaps (vka_remap_probe.h): then the tested exported-memory alias, if it works
     if (placed && V.placed) {
-        char why[160]; V.placed = vka_guest_remap_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);
+        char why[512]; V.placed = vka_guest_remap_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);
         VLOGQ(dev, "guest placed memory: %s", why);
         if (!V.placed) {
             V.placed_range = V.unmap_reserve = 0;
-            if (!V.fd_alias && x_fd && vka_fd_enabled()) { V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why); VLOGQ(dev, "exported guest memory alias: %s (%s)", V.fd_alias ? "on" : "unavailable", why); }
+            if (!V.fd_alias && vka_fd_enabled()) { V.fd_alias = vka_alias_probe(&vk, V.pd, V.dev, V.qf, &V.memp, V.bda | V.ray << 1, x_fd, x_ahb, why, sizeof why); VLOG("exported guest memory alias: %s (%s)", V.fd_alias ? "on" : "unavailable", why); }
         }
     }
     V.upload_type = V.guest_type;
     V.local_type = vka_mem_type(~0u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-
     VkSemaphoreTypeCreateInfo st = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE};
     VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &st};
     if ((r = vk.vkCreateSemaphore(V.dev, &sci, NULL, &V.tl))) { VRED("timeline semaphore %d", r); return 0; }
@@ -709,6 +705,7 @@ int vka_init(void) {
     pthread_mutex_lock(&g_init_mu);
     // With the host's FPCR: the driver compiles at device creation, and the threads it makes here inherit this thread's FPCR (often a game thread's)
     if (!g_state) { uint64_t f = vka_fp_host(NULL); __atomic_store_n(&g_state, init_once() ? 1 : -1, __ATOMIC_RELEASE); 
+        if (g_state < 0) vka_driver_finish(0);
         const char *mb = getenv("DM_VK_MEMU_BENCH"); if (g_state > 0 && mb && atoi(mb) > 0) { void vka_memu_bench(void); vka_memu_bench(); }   // (diagnostic: the GPU is idle here)
         vka_fp_back(f); }
     pthread_mutex_unlock(&g_init_mu);

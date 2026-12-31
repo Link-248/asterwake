@@ -444,7 +444,11 @@ void nxhost_ctrl_button(int what) {
 
 // ---- Motion: ASensorManager on a looper thread of its own ----
 static pthread_mutex_t g_mo_mu = PTHREAD_MUTEX_INITIALIZER;   // start / stop
-static pthread_t g_mo_th; static _Atomic int g_mo_run; static ALooper *_Atomic g_mo_looper; static int g_mo_on;
+static pthread_cond_t g_mo_cv = PTHREAD_COND_INITIALIZER;
+static _Atomic int g_mo_run;
+static int g_mo_up;
+static enum { MOTION_OFF, MOTION_START, MOTION_ACTIVE } g_mo_state;
+static ALooper *g_mo_looper;   // belongs to the persistent sensor thread
 static _Atomic int g_rotation = 1;   // a phone held in landscape, its top to the left, until the launcher says
 void nxhost_motion_sens(float f) { dm_motion_sens(f); }
 void nxhost_motion_rotation(int r) { atomic_store(&g_rotation, r & 3); }
@@ -465,12 +469,7 @@ bool nxhost_input_motion_side(int device, int side, const float acc[3], const fl
     pthread_mutex_unlock(&g_mu);
     return true;
 }
-static void *motion_thread(void *arg) {
-    (void)arg; plat_thread_set_name("dm sensors");
-    // ALLOW_NON_CALLBACKS, not 0: the sensor queue below is added to this looper without a callback, which a looper prepared with 0 refuses ("Looper: Invalid attempt to
-    // set NULL callback but not allowed for this looper" in logcat). The queue then never woke the poll: the thread read the sensors when its 200 ms timeout ran out, so
-    // motion reached the game in bursts five times a second, up to 200 ms late (aiming by gyroscope trailed the hand and moved in steps)
-    ALooper *lp = ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS); atomic_store(&g_mo_looper, lp);
+static void motion_session(ALooper *lp) {
     ASensorManager *m = ASensorManager_getInstanceForPackage("dev.nxnative.host");
     const ASensor *acc = m ? ASensorManager_getDefaultSensor(m, ASENSOR_TYPE_ACCELEROMETER) : NULL, *gyr = m ? ASensorManager_getDefaultSensor(m, ASENSOR_TYPE_GYROSCOPE) : NULL;
     ASensorEventQueue *q = m ? ASensorManager_createEventQueue(m, lp, 1, NULL, NULL) : NULL;
@@ -489,7 +488,7 @@ static void *motion_thread(void *arg) {
     while (atomic_load(&g_mo_run)) {
         ALooper_pollOnce(200, NULL, NULL, NULL);
         ASensorEvent ev[32]; ssize_t n;
-        while (q && (n = ASensorEventQueue_getEvents(q, ev, 32)) > 0) {
+        while (atomic_load(&g_mo_run) && q && (n = ASensorEventQueue_getEvents(q, ev, 32)) > 0) {
           // A sensor event carries the time it was measured (CLOCK_BOOTTIME); off moves it onto the host clock, so events that waited for this thread keep their real
           // spacing: stamped on arrival, events read together were turning counted as none
           struct timespec bt; clock_gettime(CLOCK_BOOTTIME, &bt);
@@ -500,7 +499,7 @@ static void *motion_thread(void *arg) {
                 float g[3] = {-a[0] / 9.80665f, -a[1] / 9.80665f, -a[2] / 9.80665f};
                 uint64_t want = nxin_shake_feed(&sh, g, (uint64_t)ev[i].timestamp) ? DM_BTN_SHAKE : 0;
                 pthread_mutex_lock(&g_mu);
-                if (want != g_shake_btn) { g_shake_btn = want; touch_once(); publish_touch_pad(); }
+                if (atomic_load(&g_mo_run) && want != g_shake_btn) { g_shake_btn = want; touch_once(); publish_touch_pad(); }
                 pthread_mutex_unlock(&g_mu);
             } else if (ev[i].type == ASENSOR_TYPE_GYROSCOPE && have_a) {
                 float acc_s[3], rot_s[3];
@@ -521,28 +520,51 @@ static void *motion_thread(void *arg) {
         }
     }
     if (q) { if (acc) ASensorEventQueue_disableSensor(q, acc); if (gyro) ASensorEventQueue_disableSensor(q, gyr); ASensorManager_destroyEventQueue(m, q); }
-    atomic_store(&g_mo_looper, NULL);
+}
+
+// Sensor registration and teardown call into Android. Keep one owner across pauses. A resume received during
+// teardown records a new session, which can only start once the old event queue is gone.
+static void *motion_thread(void *arg) {
+    (void)arg; plat_thread_set_name("dm sensors");
+    // ALLOW_NON_CALLBACKS, not 0: the sensor queue below is added to this looper without a callback, which a looper prepared with 0 refuses ("Looper: Invalid attempt to
+    // set NULL callback but not allowed for this looper" in logcat). The queue then never woke the poll: the thread read the sensors when its 200 ms timeout ran out, so
+    // motion reached the game in bursts five times a second, up to 200 ms late (aiming by gyroscope trailed the hand and moved in steps)
+    ALooper *lp = ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS);
+    pthread_mutex_lock(&g_mo_mu);
+    g_mo_looper = lp;
+    for (;;) {
+        while (g_mo_state != MOTION_START) pthread_cond_wait(&g_mo_cv, &g_mo_mu);
+        g_mo_state = MOTION_ACTIVE;
+        atomic_store(&g_mo_run, 1);
+        pthread_mutex_unlock(&g_mo_mu);
+        motion_session(lp);
+        pthread_mutex_lock(&g_mo_mu);
+    }
     return NULL;
 }
 bool nxhost_motion_start(void) {
     pthread_mutex_lock(&g_mo_mu);
-    if (!g_mo_on) {
-        atomic_store(&g_mo_run, 1);
-        g_mo_on = !pthread_create(&g_mo_th, NULL, motion_thread, NULL);
+    if (!g_mo_up) {
+        pthread_t t;
+        if (!pthread_create(&t, NULL, motion_thread, NULL)) { pthread_detach(t); g_mo_up = 1; }
     }
-    int on = g_mo_on;
+    if (g_mo_up && g_mo_state == MOTION_OFF) {
+        g_mo_state = MOTION_START;
+        pthread_cond_signal(&g_mo_cv);
+    }
+    int on = g_mo_up;
     pthread_mutex_unlock(&g_mo_mu);
     return on;
 }
 void nxhost_motion_stop(void) {
     pthread_mutex_lock(&g_mo_mu);
-    if (g_mo_on) {
-        atomic_store(&g_mo_run, 0);
-        ALooper *lp = atomic_load(&g_mo_looper); if (lp) ALooper_wake(lp);
-        pthread_join(g_mo_th, NULL); g_mo_on = 0;
-        pthread_mutex_lock(&g_mu); if (g_shake_btn) { g_shake_btn = 0; touch_once(); publish_touch_pad(); } pthread_mutex_unlock(&g_mu);
-    }
+    g_mo_state = MOTION_OFF;
+    atomic_store(&g_mo_run, 0);
+    if (g_mo_looper) ALooper_wake(g_mo_looper);
     pthread_mutex_unlock(&g_mo_mu);
+    pthread_mutex_lock(&g_mu);
+    if (g_shake_btn) { g_shake_btn = 0; touch_once(); publish_touch_pad(); }
+    pthread_mutex_unlock(&g_mu);
 }
 
 // ---- Rumble: the host's snapshots (hle_haptics.h) go to a thread of their own, which calls the launcher ----

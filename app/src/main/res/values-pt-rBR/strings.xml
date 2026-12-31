@@ -733,6 +733,11 @@
     <string name="game_save_copied_to_app">Os dados salvos foram copiados para o armazenamento do app (%1$s). A pasta antiga %2$s foi mantida intacta.</string>
     <string name="err_save_record">Não foi possível registrar o jogo salvo em %1$s.</string>
     <string name="game_save_copy_failed">Não foi possível copiar os dados salvos para o armazenamento do app (%1$s). Desta vez, o jogo os usará no local atual, %2$s.</string>
+    <string name="game_driver_device">O driver escolhido não encontrou o chip gráfico. O jogo vai usar %1$s.</string>
+    <string name="game_driver_load">Não foi possível carregar o driver gráfico escolhido. O jogo vai usar %1$s.</string>
+    <string name="game_driver_stopped">O driver gráfico escolhido parou durante a inicialização. O jogo vai usar %1$s.</string>
+    <string name="game_driver_missing_feature">O driver gráfico escolhido não tem um recurso necessário para este jogo. O jogo vai usar %1$s.</string>
+    <string name="game_driver_none">Nenhum dos drivers gráficos instalados consegue iniciar este jogo. Confira se há atualizações do sistema ou do driver gráfico.</string>
     <string name="game_name_checking_gpu">%1$s: verificando a GPU deste celular…</string>
     <string name="game_details_also_in_readiness">Os detalhes também estão em Configurações › Este celular dá conta?.</string>
     <string name="game_name_starting">%1$s: iniciando…</string>

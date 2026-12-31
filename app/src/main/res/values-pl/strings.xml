@@ -701,6 +701,11 @@
     <string name="game_save_copied_to_app">Twój zapis skopiowano do pamięci aplikacji (%1$s). Stary folder %2$s pozostaje bez zmian.</string>
     <string name="err_save_record">Nie można zarejestrować zapisu gry w %1$s.</string>
     <string name="game_save_copy_failed">Nie udało się skopiować zapisu do pamięci aplikacji (%1$s). To uruchomienie używa go tam, gdzie leży: %2$s.</string>
+    <string name="game_driver_device">Wybrany sterownik nie wykrył układu graficznego. Gra użyje %1$s.</string>
+    <string name="game_driver_load">Nie udało się wczytać wybranego sterownika grafiki. Gra użyje %1$s.</string>
+    <string name="game_driver_stopped">Wybrany sterownik grafiki przestał działać przy uruchamianiu. Gra użyje %1$s.</string>
+    <string name="game_driver_missing_feature">Wybrany sterownik grafiki nie obsługuje funkcji wymaganej przez grę. Gra użyje %1$s.</string>
+    <string name="game_driver_none">Żaden z zainstalowanych sterowników grafiki nie pozwala uruchomić tej gry. Sprawdź dostępność aktualizacji systemu lub sterownika grafiki.</string>
     <string name="game_name_checking_gpu">%1$s: sprawdzanie GPU tego telefonu…</string>
     <string name="game_details_also_in_readiness">Szczegóły są też w Ustawienia › Czy ten telefon wystarczy?.</string>
     <string name="game_name_starting">%1$s: uruchamianie…</string>

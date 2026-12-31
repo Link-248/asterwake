@@ -40,6 +40,7 @@ typedef int Result;
 #define DM_APPLET(name) ((void)0)
 ''' + helpers + log + users + '''
 int main(int argc, char **argv) {
+    int log = atoi(argv[1]) != 2;
     for (int i = 2; i < argc; i++) {
         char *kv = argv[i], *eq = strchr(kv, '=');
         if (atoi(argv[1]) == 0) {
@@ -60,12 +61,12 @@ int main(int argc, char **argv) {
             exe = Path(tmp, 'log')
             subprocess.run(['cc', '-Wall', '-Werror', '-Wno-unused-function', '-pthread', c, '-o', exe], check=True)
             self.maxDiff = None
-            for path in ('0', '1'):
+            for path in ('0', '1', '2'):
                 for group in ('launch', 'all'):
                     with self.subTest(path=path, group=group):
                         r = subprocess.run([exe, path, 'DM_LOG=' + group, *values], check=True, capture_output=True, text=True)
                         env = [line for line in r.stderr.splitlines() if line.startswith('[nxlaunch] env ')]
-                        self.assertEqual(env, ['[nxlaunch] env DM_LOG=' + group] +
+                        self.assertEqual(env, [] if path == '2' else ['[nxlaunch] env DM_LOG=' + group] +
                                          ['[nxlaunch] env ' + v.split('=')[0] + '=(not logged)' for v in values])
                         for private in (address, room, 'PlayerOne', 'PlayerTwo', one, two):
                             self.assertNotIn(private, r.stderr)

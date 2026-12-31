@@ -21,7 +21,7 @@ import java.util.Locale;
 /**
  * Custom GPU drivers (platform/android/README.md "Custom GPU drivers"): a Vulkan driver zip in the layout Eden and other Android emulators use (the driver .so, anything it loads, and a
  * meta.json whose "libraryName" names the .so) is unpacked into the app's private files, gpu_drivers/<name>/, the only place a library can be loaded from (DriverZip). The one
- * picked here goes to the host as DM_VK_DRIVER=<that folder> (vka_driver.c loads it through libadrenotools); "System" passes nothing. A DM_VK_DRIVER line in env.txt wins.
+ * picked here goes to the host as DM_VK_DRIVER=<that folder> (vka_driver.c loads it through libadrenotools); "System" selects the phone. A DM_VK_DRIVER line in env.txt sets the first candidate.
  * The choice takes effect when the game starts. Driver binaries are never part of the APK or the repository. A zip comes from the system picker, Download… (DriverFetch),
  * the app's own Android/data/<app>/files/gpu_drivers/ or adb; the launcher never opens files in other folders (Download, …) by itself. Installs run off the UI thread
  * and a failed one is a message, never a crash.
@@ -79,7 +79,11 @@ public final class GpuDriver {
 
     private static Info find(Context c, String s) {
         if (s.isEmpty() || s.equals(SYSTEM)) return null;
-        for (Info i : installed(c)) if (i.dir.getName().equals(s)) return i;
+        return find(installed(c), s);
+    }
+
+    static Info find(List<Info> drivers, String s) {
+        for (Info i : drivers) if (i.dir.getName().equals(s)) return i;
         return null;
     }
 
@@ -99,7 +103,28 @@ public final class GpuDriver {
 
     /** The driver a game starts with: its own pick, else the recommended one for this phone (Prefs.recommendedDriver: only one installed here), else the default; null = the
      *  system's (also when the picked one was removed) */
-    public static Info selected(Context c, String titleId) { return find(c, selectedName(c, titleId)); }
+    public static Info selected(Context c, String titleId) {
+        if (pinned(titleId)) return effective;
+        return find(c, selectedName(c, titleId));
+    }
+
+    // Only the game and compiler processes pin a choice. The launcher's editing screens and saved settings are untouched.
+    private static volatile String running;
+    private static Info effective;
+    private static String effectivePath;
+
+    static boolean pinned(String id) { return id != null && id.equals(running); }
+
+    static void pin(String titleId, Info info, String path) {
+        effective = info;
+        effectivePath = path;
+        running = titleId;
+    }
+
+    /** An override participates in selection, then the accepted library wins in the final environment too. */
+    public static void applyChecked(String id, List<String> env) {
+        if (pinned(id)) DriverChoice.apply(env, effectivePath);
+    }
 
     public static boolean turnip8xx(Context c, Info driver) {
         String folder = driver == null ? SYSTEM : driver.dir.getName();

@@ -727,6 +727,11 @@
     <string name="game_save_copied_to_app">セーブをアプリのストレージ（%1$s）にコピーしました。元のフォルダ%2$sはそのまま残ります。</string>
     <string name="err_save_record">%1$s にあるセーブデータを登録できません。</string>
     <string name="game_save_copy_failed">セーブをアプリのストレージ（%1$s）にコピーできませんでした。今回は元の場所%2$sでプレイします。</string>
+    <string name="game_driver_device">選択したドライバーがグラフィックチップを検出できませんでした。%1$sを使用します。</string>
+    <string name="game_driver_load">選択したグラフィックドライバーを読み込めませんでした。%1$sを使用します。</string>
+    <string name="game_driver_stopped">選択したグラフィックドライバーが起動中に停止しました。%1$sを使用します。</string>
+    <string name="game_driver_missing_feature">選択したグラフィックドライバーにはこのゲームに必要な機能がありません。%1$sを使用します。</string>
+    <string name="game_driver_none">インストール済みのグラフィックドライバーではこのゲームを起動できません。システムまたはグラフィックドライバーの更新を確認してください。</string>
     <string name="game_name_checking_gpu">%1$s：端末のGPUを確認しています…</string>
     <string name="game_details_also_in_readiness">詳細は「設定 › このスマホで動く？」でも確認できます。</string>
     <string name="game_name_starting">%1$s：起動しています…</string>

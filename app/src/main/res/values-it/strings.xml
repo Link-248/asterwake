@@ -698,6 +698,11 @@
     <string name="game_save_copied_to_app">Il tuo salvataggio è stato copiato nell\'archiviazione dell\'app (%1$s). La vecchia cartella %2$s resta com\'era.</string>
     <string name="err_save_record">Impossibile registrare il salvataggio in %1$s.</string>
     <string name="game_save_copy_failed">Impossibile copiare il tuo salvataggio nell\'archiviazione dell\'app (%1$s). Questo avvio lo usa dove si trova, %2$s.</string>
+    <string name="game_driver_device">Il driver scelto non ha rilevato il chip grafico. Il gioco userà %1$s.</string>
+    <string name="game_driver_load">Impossibile caricare il driver grafico scelto. Il gioco userà %1$s.</string>
+    <string name="game_driver_stopped">Il driver grafico scelto si è arrestato all’avvio. Il gioco userà %1$s.</string>
+    <string name="game_driver_missing_feature">Il driver grafico scelto non ha una funzione richiesta dal gioco. Il gioco userà %1$s.</string>
+    <string name="game_driver_none">Nessuno dei driver grafici installati può avviare questo gioco. Controlla se ci sono aggiornamenti del sistema o del driver grafico.</string>
     <string name="game_name_checking_gpu">%1$s: controllo della GPU di questo telefono…</string>
     <string name="game_details_also_in_readiness">I dettagli sono anche in Impostazioni › Questo telefono va bene?.</string>
     <string name="game_name_starting">%1$s: avvio in corso…</string>

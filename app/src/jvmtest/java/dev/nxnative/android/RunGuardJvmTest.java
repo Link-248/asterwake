@@ -1,5 +1,12 @@
 package dev.nxnative.android;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import dev.nxnative.android.base.RunGuard;
+
 /** RunGuard on the JVM, driven by app/tests/test_android_gametask.py: prints "ok &lt;n&gt;" when every check holds, else the first failure (exit 1) */
 public final class RunGuardJvmTest {
     private static int n;
@@ -9,7 +16,35 @@ public final class RunGuardJvmTest {
         n++;
     }
 
-    public static void main(String[] a) {
+    private static void end(boolean timeout) throws InterruptedException {
+        CompletableFuture<Void> record = new CompletableFuture<>();
+        AtomicReference<Runnable> alarm = new AtomicReference<>();
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1), ended = new CountDownLatch(1);
+        AtomicInteger stops = new AtomicInteger();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        RunGuard.saveBeforeEnd(record, () -> {
+            worker.set(Thread.currentThread());
+            entered.countDown();
+            try { if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("caller still blocked"); } catch (InterruptedException e) { throw new AssertionError(e); }
+        }, () -> { stops.incrementAndGet(); ended.countDown(); }, (r, ms) -> {
+            check(ms == 3000, "keep the existing cache-save time");
+            alarm.set(r);
+        });
+        check(alarm.get() == null && entered.getCount() == 1, "wait for the exit record before saving");
+        record.complete(null);
+        check(entered.await(2, TimeUnit.SECONDS) && worker.get() != Thread.currentThread(), "save is off the calling thread");
+        check(stops.get() == 0, "never stop during the save before its deadline");
+        if (timeout) { alarm.get().run(); check(stops.get() == 1, "deadline ends a stuck save"); }
+        release.countDown();
+        check(ended.await(2, TimeUnit.SECONDS), "a completed save ends the run");
+        worker.get().join(2000);
+        alarm.get().run();
+        check(!worker.get().isAlive() && stops.get() == 1, "end only once in either order");
+    }
+
+    public static void main(String[] a) throws InterruptedException {
+        end(false);
+        end(true);
         check(!RunGuard.otherRunning(false, null, "0100000000010000"), "no host: a start");
         check(!RunGuard.otherRunning(false, "0100000000010000", "0100000000020000"), "a host that is not running: a start");
         check(!RunGuard.otherRunning(true, "0100000000010000", "0100000000010000"), "the same game: attach");

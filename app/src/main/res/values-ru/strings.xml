@@ -736,6 +736,11 @@
     <string name="game_save_copied_to_app">Сохранение скопировано в хранилище приложения (%1$s). Старая папка %2$s осталась без изменений.</string>
     <string name="err_save_record">Не удалось зарегистрировать сохранение в %1$s.</string>
     <string name="game_save_copy_failed">Не удалось скопировать сохранение в хранилище приложения (%1$s). При этом запуске игра использует его из текущей папки %2$s.</string>
+    <string name="game_driver_device">Выбранный драйвер не обнаружил графический чип. Используется %1$s.</string>
+    <string name="game_driver_load">Не удалось загрузить выбранный графический драйвер. Используется %1$s.</string>
+    <string name="game_driver_stopped">Выбранный графический драйвер остановился при запуске. Используется %1$s.</string>
+    <string name="game_driver_missing_feature">Выбранный графический драйвер не поддерживает нужную игре функцию. Используется %1$s.</string>
+    <string name="game_driver_none">Ни один из установленных графических драйверов не может запустить эту игру. Проверьте наличие обновлений системы или графического драйвера.</string>
     <string name="game_name_checking_gpu">%1$s: проверка GPU телефона…</string>
     <string name="game_details_also_in_readiness">Подробности также доступны в разделе «Настройки › Подойдёт ли телефон?».</string>
     <string name="game_name_starting">%1$s: запуск…</string>

@@ -37,7 +37,9 @@ __attribute__((visibility("default"))) void nxhost_picture_place(float x, float 
 __attribute__((visibility("default"))) int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride);
 // 1 = the present has drawn the overlay (the launcher hides its own views), 0 = not yet, -1 = it does not (the launcher's views show it)
 __attribute__((visibility("default"))) int nxhost_overlay_state(void);
+// A private marker for a process that dies inside driver startup. Cleared on leaving the check or creating the game's device.
+__attribute__((visibility("default"))) void nxhost_vk_watch_driver(const char *path);
 // The readiness check (vka_readiness.c): what the Vulkan device and driver report, as "key=value" lines in buf (n bytes, at least 64), on the driver the replay would load
-// (DM_VK_DRIVER, read at the first call in the process: set it before). Its own instance, no device; callable before nxhost_main. 0 = facts written, 1 = an "error=" line
+// (DM_VK_DRIVER, set before each check). Its own instance and temporary device, only before nxhost_main. 0 = facts written, 1 = an "error=" line
 // says why the facts stop there, -1 = no buffer
 __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n);

@@ -1,6 +1,8 @@
 package dev.nxnative.android.devices;
 
 import dev.nxnative.android.Native;
+import dev.nxnative.android.settings.DriverChoice;
+import dev.nxnative.android.settings.DriverStart;
 import dev.nxnative.android.NxPlayback;
 import dev.nxnative.android.library.Pack;
 import dev.nxnative.android.library.PackCheck;
@@ -76,11 +78,6 @@ public final class ReadinessActivity extends Activity {
     private LinearLayout list;
     private TextView summary, verdict, mark;
     private String report = "";
-    // This process's Vulkan facts and the driver they were read on: the driver is opened once per process (vka_driver_open), so they are static, kept by a screen opened
-    // again in the same process (left by Home, not Back), which then sees a changed pick as stale instead of reading the old driver as the new one
-    private static String vulkan;
-    private static String probedDriver;
-
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         FrameLayout frame = new FrameLayout(this);
@@ -111,11 +108,6 @@ public final class ReadinessActivity extends Activity {
         Ui.add(top, Ui.button(this, Tx.s(R.string.common_copy_report), Ui.Kind.QUIET, v -> copy(this, report)), 6, Ui.wrap());
         list = Ui.add(content, new LinearLayout(this), 0);
         list.setOrientation(LinearLayout.VERTICAL);
-        try {
-            Native.load("");
-        } catch (RuntimeException e) {   // (IllegalStateException: the host cannot be loaded)
-            vulkan = "unchecked=" + e.getMessage();
-        }
         run();
     }
 
@@ -134,20 +126,24 @@ public final class ReadinessActivity extends Activity {
         setMark(-1);
         Context app = getApplicationContext();
         new Thread(() -> {
-            GpuDriver.Info d = GpuDriver.selected(app);
-            String drv = d == null ? "" : d.dir.getPath();
-            if (vulkan == null || !vulkan.startsWith("unchecked=")) {
-                if (probedDriver == null || probedDriver.equals(drv)) {
-                    List<String> env = new ArrayList<>();
-                    GpuDriver.env(app, null, env);
-                    String v = Native.readiness(Readiness.driverEnv(env));
-                    Prefs.rememberFacts(app, d == null ? GpuDriver.SYSTEM : d.dir.getName(), v);   // what the recommended settings match on (Recommend)
-                    vulkan = v;
-                    probedDriver = drv;
-                }
+            List<String> env = new ArrayList<>();
+            String requested = GpuDriver.selectedName(app);
+            GpuDriver.env(app, null, env);
+            String vulkan;
+            GpuDriver.Info driver = GpuDriver.selected(app);
+            try {
+                Native.load("");
+                DriverChoice.Result result = DriverStart.select(app, null, Readiness.driverEnv(env), false);
+                vulkan = result.facts;
+                if (result.driver != null) {
+                    driver = DriverStart.find(GpuDriver.installed(app), result.driver.path);
+                    Prefs.rememberFacts(app, driver == null ? GpuDriver.SYSTEM : driver.dir.getName(), vulkan);
+                } else if (vulkan == null || result.reason == DriverChoice.Reason.STOPPED || result.reason == DriverChoice.Reason.LOAD)
+                    vulkan = "error=" + Tx.s(R.string.game_driver_none);
+            } catch (RuntimeException | LinkageError e) {
+                vulkan = "unchecked=" + e.getMessage();
             }
-            boolean stale = probedDriver != null && !probedDriver.equals(drv);
-            Result r = collect(app, vulkan, stale);
+            Result r = collect(app, vulkan, !requested.equals(GpuDriver.selectedName(app)), driver);
             ui.post(() -> { running = false; show(r); });
         }, "nxreadiness").start();
     }
@@ -165,11 +161,10 @@ public final class ReadinessActivity extends Activity {
         int level;   // 0 ready, 1 ready with less, 2 not ready
     }
 
-    private static Result collect(Context c, String vulkan, boolean stale) {
+    private static Result collect(Context c, String vulkan, boolean stale, GpuDriver.Info d) {
         Result r = new Result();
         Map<String, String> f = Readiness.merge(vulkan, ramGib(c), Build.VERSION.SDK_INT);
         List<Readiness.Check> phone = phoneChecks(c);
-        GpuDriver.Info d = GpuDriver.selected(c);
         List<Readiness.Check> gpu = new ArrayList<>();
         gpu.add(new Readiness.Check(Tx.s(R.string.ready_gpu_and_driver), stale ? Readiness.Status.WARNING : f.containsKey("gpu.name") ? Readiness.Status.INFO : f.containsKey("error") ? Readiness.Status.FAIL : Readiness.Status.WARNING, Readiness.gpu(f)
                 + (stale ? Tx.s(R.string.ready_the_gpu_driver_was_changed) : ""), "driver"));

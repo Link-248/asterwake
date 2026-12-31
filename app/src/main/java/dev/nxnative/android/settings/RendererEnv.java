@@ -49,8 +49,7 @@ public final class RendererEnv {
     }
 
     private static String folder(Context c, String id) {
-        GpuDriver.Info driver = GpuDriver.selected(c, id);
-        return driver == null ? GpuDriver.SYSTEM : driver.dir.getName();
+        return Prefs.driverChoice(c, id);
     }
 
     private static boolean bundled(Context c, String id) { return ThorProfile.DRIVER.equals(folder(c, id)); }

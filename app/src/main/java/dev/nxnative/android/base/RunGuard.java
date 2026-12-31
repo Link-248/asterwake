@@ -1,5 +1,9 @@
 package dev.nxnative.android.base;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
+
 /**
  * One game per :game process, and no :game process without its screen (platform/android/README.md, "The game's task"; docs/reference/threads.md, "Two game instances").
  * The decisions GameActivity takes, without Android, for app/src/jvmtest's RunGuardJvmTest.
@@ -11,6 +15,23 @@ package dev.nxnative.android.base;
  */
 public final class RunGuard {
     private RunGuard() {}
+
+    /**
+     * Finish only after the deliberate exit is recorded. Give the pipeline cache its existing three seconds,
+     * leaving the main looper free to close the window. An unfinished snapshot never replaces the last one.
+     */
+    public static void saveBeforeEnd(CompletableFuture<Void> recorded, Runnable save, Runnable end, BiConsumer<Runnable, Long> later) {
+        recorded.thenRun(() -> {
+            if (save == null) { end.run(); return; }
+            AtomicBoolean ended = new AtomicBoolean();
+            Runnable finish = () -> { if (ended.compareAndSet(false, true)) end.run(); };
+            later.accept(finish, 3000L);
+            new Thread(() -> {
+                try { save.run(); }
+                finally { finish.run(); }
+            }, "end-save").start();
+        });
+    }
 
     /** A new game screen asked for want while this process's host runs running (null: no host runs): true when it is another game */
     public static boolean otherRunning(boolean hostRunning, String running, String want) {

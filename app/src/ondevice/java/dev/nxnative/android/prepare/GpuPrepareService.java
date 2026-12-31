@@ -15,6 +15,10 @@ import dev.nxnative.android.library.PrepareText;
 import dev.nxnative.android.library.SaveStore;
 import dev.nxnative.android.library.ShaderLibs;
 import dev.nxnative.android.settings.GpuDriver;
+import dev.nxnative.android.settings.DriverChoice;
+import dev.nxnative.android.settings.Prefs;
+import dev.nxnative.android.settings.Readiness;
+import dev.nxnative.android.settings.DriverStart;
 import dev.nxnative.android.settings.Setting;
 import dev.nxnative.android.settings.RendererEnv;
 import dev.nxnative.android.settings.ThorProfile;
@@ -90,9 +94,10 @@ public final class GpuPrepareService extends Service {
                 if (opened != 0) throw new IOException("cannot open GPU preparation log");
                 List<String> env = new ArrayList<>();
                 // The renderer's settings of the game first: a pipeline made in another state than play's is never found there. The lines below win over them
-                ThorProfile.ensureForPrepare(this, title);
-                env.addAll(RendererEnv.forPass(this, title));
+                driver(title);
                 Native.note(GpuDriver.env(this, title, env));
+                env.addAll(RendererEnv.forPass(this, title));
+                GpuDriver.applyChecked(title, env);
                 env.add("DM_TEMP=" + temp); env.add("TMPDIR=" + getCacheDir());   // the driver cache and private scratch, as in play
                 env.add("DM_VK_IMPORT_PROGRESS=" + ComputeProgress.file(this, temp, title));
                 env.add("DM_VK_SHLIB=" + library);
@@ -126,6 +131,17 @@ public final class GpuPrepareService extends Service {
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 
+    private void driver(String title) throws IOException {
+        ThorProfile.ensureForPrepare(this, title);
+        List<String> env = new ArrayList<>();
+        GpuDriver.env(this, title, env);
+        env.addAll(RendererEnv.lines(this, title));
+        DriverChoice.Result result = DriverStart.select(this, title, Readiness.gameEnv(env, RendererEnv.PROTECTED), true);
+        if (result.driver == null) throw new IOException(getString(dev.nxnative.android.R.string.game_driver_none));
+        GpuDriver.Info selected = GpuDriver.selected(this, title);
+        if (result.driver.system() || selected != null) Prefs.rememberFacts(this, Prefs.driverChoice(this, title), result.facts);
+    }
+
     private void startCapture(Bundle request, String title) throws IOException {
         GameHost.load(title);
         GameHost.configure(title, request.getString("modules"), request.getString("build"), new File(request.getString("profile")));
@@ -146,7 +162,8 @@ public final class GpuPrepareService extends Service {
                 "DM_GLSLC_CAPTURE=" + request.getString("capture"), "DM_AUDIO=0", "DM_VK_LAYER=0", "DM_VK_PREWARM=0"));
         String threads = request.getString("threads");
         if (threads != null && !threads.isEmpty()) env.addAll(List.of(threads.split("\n")));
-        GpuDriver.env(this, title, env);
+        driver(title);
+        GpuDriver.applyChecked(title, env);
         int rc = Native.start(new String[] {"nxhost", request.getString("pack")}, env.toArray(new String[0]), request.getString("log"), scratch.getPath());
         if (rc != 0) throw new IOException("the capture host did not start (" + rc + ")");
     }

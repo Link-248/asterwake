@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/inotify.h>
+#include "nxlog.h"
 #include <sys/prctl.h>
 #include <ucontext.h>
 #include <time.h>
@@ -90,53 +90,6 @@ void nxhost_program_callback(int (*fn)(void *ctx, int index, const void *param, 
 #pragma weak nxhost_ctrl_state
 #pragma weak nxhost_ctrl_button
 
-// ---- Log: the host's stdout and stderr go straight into the log file (nothing is lost when the process dies), and a thread copies new lines to logcat ----
-// At the end of the file the thread sleeps until the file is written (inotify IN_MODIFY), not on a 20 ms timer: the timer woke it 50 times a second for the whole game,
-// though the host writes a few lines a second once a level runs (power: every wakeup of an idle core costs). Without inotify it falls back to the timer
-static int g_log_fd = -1;
-static char g_log_path[1024];
-static void log_wait(int in) {
-    if (in >= 0) { char ev[512]; if (read(in, ev, sizeof ev) > 0 || errno == EINTR) return; }   // blocks until a write (several events in one read)
-    struct timespec ts = {0, 20000000}; nanosleep(&ts, NULL);
-}
-static void *logcat_tail(void *p) {
-    (void)p; prctl(PR_SET_NAME, "nxlog");
-    int fd = open(g_log_path, O_RDONLY | O_CLOEXEC); if (fd < 0) return NULL;
-    int in = inotify_init1(IN_CLOEXEC);   // (blocking reads)
-    if (in >= 0 && inotify_add_watch(in, g_log_path, IN_MODIFY) < 0) { close(in); in = -1; }
-    char buf[8192]; size_t have = 0;
-    for (;;) {
-        ssize_t n = read(fd, buf + have, sizeof buf - 1 - have);
-        if (n <= 0) { log_wait(in); continue; }   // (a write between the read and the wait leaves an event: the wait returns at once)
-        have += (size_t)n; buf[have] = 0;
-        char *s = buf, *e;
-        while ((e = memchr(s, '\n', have - (size_t)(s - buf)))) {
-            *e = 0;
-            int prio = strstr(s, "FATAL") || strstr(s, "CRASH") ? ANDROID_LOG_ERROR : strstr(s, "[RED]") ? ANDROID_LOG_WARN : ANDROID_LOG_INFO;
-            __android_log_write(prio, TAG, s);
-            s = e + 1;
-        }
-        have -= (size_t)(s - buf);
-        if (have == sizeof buf - 1) { __android_log_write(ANDROID_LOG_INFO, TAG, buf); have = 0; }   // a line longer than the buffer goes out in pieces
-        else memmove(buf, s, have);
-    }
-    return NULL;
-}
-static int log_open(const char *path) {
-    if (g_log_fd >= 0) return 0;   // one log per process
-    snprintf(g_log_path, sizeof g_log_path, "%s", path);
-    g_log_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
-    if (g_log_fd < 0) {
-        int err = errno;
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "cannot open the log %s: %s", path, strerror(err));
-        return err == ENOSPC ? -ENOSPC : -1;
-    }
-    fflush(stdout); fflush(stderr);
-    dup2(g_log_fd, 1); dup2(g_log_fd, 2);
-    setvbuf(stdout, NULL, _IOLBF, 0); setvbuf(stderr, NULL, _IONBF, 0);
-    pthread_t t; if (!pthread_create(&t, NULL, logcat_tail, NULL)) pthread_detach(t);
-    return 0;
-}
 static const char *env_shown(const char *key, const char *value) {   // players share logs: no room, address or player name in them
     return !strncmp(key, "DM_COOP", 7) || !strncmp(key, "DM_USER", 7) ? "(not logged)" : value;
 }
@@ -249,7 +202,7 @@ static struct { int argc; char **argv; } g_run;
 static _Atomic int g_started;
 static void *host_thread(void *p) {
     (void)p; prctl(PR_SET_NAME, "nxhost");
-    if (g_log_fd >= 0) memory_start();   // the decoder has no game log
+    if (nxlog_opened()) memory_start();   // the decoder has no game log
     if (launch_log_on()) fprintf(stderr, "[nxlaunch] nxhost_main starts on its own thread (%u MiB stack)\n", HOST_STACK >> 20);
     int rc = nxhost_main(g_run.argc, g_run.argv);
     if (rc || launch_log_on()) fprintf(stderr, "[nxlaunch] nxhost_main returned %d: the game ended\n", rc);
@@ -457,11 +410,12 @@ static void program_setup(JNIEnv *env) {
     nxhost_program_callback(program_ask, NULL);
 }
 
-// A surface can arrive while the readiness dialog is still up, before Native.start opens the log file and applies env.txt / env-<id>.txt (DM_VK_DRIVER, DM_VK_GPL,
-// DM_VK_MESH, DM_VK_VALIDATE, ...). Hold the window here and hand it to nxhost_set_window only once Native.start has set the environment
+// A surface can arrive while the readiness dialog is still up, before Native.prepareStart opens the log file and applies env.txt / env-<id>.txt (DM_VK_DRIVER, DM_VK_GPL,
+// DM_VK_MESH, DM_VK_VALIDATE, ...). Hold the window here and hand it to nxhost_set_window only once Native.prepareStart has set the environment
 static ANativeWindow *g_window;
-static pthread_mutex_t g_win_mu = PTHREAD_MUTEX_INITIALIZER;
-static int g_win_ready;
+// Both activities now publish the window only on the main thread. The graphics
+// test sets its environment on the loader thread before creating its view.
+static _Atomic int g_win_ready;
 
 static void host_args(JNIEnv *env, jobjectArray args) {
     g_run.argc = (*env)->GetArrayLength(env, args);
@@ -485,11 +439,13 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_startDecoder(JNIEnv *env
     return start_host_thread();
 }
 
-// start(args, env, log path, cwd): args[0] is the program name (main.c reads args[1] as the pack folder), env is KEY=VALUE strings. 0 = started; the host runs on
-JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclass cls, jobjectArray args, jobjectArray envs, jstring log, jstring cwd) {
+// File worker. Finish all I/O before allowing the activity to start a host thread.
+// Android can pause or destroy its screen while any of these files are opening.
+static _Atomic int g_prepared;
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_prepareStart(JNIEnv *env, jclass cls, jobjectArray args, jobjectArray envs, jstring log, jstring cwd) {
     (void)cls;
     if (atomic_exchange(&g_started, 1)) return -1;
-    char *lp = jstr(env, log); int lr = log_open(lp); free(lp);
+    char *lp = jstr(env, log); int lr = nxlog_open(lp); free(lp);
     if (lr) return -2;
     for (jsize i = 0, n = (*env)->GetArrayLength(env, envs); i < n; i++) {   // the build first: every log says which build it came from
         char *kv = jstr(env, (jstring)(*env)->GetObjectArrayElement(env, envs, i));
@@ -507,12 +463,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclas
     const char *crumbs = getenv("DM_VK_CRUMBS"), *grid = getenv("DM_VK_GRID_TRACE");
     if (crumbs || grid)
         fprintf(stderr, "[nxlaunch] GPU diagnostics requested breadcrumbs=%d grid=%d\n", crumbs ? atoi(crumbs) : 0, grid ? atoi(grid) : 0);
-    pthread_mutex_lock(&g_win_mu);
-    g_win_ready = 1;
-    if (g_window && nxhost_set_window) nxhost_set_window(g_window);
-    pthread_mutex_unlock(&g_win_mu);
     exit_record_install(getenv("NX_EXIT_RECORD"));   // before the host thread: the host's crash handler (crash.c) takes this one as the handler before its own
-    { const char *tc = getenv("DM_TEST_CRASH"); pthread_t ct; if (tc && !strcmp(tc, "native") && !pthread_create(&ct, NULL, test_crash_thread, NULL)) pthread_detach(ct); }
     if (nxhost_env_changed) nxhost_env_changed();   // the replay's cached switches read the environment again (some were read before it, with the window)
     char *wd = jstr(env, cwd); if (chdir(wd)) fprintf(stderr, "[nxlaunch] chdir %s: %s\n", wd, strerror(errno)); free(wd);
     host_args(env, args);
@@ -524,6 +475,18 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclas
     web_page_setup(env);
     ctrl_setup(env);
     program_setup(env);
+    atomic_store(&g_prepared, 1);
+    return 0;
+}
+
+// Main thread, after the last resume check. Hand off the current window, which
+// can differ from the one that was visible when the worker began.
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_start(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    if (!atomic_exchange(&g_prepared, 0)) return -1;
+    g_win_ready = 1;
+    if (g_window && nxhost_set_window) nxhost_set_window(g_window);
+    { const char *tc = getenv("DM_TEST_CRASH"); pthread_t ct; if (tc && !strcmp(tc, "native") && !pthread_create(&ct, NULL, test_crash_thread, NULL)) pthread_detach(ct); }
     return start_host_thread();
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_note(JNIEnv *env, jclass cls, jstring line) {   // a launcher line into the same log
@@ -538,11 +501,9 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_dropCache(JNIEnv *env, j
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_setSurface(JNIEnv *env, jclass cls, jobject surface) {
     (void)cls;
     ANativeWindow *w = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
-    pthread_mutex_lock(&g_win_mu);
     if (g_win_ready && nxhost_set_window) nxhost_set_window(w);
     if (g_window) ANativeWindow_release(g_window);   // the host takes its own reference when it keeps the window
     g_window = w;
-    pthread_mutex_unlock(&g_win_mu);
 }
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_hasInput(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_input_key != NULL; }
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_deviceAdded(JNIEnv *env, jclass cls, jint device, jstring name, jboolean labelled) {
@@ -655,17 +616,22 @@ JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_fpsCapStatus(JNIEnv *
     return (*env)->NewStringUTF(env, buf);
 }
 
-// ---- The readiness check (Readiness.java): the Vulkan facts of the driver the game would run on (nxhost_vk_readiness), before the host starts. env is the game's
-// environment as start will set it (Readiness.gameEnv: KEY=VALUE, the last of each winning as in start, without the paths start sets): all of it is set here, since the
-// check makes the process's first Vulkan device and a driver reads some variables only then (Mesa's FD_DEV_FEATURES, GitHub #40). Null when this host has no such entry point ----
+// Set the driver's environment before its first device. Readiness runs before the game's log opens.
+static void driver_environment(JNIEnv *env, jobjectArray envs, int log) {
+    for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
+        jstring s = (jstring)(*env)->GetObjectArrayElement(env, envs, i);
+        char *kv = jstr(env, s); char *eq = strchr(kv, '=');
+        if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); if (log && launch_log_on()) fprintf(stderr, "[nxlaunch] env %s=%s\n", kv, env_shown(kv, eq + 1)); }
+        free(kv); (*env)->DeleteLocalRef(env, s);
+    }
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_watchDriver(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls; char *file = jstr(env, path); nxhost_vk_watch_driver(file); free(file);
+}
 #pragma weak nxhost_vk_readiness
 JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_readiness(JNIEnv *env, jclass cls, jobjectArray envs) {
     (void)cls; if (!nxhost_vk_readiness) return NULL;
-    for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
-        char *kv = jstr(env, (jstring)(*env)->GetObjectArrayElement(env, envs, i)); char *eq = strchr(kv, '=');
-        if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); }
-        free(kv);
-    }
+    driver_environment(env, envs, 0);
     size_t cap = 16384; char *buf = calloc(1, cap);
     if (!buf) return NULL;
     nxhost_vk_readiness(buf, (int)cap);
@@ -675,29 +641,22 @@ JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_readiness(JNIEnv *env
 
 // ---- The graphics selftest (SelftestActivity, in a process of its own): no host start, only the log and nxhost_vk_selftest ----
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_openLog(JNIEnv *env, jclass cls, jstring log) {
-    (void)cls; char *lp = jstr(env, log); int r = log_open(lp); free(lp); return r;
+    (void)cls; char *lp = jstr(env, log); int r = nxlog_open(lp); free(lp); return r;
 }
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_hasSelftest(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_vk_selftest != NULL; }
 // The selftest's environment (the picked GPU driver: DM_VK_DRIVER), set before its Vulkan device is made and written to its log, as start does for a game
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_selftestEnv(JNIEnv *env, jclass cls, jobjectArray envs) {
     (void)cls;
-    for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
-        jstring s = (jstring)(*env)->GetObjectArrayElement(env, envs, i);
-        char *kv = jstr(env, s); char *eq = strchr(kv, '=');
-        if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); if (launch_log_on()) fprintf(stderr, "[nxlaunch] env %s=%s\n", kv, env_shown(kv, eq + 1)); }
-        free(kv); (*env)->DeleteLocalRef(env, s);
-    }
+    driver_environment(env, envs, 1);
+    g_win_ready = 1;
 }
-// Blocks for about frames / 60 s: call it on a thread of its own. 0 = every check passed; -1 = this host has no selftest
-JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_selftest(JNIEnv *env, jclass cls, jobject surface, jint frames) {
-    (void)cls; if (!nxhost_vk_selftest) return -1;
-    ANativeWindow *w = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
-    // The selftest never calls Native.start: let setSurface forward its resizes and the null on leaving to the host, as start does for a game
-    pthread_mutex_lock(&g_win_mu); g_win_ready = 1; pthread_mutex_unlock(&g_win_mu);
-    fprintf(stderr, "[nxlaunch] graphics selftest: nxhost_vk_selftest(%p, %d)\n", (void *)w, frames);
-    int r = nxhost_vk_selftest(w, frames);
+// The screen already supplied its latest surface, including NULL after a quick Home.
+// Never install an old reference from the worker after surfaceDestroyed returned.
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_selftest(JNIEnv *env, jclass cls, jint frames) {
+    (void)env; (void)cls; if (!nxhost_vk_selftest) return -1;
+    fprintf(stderr, "[nxlaunch] graphics selftest: nxhost_vk_selftest(%d frames)\n", frames);
+    int r = nxhost_vk_selftest(NULL, frames);
     fprintf(stderr, "[nxlaunch] graphics selftest returned %d: %s\n", r, r ? "FAIL" : "PASS");
-    if (w) ANativeWindow_release(w);   // the replay holds its own reference
     return r;
 }
 
