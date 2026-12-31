@@ -587,3 +587,10 @@ Where no padding lies within reach of both ends, `reach_via` takes two hops (202
 ## Checking a rewriter change
 
 Rewrite every extracted module of every title with the old and the new `patch_nso.py` and compare all outputs; only `build_src.sha256` (the rewriter's own hash) may differ for titles the change is not meant for.
+
+### Building the 32-bit loader test after the graphics headers moved
+
+- **Symptom:** `arm32-program` stops at an unterminated conditional in `t_arm32_load.c` or cannot find `gpu/nvn.h` when compiling the guest.
+- **Cause:** two guards around the host stand-ins had one closing directive. The guest build also searched for headers inside `runtime/gpu` when the include already names `gpu`.
+- **Fix:** keep the test's host work counter in both builds, guard only the stand-ins supplied by the graphics build and use `runtime` as the guest include root.
+- **Check:** `make -C runtime/tests GAME=<id> ARM32_LLVM=<NDK bin directory> arm32-program` loads, initializes and runs the test in ARM and Thumb modes.

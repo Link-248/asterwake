@@ -164,6 +164,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - every pointer in `.data` / the GOT is a module offset, crashes everywhere. → [Packed relative relocations (DT_RELR)](../reference/rewriter.md#packed-relative-relocations-dt_relr)
 - packing spends most of the rewrite step on the x18 scan and the spin-wait search, using one core per module. Cancelling a parallel rewrite can leave its workers running; `DM_REWRITE_J=0` or a negative value can silently omit spin gates. → [Parallel scans preserve rewrite output](../reference/rewriter.md#parallel-scans-preserve-rewrite-output)
 - a rewrite never ends, using no CPU: `patch_nso.py` waits in `wait4` and one forked worker of the same command in `sem_wait`, in `multiprocessing/queues.py` `get`, having run no job. It is rare and needs small jobs (about 1 in 6,000 pools of tiny jobs under load). Separately, a SIGTERM could be ignored until the rewrite ended, or leave workers behind. → [A pool's shutdown hangs on a worker that has just started](../reference/rewriter.md#a-pools-shutdown-hangs-on-a-worker-that-has-just-started)
+- `arm32-program` stops at an unterminated conditional in `t_arm32_load.c` or cannot find `gpu/nvn.h` when compiling the guest. → [Building the 32-bit loader test after the graphics headers moved](../reference/rewriter.md#building-the-32-bit-loader-test-after-the-graphics-headers-moved)
 
 ## Memory and address space
 
