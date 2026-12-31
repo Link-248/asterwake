@@ -163,16 +163,16 @@ runtime/gpu/nvn.h 1762
 runtime/gpu/nvn_capture.c cap_rec_fields 130
 runtime/gpu/nvn_dirty.c nvn_dirty_add_range 61
 runtime/gpu/nvn_dirty.c nvn_dirty_protect 65
-runtime/guest/arm32_svc.c dispatch 213
+runtime/guest/arm32_svc.c dispatch 207
 runtime/guest/crash.c on_crash 112
-runtime/guest/hle_svc.c 1335  # its size on 2026-12-30, when the limits became exact
-runtime/guest/hle_svc.c svc_dispatch 383  # its size on 2026-12-30, when the limits became exact
+runtime/guest/hle_svc.c 1290  # its size on 2026-12-30, when the limits became exact
+runtime/guest/hle_svc.c svc_dispatch 344  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_thread.c 1964
 runtime/guest/hle_thread.c svc_thread_dump 91
-runtime/guest/hle_thread.c svc_thread_impl 305
+runtime/guest/hle_thread.c svc_thread_impl 289
 runtime/guest/loader.c 1109  # its size on 2026-12-30, when the limits became exact
 runtime/guest/loader.c read_layout 73
-runtime/input/hle_hid.c 1653
+runtime/input/hle_hid.c 1648
 runtime/media/hle_audio.c 980
 runtime/media/hle_audren.c ar_open 71
 runtime/media/hle_audren.c capture 97
@@ -192,7 +192,6 @@ runtime/nvn/hle_nvnwindow.c NVN 179
 runtime/nvn/hle_nvnwindow.c fstep_tick 61
 runtime/nvn/nvn_fstep.h nvn_fstep_next 78
 runtime/services/hle_oe.c 822
-runtime/services/hle_sf.c sf_send_locked 72
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69

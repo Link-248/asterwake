@@ -34,7 +34,7 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 - **Symptom:** signalling a closed event wakes a waiter on an unrelated event, or a second close takes away the new owner's handle.
 - **Cause:** the number was the first free table slot plus a constant. A thread or event could reuse it while a caller still held a copy. Even a close of an unused slot reported success.
-- **Fix:** `handle_table.h` gives the slot a new generation on each use. Lookups, waits and closes check the complete number under the scheduler lock. The upper two bits stay free for mutex tags and pseudo handles. A stale handle returns `InvalidHandle` (0xe401). A wait already registered retains the original object. The host retires a slot at the end of its 15-bit generation range.
+- **Fix:** `handle_table.h` gives the slot a new generation on each use. Lookups, waits and closes check the complete number under the scheduler lock. The upper two bits stay free for mutex tags and pseudo handles. A stale handle returns `InvalidHandle` (0xe401), except from a close, which still answers success and logs a `[RED]` line: the SDK ends the game on a failed close. A wait already registered retains the original object. The host retires a slot at the end of its 15-bit generation range.
 - **Check:** `t_thread_answers` signals, waits, copies and closes through stale handles and exhausts one slot's generations. `t_sync_wait` and `t_sync_stress` replace a handle during a wait.
 
 ### Thread time uses a different rate from the system counter

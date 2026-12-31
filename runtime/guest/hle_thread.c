@@ -1569,7 +1569,8 @@ static uint32_t close_handle(uint32_t h) {
     }
     pthread_mutex_unlock(&G);
     if (slot.type == O_OBJECT) dm_object_release(slot.obj);   // destructors may need the service or mapping lock
-    return slot.type ? 0 : R_BAD_HANDLE;
+    static _Atomic int n; if (!slot.type && atomic_fetch_add(&n, 1) < 8) LOG("[RED] CloseHandle of %#x, not an open handle: answered with success (Horizon refuses it, and the SDK ends the game on that)", h);
+    return 0;
 }
 static int svc_thread_impl(int num, uint64_t *regs) {
     { thr_t *me = pthread_getspecific(g_keythr); if (me) { me->last_svc = num; me->last_lr = regs[30]; me->nsvc++; } }
@@ -1899,8 +1900,7 @@ uint32_t hle_new_event(uint32_t *write_end) {   // A new kernel event, as svcCre
     return h;
 }
 uint32_t hle_try_new_event(uint32_t *write_end) {
-    uint32_t read_end; event_handles(O_EVENT_R, &read_end, write_end);
-    return read_end;
+    uint32_t read_end; event_handles(O_EVENT_R, &read_end, write_end); return read_end;
 }
 uint64_t hle_system_event_binding(void *ev) {
     uint64_t id = 0;

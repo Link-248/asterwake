@@ -49,9 +49,10 @@ static void closed_handles(void) {
     want("replacement is still clear", svc(0x18, 0, (uintptr_t)&fresh, 1, 0, 0, 0), R_TIMEOUT);
     want("stale wait", svc(0x18, 0, (uintptr_t)&old, 1, 0, 0, 0), R_BAD_HANDLE);
     want("stale copy", hle_try_dup_readable_handle(old), 0);
-    want("stale close", svc(0x16, old, 0, 0, 0, 0, 0), R_BAD_HANDLE);
-    want("pseudo handle close", svc(0x16, SELF, 0, 0, 0, 0, 0), R_BAD_HANDLE);
-    want("waiter bit is not a handle bit", svc(0x16, fresh | WAITERS_BIT, 0, 0, 0, 0, 0), R_BAD_HANDLE);
+    want("stale close", svc(0x16, old, 0, 0, 0, 0, 0), 0);
+    want("pseudo handle close", svc(0x16, SELF, 0, 0, 0, 0, 0), 0);
+    want("waiter bit is not a handle bit", svc(0x16, fresh | WAITERS_BIT, 0, 0, 0, 0, 0), 0);
+    want("the replacement is still open", svc(0x18, 0, (uintptr_t)&fresh, 1, 0, 0, 0), R_TIMEOUT);
     want("close new read end", svc(0x16, fresh, 0, 0, 0, 0, 0), 0);
     want("close new write end", svc(0x16, write_end, 0, 0, 0, 0, 0), 0);
 
