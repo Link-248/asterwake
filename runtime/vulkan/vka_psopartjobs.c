@@ -152,12 +152,12 @@ static int pt_forms(ptplan *a, ptpair p, const uint8_t *recipe) {
     if (depth) REQUEST(1, (ptform){0});
     if ((first & 1) && sh[4]) REQUEST(1, ((ptform){.depth = 1, .cp = 4}));   // quads, beside the default triangles
     if (a->typed && first) {
-        ptform all = {.kind = PT_TEXTURE, .depth = 1}, buf = all; int both = 0, buffers = 0;
+        ptform all = {.kind = PT_TEXTURE, .depth = 1}, buf = all; int both = 0, buffers = 0; buf.buffers = 1;
         for (int i = 0; i < 2; i++) if ((first >> i & 1) && vka_shader_int_uses(sh[i], &all.tex[i], &buf.tex[i])) {
             both |= 1 << i; if (buf.tex[i] && buf.tex[i] != all.tex[i]) buffers |= 1 << i;
         }
         if (p.extra && (first & 1)) {
-            int any = !!buf.tex[0], differs = buf.tex[0] != all.tex[0]; buf.buffers = 1;
+            int any = !!buf.tex[0], differs = buf.tex[0] != all.tex[0];
             for (int i = 2; i <= 4; i++) if (sh[i]) {
                 uint64_t t, b;
                 if (vka_shader_int_uses(sh[i], &t, &b)) { both |= 1; any |= !!b; differs |= b != t; }
@@ -233,6 +233,7 @@ static void pt_share(ptplan *a, const vkla_last *last, const vkla_tally *modes) 
             l.owner = first.slot; a->names[a->links++] = l;
         }
     }
+    pt_twins(a);
     for (uint32_t i = 0; i < a->n; i++) if (a->job[i].need[0] || a->job[i].need[1]) a->job[kept++] = a->job[i];
     a->n = kept;
 }

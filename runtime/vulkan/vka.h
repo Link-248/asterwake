@@ -161,7 +161,7 @@ typedef struct {
     // feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (platform/android/README.md "Custom GPU drivers")
     int driver_id;
     int raw_pages;   // Whether fragment modules in this store share pool table lookups
-    int paired_fs;   // Keep fragment libraries for vertex-only partners separate in this store
+    int paired_fs, twin_fs;   // Keep fragment libraries for vertex-only partners separate in this store; one compile also gives whole-number texture forms (vka_part_twin)
     int adreno;   // the Adreno's model number, 0 for another GPU (vka_auto_adreno)
     int query_draw_count;   // Turnip query wait batching with single-draw GPU counts
     int sysmem_cache;   // Turnip compiled without binning vertex shaders, with a separate cache UUID

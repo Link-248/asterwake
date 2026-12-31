@@ -96,10 +96,7 @@ static VkPipeline lib_make(int kind, const void *key, size_t klen, VkGraphicsPip
     VkGraphicsPipelineLibraryCreateInfoEXT li = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT, .pNext = shp && (g_pre_adapt & A_NORI) ? NULL : ci->pNext, .flags = part};
     ci->pNext = &li; ci->flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | (g_pre_adapt & A_RETAIN ? VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT : 0)
                                 | (cached == PART_CACHED || t_part_try ? VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT : 0);
-    // Private [tu-pair-v1] contract. The driver may omit only an alternate program
-    // that cannot be selected when the sole other stage is a vertex shader.
-    VkBaseInStructure pair = {(VkStructureType)0x41574331, (const VkBaseInStructure *)&li};
-    if (kind == L_FS && ((const fskey *)key)->paired) ci->pNext = &pair;
+    VkBaseInStructure pair; if (kind == L_FS) part_chain(ci, &pair, ((const fskey *)key)->paired);
     uint64_t t0 = now_ns();
     if (cached == PART_STORE && t_part_alone) spec_begin(vs ? vs : fs);
     int bs = build_begin(g_lib_name[kind], vs, fs, id);

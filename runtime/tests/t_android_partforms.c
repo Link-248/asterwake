@@ -10,7 +10,7 @@
 enum { VKA_NSTAGE = 8, TYPED_ASK, VK_POLYGON_MODE_FILL = 0, VKA_PAD_UNITS = 16, PT_STARTS = 32 };
 typedef struct { uint64_t id; } vka_layout;
 typedef struct { uint64_t key, chash, tex, buf; dmsh_vk_entry *e; int lib, twins; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
-static struct { int dev, cache_ctl, ssbo_units, memu, clip_ctl, vin_raw, vin_dyn, tex_raw, sample_shading, dual_src, raw_pages, paired_fs;
+static struct { int dev, cache_ctl, ssbo_units, memu, clip_ctl, vin_raw, vin_dyn, tex_raw, sample_shading, dual_src, raw_pages, paired_fs, twin_fs;
                 struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t framebufferColorSampleCounts, framebufferDepthSampleCounts; } limits; } props; } V;
 enum { FIRST = 100, MANY = 720, OVER = 4097 };
 static vka_shader shs[FIRST + OVER]; static dmsh_vk_entry ent[FIRST + OVER];
@@ -74,7 +74,17 @@ typedef uint64_t VkShaderModule, VkPipeline, *VkPipelineCache;
 typedef struct { int sType; size_t initialDataSize; const void *pInitialData; } VkPipelineCacheCreateInfo;
 typedef struct { vka_shader *sh[VKA_NSTAGE]; vka_layout pre_lay, fs_lay; uint8_t picked[2]; struct { uint64_t module; } ss[5]; unsigned ns, fs; } pstate;
 typedef struct { uint64_t mod_id[4]; uint32_t stage[4], pin[4]; uint8_t gl[4]; uint64_t layout, rp; uint8_t patch_cp, clip; } prekey;
-typedef struct { uint64_t word[2]; struct { prekey pre; } key; } gpl_parts;
+typedef struct { uint64_t mod_id, afunc; } fskey;
+typedef struct { uint64_t module; } stage_info;
+typedef struct { uint64_t word[2]; struct { prekey pre; fskey fs; } key; stage_info *fs, own; } gpl_parts;
+typedef struct { uint32_t type; void *next; VkShaderModule module; VkPipelineCache cache; uint64_t textures; uint32_t set, first; uint32_t *made; } vka_part_twin;
+enum { VKA_PART_TWIN = 0x41574332 };
+typedef int VkStructureType;
+typedef struct { VkStructureType sType; const void *pNext; } VkBaseInStructure;
+typedef struct { const void *pNext; } VkGraphicsPipelineCreateInfo;
+extern _Thread_local vka_part_twin *t_part_twin;
+static int twinned, no_twin;   // made with another's compile; the driver makes only the first no_twin - 1 of each
+#define vka_shader_bind_base(s) 32
 static int t_part_alone, t_part_try, vka_importing, vka_vs_base, g_pre_adapt, g_unf_blocked, reads, builds, refuse;
 static _Atomic int g_late[LATE_N];
 static int page_revision;
@@ -163,6 +173,7 @@ static void gpl_keys(pstate *p, const vka_gkey *k, gpl_parts *g) {
     g->word[0] = n == 1 ? p->ss[0].module ^ ((uint64_t)k->gl_depth << 48) : vka_pw_fnv(pre, sizeof *pre, p->pre_lay.id);
     pre->layout = probes;   // a different driver handle when the store is opened again
     if (p->fs) g->word[1] = p->ss[p->ns - 1].module ^ ((uint64_t)k->alpha_func << 48) ^ ((uint64_t)(k->a2c & 2) << 56);
+    if (p->fs) { g->own.module = p->ss[p->ns - 1].module; g->fs = &g->own; g->key.fs = (fskey){g->own.module, k->alpha_func}; }
     if (V.raw_pages && p->sh[1] == shs + 3) g->word[1] ^= UINT64_C(1) << (40 + page_revision);   // only this fragment uses the new lookup
     if (V.paired_fs && p->sh[0] && p->sh[1] && !p->sh[2] && !p->sh[3] && !p->sh[4]) g->word[1] ^= UINT64_C(1) << 43;
 }
@@ -183,7 +194,16 @@ static int gpl_shader_parts(pstate *p, gpl_parts *g, VkPipeline *part, uint32_t 
         if (p->sh[i]->key == heavy) CHECK(t_part_alone);
         isolated += t_part_alone;
         if (t_part_try) { reads++; part[i] = !refuse && *t_part_pc[i] == g->word[i]; }
-        else if (!refuse) { builds++; part[i] = 1; *t_part_pc[i] = g->word[i]; }
+        else if (!refuse) {
+            builds++; part[i] = 1; *t_part_pc[i] = g->word[i]; int at = 0;
+            VkGraphicsPipelineCreateInfo ci = {0}; VkBaseInStructure pair; void part_chain(VkGraphicsPipelineCreateInfo *, VkBaseInStructure *, int);
+            if (i) part_chain(&ci, &pair, 0);
+            for (const vka_part_twin *t = ci.pNext; t; t = t->next) {   // the plain program with the other module's textures
+                CHECK(t->type == VKA_PART_TWIN && t->first == 32 && !t->set && t->textures && *t->cache == 0 && t->module != g->fs->module);
+                if (no_twin && ++at >= no_twin) continue;
+                *t->cache = g->word[1] ^ g->fs->module ^ t->module; *t->made = 1; twinned++;
+            }
+        }
     }
     return 1;
 }
@@ -240,6 +260,7 @@ static void *allocate(size_t n, size_t size) {
 #include "vulkan/vka_psoparts.h"
 #define __ANDROID__ 1
 #include "vulkan/vka_psopartjobs.c"
+#include "vulkan/vka_psotwins.c"
 #include "vulkan/vka_psoparts.c"
 #undef __ANDROID__
 #undef fsync
@@ -266,6 +287,7 @@ static void add(uint64_t vs, uint64_t fs, vka_gkey k) {
     CHECK(g_pw_load_len < 10010 * n);
     memcpy(g_pw_load + g_pw_load_len, &r, sizeof r); memcpy(g_pw_load + g_pw_load_len + sizeof r, &k, r.klen); g_pw_load_len += n; g_pw_load_n++;
 }
+static uint32_t twins;
 static ptplan plan(const ptpair *pairs, size_t n, unsigned total, unsigned left) {
     ptplan a; uint8_t *seen = calloc(g_pt_n + 1, 1);
     CHECK(pt_jobs(&a, pairs, (uint32_t)n, 0, 0, seen));
@@ -279,6 +301,13 @@ static ptplan plan(const ptpair *pairs, size_t n, unsigned total, unsigned left)
             uint64_t id = pt_id(sh, part_layout_of(sh, &lay, s).id, &k, s, pick);
             CHECK(*pt_find(id) == j->need[s] && !requested[j->need[s]]++);
             CHECK(j->need[s] > a.had); count++;
+        }
+        for (int t = 0; j->form.kind == PT_PLAIN && t < 2; t++) if (j->form.twin[t]) {   // the same names, taken along by the plain job
+            ptform f = {.kind = PT_TEXTURE, .depth = 1}; uint64_t all, buf; uint8_t pick;
+            CHECK(V.twin_fs && j->need[1] && vka_shader_int_uses(sh[1], &all, &buf)); f.tex[1] = t ? buf : all;
+            pt_state(&f, sh, &k); CHECK(mock_pick(sh, &lay, &k, 1, &pick, NULL));
+            CHECK(*pt_find(pt_id(sh, part_layout_of(sh, &lay, 1).id, &k, 1, pick)) == j->form.twin[t] && !requested[j->form.twin[t]]++);
+            twins++; count++;
         }
     }
     CHECK(count == left);
@@ -388,7 +417,7 @@ static void cases(void) {
     CHECK(pt_samples() == 4); plan(pair, 1, 5, 2);
     reset(); shs[1].u = 1; shs[1].s = 2; plan(pair, 2, 2, 2); CHECK(!vin_reads);
     V.vin_raw = V.clip_ctl = 0; typed = 1; shs[3].tex = 3; shs[3].buf = 1;
-    a = plan(pair, 2, 7, 5); CHECK(vin_reads == 1 && a.count[PT_VIN] == 2 && a.count[PT_TEXTURE] == 2);
+    a = plan(pair, 2, 7, 5); CHECK(vin_reads == 1 && a.count[PT_VIN] == 2 && a.count[PT_TEXTURE] == 2 && !twins);
     CHECK(has(1, 0, (vka_gkey){.vin_u = 1, .vin_s = 2}) && !has(1, 0, (vka_gkey){.vin_u = 1, .vin_s = 1}));
     // No list for shader 4: it must still work at both starts, as before the extra forms.
     reset(); ptpair *list = malloc(sizeof *list); *list = *pair; uint32_t n = pt_any(&list, 1);
@@ -428,7 +457,7 @@ static void inputs(void) {
 // forced shader in an old store. Keep those bytes at their old offset under the new name.
 static int passes(void *arg) { return (*(int *)arg)-- > 0; }
 static int prepare(int groups) {
-    reads = builds = isolated = 0;
+    reads = builds = isolated = twinned = 0;
     int rc = nxhost_vk_prepare_parts(passes, &groups);
     pt_close();
     CHECK(pt_open(1) == 1);
@@ -1015,8 +1044,28 @@ static void files(void) {
     page_lookups(); paired_fragment(); stages(); stage_forms(); replaced(); bounded(); overflow(); shorter_pairs();
     CHECK(!fchdir(cwd) && !close(cwd) && !rmdir(dir));
 }
+// One compile gives the plain pixel part and its two texture forms, each stored as if it had been compiled. What the driver does not make is compiled.
+static void twin_forms(void) {
+    char dir[] = "/tmp/asterwake-twins-XXXXXX"; int cwd = open(".", O_RDONLY); CHECK(cwd >= 0 && mkdtemp(dir) && !chdir(dir));
+    CHECK(!setenv("DM_VK_IMPORT_PROGRESS", "cursor", 1));
+    const vka_gkey plain = {.gl_depth = 1, .samples = 1}, all = {.gl_depth = 1, .samples = 1, .tex_u = {[4] = 3}}, buf = {.gl_depth = 1, .samples = 1, .tex_u = {[4] = 1}};
+    for (int mode = 0; mode < 5; mode++) {   // off, both, the first alone, none, and the plain one refused
+        reset(); typed = 1; vka_free_parts = 0; shs[3].tex = 3; shs[3].buf = 1; shs[3].lib = 3; V.twin_fs = mode != 0;
+        no_twin = mode == 2 ? 2 : mode == 3 ? 1 : 0; refuse = mode == 4;
+        FILE *f = fopen("source-programs.tsv", "w"); CHECK(f && fputs("1 3 1\n", f) >= 0 && !fclose(f));
+        const int saved = (int[]){0, 2, 1, 0, 0}[mode];
+        CHECK(!prepare(5) && builds == (refuse ? 0 : 5 - saved) && twinned == saved && g_pt_n == 5);
+        progress(5, 5, 0); refuse = no_twin = 0;
+        if (mode < 4) { draw(plain); draw(all); draw(buf); draw((vka_gkey){.gl_depth = 1, .samples = 1, .fs_variant = 1}); }
+        CHECK(!prepare(0) && !builds && !reads && !twinned);
+        pt_close();
+        CHECK(!unlink("cache.parts") && !unlink("cache.parts.idx") && !unlink("cache.parts.set") && !unlink("source-programs.tsv"));
+        CHECK(!unlink("cursor.parts") && !unlink("cursor.parts.forms"));
+    }
+    vka_free_parts = 1; CHECK(!fchdir(cwd) && !close(cwd) && !rmdir(dir));
+}
 int main(void) {
-    borrowed_stages(); cases(); inputs(); files(); free(g_pt); free(g_pt_slot); free(g_pw_load);
+    borrowed_stages(); cases(); inputs(); files(); twin_forms(); free(g_pt); free(g_pt_slot); free(g_pw_load);
     puts("android part forms: ok");
     return 0;
 }
