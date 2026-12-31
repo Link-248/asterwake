@@ -204,7 +204,7 @@ uint64_t dm_audio_render_calls(void) { return atomic_load_explicit(&g_render_cal
 // other, two-channel output (blocks of 21 ms) had none. A feeder thread takes the game's blocks at the pace the sound card plays them, 1.5 ms looks, into a ring of downmixed frames holding
 // one burst and 5 ms (aa_feeder); the callback plays from the ring, so it comes up short only when the game itself has nothing queued. A low-latency stream (a burst under 10 ms) is left
 // as it was, and DM_AUDIO_FEED=0 / 1 turns the ring off / on for any stream (docs/reference/audio.md)
-enum { FEED_RING = 8192, FEED_MIN_BURST = 480, FEED_CHUNK = 240, FEED_MAXCH = 8 };
+enum { FEED_RING = 8192, FEED_MIN_BURST = 480, FEED_CHUNK = 240, FEED_MAXCH = RS_MAXCH };
 struct aa_out { AAudioStream *s; aout *a; int rate, ch; nx_rs rs; int16_t *scratch; uint32_t scratch_frames; _Atomic int lost;
                 int16_t *ring; uint32_t target; _Atomic uint32_t rh, rt; pthread_t ft; _Atomic int frun; int fon; };   // the ring, in frames of 48 kHz at the device's channels
 static void *aa_feeder(void *p) {
@@ -369,7 +369,7 @@ static void out_open(aout *a) {
 // making it up would pull hundreds of times in one go (seconds' worth), releasing all of the game's buffers and logging hundreds of underruns; a suspended console does not play that stretch either
 __attribute__((weak)) int dm_guest_suspended(void) { return 0; }   // hle_os.c's; the audio unit tests link this file without it
 static void *null_sink(void *p) {
-    aout *a = p; uint8_t scratch[(RATE_MAX / 200 + 1) * 2 * 8]; dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);   // paces the game's audio in real time
+    aout *a = p; uint8_t scratch[(RATE_MAX / 200 + 1) * 2 * RS_MAXCH]; dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);   // paces the game's audio in real time
     uint64_t t = now_ns(); unsigned part = 0;   // 5 ms at 44.1 kHz is 220.5 frames: the remainder carries over, so a second still takes exactly the rate
     while (atomic_load_explicit(&a->null_run, memory_order_acquire)) {
         // The app suspended (dm_guest_suspend): its audio threads stand still and nothing needs pacing; a pull every 5 ms would wake this thread 200 times a second for
@@ -483,7 +483,7 @@ static Result out_open_at(void *g, void *ev, const char *name, const uint8_t *pa
     static _Atomic int nopen;
     int ch = *(const uint16_t *)(param + 4); int rate = *(const int32_t *)param;
     if (!ch) ch = 2;
-    // 0 is the system's default. Games on early SDKs open at another rate (Mega Man Legacy Collection, SDK 3.7: 44.1 kHz): the queue is played at it, the device side converts
+    if (ch > RS_MAXCH) return AUD_BAD_CHANNELS;   // the silent sink and resampler both need a whole frame
     if (!rate) rate = RATE;
     if (rate < RATE_MIN || rate > RATE_MAX) { LOG("[RED] AudioOut sample rate %d not supported (%d to %d Hz): the open fails", rate, RATE_MIN, RATE_MAX); return AUD_BAD_RATE; }
     if (dm_sdk_ounce() && objmap_get(g)) { LOG("[RED] AudioOut %p is already open: the open fails", g); return AUD_ALREADY_OPEN; }   // as the SDK does before it asks the service (22, OpenAudioOut)
@@ -743,7 +743,7 @@ HLE_FORCE("_ZN2nn5audio32GetVirtualOutputDevicePropertiesEPNS0_23VirtualDevicePr
     return RES_OK;
 }
 // What a stream opens with: the device side converts any rate AudioOut takes, os_pcm16 every linear format. The query below gives the same answer, so a game that asks first and one that just opens agree
-static bool os_format_ok(int f, int ch, int rate) { return f >= OS_PCM8 && f <= OS_FLOAT && ch > 0 && (!rate || (rate >= RATE_MIN && rate <= RATE_MAX)); }
+static bool os_format_ok(int f, int ch, int rate) { return f >= OS_PCM8 && f <= OS_FLOAT && ch > 0 && ch <= RS_MAXCH && (!rate || (rate >= RATE_MIN && rate <= RATE_MAX)); }
 static void os_pcm16(int16_t *out, const void *data, size_t n, int fmt) {
     const uint8_t *b = data; const int32_t *w = data; const float *in = data;
     switch (fmt) {
@@ -756,7 +756,7 @@ static void os_pcm16(int16_t *out, const void *data, size_t n, int fmt) {
 }
 static Result os_open(void *g, void *ev, const int32_t *fmt, int frames, void *lr) {
     int f = fmt[0], ch = fmt[1], rate = fmt[2];
-    if (!os_format_ok(f, ch, rate) || frames <= 0) { LOG("[RED] OutputStream of sample format %d, %d channels, %d Hz, %d frames: not supported, the open fails", f, ch, rate, frames); return f < OS_PCM8 || f > OS_FLOAT ? AUD_BAD_FORMAT : ch <= 0 ? AUD_BAD_CHANNELS : frames <= 0 ? RES_FAIL : AUD_BAD_RATE; }
+    if (!os_format_ok(f, ch, rate) || frames <= 0) { LOG("[RED] OutputStream of sample format %d, %d channels, %d Hz, %d frames: not supported, the open fails", f, ch, rate, frames); return f < OS_PCM8 || f > OS_FLOAT ? AUD_BAD_FORMAT : ch <= 0 || ch > RS_MAXCH ? AUD_BAD_CHANNELS : frames <= 0 ? RES_FAIL : AUD_BAD_RATE; }
     if (!rate) rate = RATE;
     ostream *o = calloc(1, sizeof *o); if (!o) die("OutputStream calloc");
     pthread_mutex_init(&o->m, NULL); o->ch = ch; o->fmt = f; o->cap = frames; o->state = OS_STOPPED; o->format = (os_format){f, ch, rate};

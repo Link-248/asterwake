@@ -285,6 +285,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Fix:** `hle_audio.c` gained the 4-argument hook, which opens through the same `out_open_at` and leaves the release event NULL (`out_open_at(g, NULL, name, param, __builtin_return_address(0))`), so the output polls its released buffers. The log then reads `OpenAudioOut … , no release event (the game polls)`.
 - **Found on:** [Well Dweller](../../titles/0100217023F6C000/README.md) (SDK 22.2.0); the game's first `AudioOut` is the "DeviceOut" form, the second its 48 kHz music output.
 
+### Output channel counts beyond the device capacity
+
+- **Symptom:** a wide output can corrupt the silent sink's stack as playback starts or the device disconnects.
+- **Cause:** the output advertised any positive channel count. At 96 kHz, five milliseconds of nine-channel PCM16 take 8,640 bytes. The sink held 7,696 bytes and the resampler could process eight channels. The stream interface also narrowed the count to 16 bits before opening its AudioOut.
+- **Fix:** use the resampler's channel limit for the sink, feeder, format query and both opens. Refuse wider outputs with InvalidChannelCount before allocating a stream or narrowing the count. AudioOut still takes zero as the stereo default.
+- **Check:** `t_audio` opens eight channels and refuses nine at the maximum rate. `t_output_stream` checks both the query and the open, including a count that would narrow to two.
+
 ### AudioOut at another rate than 48 kHz
 
 - **Symptom:** `AudioOut sample rate 44100 not supported`, and the game ends at boot.

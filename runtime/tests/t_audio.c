@@ -184,6 +184,13 @@ static int test_microphone(void) {   // the built-in microphone, muted
 static int open_errors(void) {
     uint32_t a[128] = {0}, b[9][128] = {{0}}; uint8_t p[8] = {0}; int bad = 0;
     *(int32_t *)p = 1000; bad |= h_au_OpenDef0(a, p) != 0x699;            // a rate no output has: ResultInvalidSampleRate
+    *(int32_t *)p = RATE_MAX;
+    *(uint16_t *)(p + 4) = 9;
+    if (h_au_OpenDef0(a, p) != AUD_BAD_CHANNELS || objmap_get(a)) { puts("FAIL oversized AudioOut channel count"); return 1; }
+    *(uint16_t *)(p + 4) = 8;
+    if (h_au_OpenDef0(a, p) || h_au_Ch(a) != 8) return 1;
+    h_au_Close(a);
+    *(uint16_t *)(p + 4) = 0;
     *(int32_t *)p = 0;
     for (int i = 0; i < 8; i++) bad |= h_au_OpenDef0(b[i], p) != 0;
     bad |= h_au_OpenDef0(b[8], p) != 0xa99;                                // one more than there is room for: ResultOutOfResource

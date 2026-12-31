@@ -48,6 +48,11 @@ int main(void) {
     int32_t bad[3] = {6, 2, 48000};   // ADPCM
     char other[0x350] = {0};
     if (!h_os_Open(other, NULL, NULL, 0, name, bad, CAP, 0, 0) || h_os_State(other) != OS_NONE || h_os_FmtOk(name, (const os_format *)bad)) FAIL("an ADPCM stream opened");
+    for (int i = 0; i < 2; i++) {
+        int32_t wide[] = {OS_PCM16, i ? 0x10002 : 9, RATE_MAX};
+        if (h_os_FmtOk(name, (const os_format *)wide)) FAIL("offered %d output channels", wide[1]);
+        if (h_os_OpenPoll(other, NULL, 0, name, wide, CAP) != AUD_BAD_CHANNELS || h_os_State(other) != OS_NONE) FAIL("opened %d output channels", wide[1]);
+    }
     // every linear format, at another rate: the queue is played at the stream's own rate, and a query agrees with the open
     { static const uint8_t p8[2] = {0x40, 0x80}, p24[6] = {9, 0, 0x40, 9, 0, 0x80}; static const int32_t p32[2] = {0x40000009, INT32_MIN}; static const int16_t p16[2] = {0x4000, INT16_MIN};
       const void *in[] = {p8, p16, p24, p32}; char label[64] = "movie", got[64];
