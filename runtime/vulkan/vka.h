@@ -1013,7 +1013,7 @@ int vka_nan_on(void);
 // The command encoder thread (vka_enc.c, DM_VK_ENC): the replay thread's vkCmd* calls into its command buffer, made on a thread of their own
 void vka_enc_install(void);                 // vka_dev.c: the vk table's vkCmd* entries go through the encoder
 // The game's barriers between compute dispatches (vka_gbar.c): a compute-to-compute barrier instead of a full one where only dispatches follow (DM_VK_BAR_NARROW)
-void vka_gbar_install(void);                // vka_dev.c, after vka_enc_install: the vk table's work commands go through it
+void vka_gbar_install(void), vka_bcsoft_install(void);   // vka_dev.c, after vka_enc_install: the vk table's work commands go through the first, those of images through the second (vka_bcsoft.c)
 void vka_gbar_cb(VkCommandBuffer cb);       // the replay's command buffer (a submission's, or a part's)
 void vka_gbar_settle(VkCommandBuffer cb);   // before it ends: what is pending, recorded
 int vka_gbar_game(VkCommandBuffer cb, uint32_t bits);   // a game barrier outside a draw pass: 1 = taken, 0 = record the full barrier

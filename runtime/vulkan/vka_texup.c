@@ -287,7 +287,7 @@ static int g_zstate;   // 0 not tried, 1 made, -1 failed
 static int zero_src(void) {
     if (g_zstate) return g_zstate > 0;
     g_zstate = -1;
-    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 2 * ZHALF, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT};
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 2 * ZHALF, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
     VkBuffer b; VkDeviceMemory m = VK_NULL_HANDLE; void *p = NULL;
     if (vk.vkCreateBuffer(V.dev, &bi, NULL, &b)) return 0;
     VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, b, &mr);

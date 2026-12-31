@@ -648,7 +648,7 @@ static int init_once(void) {
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT, .prof_oq_split = DM_GAME_OCCLUSION_SPLIT_PASS,
                             .a8xx = vka_auto_a8xx(V.props.deviceID), .a740 = vka_auto_a740(V.props.deviceID), .adreno = V.adreno}, pdr.driverName);
     vka_enc_install();
-    vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
+    vka_gbar_install(); vka_bcsoft_install();   // on top of the encoder: the first sees every work command the replay records (vka_gbar.c), the second gives a GPU without BC textures such (vka_bcsoft.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;
     V.ub_align = lim->minUniformBufferOffsetAlignment ? lim->minUniformBufferOffsetAlignment : 256; V.sb_align = lim->minStorageBufferOffsetAlignment ? lim->minStorageBufferOffsetAlignment : 256;
     vka_tex_pfb_flags();   // decide module instrumentation before any shader is made
