@@ -6,7 +6,7 @@ app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 64
 app/src/main/java/dev/nxnative/android/NxPlayback.java publish 71
 app/src/main/java/dev/nxnative/android/base/LogDigest.java render 66
 app/src/main/java/dev/nxnative/android/devices/NpuSetup.java refresh 87
-app/src/main/java/dev/nxnative/android/devices/ReadinessActivity.java collect 73
+app/src/main/java/dev/nxnative/android/devices/ReadinessActivity.java collect 72
 app/src/main/java/dev/nxnative/android/devices/ReadinessActivity.java phoneChecks 61
 app/src/main/java/dev/nxnative/android/formats/Ncz.java restore 106
 app/src/main/java/dev/nxnative/android/formats/Nsp.java 966
@@ -35,7 +35,6 @@ app/src/main/java/dev/nxnative/android/library/GameCopy.java start 122
 app/src/main/java/dev/nxnative/android/library/PackZip.java module 63
 app/src/main/java/dev/nxnative/android/library/SaveStore.java 923
 app/src/main/java/dev/nxnative/android/library/StorageScan.java scan 84
-app/src/main/java/dev/nxnative/android/play/GameEnv.java addLaunchNote 217
 app/src/main/java/dev/nxnative/android/play/GameEnv.java settingsEnv 109  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/LowerStats.java LowerStats 76
 app/src/main/java/dev/nxnative/android/play/Overlay.java tick 64
@@ -204,8 +203,8 @@ runtime/vulkan/vka_copy.c copy_t2t 187
 runtime/vulkan/vka_crumbs.c crumb_sources 85
 runtime/vulkan/vka_crumbs.c prefix_history 82
 runtime/vulkan/vka_crumbs.c prefix_report 67
-runtime/vulkan/vka_dev.c 2219  # its size on 2026-12-30, when the limits became exact
-runtime/vulkan/vka_dev.c init_once 574
+runtime/vulkan/vka_dev.c 2216  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_dev.c init_once 570
 runtime/vulkan/vka_dispatch.c vka_dispatch 260
 runtime/vulkan/vka_dlss.c vka_dlss_run 96
 runtime/vulkan/vka_draw.c 2552
@@ -269,7 +268,6 @@ runtime/vulkan/vka_psolib.c lib_make 72
 runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
-runtime/vulkan/vka_readiness.c placed_memory_probe 62
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
 runtime/vulkan/vka_shader.c 2678
 runtime/vulkan/vka_shader.c lib_load 76
