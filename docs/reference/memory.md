@@ -20,6 +20,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Super Monkey Ball Banana Rumble](../../titles/010031F019294000/README.md#memory) (SDK 17.5.8: `MapAliasStack` at `sdk+0x13b23c`, the abort at `+0x13b2b8`).
 - **Check:** `t_svc_memory_stacks` (`make -C runtime/tests GAME=<id> memory`): the memory calls with the stack region behind the heap. The Android region has not run on a phone yet. `DM_THR=1 DM_SVC=1`: the `MapMemory <stack region address> <- … +<size>` lines are the stacks; their sum and the largest against `mem_stack` (the `guest AS` line gives the stack region's start).
 
+### Host functions on a thread's small stack
+
+- **Symptom:** a SIGSEGV in `libc.so` or the host's library, a write a few bytes from `sp`, with `fault maps` showing a stack of one or a few pages right above the address (`rw-p`) and no access below it.
+- **Cause:** a game's thread runs the host's functions it calls on its own stack. On a Switch a stack of 4 KB is enough for a thread that only waits and signals; Android's allocator alone takes more.
+- **Fix:** `MapMemory` opens 64 KB below every stack it maps, up to the next stack (`hle_svc.c` `stack_room`). The game is told that the room is free, as before, and a stack mapped there later takes it. `UnmapMemory` gives its pages back.
+- **Check:** `t_svc_memory`. Not run on a device with a game that did this.
+
 ## Heap and application pool
 
 ### Provisional Unreal layout leaves no heap

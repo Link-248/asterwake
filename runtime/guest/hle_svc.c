@@ -291,6 +291,14 @@ static void map_add(uint64_t b, uint64_t n, uint64_t src, uint32_t st) {   // ca
     g_map[g_nmap++] = (typeof(g_map[0])){b, n, src, st};
 }
 static void map_del(int i) { g_map[i] = g_map[--g_nmap]; }   // caller holds g_map_lock
+// The lowest address the host may use below a thread's stack at dst: STACK_ROOM lower, not past another stack or the region's start. A game's thread can have a stack of one page,
+// enough on Horizon, where a system call leaves it alone; the host's functions the thread calls run on it and need a few KB more. QueryMemory goes on calling the room free
+#define STACK_ROOM (64u << 10)
+static uint64_t stack_room(uint64_t dst) {   // caller holds g_map_lock
+    uint64_t lo = (uintptr_t)g_stack; if (dst - lo > STACK_ROOM) lo = dst - STACK_ROOM;
+    for (int i = 0; i < g_nmap; i++) { uint64_t end = g_map[i].base + g_map[i].size; if (end <= dst && end > lo) lo = end; }
+    return lo;
+}
 
 // One bit per 4 KB page of the alias region (mapped = 1): Map sets bits, Unmap clears them; returns the number of pages whose state really changed (signed: positive for Map, negative for Unmap)
 static int64_t alias_pages(uint64_t off, uint64_t n, int map) {
@@ -1011,7 +1019,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         if (result) { pthread_mutex_unlock(&g_map_lock); regs[0] = result; LOG("[RED] MapMemory refused (%#x): %#llx <- %#llx +%#llx: %s", result, (unsigned long long)dst, (unsigned long long)src, (unsigned long long)size, why); return 0; }
         // Apple pages are 16K, Horizon pages 4K: the accessible region is extended to a 16K boundary (the extra pages opened are unused pages of the same region, semantics unaffected)
         uint64_t mask = (size_t)getpagesize() - 1;
-        uint64_t lo = dst & ~mask, hi = (dst + size + mask) & ~mask;
+        uint64_t lo = stack_room(dst) & ~mask, hi = (dst + size + mask) & ~mask;
         for (int tries = 0; mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE);) if (!maps_again("MapMemory", lo, hi - lo, &tries)) die("MapMemory mprotect errno=%d", errno);
         dm_guest_write_prepare((void *)lo, hi - lo);
         memcpy((void *)dst, (void *)src, size);   // move semantics: the source region is not accessed while mapped (Horizon makes it inaccessible)
@@ -1031,7 +1039,8 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         dm_guest_write_prepare((void *)src, size);
         memcpy((void *)src, (void *)dst, size);
         map_del(k - 1);
-        guest_drop_pages(dst, size);
+        uint64_t lo = stack_room(dst);
+        guest_drop_pages(lo, dst + size - lo);
         pthread_mutex_unlock(&g_map_lock);
         { static _Atomic int nl; if (g_flag.svc || (LOG_ON(mem) && atomic_fetch_add(&nl, 1) < 256)) LOG("UnmapMemory %#llx -> %#llx +%#llx (contents copied back)", dst, src, size); }
         regs[0] = 0; return 0;
