@@ -30,6 +30,13 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Source:** Atmosphère libmesosphere `svc/kern_svc_thread.cpp`, `kern_svc_info.cpp`, `kern_svc_activity.cpp`, `kern_svc_synchronization.cpp`, `kern_k_capabilities.cpp`; switchbrew.org/wiki/NPDM. Switch 1; a Switch 2 is assumed to answer the same.
 - **Check:** `t_thread_answers` (75 answers), `t_svc_memory`, `test_nup.py` `test_jvm`. Not run on a device.
 
+### Thread time uses a different rate from the system counter
+
+- **Symptom:** a Switch 2 thread reports about 61 percent of its actual CPU time through `GetInfo(ThreadTickCount)`.
+- **Cause:** one second of CPU time always became 19,200,000 ticks. The Switch 2 SDK interprets those ticks at 31,250,000 Hz.
+- **Fix:** use the system counter's SDK selection when converting microseconds, both at a move between cores and when reading a thread's time.
+- **Check:** `t_thread_answers.c` supplies exactly one CPU second for each SDK and checks both the current core and all cores. It also compares totals across real moves.
+
 ### Starting a higher-priority thread on the caller's core
 
 - **Symptom:** a parent returns from `StartThread` before a newly runnable higher-priority child pinned to its core finishes its work (deterministic regression, not attributed to a game failure).

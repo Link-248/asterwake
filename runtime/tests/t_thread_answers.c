@@ -1,6 +1,13 @@
 // What the thread and waiting system calls answer to odd arguments, against Horizon's kernel (Atmosphère libmesosphere: svc/kern_svc_thread.cpp, kern_svc_activity.cpp,
 // kern_svc_synchronization.cpp, kern_k_synchronization_object.cpp, kern_k_thread.cpp). The process: priorities 28 to 59, cores 0 to 2 of eight, main thread priority 45 on core 1.
+#include "base/dm.h"
+static int ounce;
+int dm_sdk_ounce(void) { return ounce; }
+static int64_t fixed_us;
+static int64_t cpu_us(plat_thread_t t) { return fixed_us ? fixed_us : plat_thread_cpu_us(t); }
+#define plat_thread_cpu_us cpu_us
 #include "guest/hle_thread.c"
+#undef plat_thread_cpu_us
 #include <assert.h>
 #include <sys/wait.h>
 pthread_key_t g_key18, g_keytls, g_keytlr, g_keygate;
@@ -24,11 +31,20 @@ static uint32_t make(int prio, int core) { static uint8_t st[8][4096] __attribut
 #define SELF 0xFFFF8000u
 #define FOREVER UINT64_MAX
 
+static void tick_rate(int core, uint64_t rate) {
+    uint32_t res = 0;
+    fixed_us = 1000000;
+    want("one CPU second on all cores", dm_thread_ticks(SELF, UINT64_MAX, &res), rate);
+    want("one CPU second on its core", dm_thread_ticks(SELF, core, &res), rate);
+    fixed_us = 0;
+}
 static void masks(uint32_t h, int ideal, uint64_t mask) { want("GetThreadCoreMask", svc(0x0E, 0, 0, h, 0, 0, 0), 0); want("ideal core", (uint32_t)R[1], (uint32_t)ideal); want("core mask", R[2], mask); }
 // A Switch 2 game's file names cores 0 to 5: every one of them takes a thread and is told back, and the next one is refused (Red Dead Redemption turned forever on its search for one)
 static int six_cores(void) {
+    ounce = 1;
     setenv("DM_NPDM_CORES", "0x3f", 1); setenv("DM_NPDM_PRIO", "0xffffffff0000000", 1); setenv("DM_NPDM_MAIN", "44,3", 1);
     plat_slots_init(); guest_thread_init(); svc_thread_main_init(); masks(SELF, 3, 8); want("the main thread's core", svc(0x10, 0, 0, 0, 0, 0, 0), 3);
+    tick_rate(3, 31250000);
     for (int c = 0; c < 6; c++) { want("a thread on each core of six", make(44, c), 0); uint32_t h = (uint32_t)R[1]; masks(h, c, 1u << c); want("a mask of all six", svc(0x0F, h, (uint32_t)c, 0x3F, 0, 0, 0), 0); masks(h, c, 0x3F); }
     want("the seventh core", make(44, 6), 0xE201); return g_fails != 0;
 }
@@ -54,6 +70,7 @@ int main(void) {
     want("a process with six cores", waitpid(six, &st, 0) == six && WIFEXITED(st) && !WEXITSTATUS(st), 1);
     setenv("DM_NPDM_CORES", "0x7", 1); setenv("DM_NPDM_PRIO", "0xffffffff0000000", 1); setenv("DM_NPDM_MAIN", "45,1", 1);
     plat_slots_init(); guest_thread_init(); svc_thread_main_init();
+    tick_rate(1, 19200000);
     address_types();
 
     // The main thread is where the file puts it

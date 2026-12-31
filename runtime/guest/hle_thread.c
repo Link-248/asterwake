@@ -1550,7 +1550,7 @@ int svc_thread(int num, uint64_t *regs) {
 }
 static int64_t thread_cpu_ticks(thr_t *t) {
     int64_t us = plat_thread_cpu_us(t->mport);
-    return us > 0 ? us * 96 / 5 : 0;
+    return us <= 0 ? 0 : dm_sdk_ounce() ? us * 125 / 4 : us * 96 / 5;   // guest_ticks' 31.25 or 19.2 MHz
 }
 // GetInfo(ThreadTickCount): CPU ticks on the requested guest core, or on every core for UINT64_MAX.
 int64_t dm_thread_ticks(uint32_t h, uint64_t core, uint32_t *res) {
