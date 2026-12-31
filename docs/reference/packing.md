@@ -268,6 +268,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** Return the result to `vka_prepare_compute_pipeline`. During import, count a feature the device lacks and `VK_ERROR_UNKNOWN` after the compiler's existing second attempt among the skipped items. Both still have their diagnostics. The game still requests its own pipelines. Device loss, allocation errors and a failed save still stop the pass.
 - **Check:** `test_vk_compute_layout.py` exercises both refusals before a checkpoint, reopens the completed record, and checks device loss, allocation failure and failed saves.
 
+### Searching a large IoStore container expands every block in memory
+
+- **Symptom:** The pack process runs out of memory checking Unreal shader libraries or looking for uncompressed regions in a large partition.
+- **Cause:** Each open container held a Python tuple for every chunk range, a separate ID and a full lookup table. Resolving patch libraries indexed them all again. Finding stored regions also sorted a decoded copy of every compression block before discarding compressed blocks.
+- **Fix:** Keep fixed-width tables packed and decode a range when a reader requests it. Index only the requested chunk type in mount order. Select stored blocks in the requested partition before sorting them.
+- **Check:** `test_uepak_iostore.py` reads a mixed library and a chunk above 4 GiB under a memory limit. The base and patch cases check that unchanged groups still come from the right supplier.
+
 ### GPU preparation finishes and then starts again with the same driver
 
 - **Symptom:** The driver pass reports success. The next start finds a partial count for the shader parts or for pipelines recorded in play, and runs the pass again. A pass short of space can also lose the reason to resume.

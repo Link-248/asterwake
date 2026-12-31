@@ -44,6 +44,7 @@
 import bisect, collections, ctypes, errno, functools, hashlib, json, os, posixpath, re, struct, sys, time   # noqa: F401   (unused import in packed tool)
 import shutil, tempfile
 from contextlib import ExitStack
+from iostore import Blocks as _IoBlocks, ChunkIds, ChunkRanges
 from romfs import mapped_bytes, os, open
 
 PAK_MAGIC, ARCHIVE_VERSION = 0x5A6F12E1, 2
@@ -672,20 +673,6 @@ def lz4_shaders(b, a):
 TOC_MAGIC, IO_SHADER_LIBRARY, IO_SHADER_CODE = b'-==--==--==--==-', 8, 9   # EIoChunkType in Unreal Engine 5 (TOC version 4 and later; 4.27 numbers its chunk types otherwise)
 IO_EXPORT_BUNDLE, IO_EXPORT_BUNDLE_427 = 1, 2   # a cooked package's exports: EIoChunkType in Unreal Engine 5 (TOC version 4 and later), in Unreal Engine 4.27 (TOC version 3)
 
-class _IoBlocks:
-    """Keep the 12-byte compression block records packed. The shader search
-    opens every TOC together and may read only a few of a million blocks."""
-    def __init__(self, table): self.table = table
-    def __len__(self): return len(self.table) // 12
-
-    def __getitem__(self, i):
-        if i < 0: i += len(self)
-        if not 0 <= i < len(self): raise IndexError(i)
-        # 40-bit offset, 24-bit stored size, 24-bit raw size, 8-bit method.
-        first, last = struct.unpack_from('<QI', self.table, i * 12)
-        return first & 0xffffffffff, first >> 40, last & 0xffffff, last >> 24
-
-
 class Toc:
     """An IoStore container: the .utoc's chunk table and compression blocks, the data in the .ucas beside it (<name>_s<n>.ucas for partitions after the first). A chunk is a range of the
     container's uncompressed stream, which is cut into blocks of one size, each stored or compressed on its own (method index 0 = stored, else the TOC's method names from 1).
@@ -706,8 +693,8 @@ class Toc:
         end = hsz + 22 * n + 4 * (nseeds + nover) + 12 * nblk + nmeth * mlen
         if hsz < 100 or end > len(b) or (dsz and not b[80] & 4 and end + dsz > len(b)):
             raise ValueError(f'{path}: truncated IoStore tables')
-        o = hsz; self.ids = [b[o + 12 * i:o + 12 * i + 12] for i in range(n)]; o += 12 * n
-        self.ranges = [(int.from_bytes(b[o + 10 * i:o + 10 * i + 5], 'big'), int.from_bytes(b[o + 10 * i + 5:o + 10 * i + 10], 'big')) for i in range(n)]; o += 10 * n + 4 * nseeds + 4 * nover
+        o = hsz; self.ids = ChunkIds(b[o:o + 12 * n]); o += 12 * n
+        self.ranges = ChunkRanges(b[o:o + 10 * n]); o += 10 * n + 4 * nseeds + 4 * nover
         self.blocks = _IoBlocks(b[o:o + 12 * nblk])
         o += 12 * nblk
         self.methods = [b[o + mlen * i:o + mlen * (i + 1)].rstrip(b'\0').decode('latin1') for i in range(nmeth)]
@@ -715,25 +702,25 @@ class Toc:
         # the directory index follows unless a signature comes first (flag 4); an encrypted container's (flag 2) is encrypted with the data's key (DRAGON BALL Sparking! ZERO), b'' without it
         d = b[o:o + dsz] if b[80] & 8 and not b[80] & 4 else b''
         self.dir_index = (aes_decrypt(key, d + bytes(-len(d) % 16))[:len(d)] if key else b'') if d and self.encrypted else d
-        self.index = {c: i for i, c in enumerate(self.ids)}; self.files = {}
+        self.files = {}
         self.last_block = (None, None)   # adjacent inline exports can share a physical block
         self.held = {}   # expect
+    @functools.cached_property
+    def index(self): return {c: i for i, c in enumerate(self.ids)}   # single-container reads only
     def of_type(self, t):
         """Indices of the chunks of one EIoChunkType (Unreal Engine 5 numbering: TOC version 4 and later)"""
-        return [i for i, c in enumerate(self.ids) if c[11] == t] if self.version >= 4 else []
+        return self.ids.of_type(t) if self.version >= 4 else []
     def export_bundles(self):
         """Indices of the cooked packages' export chunks: chunk type 2 in Unreal Engine 4.27's numbering (TOC version 3 and before), 1 in Unreal Engine 5's"""
         t = IO_EXPORT_BUNDLE if self.version >= 4 else IO_EXPORT_BUNDLE_427
-        return [i for i, c in enumerate(self.ids) if c[11] == t]
+        return self.ids.of_type(t)
     def ucas_paths(self):
         return [self.path[:-5] + ('.ucas' if not k else f'_s{k}.ucas') for k in range(max(self.parts, 1))]
     def stored(self, part):
         """[(start, end)] of a partition file's blocks that are neither compressed nor encrypted, neighbours joined: the only bytes of it a search can read as they lie"""
         if self.encrypted: return []
         out = []
-        for at, size, _, method in sorted(self.blocks[k] for k in range(len(self.blocks))):
-            if method or at // self.part_size != part: continue
-            at %= self.part_size
+        for at, size in sorted(self.blocks.stored(part, self.part_size)):
             if out and at - out[-1][1] < 16: out[-1][1] = at + size   # blocks start at multiples of 16
             else: out.append([at, at + size])
         return out
@@ -1054,15 +1041,19 @@ def io_libraries(tocs):
     """Winning library chunks and the lookup for their groups, including groups supplied by a different patch."""
     if not any(t.of_type(IO_SHADER_LIBRARY) for t in tocs): return
     # Chunk ID → (container, index), newest container first: a patch container's library lists the shader groups it did not change with the base container's chunk IDs
-    chunk = {}
-    for t in reversed(tocs):
-        for k, c in enumerate(t.ids): chunk.setdefault(c, (t, k))
+    @functools.lru_cache(maxsize=1)
+    def chunks(kind):
+        chunk = {}
+        for t in reversed(tocs):
+            for k in t.ids.of_type(kind): chunk.setdefault(t.ids[k], (t, k))
+        return chunk
+    def lookup(gid): return chunks(gid[11]).get(gid)
     seen = set()
     for t in reversed(tocs):
         for i in t.of_type(IO_SHADER_LIBRARY):
             if t.ids[i] in seen: continue   # a library the patch container replaces: its chunk ID is the same, and its tables are the current ones
             seen.add(t.ids[i])
-            yield t, i, chunk.get
+            yield t, i, lookup
 
 def close_partitions(tocs):
     for toc in tocs:
