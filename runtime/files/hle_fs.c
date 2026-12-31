@@ -1799,9 +1799,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
             ? image->reader(image->aux, (uint64_t)base, (uint64_t)off + got, dst, sz - got)
             : pread(fd, dst, sz - got, base + off + got);
         if (r < 0) { if (errno == EINTR) continue;
-            // The graphics layer write-protects tracked pages again after each upload (nvn_dirty.c), so a page made writable above can be read-only again by the time pread
-            // writes it: a plain write would fault into the tracker's handler, a system call gets EFAULT. Prepare the rest again (unprotect, mark dirty) and read on. Monster Train 2
-            // at 60 fps lost one read this way in two of three runs on the Mac (0x2c000 bytes of pool pages, protection read-only), never at 30 fps, where uploads come half as often
+            // An upload can protect the destination again before pread writes it. A system call gets EFAULT instead of the dirty tracker's write fault.
             if (errno == EFAULT && reprep++ < 8) {
                 static _Atomic int once; if (!once++) LOGQ(fs, "[fs] ReadFile into %p+%#zx: the destination was write-protected again during the read, prepared again at +%#zx (first case)", buf, sz, got);
                 dm_guest_write_prepare((uint8_t *)buf + got, sz - got); continue; }
@@ -1811,7 +1809,9 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
                 LOG("[RED] fs ReadFile into %p+%#zx failed at +%#zx (EFAULT): VM region %#lx+%#lx protection %d%s", buf, sz, got, (unsigned long)ra, (unsigned long)rs, !kr ? prot : -1, !kr ? "" : " (none)");
                 errno = e; }
             return err_res("pread", "fd"); }
-        if (r == 0) break;
+        if (!r) {   // An image read already ends at or before the entry's EOF. The backing storage ended earlier.
+            if (!image) break;
+            errno = EIO; return err_res("pread", "truncated image"); }
         got += r;
     }
     if (!got && sz && !image) { struct stat st; if (!fstat(fd, &st) && off > st.st_size) return refused("read", h, off, sz, RES_OUT_OF_RANGE); }   // past the end; at the end is a read of 0 bytes

@@ -211,6 +211,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** read-only mounts now use a per-directory name index built at the first lookup (`dir_index_get` in `hle_fs.c`), which also speeds up every file Wwise opens during play. In listings, now only `.dm-case-*` names (the only ones that carry the xattr) read it, directories take their type from `d_type`, and files use `fstatat` / `openat` relative to the directory.
 - **Found on:** [Fire Emblem Engage](../../titles/0100A6301214E000/README.md).
 
+### An image read ends inside a RomFS file
+
+- **Symptom:** `GetFileSize` says a file contains the requested range, but a read returns success with part of the data or no bytes. An exact read of the same range reports an out-of-range argument.
+- **Cause:** the mounted index sets the end of each RomFS file. If the backing image shrank after mount, the host treated its earlier end as the end of the game's file.
+- **Fix:** `h_fs_ReadFile` limits the request to the indexed file size. If storage runs out before that range is complete it returns a read error and logs `fs pread truncated image`. Reads at the file's own end still succeed with zero bytes.
+- **Check:** `t_fs` truncates a mounted image inside an open file and checks both partial and empty reads, then reads at the indexed end.
+
 ### ReadFile into write-protected texture pool pages
 
 - **Symptom:** `[RED] fs ReadFile into … failed at +0 (EFAULT): VM region … protection 1`, now and then.
