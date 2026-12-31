@@ -147,8 +147,10 @@ public final class LayerPending {
     }
 
     /**
-     * Another app version (app: its version code) may convert what an earlier one could not, without a new version of every shader: the failed rows of this version's list and
-     * their kept results go, once for each app version, so the shaders are tried again when the game next runs. → how many. Not while a build runs: the next start does it
+     * Another app version (app: its version code) may convert what an earlier one could not, without a new version of every shader. Once for each app version, the rows and kept
+     * results of these shaders of this version's list go, so they are built again when the game next runs: the failed ones, the compute shaders built with an image that has no
+     * place, and the vertex shaders drawn with a failed pixel shader, which were built without its inputs. → how many failed or lacked an image. Not while a build runs: the next
+     * start does it
      */
     public static int retryFailures(File root, String version, int app, long nowMs) {
         File list = builtFile(root, version), folder = list.getParentFile(), mark = new File(folder, "tried_by.txt");
@@ -156,22 +158,44 @@ public final class LayerPending {
         java.nio.charset.Charset utf = java.nio.charset.StandardCharsets.UTF_8;
         try {
             if (mark.isFile() && new String(java.nio.file.Files.readAllBytes(mark.toPath()), utf).trim().equals("" + app)) return 0;
-            java.util.List<String> keep = new java.util.ArrayList<>(), failed = new java.util.ArrayList<>();
-            for (String l : java.nio.file.Files.readAllLines(list.toPath(), utf)) {
+            java.util.List<String> rows = java.nio.file.Files.readAllLines(list.toPath(), utf);
+            Set<String> again = unplacedImages(new File(folder, "dmsh_vk.lib"), builtKeys(root, version));
+            for (String l : rows) {
                 String[] c = l.split("\t", -1);
-                if (c.length >= 2 && c[0].length() == 16 && "fail".equals(c[1])) failed.add(c[0]); else keep.add(l);
+                if (c.length >= 2 && c[0].length() == 16 && "fail".equals(c[1])) again.add(c[0]);
             }
-            if (!failed.isEmpty()) {
-                for (String k : failed) java.nio.file.Files.deleteIfExists(new File(folder, "results/" + k + ".r").toPath());
+            if (!again.isEmpty()) {
+                Set<String> redo = new TreeSet<>(again);
+                File pairs = new File(root, "req/pairs.tsv");
+                if (pairs.isFile()) for (String l : java.nio.file.Files.readAllLines(pairs.toPath(), utf)) {
+                    String[] c = l.split("\t", -1);
+                    if (c.length >= 2 && c[0].length() == 16 && again.contains(c[1])) redo.add(c[0]);
+                }
+                for (String k : redo) java.nio.file.Files.deleteIfExists(new File(folder, "results/" + k + ".r").toPath());
+                rows.removeIf(l -> redo.contains(l.split("\t", 2)[0]));
                 java.nio.file.Path tmp = new File(folder, "built.tsv.retry").toPath();
-                java.nio.file.Files.write(tmp, keep, utf);
+                java.nio.file.Files.write(tmp, rows, utf);
                 java.nio.file.Files.move(tmp, list.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
             }
             java.nio.file.Files.write(mark.toPath(), ("" + app).getBytes(utf));
-            return failed.size();
+            return again.size();
         } catch (IOException e) {
             return 0;   // the list stays as it is; the next start tries again
         }
+    }
+
+    /** Those of the keys whose entry in lib is a compute shader with an image that has no place ({@link LayerGuard#unplacedImage}); none when the library cannot be read */
+    private static Set<String> unplacedImages(File lib, Set<String> keys) throws IOException {
+        Set<String> out = new TreeSet<>();
+        if (!lib.isFile()) return out;
+        try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(lib, "r")) {
+            long[] t = LayerGuard.entries(f, null);
+            if (t != null) for (String k : keys) {
+                byte[] e = LayerGuard.entry(f, t[0], t[1], Long.parseUnsignedLong(k, 16));
+                if (e != null && LayerGuard.unplacedImage(f, t[2], e)) out.add(k);
+            }
+        }
+        return out;
     }
 
     /** The last "shader_layer timing: …" line of a run's log (shader_layer.py PhaseClock: where the run's time went), looking only at the last 64 KB; null when there is none */
