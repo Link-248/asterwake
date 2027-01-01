@@ -1,9 +1,12 @@
 """A concurrent import publishes progress only after the workers finish."""
 import errno
+from pathlib import Path
+import struct
+import sys
 import tempfile
 import unittest
 
-from prepare.tests.vka_replay import HERE, run_replay, shader_sources
+from prepare.tests.vka_replay import HERE, VKA, run_replay, shader_sources
 
 
 class ComputeImport(unittest.TestCase):
@@ -25,3 +28,32 @@ class ComputeWait(unittest.TestCase):
 
     def test_refused_integer_pipeline_keeps_its_type(self):
         run_replay("compute_wait", "refused")
+
+
+def vectors():
+    from test_split_generic import zip_nvn2
+    ctl, _ = zip_nvn2('cs', 0, n=256)
+    ctl = bytearray(ctl)
+    struct.pack_into('<I', ctl, 0x38, 16)
+    ctl[0xb5], ctl[0xba] = 16, 0x10
+    code = struct.pack('<QQ', 0x794d, 0x000fea0003800000) + bytes(240)
+    for x, y, z, shared in [(32, 1, 1, 0), (1, 1, 1, 0), (2, 4, 3, 33)]:
+        struct.pack_into('<4I', ctl, 0x58, x, y, z, shared)
+        if y > 1:
+            ctl[0xa9:0xab], ctl[0xb1:0xb6], ctl[0xba:0xbc] = bytes([1, 2]), bytes([1, 2, 3, 4, 5]), bytes([0, 1])
+        yield bytes(ctl), code
+
+
+@unittest.skipUnless(sys.platform == 'darwin', 'needs CommonCrypto')
+class ComputeLookup(unittest.TestCase):
+    def test_compute_keys(self):
+        sys.path.insert(0, str(HERE.parent))
+        import shader_program
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'vectors'
+            with path.open('wb') as out:
+                for ctl, body in vectors():
+                    for flag in (False, True):
+                        out.write(bytes.fromhex(shader_program.skey(ctl, body, flag)))
+                    out.write(ctl)
+            run_replay("compute_keys", path, sources=(VKA / "vka_shlib.c",))
