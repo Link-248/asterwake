@@ -1709,6 +1709,9 @@ int main(void) {
     def test_repeated_colour_views_follow_the_writing_slots(self):
         run_texture("repeated_colour")
 
+    def test_scissored_clears_keep_order_across_the_render_area(self):
+        run_texture("clear_order")
+
     def test_dirty_published_chain_taken_over_before_paint(self):
         run_texture("takeover", "0")
         run_texture("takeover", "1")

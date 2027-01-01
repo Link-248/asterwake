@@ -117,6 +117,15 @@ static int renderer_errors;
 #undef memcpy
 #undef nvn_deswizzle_rows
 
+// The texture cache also has a private type called rc_stats.
+#define rc_stats replay_rc_stats
+#include "vulkan/vka_copy.c"
+#undef rc_stats
+qstate S;
+VkCommandBuffer g_cb;
+uint64_t g_frame, g_n_sub, g_stat_ops, g_n_pclear;
+int g_rcl;
+
 static int nvn2, flushed, test_dirty, tracked = 1, unmapped;
 static uint64_t frame = 42, fence = 100, test_time = 20;
 int vka_direct_pools = 1;
@@ -258,7 +267,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "linear_read")) linear_read();
     else if (!strcmp(argv[1], "sparse_read")) sparse_read();
     else if (!strcmp(argv[1], "paired")) paired();
-    else if (!strcmp(argv[1], "repeated_colour")) repeated_colour();
+    else if (!strcmp(argv[1], "repeated_colour")) colour_targets(draw_repeated_colour);
+    else if (!strcmp(argv[1], "clear_order")) colour_targets(draw_clear_order);
     else if (!strcmp(argv[1], "takeover")) takeover(atoi(argv[2]));
     else abort();
 }

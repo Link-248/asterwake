@@ -420,6 +420,12 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 
 - **Found on:** [Bayonetta 2](../../titles/01007960049A0000/README.md): every frame starts with a pass whose colour target is 32x32 (then 256x256 ones) beside the 1280x720 depth buffer, and the game clears the depth there; the story's opening narration showed its scene in a 32x32 or 256x256 square of a black screen. [Bayonetta](../../titles/010076F0049A2000/README.md) needed nothing more.
 
+### Overlapping clears on a target larger than the render area
+
+- **Symptom:** A rectangle keeps the colour, depth or stencil of an earlier clear where a later clear should have replaced it. The target is larger than another attachment in the same pass.
+- **Cause:** NVN clears the selected target in command order within each scissor. A small rectangle could wait for `vkCmdClearAttachments` in the next draw pass. A later rectangle reaching beyond that pass's render area had to run before the pass. The small clear then overwrote the overlap.
+- **Fix:** For a partial clear outside the render area, record the waiting rectangles on that attachment first in the same standalone pass. A whole clear replaces only the aspects it writes. The host replay in `test_vka_texture_replay.py` checks a whole clear, partial overlap and disjoint rectangles with two mip levels bound, and depth and stencil cleared separately. The first overlap logs `overlapping clears across the render area` with the attachment and later rectangle.
+
 ### Clears of layered render targets in a pass that is not layered
 
 - **Symptom:** a point light (a lantern, a lighter) lights only one side of the room with straight, sharp edges, and everything else around it is dark as if in shadow; a dump of the shadow cube shows face 0 drawn and faces 1-5 all zero; more generally, layers above the first of an array, cube or 3D target keep their old or zero content after a clear.

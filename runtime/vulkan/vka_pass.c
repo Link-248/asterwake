@@ -111,7 +111,7 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     return 1;
 }
 struct pc_state PC;
-static void pc_flush(void) { int n = PC.n; PC.n = 0; for (int i = 0; i < n; i++) vka_clear_outside(&PC.c[i]); }
+static void pc_flush(void) { int n = PC.n; PC.n = 0; for (int i = 0; i < n; i++) vka_clear_outside(&PC.c[i], NULL, 0); }
 int rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) {
     if (!ha || !hb) return !ha && !hb;
     if (a->n != b->n || a->depth != b->depth || !!a->has_dview != !!b->has_dview || (a->has_dview && !view_same(&a->dview, &b->dview))) return 0;
@@ -445,14 +445,6 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
     }
     R.nbc = 0; vka_barrier(g_draw_cb);
 }
-void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl) {
-    *lv = has_v && v->set_levels ? v->base_level : 0;
-    *l0 = has_v && v->set_layers ? v->min_layer : 0;
-    if (!vka_img_lv(im, lv)) { *lv = im->levels; *nl = 0; return; }   // a level the image leaves out (a sparse texture's unmapped levels)
-    uint32_t all = vka_img_slices(im, *lv);
-    *nl = has_v && v->set_layers && v->nlayers ? v->nlayers : all - (*l0 < all ? *l0 : 0);
-    if (*l0 + *nl > all) *nl = *l0 < all ? all - *l0 : 0;
-}
 // Whether a draw's scissor fits inside a narrowed renderArea (R.area_cut): a draw outside it ends the pass so the next one opens over its own area
 static p_set_rt g_miss_rt;
 static int g_miss_n;   // draws that did not fit a narrowed area, over the same targets: from the 2nd, those targets keep the full area for the rest of the submission (each of the ink map's ~600 occlusion queries has its own scissor, so narrowing again would end the pass for every one); a miss on another 16M-pixel target replaces the record
@@ -685,7 +677,8 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
             else { if (c->asp & VK_IMAGE_ASPECT_DEPTH_BIT) { da.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; da.clearValue.depthStencil.depth = c->in.depthStencil.depth; }
                    if (c->asp & VK_IMAGE_ASPECT_STENCIL_BIT) { sa.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; sa.clearValue.depthStencil.stencil = c->in.depthStencil.stencil; } }
         } else if (inarea) late[nlate++] = c;
-        else vka_clear_outside(c);
+        else if (att && nlate) nlate = pc_outside(c, late, nlate);
+        else vka_clear_outside(c, NULL, 0);
     }
     // Turnip draws a light pass straight to memory and clears its attachments with the 2D engine first, which costs more than the draws on a large shadow map.
     // A pass over one depth layer alone, with fewer than ZCLEAR_MAX_DRAWS draws the last time, takes its clear as a draw instead (DM_VK_ZCLEAR_DRAW, the default on
@@ -700,8 +693,6 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
     }
     if (sp) sp = &sa;
     if ((dp || sp) && VKA_ENV("DM_VK_LRZ_TOUCH", 0)) vka_lrz_touch(g_draw_cb, s_im[8], dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);   // Adreno LRZ (vka_tex.c), outside the pass
-    #undef INAREA
-    #undef WHOLE
     vka_tex_feedback(fb_im, fb_lv, nfb);
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = R.area, .layerCount = layers, .colorAttachmentCount = (uint32_t)n, .pColorAttachments = ca,
                           .pDepthAttachment = dp, .pStencilAttachment = sp};

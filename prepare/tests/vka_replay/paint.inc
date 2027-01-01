@@ -7,12 +7,13 @@ static unsigned paint_uploads, write_during_upload;
 
 static VkResult paint_view(VkDevice dev, const VkImageViewCreateInfo *ci,
                            const VkAllocationCallbacks *alloc, VkImageView *out) {
+    if (ci->image == (VkImage)2 && ci->format == VK_FORMAT_D32_SFLOAT_S8_UINT) { *out = (VkImageView)3; return VK_SUCCESS; }
     assert(ci->image == paint_target->img && (ci->format == paint_target->f.view || ci->format == paint_target->fl.alt));
     *out = (VkImageView)(uintptr_t)(1 + ci->subresourceRange.baseMipLevel);
     return VK_SUCCESS;
 }
-static void repeated_colour(void) {
-    void draw_repeated_colour(tex_t *t);
+void draw_repeated_colour(tex_t *t);
+static void colour_targets(void (*draw)(tex_t *)) {
     vka_img im = publishing_image((uintptr_t)chain);
     assert(vka_fmt_of(im.d.format, &im.f));
     im.fl.alt = VK_FORMAT_R8G8_UINT;
@@ -21,8 +22,90 @@ static void repeated_colour(void) {
     paint_target = &im;
     vk.vkCreateImageView = paint_view;
     assert(vksm_put(&g_smap, t.serial, &im));
-    draw_repeated_colour(&t);
+    draw(&t);
     map_del(t.serial);
+}
+// Binding mip 1 alongside level zero limits the draw pass to 130 square.
+// Record the first row of level zero as each Vulkan clear reaches the driver.
+static float first_row[260];
+static unsigned clear_width, clear_passes, short_width;
+static VkImageAspectFlags pending, replaced;
+static void begin_clear(VkCommandBuffer cb, const VkRenderingInfo *info) {
+    clear_width = info->renderArea.extent.width;
+    assert(clear_width == (info->colorAttachmentCount == 1 && !info->pDepthAttachment ? 260 : 130));
+    assert(info->pColorAttachments[0].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
+    clear_passes++;
+}
+static void end_clear(VkCommandBuffer cb) { clear_width = 0; }
+static void clear_row(VkCommandBuffer cb, uint32_t n, const VkClearAttachment *a, uint32_t nr, const VkClearRect *r) {
+    assert(n == 1 && nr == 1 && a->colorAttachment == 0);
+    assert(r->rect.offset.x + r->rect.extent.width <= clear_width && !r->rect.offset.y);
+    if (a->aspectMask != VK_IMAGE_ASPECT_COLOR_BIT) {
+        assert(a->aspectMask == pending && a->clearValue.depthStencil.stencil == 7 && a->clearValue.depthStencil.depth == 0.25f);
+        pending = 0;
+        return;
+    }
+    if (!r->rect.offset.x) short_width = clear_width;
+    for (unsigned i = 0; i < r->rect.extent.width; i++) first_row[r->rect.offset.x + i] = a->clearValue.color.float32[0];
+}
+static void clear_level(VkCommandBuffer cb, VkImage image, VkImageLayout layout, const VkClearColorValue *v,
+                        uint32_t n, const VkImageSubresourceRange *r) {
+    assert(!clear_width && image == paint_target->img && n == 1 && !r->baseMipLevel && r->levelCount == 1);
+    for (unsigned i = 0; i < 260; i++) first_row[i] = v->float32[0];
+}
+void pass_after_clears(const p_set_rt *, const vka_dstate *);
+static void clear_depth_level(VkCommandBuffer cb, VkImage image, VkImageLayout layout, const VkClearDepthStencilValue *v,
+                              uint32_t n, const VkImageSubresourceRange *r) {
+    assert(!clear_width && image == (VkImage)2 && n == 1 && r->aspectMask == replaced);
+    replaced = 0;
+}
+static void depth_clear_order(tex_t *t) {
+    vka_img ds = publishing_image((uintptr_t)painted);
+    ds.img = (VkImage)2;
+    ds.d.format = 0x36;
+    ds.aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    ds.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    assert(vka_fmt_of(ds.d.format, &ds.f));
+    tex_t z = {.serial = 43, .pool = &test_pool, .mem = painted, .d = ds.d, .L = ds.L};
+    assert(vksm_put(&g_smap, z.serial, &ds));
+    vk.vkCmdClearDepthStencilImage = clear_depth_level;
+    S.rt.depth = &z;
+    for (int depth = 0; depth < 2; depth++) {
+        replaced = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_STENCIL_BIT;
+        pending = ds.aspect & ~replaced;
+        S.sc = (p_scissor){0, 0, 120, 80};
+        clear_ds(&(p_clear_ds){0.25f, 1, 7, 255});
+        S.sc = (p_scissor){0, 0, 260, 260};
+        clear_ds(&(p_clear_ds){0.75f, depth, 3, depth ? 0 : 255});
+        pass_after_clears(&S.rt, &S.d);
+        assert(!pending && !replaced);
+    }
+    map_del(z.serial);
+}
+static void draw_clear_order(tex_t *t) {
+    S.has_rt = S.has_sc = 1;
+    S.rt = (p_set_rt){.n = 2, .color = {t, t}, .has_cview = {0, 1}};
+    S.rt.cview[1] = (view_t){.set_levels = 1, .base_level = 1, .nlevels = 1};
+    g_cb = vka_rp_cb();
+    vka_draw_cb_switch(g_cb);
+    vka_draw_force(1);
+    vk.vkCmdBeginRendering = begin_clear;
+    vk.vkCmdEndRendering = end_clear;
+    vk.vkCmdClearAttachments = clear_row;
+    vk.vkCmdClearColorImage = clear_level;
+    for (unsigned x = 0; x <= 160; x += 80) {
+        memset(first_row, 0, sizeof first_row);
+        short_width = clear_passes = 0;
+        S.sc = (p_scissor){0, 0, 120, 80};
+        clear_color(&(p_clear_color){0, 15, {0.25f}}, OP_CLEAR_COLOR, 0);
+        S.sc = (p_scissor){x, 0, 260 - x, 260};
+        clear_color(&(p_clear_color){0, 15, {0.75f}}, OP_CLEAR_COLOR, 0);
+        pass_after_clears(&S.rt, &S.d);
+        assert(clear_passes == (x ? 2 : 1));
+        if (x) assert(short_width == (x < 120 ? 260 : 130));
+        for (unsigned i = 0; i < 260; i++) assert(first_row[i] == (i >= x ? 0.75f : i < 120 ? 0.25f : 0));
+    }
+    depth_clear_order(t);
 }
 static void paint_copy(VkCommandBuffer cb, VkBuffer b, VkImage i, VkImageLayout l,
                        uint32_t n, const VkBufferImageCopy *r) {

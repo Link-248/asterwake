@@ -192,7 +192,7 @@ runtime/vulkan/vka.h 1113  # failed shaders are tried again with a newer convert
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
-runtime/vulkan/vka_copy.c 1249
+runtime/vulkan/vka_copy.c 1248
 runtime/vulkan/vka_copy.c copy_bt 119
 runtime/vulkan/vka_copy.c copy_t2t 187
 runtime/vulkan/vka_crumbs.c crumb_sources 85
@@ -243,8 +243,8 @@ runtime/vulkan/vka_memu_spv.c vka_memu_cs2 402
 runtime/vulkan/vka_memu_spv.c vka_memu_vs 88
 runtime/vulkan/vka_ndsr.c ndsr_fsr4 84
 runtime/vulkan/vka_ndsr.c vka_dlss_fsr4 63
-runtime/vulkan/vka_pass.c 858
-runtime/vulkan/vka_pass.c rp_begin 247
+runtime/vulkan/vka_pass.c 849
+runtime/vulkan/vka_pass.c rp_begin 246
 runtime/vulkan/vka_present.c 1317
 runtime/vulkan/vka_present.c fsr_copy 76
 runtime/vulkan/vka_present.c ovl_draw 70

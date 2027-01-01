@@ -93,6 +93,13 @@ static void begin_paint(VkCommandBuffer cb, const VkRenderingInfo *info) {
     assert(info->renderArea.extent.width == 260 && info->renderArea.extent.height == 260);
 }
 static void end_paint(VkCommandBuffer cb) { assert(cb == g_draw_cb); }
+
+void pass_after_clears(const p_set_rt *rt, const vka_dstate *d) {
+    vka_shader *sh[VKA_NSTAGE] = {0};
+    assert(rp_begin(rt, 1, NULL, 0, d, 0, sh) == 1);
+    vka_rp_end();
+}
+
 void bind_published(vka_img *im, tex_t *t) {
     static vka_dstate state;
     vka_shader *shaders[VKA_NSTAGE] = {0};
