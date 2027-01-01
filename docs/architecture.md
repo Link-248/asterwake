@@ -12,7 +12,7 @@ Each program consists of modules. A module is a folder, and [`tools/modules.toml
 4. **One responsibility per file.** Divide a file when it does two things that change for different reasons, not to reach a number. A new file stays under 800 lines and a new function under 60. `tools/large.txt` lists the older ones that are larger, each with its size, and that size may only go down. After making one smaller, run `tools/sizes.py --update`. Before making one larger, move something out. If growth is worth it all the same, `tools/sizes.py --raise "why"` writes the new size with its reason, and the check shows it.
 5. **A family of C files shares one header.** `vka_tex.c`, `vka_texup.c` and the other `vka_tex*.c` share `vka_tex_parts.h`, which only they include. What other modules may use stands in the module's public header (`vka.h`, `nvn.h`, `dm.h`).
 6. **Add by adding a file and one row**: a service is a file in `runtime/services`, an archive format a reader in `prepare/formats` or `prepare/shaders` and a row in `scan_files.py`, a setting one row in the launcher's list.
-7. **Tests check behaviour.** They call the code or compile a function out of it. They never look for lines of source text. Test what the change can break, once.
+7. **Tests check behaviour.** They call the code, or include the small file or header that holds it. If a decision cannot be tested that way, give it a file of its own. A new test never cuts a function out of a source file as text and never looks for lines of source text: both break when the code around it changes. `tools/cut_tests.txt` lists the older ones that cut, and that list may only get shorter. Test what the change can break, once, and extend the test that is there before adding another.
 8. **Experiments end.** A switch that decides between two ways is measured, then one way and the switch go.
 9. **Versions are numbers.** Output that changes raises its number in `versions.h`. `tools/prepared.py` says which.
 
@@ -117,6 +117,7 @@ flowchart TD
 |---|---|
 | `tools/arch.py` | No link that `modules.toml` does not allow, no new code that names a single game, and this page shows the modules as they are |
 | `tools/sizes.py` | No new file over 800 lines, no new function over 60, and no growth of the older ones |
+| `tools/cut_tests.py` | No new test that cuts functions out of a source file as text |
 | `--against` in each (`tools/ratchet.py`) | Compared with main, no list of accepted exceptions is longer or larger, and no module may use more, without a reason beside the entry. `./check` and GitHub do this by themselves, on pull requests and on pushes to main |
 | `tools/names.py`, `tools/lint_python.py` | No Python name that nothing defines, no new finding of the Python lint |
 | `./check quick` | All of these, and the whole Android game process compiles (under a minute) |
