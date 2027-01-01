@@ -296,6 +296,7 @@ class Job {
         self.assertEqual([(r[0], r[2]) for r in out], [('play', 'false'), ('-', 'true'), ('battery', 'false')])
         src = SERVICE.read_text(encoding='utf-8')
         self.assertRegex(src, r'if \(!PackPolicy\.killCounts\(playing\)\) \{[^}]*j\.endedAll\(\);')   # the sticky restart forgets the start a game's kill ended
+        self.assertRegex(src, r'if \(remembered != null\) \{\s*j\.state\("paused", "play", null\);\s*save\(j, true\);\s*stopSelf\(startId\);\s*return START_NOT_STICKY;')   # and does not come back during the game
         self.assertIn('"paused".equals(j.state()) && PackPolicy.waits(j.reason())', src)   # a job waiting for a game comes back after a kill too
 
     def test_a_long_step_that_gets_further_each_time_is_not_a_failure(self):   # what the best run before had left (-1: never got there), done, total
