@@ -34,11 +34,11 @@ VkSampler *g_sres;
 int g_nsres;   // the sampler of each registered ID, found once per registration (sampler_of searches every distinct sampler)
 VkImageView g_null_view;
 static _Atomic int g_pfb = -1;   // -1 not decided; 0 off; 1 on (the bitmap and the ring made)
-static vka_span g_pfb_map, g_pfb_ring, g_list_map;
+static vka_span g_pfb_map, g_pfb_ring;
 uint32_t *vka_list_word;
 static VkResult bitmap_layout(VkDevice dev, PFN_vkCreateDescriptorSetLayout create, VkDescriptorSetLayout *out) {
-    VkDescriptorSetLayoutBinding fb[2] = {{VKA_POOL_FB_BINDING, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_ALL, NULL}, {VKA_POOL_LIST_BINDING, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_ALL, NULL}};
-    VkDescriptorSetLayoutCreateInfo fli = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = vka_tbuf_direct_on() ? 2 : 1, .pBindings = fb};
+    VkDescriptorSetLayoutBinding fb = {VKA_POOL_FB_BINDING, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_ALL, NULL};
+    VkDescriptorSetLayoutCreateInfo fli = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &fb};
     return create(dev, &fli, NULL, out);
 }
 static VkDescriptorSetLayout g_pfb_dsl;
@@ -73,12 +73,12 @@ int pfb_avail(void) {
     if (v) {
         VkDeviceSize al = V.sb_align > 256 ? V.sb_align : 256, map = PFB_BYTES + (V.image_atomic64 ? 0 : VKA_WIDE_LOCKS * 4);   // (the locks behind the bitmap: vka_spv_wide.c. Neither copied nor cleared with it)
         uint8_t *st = calloc(1u << 20, 1);
-        int lists = vka_tbuf_direct_on(); enum { LIST_BYTES = 4 << 20 };   // (a word for each of the 2^20 IDs: vka_spv_poollist.c)
-        if (!st || (lists && !vka_static(LIST_BYTES, al, &g_list_map)) || !vka_static(map, al, &g_pfb_map) || !vka_static((VkDeviceSize)PFB_BYTES * PFB_RING, al, &g_pfb_ring)) { free(st); VRED("texture pool reads: no memory for the bitmap: not reported"); v = 0; }
+        enum { LISTS = 1 << 20 }; int lists = vka_tbuf_direct_on(); if (lists) map = VKA_LIST_AT + LISTS * 4ull;   // (a word for each ID, behind both: vka_spv_poollist.c)
+        if (!st || !vka_static(map, al, &g_pfb_map) || !vka_static((VkDeviceSize)PFB_BYTES * PFB_RING, al, &g_pfb_ring)) { free(st); VRED("texture pool reads: no memory for the bitmap: not reported"); v = 0; }
         else {
             memset(g_pfb_map.ptr, 0, (size_t)map); memset(g_pfb_ring.ptr, 0, (size_t)PFB_BYTES * PFB_RING); g_pfb_st = st;
             // The bitmap's set (set VKA_POOL_FB_SET of every pipeline layout), written once: made here, at device init, before any module or pipeline layout
-            VkDescriptorPoolSize fps = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
+            VkDescriptorPoolSize fps = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
             VkDescriptorPoolCreateInfo fpi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &fps};
             VkDescriptorSetAllocateInfo fai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorSetCount = 1, .pSetLayouts = &g_pfb_dsl};
             VkResult r;
@@ -86,11 +86,10 @@ int pfb_avail(void) {
                 ((fai.descriptorPool = g_pfb_dpool), (r = vk.vkAllocateDescriptorSets(V.dev, &fai, &g_pfb_set)))) {
                 VRED("texture pool reads: the bitmap's descriptor set: %d; pool reads are not reported", r); g_pfb_set = VK_NULL_HANDLE; v = 0;
             } else {
-                VkDescriptorBufferInfo bi[2] = {{g_pfb_map.buf, g_pfb_map.off, map}, {g_list_map.buf, g_list_map.off, LIST_BYTES}};
-                VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_pfb_set, .dstBinding = VKA_POOL_FB_BINDING, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[0]}};
-                w[1] = w[0]; w[1].dstBinding = VKA_POOL_LIST_BINDING; w[1].pBufferInfo = &bi[1];
-                vk.vkUpdateDescriptorSets(V.dev, lists ? 2 : 1, w, 0, NULL);
-                if (lists) { uint32_t *q = (uint32_t *)g_list_map.ptr; for (int i = 0; i < LIST_BYTES / 4; i++) q[i] = VKA_NO_LIST; vka_list_word = q; }
+                VkDescriptorBufferInfo bi = {g_pfb_map.buf, g_pfb_map.off, map};
+                VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_pfb_set, .dstBinding = VKA_POOL_FB_BINDING, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi};
+                vk.vkUpdateDescriptorSets(V.dev, 1, &w, 0, NULL);
+                if (lists) { uint32_t *q = (uint32_t *)((char *)g_pfb_map.ptr + VKA_LIST_AT); for (int i = 0; i < LISTS; i++) q[i] = VKA_NO_LIST; vka_list_word = q; }
             }
         }
         if (v) VLOGQ(pool, "texture pool reads: the GPU reports the texture IDs shaders read through the pool (a bitmap in descriptor set %d); their images are made when read and kept while read (DM_VK_POOL_FB=0 off)", VKA_POOL_FB_SET);

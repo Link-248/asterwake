@@ -111,6 +111,7 @@ static int vka_pso_prep_heavy(uint64_t k) { return k && k == heavy ? (k == 1 ? 1
 #define vkpg_slots(mb, n, max, limit) 1
 #define vka_compiler_thread(th, fn, arg) 1
 #define vka_load_sink_on() 0
+#define vka_tbuf_direct_on() 0
 static int plat_maps_count(int *max) { (void)max; return 0; }
 #define mem_avail_mb() 0
 #define vka_mem_total() 0

@@ -251,6 +251,12 @@ class ReplayTextures(unittest.TestCase):
     def test_buffer_texture_reads_zero_past_its_last_row(self):
         run_replay("tbuf", "last_row")
 
+    def test_which_buffer_textures_get_a_slot(self):
+        run_replay("tbuf", "slots")
+
+    def test_lists_over_the_games_memory(self):
+        run_replay("tbuf_direct")
+
     def test_all_layers_in_few_regions(self):
         run_texture("layers")
 

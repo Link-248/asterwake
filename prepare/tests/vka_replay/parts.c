@@ -19,6 +19,7 @@ int pass_progress(const char *part, uint32_t d, uint32_t n, uint32_t s) {
     return 1;
 }
 static pthread_mutex_t rec_mu = PTHREAD_MUTEX_INITIALIZER; static uint64_t rec[VKPB_MAX]; static int rec_n, writes, bad; static _Atomic int times[5000];
+int vka_tbuf_direct_on(void) { return 0; }
 void vka_pso_prep_begin(const uint64_t *k, int n) {
     usleep(300);   // the storage
     pthread_mutex_lock(&rec_mu); if (n > VKPB_MAX) { bad++; n = VKPB_MAX; } memcpy(rec, k, n * sizeof *k); rec_n = n; writes++; pthread_mutex_unlock(&rec_mu);

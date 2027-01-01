@@ -112,8 +112,8 @@ static tf_variant *variant(vka_shader *s, const prog_t *p, unsigned *over_limit)
     vka_tf_layout layout;
     int streams = program_layout(s, p, &layout);
     if (!streams) return NULL;   // (program_layout said why)
-    // Set 1 uses update-after-bind limits. Set 2, when present, has one storage buffer visible to all stages, two with DM_VK_TBUF_DIRECT.
-    unsigned stores = 1 + (gs ? 0 : streams) + (vka_bindless_layout() && vka_pfb_layout() ? 1 + vka_tbuf_direct_on() : 0);
+    // Set 1 uses update-after-bind limits. Set 2, when present, has one storage buffer visible to all stages.
+    unsigned stores = 1 + (gs ? 0 : streams) + (vka_bindless_layout() && vka_pfb_layout());
     unsigned resources = stores;
     for (unsigned i = 0; i < s->e->bind_count; i++) {
         const dmsh_vk_bind *b = &s->b[i];

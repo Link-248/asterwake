@@ -2,7 +2,7 @@
 // and a linear image over the guest memory has the list's texels there (vka_tbuf_direct.c). But an image starts at a multiple of 64 bytes and ends with a whole row, a list does
 // neither. So each such read takes the list's word from a table, by the same ID: where the list starts in its image (low 6 bits, in texels) and how many texels it has (the rest).
 // A read past the end goes outside the image, which gives 0. An ID that names no list has VKA_NO_LIST: start 0, no end, the read stays as it was.
-// A size asked of a pool image is cut to the list's length the same way
+// A size asked of a pool image is the list's length the same way
 #include "vka_spvpatch_parts.h"
 enum { PL_CompositeInsert = 82, PL_BitwiseOr = 197, PL_NonWritable = 24, PL_Restrict = 19 };
 typedef struct {
@@ -69,7 +69,7 @@ static void pl_length(pl_t *s, const uint32_t *in) {
     s->bad |= !put_n(&s->o, in, 2) || !put(&s->o, v) || !put_n(&s->o, in + 3, (in[0] >> 16) - 3);
     PLE(RLI(5, RL_CompositeExtract), t, w, v, 0);
     uint32_t n = pl_op2(s, PF_ShiftRightLogical, s->u32, pl_entry(s, in[3]), s->c6), u = pl_cast(s, s->u32, t, w);
-    uint32_t less = pl_op2(s, RL_ULessThan, s->tbool, u, n); PLE(RLI(6, OpSelect), s->u32, y, less, u, n);
+    uint32_t list = pl_op2(s, RL_ULessThan, s->tbool, n, pl_op2(s, PF_ShiftRightLogical, s->u32, s->none, s->c6)); PLE(RLI(6, OpSelect), s->u32, y, list, n, u);
     y = pl_cast(s, t, s->u32, y); PLE(RLI(6, PL_CompositeInsert), vt, in[2], y, v, 0);
 }
 static void pl_names(pl_t *s) {
@@ -79,8 +79,8 @@ static void pl_names(pl_t *s) {
     uint32_t *id[] = {&s->rta, &s->st, &s->pst, &s->tab, &s->c0, &s->c6, &s->c14, &s->c63, &s->c3fff, &s->cid, &s->none};
     for (size_t i = 0; i < sizeof id / sizeof *id; i++) *id[i] = s->nb++;
 }
-static void pl_decorate(pl_t *s, uint32_t set, uint32_t binding) {
-    PLE(RLI(4, OpDecorate), s->rta, DecArrayStride, 4, RLI(3, OpDecorate), s->st, s->m.w[1] >= 0x10300 ? 2 : DecBufferBlock, RLI(5, OpMemberDecorate), s->st, 0, DecOffset, 0,
+static void pl_decorate(pl_t *s, uint32_t set, uint32_t binding, uint32_t at) {
+    PLE(RLI(4, OpDecorate), s->rta, DecArrayStride, 4, RLI(3, OpDecorate), s->st, s->m.w[1] >= 0x10300 ? 2 : DecBufferBlock, RLI(5, OpMemberDecorate), s->st, 0, DecOffset, at,
         RLI(4, OpMemberDecorate), s->st, 0, PL_NonWritable, RLI(3, OpDecorate), s->tab, PL_Restrict,
         RLI(4, OpDecorate), s->tab, DecDescriptorSet, set, RLI(4, OpDecorate), s->tab, DecBinding, binding);
 }
@@ -92,7 +92,7 @@ static void pl_declare(pl_t *s) {
     const uint32_t c[][2] = {{s->c0, 0}, {s->c6, 6}, {s->c14, 14}, {s->c63, 63}, {s->c3fff, 0x3fff}, {s->cid, 0xfffff}, {s->none, ~0u}};
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) PLE(RLI(4, OpConstant), s->u32, c[i][0], c[i][1]);
 }
-uint32_t *vka_spv_pool_lists(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_binding, uint32_t tab_set, uint32_t tab_binding, size_t *out_nw, int *sites) {
+uint32_t *vka_spv_pool_lists(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_binding, uint32_t tab_set, uint32_t tab_binding, uint32_t tab_at, size_t *out_nw, int *sites) {
     pl_t st = {0}, *s = &st; int n = 0; uint32_t *r = NULL;
     if (nw < 5 || w[0] != 0x07230203 || !pl_open(s, w, nw, set, tex_binding)) goto done;
     for (size_t i = s->m.first_fn; i < nw; i += w[i] >> 16) n += ((w[i] & 0xffff) == OpImageFetch && pl_list(s, w + i)) || pl_size(s, w + i);
@@ -100,7 +100,7 @@ uint32_t *vka_spv_pool_lists(const uint32_t *w, size_t nw, uint32_t set, uint32_
     pl_names(s); s->bad |= !put_n(&s->o, w, 5);
     for (size_t i = 5; i < nw && !s->bad; i += w[i] >> 16) {
         const uint32_t *in = w + i; uint32_t op = in[0] & 0xffff, len = in[0] >> 16;
-        if (i == s->annot) pl_decorate(s, tab_set, tab_binding);
+        if (i == s->annot) pl_decorate(s, tab_set, tab_binding, tab_at);
         if (i == s->m.first_fn) pl_declare(s);
         if (op == OpEntryPoint && w[1] >= 0x10400) s->bad |= !put(&s->o, RLI(len + 1, op)) || !put_n(&s->o, in + 1, len - 1) || !put(&s->o, s->tab);   // (its interface names every variable)
         else if (i > s->m.first_fn && op == OpImageFetch && pl_list(s, in)) pl_fetch(s, in);

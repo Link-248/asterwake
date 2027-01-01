@@ -596,8 +596,7 @@ void vka_tex_writeback(VkCommandBuffer cb, uint64_t fence);   // mtl_sub_commit,
 // The 2^20-bit storage buffer has its own set. See docs/reference/rendering.md "Texture pool reads report nothing on Qualcomm's driver".
 #define VKA_POOL_FB_SET 2
 #define VKA_POOL_FB_BINDING 0
-#define VKA_POOL_LIST_BINDING 1   // (with DM_VK_TBUF_DIRECT) the lists' starts and lengths by ID (vka_spv_poollist.c)
-extern uint32_t *vka_list_word;   // that table, NULL: none, and no module reads it
+extern uint32_t *vka_list_word;   // (with DM_VK_TBUF_DIRECT) the lists' starts and lengths by ID, at VKA_LIST_AT of the same binding (vka_spv_poollist.c). NULL: none, and no module reads it
 VkDescriptorSetLayout vka_pfb_layout(void);   // the bitmap's set layout (set VKA_POOL_FB_SET of every pipeline layout), VK_NULL_HANDLE when pool reads are not reported
 VkDescriptorSet vka_pfb_set(void);            // the bitmap's set, bound with the pool's set (vka_draw.c sets_push)
 unsigned vka_tex_pfb_flags(void);              // 0: off; else the VKA_PFB_* flags of vka_spv_pool_fb for every module made (vka_shader.c's vkCreateShaderModule hook)

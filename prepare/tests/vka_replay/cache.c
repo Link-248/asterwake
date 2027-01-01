@@ -47,6 +47,7 @@ static void failed(const char *format, ...) {
 
 uint64_t now_ns(void) { return clock_ns; }
 void plat_sem_signal(plat_sem_t *s) { abort(); }
+int vka_tbuf_direct_on(void) { return 0; }
 int vka_fp_guest(void) { return 0; }
 void vka_device_lost(const char *why) {
     assert(!strcmp(why, "pipeline cache read"));

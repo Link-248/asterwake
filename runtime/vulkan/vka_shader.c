@@ -433,7 +433,7 @@ static VkResult VKAPI_CALL csm_report(VkDevice d, const VkShaderModuleCreateInfo
 // Before that: reads of a list through the pool take its start and length from the table (vka_spv_poollist.c, with DM_VK_TBUF_DIRECT)
 static VkResult VKAPI_CALL csm_pfb_(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
     size_t on = 0; int sites = 0;
-    uint32_t *o = vka_tex_pfb_flags() && vka_list_word && ci && ci->pCode ? vka_spv_pool_lists(ci->pCode, ci->codeSize / 4, DMSH_VK_SET_POOL, DMSH_VK_POOL_TEX_BINDING, VKA_POOL_FB_SET, VKA_POOL_LIST_BINDING, &on, &sites) : NULL;
+    uint32_t *o = vka_tex_pfb_flags() && vka_list_word && ci && ci->pCode ? vka_spv_pool_lists(ci->pCode, ci->codeSize / 4, DMSH_VK_SET_POOL, DMSH_VK_POOL_TEX_BINDING, VKA_POOL_FB_SET, VKA_POOL_FB_BINDING, VKA_LIST_AT, &on, &sites) : NULL;
     if (!o) return csm_report(d, ci, a, m);
     static _Atomic uint64_t made, reads; uint64_t n = atomic_fetch_add(&made, 1) + 1, k = atomic_fetch_add(&reads, (uint64_t)sites) + (uint64_t)sites;
     if (!(n & (n - 1))) VLOGQ(shader, "buffer textures: %llu modules read lists through the pool by their start and length (%llu reads; DM_VK_TBUF_DIRECT)", (unsigned long long)n, (unsigned long long)k);

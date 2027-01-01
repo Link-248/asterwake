@@ -889,7 +889,7 @@ static void g_poollists(void) {
             memset(b, 0xEE, 512); b[4] = id; b[5] = (uint32_t)at[k]; begin(); P(nvnCommandBufferBindProgram)(&cmd, program(-1, -1, S_CSPL), NVN_SHADER_STAGE_COMPUTE_BIT);
             P(nvnCommandBufferBindStorageBuffer)(&cmd, NVN_SHADER_STAGE_COMPUTE, 0, (uintptr_t)b, 4 * K); ubo(NVN_SHADER_STAGE_COMPUTE, (int[4]){0}, 16); P(nvnCommandBufferDispatchCompute)(&cmd, 1, 1, 1); barrier(); submit();
             for (int i = 0; i < 16; i++) { uint32_t want = 0; if (at[k] + i < N[n]) memcpy(&want, m + (at[k] + i) * w, w < 4 ? (size_t)w : 4); bad += b[8 + 4 * i] != want; }
-            T(b[0] == (uint32_t)(N[n] < 16384 ? N[n] : 16384), "list of %d texels of %d bytes at %d: width %u", N[n], w, off[o], b[0]);
+            T(b[0] == (uint32_t)N[n], "list of %d texels of %d bytes at %d: width %u", N[n], w, off[o], b[0]);
         }
         T(!bad, "list of %d texels of %d bytes at %d, read by the shader alone: %d of 80 wrong", N[n], w, off[o], bad); free(t);
     }

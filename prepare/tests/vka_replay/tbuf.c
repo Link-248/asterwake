@@ -12,7 +12,8 @@ static void *try_alloc(size_t n) { return no_mem ? NULL : malloc(n); }
 #define VRED(...) do { assert(placement != PLACED); reds++; } while (0)
 #include "vulkan/vka_tbuf.c"
 #undef malloc
-VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) { return VK_NULL_HANDLE; }   // (every one a copy here)
+static int direct;   // the one that needs no copy
+VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) { return t->id == direct ? (VkImageView)1005 : VK_NULL_HANDLE; }
 
 enum { MAXH = 64 };
 #define MIB (1ull << 20)
@@ -24,10 +25,11 @@ uint64_t vka_fence_last(void) { return 7; }
 uint64_t vka_rp_fence(void) { return fence; }
 uint64_t vka_done(void) { return done; }
 int vka_ub_overlaps(uint64_t addr, uint64_t len) { return 0; }
-int vka_tex_id_is_buffer(int id) { return id > 0; }
+static int plain;   // an ID given to an ordinary texture
+int vka_tex_id_is_buffer(int id) { return id > 0 && id != plain; }
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fmt) {
     *addr = 0x10000ull * id;
-    *elems = id == 20 ? 16384 + 5 : id == 21 ? 2 * 16384 : 16u * id;
+    *elems = id == 20 ? 16384 + 5 : id == 21 ? 2 * 16384 : id == 22 || id == 23 ? 5u << 20 : 16u * id;
     *fmt = backing && id == 1 ? NVN_FORMAT_R32I : format;
     return id > 0;
 }
@@ -303,6 +305,18 @@ static void last_row(void) {   // it goes on past the end of a list of several r
     device(); frame = 1; read_tex(3); read_tex(21); assert(!clears);
     read_tex(20); assert(clears == 1); frame++; read_tex(20); assert(clears == 1);
 }
+static void slots(void) {   // which buffer textures get an image in their slot of the pool, and how much is copied a submission
+    VkCommandBuffer cb = (VkCommandBuffer)1; device(); frame = 1;
+    assert(!vka_tbuf_pool_view(5, cb, 1, 0) && !vka_tbuf_pool_id(0) && !made);   // nobody read it: the null view stays
+    direct = 5; assert(vka_tbuf_pool_view(5, cb, 1, 0) == (VkImageView)1005 && !made); direct = 0;
+    vka_tbuf_pool_read(22); vka_tbuf_pool_read(23); vka_tbuf_pool_read(22);
+    assert(vka_tbuf_pool_id(0) == 22 && vka_tbuf_pool_id(1) == 23 && !vka_tbuf_pool_id(2));
+    assert(vka_tbuf_pool_view(22, cb, 1, 0) && !vka_tbuf_pool_view(23, cb, 1, 0));   // 20 MiB each: the second is over the submission's share
+    frame++; assert(vka_tbuf_pool_view(23, cb, 2, 0));
+    plain = 22; assert(vka_tbuf_pool_id(0) == 23 && !vka_tbuf_pool_id(1)); plain = 0;
+    for (int i = 100; i < 100 + POOL_IDS + 3; i++) vka_tbuf_pool_read(i);
+    assert(vka_tbuf_pool_id(POOL_IDS - 1) && !vka_tbuf_pool_id(POOL_IDS));
+}
 
 int main(int argc, char **argv) {
     assert(argc == 2);
@@ -313,5 +327,6 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "lost_backing")) lost_backing();
     else if (!strcmp(argv[1], "limits")) limits();
     else if (!strcmp(argv[1], "last_row")) last_row();
+    else if (!strcmp(argv[1], "slots")) slots();
     else abort();
 }

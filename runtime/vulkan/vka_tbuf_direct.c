@@ -101,9 +101,8 @@ VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) {
     direct_t *e = cb ? entry(t->id) : g_by_id ? g_by_id[t->id] : NULL; VkImageView v = VK_NULL_HANDLE; place_t p;
     int same = e && e->addr == t->addr && e->elems == t->elems && e->format == t->format;
     if (same && e->v && stands(e, segments, pages)) v = e->v;
-    else if (e && cb && !same) { drop(e); e->addr = 0; }   // (the ID names another list now, which may have no place)
+    else if (e && cb) { drop(e); if (!same) e->addr = 0; }   // (the ID names another list now, or this one moved: it may have no place, and a copy must not be read with the old start)
     if (!v && e && cb && placed(t->addr, t->bytes, &p) && !(same && e->refused && p.serial == e->at.serial && p.physical == e->at.physical)) {
-        drop(e);
         e->addr = t->addr; e->bytes = t->bytes; e->elems = t->elems; e->format = t->format; e->segments = segments; e->pages = pages; e->at = p;
         e->refused = !make(e, t);
         if (!e->refused) {
