@@ -82,6 +82,7 @@
     X(DM_VK_BIND_LOG_ALL,        0, live, draw, "", 1, "1/2: with DM_VK_BIND_LOG, every binding of the logged dispatches (2 also dumps their bytes)") \
     X(DM_VK_BIND_SLOTS,            0, live, tex, "", 0, "1: a draw's textures are kept from the draw before where nothing changed, instead of being looked up again for every binding") \
     X(DM_VK_BISECT,              VKS_AT_USE, live, draw, "", 0, "=<stage>:<mask hex>:<value hex>: drops the draws (NVN stage 0 vertex, 1 pixel, 2 geometry, 3 and 4...") \
+    X(DM_VK_BISECT_KEYS,         VKS_AT_USE, live, draw, "", 0, "=<file>: with DM_VK_BISECT, drops only the shaders whose key the file has (16 hex digits at the start of a line)") \
     X(DM_VK_CAPTURE,             VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dir>: writes every SPIR-V module the game creates to <dir>/<key>.spv; the NSP script's Vulkan shader...") \
     X(DM_VK_CB_RELEASE,          0, live, mem, "", 0, "=1: an experiment for the memory maps that grow at each area change: the replay's command buffers (submission...") \
     X(DM_VK_CENTROID,            0, restart, shader, "", 0, "1: pixel inputs keep their centroid mark with one sample too") \

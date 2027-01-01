@@ -415,6 +415,7 @@ DM_VK_BIND_LOG	developer	Diagnostics			text			both
 DM_VK_BIND_LOG_ALL	developer	Diagnostics			text			both							
 DM_VK_BIND_SLOTS	developer	Graphics			text			both							
 DM_VK_BISECT	developer	Diagnostics			text			both							
+DM_VK_BISECT_KEYS	developer	Diagnostics			text			both							
 DM_VK_CB_RELEASE	developer	Diagnostics			text			both							
 DM_VK_CENTROID	developer	Graphics			text			both							
 DM_VK_CHUNK	advanced	Performance	Submission part size	the GPU waits while a long frame is recorded (smaller parts start it sooner)	number	0..2000 draws|96,300,600	600 draws (0: the whole frame at once)	both					slow;fps		
