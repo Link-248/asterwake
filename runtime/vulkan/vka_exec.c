@@ -753,8 +753,8 @@ static uint64_t sub_commit(uint64_t reserved, int final) {
     g_slot[(g_slot_i - 1) % NSLOT].fence = fence;
     if (vka_grid_enabled) vka_grid_commit(r ? 0 : fence);
     if (vka_nan_on() || vka_texstats_on()) vka_nan_commit(fence);
-    vka_scratch_retire(fence);
-    vka_memu_retire(fence);   // (mesh draws through compute: the submission's arena)
+    vka_scratch_retire(fence); vka_memu_retire(fence);   // scratch buffers and the mesh arena
+    vka_pso_retire();
     if (r) {
         static _Atomic int nred; if (atomic_fetch_add(&nred, 1) < 8) VRED("submission %llu: %d (its effects run without the GPU)", (unsigned long long)fence, r);
         vka_qtrace(QT_SUBMIT_ERR, S.serial, fence, 0, (uint32_t)r, 0, 0, 0, NULL);

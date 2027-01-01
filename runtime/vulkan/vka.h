@@ -923,10 +923,10 @@ void vka_pso_prep_end(const uint64_t *keys, int n);
 void vka_pso_logged_open(void);      // the import pass begins: its count includes the pipelines earlier runs recorded
 int vka_pso_checkpoint(void);        // synchronously persist cache and stamp; nonzero only on success
 void vka_pso_prepare_hold(void);      // the boot hold (DM_VK_PREPARE): the game's submission waits while the prewarm threads make the list (mtl_prepare)
+void vka_pso_retire(void);           // after reserving a submission's fence, retire any pipelines the optimizer replaced
 void vka_pso_save(int force);         // the VkPipelineCache and the prewarm list to the app's files (DM_TEMP): due DM_VK_PCACHE_SAVE_S after the last save, on the saver thread; force 1 = now, on the caller's; 2 = after a slow pipeline (due DM_VK_PCACHE_SAVE_SLOW_S)
 void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns);   // cumulative: time saving the cache (saver thread), the frame path's waits for a prewarm thread making the same pipeline
 double vka_gpu_span_ms(uint64_t f);   // frame f's submissions from first part's start to last part's end (vka_exec.c); -1 = not in yet
-
 // ---------- Draws and dispatches (vka_draw.c) ----------
 // The NVN state a queue keeps between submissions (state_reset gives NVN's defaults)
 typedef struct {

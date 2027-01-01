@@ -561,6 +561,8 @@ static int grid, g_mlfg_recorded, mlfg;
 #define vka_nan_commit(f) ((void)0)
 #define vka_scratch_retire(f) (retired++)
 #define vka_memu_retire(f) ((void)0)
+static int pipelines;
+#define vka_pso_retire() (assert(retired == 1 && !posted && !recovered), pipelines++)
 #define vka_fence_recover(f, g, ...) (assert(!hung && (f) == ends && (g) == 9), recovered++, 13)
 #define abandon_recording() (g_cb = 0)
 #define vka_tick_post(t,f,...) (assert((t) == 12 && (f) == ends), posted++)
@@ -587,7 +589,7 @@ int main(void) {
     for (int split = 1; split >= 0; split--) for (int submit = 0; submit <= 1; submit++)
     for (unsigned i = 0; i < sizeof errors / sizeof *errors; i++) {
         int error = errors[i], stop = error && (move || error == VK_ERROR_DEVICE_LOST);
-        hung = g_device_lost = ended = submitted = cpu = posted = recovered = retired = 0;
+        hung = g_device_lost = ended = submitted = cpu = posted = recovered = retired = pipelines = 0;
         grid = -1; g_slot_ts[0] = g_sub_t0 = 1;
         g_slot_started[0] = g_hrec[0].sub_ns = g_slot[0].sent = 0;
         end_error = submit ? 0 : error;
@@ -603,7 +605,7 @@ int main(void) {
         assert(!g_part_moves && ended == 1 && submitted == !end_error);
         assert(hung == stop && g_device_lost == (error == VK_ERROR_DEVICE_LOST));
         assert(cpu == (!split && stop) && posted == (!split && !error));
-        assert(recovered == (!split && error && !stop) && retired == posted + recovered);
+        assert(recovered == (!split && error && !stop) && retired == posted + recovered && pipelines == retired);
         assert(g_slot_started[0] == posted && g_hrec[0].sub_ns == posted);
         assert(g_slot[0].sent == retired && grid == (retired ? (error ? 0 : 7) : -1));
         if (retired) assert(g_slot[0].tick == (error ? 13 : 12));

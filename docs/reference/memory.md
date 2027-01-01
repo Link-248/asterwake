@@ -1068,6 +1068,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix** Return the whole buffer's span at offset zero and keep the preceding block open. Subsequent small spans still start after the last used byte at the requested alignment. No bound buffer is moved or released.
 - **Check** The static block case in `runtime/tests/test_vka_texture_replay.py` checks the handle, offset and allocation count after a whole-block request and checks cleanup at each failure point.
 
+### Linked pipelines left behind by the optimizer (Android)
+
+- **Symptom:** live Vulkan pipelines grow by one per successful background replacement even with the same set of graphics keys and shader libraries.
+- **Cause:** linking the libraries creates a separate executable. The optimizer stored the whole pipeline in the same entry and lost the linked handle. Closing the cache or freeing the libraries cannot destroy that executable. A draw may already have read the handle, even before inline recording reserves a fence.
+- **Fix:** `vka_psoopt.c` passes the old handle back in the finished job. At commit `vka_exec.c` puts the batch on the completion list through the last reserved fence. This covers earlier draws on a queue with a higher fence number too. Later draws read the new handle from the entry. A failed or skipped build keeps the linked pipeline. This applies at every RAM saver setting.
+- **Check:** `runtime/tests/test_vka_opt_calm.py` follows replacements through commit and completion, including a failed allocation and a GPU hang. `runtime/tests/test_vka_completion.py` checks submission and fence order. The number of bytes the driver gives back per pipeline is unknown.
+
 ### Pipeline cache of earlier shader libraries (Android)
 
 - **Symptom:** on Turnip (`DM_VK_DRIVER`), the game process vanishes 35-53 s after launch, before the first 3D frames, with no error line in the log; on Qualcomm's driver the same run plays. `dumpsys activity exit-info dev.nxnative.android` gives `reason=3 (LOW_MEMORY)`, logcat `lowmemorykiller: Kill 'dev.nxnative.android:game' … device is low on swap … thrashing`. `dumpsys meminfo <pid>` of the game shows `GL mtrack` at about 5.2 GB from the first seconds (Qualcomm's driver: under 1 MB), and `MemAvailable` drops by as much while the pipeline cache line (`[vk] pipeline cache …: N bytes read`) is logged.

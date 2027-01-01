@@ -1,4 +1,4 @@
-// What the parts of the pipeline layer share: vka_pso.c (layouts, graphics pipelines and their lookup), vka_psocache.c, vka_psocrash.c, vka_psolib.c, vka_prewarm.c, vka_psohold.c, vka_psocs.c, vka_psoparts.h, vka_psoparts.c, vka_psopartjobs.c. Only these include it
+// What the parts of the pipeline layer share: vka_pso.c (layouts, graphics pipelines and their lookup), vka_psocache.c, vka_psocrash.c, vka_psolib.c, vka_psoopt.c, vka_prewarm.c, vka_psohold.c, vka_psocs.c, vka_psoparts.h, vka_psoparts.c, vka_psopartjobs.c. Only these include it
 #ifndef VKA_PSO_PARTS_H   // (a test defines it and brings its own stand-ins)
 #define VKA_PSO_PARTS_H
 #if defined(__ANDROID__)
@@ -350,6 +350,8 @@ int hw_hold(int tok, uint64_t key);
 static inline int gate_heavy(const vka_shader *pre, const vka_shader *fs) { return (pre && heavy_has(pre->key)) || (fs && heavy_has(fs->key)); }
 uint64_t gate_hold(int tok, uint64_t key);
 extern _Atomic uint64_t g_opt_burst;
+extern uint64_t g_opt_waiting, g_nopt;   // g_mu
+extern _Atomic uint64_t g_opt_freed;
 void opt_queue(gval *g, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k);
 extern _Atomic uint64_t g_la_seen, g_la_known, g_la_queued, g_la_done, g_la_unres, g_la_budget, g_la_gpl, g_la_nodonor, g_la_other, g_la_left, g_la_flinks, g_la_fready, g_la_stored;
 int la_on(void);
