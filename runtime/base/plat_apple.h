@@ -50,6 +50,10 @@ static inline int plat_mem_region(uint64_t addr, uint64_t *start, uint64_t *size
     *start = at; *size = sz; *prot = info.protection;   // VM_PROT_* has PROT_*'s bits
     return 0;
 }
+static inline int plat_mem_allows(uint64_t addr, int write) {
+    uint64_t at, size; int prot;
+    return !plat_mem_region(addr, &at, &size, &prot) && at <= addr && (prot & (write ? PROT_WRITE : PROT_READ));
+}
 static inline void *plat_mem_alias(void *addr, size_t len) {
     mach_vm_address_t dst = 0; vm_prot_t cur = 0, mx = 0;
     kern_return_t kr = mach_vm_remap(mach_task_self(), &dst, len, 0, VM_FLAGS_ANYWHERE, mach_task_self(), (mach_vm_address_t)(uintptr_t)addr, FALSE, &cur, &mx, VM_INHERIT_SHARE);

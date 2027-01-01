@@ -22,6 +22,7 @@ int mprotect(void *, size_t, int);
 #include <fcntl.h>
 #include <errno.h>
 #include <stdio.h>
+#include <sys/wait.h>
 
 module_t *g_mod;
 int g_nmod;
@@ -115,6 +116,28 @@ static void generation_publish(size_t pg, int batch) {
     nvn_dirty_remove_range(page); munmap(page, len);
 }
 
+// The page became writable while the faulting thread was on its way, and no hook knows of it any more (a pool swap older than the last 8): the write is done again, not a crash.
+// A write the page never takes still ends the process
+static uint8_t *g_late;
+static int late_hook(void *addr, int is_write, void *uc) {
+    (void)is_write; (void)uc;
+    if (g_late && (uint8_t *)addr == g_late) { uint8_t *p = g_late; g_late = NULL; mprotect(p, (size_t)getpagesize(), PROT_READ | PROT_WRITE); }
+    return 0;
+}
+static void late_fault(size_t pg) {
+    uint8_t *page = mmap(NULL, pg, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (page == MAP_FAILED) { perror("mmap"); g_fail++; return; }
+    dm_fault_hook_register(late_hook);
+    g_late = page; ((volatile uint8_t *)page)[0] = 9;
+    EXPECT("a write whose page was freed meanwhile goes through", 9, page[0]);
+    mprotect(page, pg, PROT_READ); fflush(stdout);
+    pid_t c = fork();
+    if (!c) { int n = open("/dev/null", O_WRONLY); dup2(n, 2); ((volatile uint8_t *)page)[0] = 1; _exit(0); }
+    int st = 0; waitpid(c, &st, 0);
+    EXPECT("a write the page does not take still crashes", 1, !(WIFEXITED(st) && !WEXITSTATUS(st)));
+    munmap(page, pg);
+}
+
 int main(void) {
     crash_install();
     size_t pg = (size_t)getpagesize();
@@ -140,5 +163,6 @@ int main(void) {
     stamp_order(pg);
     generation_publish(pg, 0);
     generation_publish(pg, 1);
+    late_fault(pg);
     printf("t_dirty_race: %s\n", g_fail ? "FAILED" : "all passed"); return g_fail != 0;
 }

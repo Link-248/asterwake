@@ -76,6 +76,12 @@ static int vm_copy(uint64_t addr, void *local, size_t len, int wr) {
 }
 int plat_mem_read(uint64_t addr, void *out, size_t len) { return vm_copy(addr, out, len, 0); }
 int plat_mem_write(uint64_t addr, const void *src, size_t len) { return vm_copy(addr, (void *)src, len, 1); }
+// A write is tried as the kernel's atomic OR with 0 on the word, which fails with EFAULT where the page does not take it
+int plat_mem_allows(uint64_t addr, int write) {
+    static uint32_t idle; char c;
+    if (!write) return !vm_copy(addr, &c, 1, 0);
+    return syscall(__NR_futex, &idle, FUTEX_WAKE_OP | FUTEX_PRIVATE_FLAG, 0, NULL, addr & ~3ull, FUTEX_OP(FUTEX_OP_OR, 0, FUTEX_OP_CMP_EQ, 0)) >= 0;
+}
 // /proc/self/maps: the first mapping that ends above addr (as vm_region: the one holding addr, or the next one)
 int plat_mem_region(uint64_t addr, uint64_t *start, uint64_t *size, int *prot) {
     FILE *f = fopen("/proc/self/maps", "re"); if (!f) return -1;

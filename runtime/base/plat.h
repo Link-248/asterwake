@@ -74,6 +74,8 @@ static inline uint64_t dm_now_ns(void) {
 // Copies through the kernel: a page unmapped or protected fails instead of faulting (vm_read_overwrite / vm_write; process_vm_readv / writev). 0 = every byte copied
 PLAT_FN int plat_mem_read(uint64_t addr, void *out, size_t len);
 PLAT_FN int plat_mem_write(uint64_t addr, const void *src, size_t len);
+// Whether the kernel lets this thread read or write addr right now; changes nothing and is safe in a signal handler
+PLAT_FN int plat_mem_allows(uint64_t addr, int write);
 // The mapping that holds addr: its start, size and PROT_* bits; -1 when addr is not mapped
 PLAT_FN int plat_mem_region(uint64_t addr, uint64_t *start, uint64_t *size, int *prot);
 // A second mapping of [addr, addr + len) sharing its pages, read-write (cheat writes to code, the probe write watch); NULL when not possible

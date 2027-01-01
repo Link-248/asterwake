@@ -280,6 +280,24 @@ static void crash_stack(uint64_t sp, uint64_t fp) {
     }
     fputc('\n', stderr);
 }
+// A page can change (a pool swap, the dirty tracker) while a thread that faulted on it is still on its way to the hooks, and by then none of them knows of it: the swaps
+// remember their last 8, and 35 newer ones had run in under 50 ms when a write of Fire Emblem's crashed on a page that was writable again. Where the kernel allows the
+// access now, the instruction runs again. 100 times at one address within a second of each other is a fault of another kind
+static int fault_passed(uint64_t addr, int is_write, uint64_t esr) {
+    static _Atomic uint64_t at, when; static _Atomic unsigned row, all;
+    unsigned ec = (esr >> 26) & 0x3f;
+    if ((ec != 0x24 && ec != 0x25) || !plat_mem_allows(addr, is_write)) return 0;   // data aborts only
+    uint64_t now = watch_now_ns(), last = atomic_exchange(&when, now);
+    if (atomic_exchange(&at, addr) != addr || now - last > 1000000000ull) atomic_store(&row, 0);
+    if (atomic_fetch_add(&row, 1) >= 100) return 0;
+    unsigned n = atomic_fetch_add(&all, 1);
+    if (n == 0 || n == 99 || n == 9999) fprintf(stderr, "[dm] fault at %#llx: the page allows the %s by now, done again; %u so far\n", (unsigned long long)addr, is_write ? "write" : "read", n + 1);
+    return 1;
+}
+static int fault_handled(void *addr, int is_write, uint64_t esr, void *uc) {
+    for (int i = 0; i < g_nfault_hook; i++) if (g_fault_hook[i](addr, is_write, uc)) return 1;
+    return fault_passed((uint64_t)(uintptr_t)addr, is_write, esr);
+}
 static void on_crash(int sig, siginfo_t *si, void *uc_) {
     ucontext_t *uc = uc_;
     if (sig == SIGTRAP && g_trap_hook && g_trap_hook(uc)) return;
@@ -344,7 +362,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
     if (sig == SIGSEGV || sig == SIGBUS) {
         fault_esr = PLAT_UC_ESR(uc);
         int is_write = (int)((fault_esr >> 6) & 1);   // The WnR bit of ESR
-        for (int i = 0; i < g_nfault_hook; i++) if (g_fault_hook[i](si->si_addr, is_write, uc)) return;
+        if (fault_handled(si->si_addr, is_write, fault_esr, uc)) return;
         fault_report_ns = watch_now_ns();
     }
     crash_gate(sig);
