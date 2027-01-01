@@ -430,6 +430,7 @@ static int vka_pso_checkpoint(void) {
 static int vka_cache_replace(const char *path, const void *b, size_t n) { FILE *f = fopen(path, "w"); if (!f) return 0; fwrite(b, 1, n, f); fclose(f); return 1; }
 static vka_shader shaders[8];
 static vka_shader *vka_shader_by_key(uint64_t k) { shaders[k].key = k; return &shaders[k]; }
+static int vka_shader_refused(uint64_t k) { (void)k; return 0; }
 static int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out) { (void)sh; (void)compute; out->set = 1; return 1; }
 static int vka_is_ndve_key(uint64_t k) { return k == 4; }   // one this renderer never makes
 static void vka_pso_save(int force) { (void)force; }
