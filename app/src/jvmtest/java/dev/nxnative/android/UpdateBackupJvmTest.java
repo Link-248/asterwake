@@ -48,7 +48,25 @@ public final class UpdateBackupJvmTest {
         return out;
     }
 
+    static void review() {
+        UpdateBackup.Item item = UpdateBackup.Item.unavailable("id", "Game");
+        UpdateBackup.Result busy = new UpdateBackup.Result(item, UpdateBackup.Outcome.IN_USE, null);
+        UpdateBackup.Result denied = new UpdateBackup.Result(item, UpdateBackup.Outcome.REFUSED, UpdateBackup.NO_ACCESS);
+        UpdateBackup.Result failed = new UpdateBackup.Result(item, UpdateBackup.Outcome.FAILED, "error");
+        for (var results : List.of(List.of(busy), List.of(denied, busy), List.of(busy, failed))) {
+            var review = new UpdateBackup.Review(results);
+            check(review.ask() && review.retry() && review.running.equals(List.of(busy)), "only retry a busy save");
+        }
+        for (var problem : List.of(denied, failed)) {
+            var review = new UpdateBackup.Review(List.of(problem));
+            check(review.ask() && !review.retry(), "ask before skipping a backup");
+        }
+        var ok = new UpdateBackup.Review(List.of(new UpdateBackup.Result(item, UpdateBackup.Outcome.UNCHANGED, null)));
+        check(!ok.ask() && ok.unchanged, "unchanged saves can install directly");
+    }
+
     public static void main(String[] args) throws Exception {
+        review();
         File root = new File(args[0]).getAbsoluteFile();
         File app = new File(root, "Android/data/dev.bananative.android/files"), shared = new File(root, "Switch2");
         app.mkdirs();

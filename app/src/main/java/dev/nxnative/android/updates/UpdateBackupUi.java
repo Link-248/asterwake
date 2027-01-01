@@ -149,21 +149,20 @@ final class UpdateBackupUi {
     }
 
     private static void done(Activity a, List<UpdateBackup.Result> res, Runnable install, Runnable cancel) {
-        List<UpdateBackup.Result> failed = UpdateBackup.with(res, UpdateBackup.Outcome.FAILED), running = UpdateBackup.with(res, UpdateBackup.Outcome.IN_USE);
+        UpdateBackup.Review review = new UpdateBackup.Review(res);
         StringBuilder skipped = new StringBuilder();
-        for (UpdateBackup.Result r : running) skipped.append(skipped.length() > 0 ? ", " : "").append(label(r.item));
-        String runLine = running.isEmpty() ? "" : Tx.s(R.string.settings_update_skipped_running, skipped.toString());
-        List<UpdateBackup.Result> refused = UpdateBackup.with(res, UpdateBackup.Outcome.REFUSED);
-        if (!failed.isEmpty() || !running.isEmpty() || !refused.isEmpty()) {
+        for (UpdateBackup.Result r : review.running) skipped.append(skipped.length() > 0 ? ", " : "").append(label(r.item));
+        String runLine = review.running.isEmpty() ? "" : Tx.s(R.string.settings_update_skipped_running, skipped.toString());
+        if (review.ask()) {
             StringBuilder why = new StringBuilder();
-            for (UpdateBackup.Result r : failed) why.append(why.length() > 0 ? "\n" : "").append(label(r.item)).append(": ")
+            for (UpdateBackup.Result r : review.failed) why.append(why.length() > 0 ? "\n" : "").append(label(r.item)).append(": ")
                     .append(r.item.save == null ? Tx.s(R.string.prepare_the_pack_cannot_be_read) : r.detail);
-            for (UpdateBackup.Result r : refused)
+            for (UpdateBackup.Result r : review.refused)
                 why.append(why.length() > 0 ? "\n" : "").append(Tx.s(UpdateBackup.IN_APP.equals(r.detail) ? R.string.settings_update_reason_in_app : R.string.settings_update_reason_no_access, label(r.item)));
             if (!runLine.isEmpty()) why.append(why.length() > 0 ? "\n" : "").append(runLine);
             Ui.explain(a, Tx.s(R.string.settings_update_backup_failed_title), Tx.s(R.string.settings_update_backup_failed_message), why.toString())
-                    .setPositiveButton(Tx.s(running.isEmpty() ? R.string.settings_update_anyway : R.string.prepare_retry), (x, w) -> {
-                        if (running.isEmpty()) install.run(); else Updater.retryInstall(a);
+                    .setPositiveButton(Tx.s(review.retry() ? R.string.prepare_retry : R.string.settings_update_anyway), (x, w) -> {
+                        if (review.retry()) Updater.retryInstall(a); else install.run();
                     })
                     .setNegativeButton(Tx.s(R.string.common_cancel), (x, w) -> cancel.run())
                     .setCancelable(false).show();
@@ -171,7 +170,7 @@ final class UpdateBackupUi {
         }
         int n = UpdateBackup.gamesBackedUp(res);
         String msg = n > 0 ? Tx.n(R.plurals.settings_update_saves_backed_up, n, n)
-                : !UpdateBackup.with(res, UpdateBackup.Outcome.UNCHANGED).isEmpty() ? Tx.s(R.string.settings_update_saves_unchanged) : "";
+                : review.unchanged ? Tx.s(R.string.settings_update_saves_unchanged) : "";
         if (!msg.isEmpty()) Toast.makeText(a, msg, Toast.LENGTH_LONG).show();
         install.run();
     }
