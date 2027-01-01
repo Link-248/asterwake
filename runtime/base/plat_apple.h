@@ -58,6 +58,7 @@ static inline void *plat_mem_alias(void *addr, size_t len) {
     if (mach_vm_protect(mach_task_self(), dst, len, 0, VM_PROT_READ | VM_PROT_WRITE)) { mach_vm_deallocate(mach_task_self(), dst, len); return NULL; }
     return (void *)(uintptr_t)dst;
 }
+static inline int plat_mem_write_code(uint64_t addr, const void *src, size_t len) { (void)addr; (void)src; (void)len; return -1; }   // plat_mem_alias does it here
 static inline void plat_icache_invalidate(void *p, size_t len) { sys_icache_invalidate(p, len); }
 static inline size_t plat_page_size(void) { return vm_page_size; }
 static inline void *plat_mem_reserve(size_t size) { void *p = mmap(NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0); return p == MAP_FAILED ? NULL : p; }

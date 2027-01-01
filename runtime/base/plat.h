@@ -78,6 +78,8 @@ PLAT_FN int plat_mem_write(uint64_t addr, const void *src, size_t len);
 PLAT_FN int plat_mem_region(uint64_t addr, uint64_t *start, uint64_t *size, int *prot);
 // A second mapping of [addr, addr + len) sharing its pages, read-write (cheat writes to code, the probe write watch); NULL when not possible
 PLAT_FN void *plat_mem_alias(void *addr, size_t len);
+// Writes into pages that stay read + execute while other threads run them (Android, for cheats, where plat_mem_alias has nothing); 0 = every byte written
+PLAT_FN int plat_mem_write_code(uint64_t addr, const void *src, size_t len);
 PLAT_FN void plat_icache_invalidate(void *p, size_t len);
 PLAT_FN size_t plat_page_size(void);
 // The guest address block: size bytes of inaccessible address space, no memory (Apple: anywhere; Android: at 0x4000000000 when free, always below 1 << 39); NULL when it cannot be had

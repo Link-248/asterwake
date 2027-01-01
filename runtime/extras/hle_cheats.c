@@ -147,16 +147,11 @@ static module_t *g_main_mod;   // the "main" module of the profile (not an NRO),
 int dm_guest_as_contains(uintptr_t a);              // hle_svc.c: the address lies in the reserved guest address block
 void svc_guest_range(uint8_t **base, size_t *size); // hle_svc.c: that block (the aslr region of GetInfo), NULL before mem_init
 
-// A second mapping of main's memory (same physical pages, mach_vm_remap with copy = false), protected read+write for the
-// whole process: a cheat's write to a code page goes through it while the game's own mapping stays executable. Toggling
-// the original page mprotect RW -> copy -> RX on every write races with the game's running cores: between the first
-// mprotect and the restore their fetches of any instruction on that page fault (a 16 KB macOS page holds ~4 KB of
-// instructions, found when main+0x305DD98 faulted while the poke page 0x305F3FC was toggled, run xa). With the alias the
-// protections never change, so only the honest mid-word race the reference on Switch itself has is left. NULL
-// when the remap failed: then no cheat writes code (main_write_check)
-static uint8_t *g_alias;       // the alias mapping of main's image (same layout, page rounded up); every offset a
-                               // cheat reaches is bounds-checked against main's own span first, so the page-rounded
-                               // size needs no variable of its own
+// Code can only be written while its page stays executable: between an mprotect to read + write and the one back, the game's running cores fault on any instruction of
+// that page. On the Mac a second, writable mapping of main's pages (mach_vm_remap, same layout) does it, on Android plat_mem_write_code. A core can still fetch a
+// word while it changes, as on a Switch
+static uint8_t *g_alias;
+static int g_code;             // main's code can be written: through the alias, or on Android through plat_mem_write_code
 
 // Map main's image a second time, writable. Called once a cheat file is actually picked (at init that is before the
 // guest starts, so nothing protects or tracks these pages yet); the mapping stays for the process's lifetime, the
@@ -167,7 +162,9 @@ static void alias_setup(void) {
     uint64_t size = ((uint64_t)m->size + (uint64_t)pg - 1) & ~((uint64_t)pg - 1);   // the remap wants whole pages
     // The alias's protections are independent of the original mapping's: plat_mem_alias makes everything writable once. The key page
     // stays refused by the write path; the alias is only ever used by a check-passing write
-    g_alias = plat_mem_alias(m->base, size);
+    if (!PLAT_ANDROID) g_alias = plat_mem_alias(m->base, size);
+    uint32_t w; memcpy(&w, m->base, 4);   // the first word onto itself shows whether this kernel allows it
+    g_code = g_alias || !plat_mem_write_code((uint64_t)(uintptr_t)m->base, &w, 4);
 }
 
 // The cheats list, the toggles and one VM pass at a time
@@ -546,9 +543,9 @@ static int changed_hit(uint64_t off, uint64_t len) {
 //   - no word of it is one the rewriter changed or moved (changed_load): the cheat's instruction there would undo a site
 //     (an SVC, a TLS register read, a lock acquire made ldaxr), most often through an on / off pair's restore of the
 //     Switch's original word, or would never run (its copy in the patch area runs instead)
-//   - it goes through the writable alias of main (alias_setup), the same physical pages: the game's own mapping stays
-//     executable and untouched. Without the alias there is no text write: toggling the game's pages writable races
-//     with its running cores (their fetches fault while a page is RW)
+//   - it goes through the writable alias of main (alias_setup), the same physical pages, or on Android through
+//     plat_mem_write_code: the game's own mapping stays executable. Without either there is no text write: toggling the
+//     game's pages writable races with its running cores (their fetches fault while a page is RW)
 // Data is written through the alias too when there is one, else directly (those pages are read + write). The checks
 // run in a dry run too (main_write_check, before the description), so the preview says the write would stop the cheat
 static uint64_t main_rx_end(void) { static long pg; if (!pg) pg = getpagesize(); return (g_main_mod->text_end + pg - 1) & ~(uint64_t)(pg - 1); }
@@ -559,8 +556,8 @@ static int main_write_check(cheat_t *c, uint64_t addr, uint64_t len) {
         return -1;
     }
     if (off < main_rx_end()) {   // the text, to its last page as the loader sealed it
-        if (!g_alias) {
-            cheat_kill(c, "code write without the writable alias of main");
+        if (!g_code) {
+            cheat_kill(c, "code write: this system does not let the app change the game's code");
             return -1;
         }
         int k = g_changed_state == 1 ? changed_hit(off, len) : -2;
@@ -573,11 +570,14 @@ static int main_write_check(cheat_t *c, uint64_t addr, uint64_t len) {
     }
     return 0;
 }
-static void main_write_pages(uint64_t addr, uint64_t len, const void *src) {
+static int main_write_pages(uint64_t addr, uint64_t len, const void *src) {
     uint64_t off = addr - (uint64_t)(uintptr_t)g_main_mod->base; int code = off < main_rx_end();
+    if (code && !memcmp((void *)(uintptr_t)addr, src, len)) return 0;   // a cheat writes the same instruction on every pass
     dm_guest_write_prepare((void *)(uintptr_t)addr, len);   // the write-protect dirty tracking must see this write coming
-    memcpy(g_alias ? g_alias + (size_t)off : (uint8_t *)(uintptr_t)addr, src, len);
+    if (code && !g_alias) { if (plat_mem_write_code(addr, src, len)) return -1; }
+    else memcpy(g_alias ? g_alias + (size_t)off : (uint8_t *)(uintptr_t)addr, src, len);
     if (code) plat_icache_invalidate((void *)(uintptr_t)addr, len);   // the game's own fetches must see the new instructions
+    return 0;
 }
 
 // Read len bytes at a guest address without any consequence for a cheat: 0 and the value, or -1 when unmapped (the dry run
@@ -647,7 +647,7 @@ static void cheat_write(cheat_t *c, uint64_t addr, uint64_t len, uint64_t val) {
                                  w.kind == WH_MAIN ? "main NSO" : w.kind == WH_HEAP ? "heap" : w.kind == WH_MODULE ? w.mod->name : "guest page");
     int bad = 0;
     switch (w.kind) {
-        case WH_MAIN: main_write_pages(addr, len, &val); break;
+        case WH_MAIN: bad = main_write_pages(addr, len, &val) != 0; break;
         // The heap write happens under the memory lock (dm_guest_heap_write), so a concurrent SetHeapSize cannot shrink it
         // out from under the copy; it only refuses if the span shrank since the check a moment ago: a failed access as ever
         case WH_HEAP: bad = dm_guest_heap_write(addr, &val, len) != 0; break;
@@ -1746,13 +1746,13 @@ static void load_all(void) {
     // The writable alias of main is mapped once a cheat file is actually picked, not at init merely because DM_ROOT is
     // set: a run without cheats would otherwise always map a second image of main and log a line for it. At init the
     // pick happens before the guest starts; a later "Reload cheats" retries only when no alias mapped the first time
-    if (g_main_mod && !g_alias) {
+    if (g_main_mod && !g_code) {
         alias_setup();
         if (g_alias) LOGQ(misc, "cheats: writable alias of main mapped");
-        else if (PLAT_ANDROID) LOGQ(misc, "cheats: no writable alias of main on Android yet (plat_mem_alias, platform/android/PORTING.md): cheats write data only");
-        else LOG("[RED] cheats: no writable alias of main (mach_vm_remap failed): cheats write data only");
+        else if (g_code) LOGQ(misc, "cheats: main's code can be changed in place");
+        else LOG("[RED] cheats: main's code cannot be changed on this system (errno %d): cheats write data only", errno);
     }
-    if (g_alias) changed_load();   // which text words a code write must leave alone (only where code can be written at all)
+    if (g_code) changed_load();   // which text words a code write must leave alone (only where code can be written at all)
     parse_file(g_path);
     meta_load(g_path);
     pairs_link();

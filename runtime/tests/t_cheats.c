@@ -244,13 +244,15 @@ int main(void) {
     load_all();
     int yon = at("Y - on", 0), yoff = at("Y - off", 0);
     CHECK(dm_cheat_pair_at(yon) == yoff && (dm_cheat_flags_at(yon) & DM_CHEAT_PAIR_ON) && (dm_cheat_flags_at(yoff) & DM_CHEAT_PAIR_OFF), "\"Y - on\" / \"Y - off\" are paired");
+    CHECK(!mprotect(img, 0x4000, PROT_READ | PROT_EXEC), "the game's code is sealed as the loader seals it");
     dm_cheat_toggle(yon); cheats_pass();
-    CHECK(g_alias != NULL, "the code page write path has its writable alias of main");
+    CHECK(g_code, "main's code can be written while its page stays executable");
     CHECK(dm_cheat_on_at(yon) && !dm_cheat_on_at(yoff) && rd32(0x100) == 0x52800020, "turning the pair on runs the on half only (code page, through the alias)");
     dm_cheat_toggle(yon);
     CHECK(!dm_cheat_on_at(yon) && dm_cheat_on_at(yoff), "turning it off turns the restore on");
     cheats_pass();
     CHECK(!dm_cheat_on_at(yoff) && rd32(0x100) == 0xD503201F && !strcmp(get("1111111111111111.enabled"), ""), "the restore runs one pass, then turns itself off");
+    mprotect(img, 0x4000, PROT_READ | PROT_WRITE);   // the cases below set words themselves
     put("1111111111111111.enabled", "Y - off\n"); load_all();
     CHECK(dm_cheat_on_at(yoff) && !dm_cheat_on_at(yon), "a saved state is kept as it is (a hand-made file's off entry the player left on)");
     CHECK(g_tick_started && g_changed_state == 1 && g_nchanged == 2, "a loaded file starts the idle thread and reads the rewriter's list");

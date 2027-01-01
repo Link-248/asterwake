@@ -90,6 +90,12 @@ int plat_mem_region(uint64_t addr, uint64_t *start, uint64_t *size, int *prot) {
 }
 // A second view of the same pages needs them to be shared memory: the loader maps modules as private anonymous memory. memfd-backed modules make this a second mmap of the memfd
 void *plat_mem_alias(void *addr, size_t len) { (void)addr; (void)len; RED_ONCE("a writable alias of guest pages is not yet on Android (needs memfd-backed modules, platform/android/PORTING.md)"); return NULL; }
+// /proc/self/mem writes past the page's protection, as a debugger does, so the page never stops being executable
+int plat_mem_write_code(uint64_t addr, const void *src, size_t len) {
+    int fd = open("/proc/self/mem", O_RDWR | O_CLOEXEC); if (fd < 0) return -1;
+    ssize_t n = pwrite(fd, src, len, (off_t)addr); close(fd);
+    return n == (ssize_t)len ? 0 : -1;
+}
 void plat_icache_invalidate(void *p, size_t len) { __builtin___clear_cache((char *)p, (char *)p + len); }
 size_t plat_page_size(void) { return (size_t)getpagesize(); }
 // The guest block goes where the Vulkan probe found free space and placed its maps (0x4000000000, 256 GiB into the 39-bit user space), so later placed Vulkan memory

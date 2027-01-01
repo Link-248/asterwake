@@ -231,7 +231,7 @@ The host side is what [docs/development.md, Cheats](../development.md#cheats) st
 | Nesting | unlimited depth; one loop per register | unlimited depth; one loop per register | same | |
 | Static registers | persist across passes; cleared at detach; homebrew fills 0x00–0x7F | persist; cleared when a file loads; nothing fills them (cheats read 0) | same, no writer | Cheats driven by an overlay's static registers do nothing here. |
 | Frozen addresses | `dmnt:cht` list, written after each pass | no such list; `freeze` is compiled into cheats, plus host-only never-decrease | different | Overlay freezes have no equivalent; compiled freezes behave like cheats. |
-| Writes into main's code | allowed by the debug write SVC | refused on Android without a writable alias of main (`plat_mem_alias`) | different | Only data cheats run on Android. |
+| Writes into main's code | allowed by the debug write SVC | allowed, except for words the rewriter changed or moved (`main.changed.tsv`); on Android through `/proc/self/mem` (`plat_mem_write_code`) | different | A cheat that replaces such a word turns itself off and says why. |
 
 ## Sources
 
