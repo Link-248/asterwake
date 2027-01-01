@@ -267,7 +267,7 @@ int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) {
 // cleared in the command buffer), given the submission's fence at its commit (vka_memu_retire), free again once that fence is done. Each batch hands it out from its start (vka_drawmesh.c memu_restart, DM_VK_MESH_EMU_RESET), so it holds
 // the largest batch, not the whole submission. Its control words are host-visible: once the fence is done, the most a batch of the submission asked for is read
 // (harvest). Workgroups that did not fit were not drawn (geometry lost: counted, logged). Sizing ahead (vka_memu_size.h): what the submission's slot (its place among
-// the frame's mesh-using submissions) asked for lately, and for the first frames the slot's peak of earlier runs ($DM_TEMP/vk_mesh_batch.txt; vk_mesh_arena.txt when
+// the frame's mesh-using submissions) asked for lately, and for the first frames the slot's peak of earlier runs ($DM_TEMP/vk_mesh_peak.txt; vk_mesh_arena.txt when
 // the arena is handed out across the submission, whose peaks are larger), times 1.5; the shared arena
 // takes the largest slot's size (a quarter more when it grows), never shrinking. DM_VK_MESH_EMU_MB (default 256) is the most one arena takes, and never more than the device's maxStorageBufferRange (it is bound
 // whole as a storage buffer: 128 MiB on the Adreno 740, Turnip and Qualcomm's driver); DM_VK_MESH_EMU_START_MB (16) the least; DM_VK_MESH_EMU_PREDICT=0 is the
@@ -306,7 +306,7 @@ static void hint_save(void) {   // the file is written whole (a temporary file r
 }
 static void hint_load(void) {
     const char *t = getenv("DM_TEMP"); if (!t || !*t) return;
-    snprintf(g_hint_path, sizeof g_hint_path, "%s/%s", t, VKA_ENV("DM_VK_MESH_EMU_RESET", 1) ? "vk_mesh_batch.txt" : "vk_mesh_arena.txt");   // (a batch's peaks, or a whole submission's)
+    snprintf(g_hint_path, sizeof g_hint_path, "%s/%s", t, VKA_ENV("DM_VK_MESH_EMU_RESET", 1) ? "vk_mesh_peak.txt" : "vk_mesh_arena.txt");   // (a batch's peaks, or a whole submission's; not vk_mesh_batch.txt, where versions up to 2.0.5 kept impossible counts for good: 256 MiB from then on)
     FILE *f = fopen(g_hint_path, "re"); if (!f) return;
     char ln[64]; double mb = 0;
     while (fgets(ln, sizeof ln, f)) {
