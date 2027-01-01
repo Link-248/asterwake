@@ -455,8 +455,7 @@ int vka_is_ndve_key(uint64_t k);
 VkPipeline cs_pipe(vka_shader *cs, const vka_layout *lay);
 int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, int kernel);
 #ifdef NX_FSR4_LITE
-enum f4_backend { F4_GPU, F4_NPU, F4_SGSR, F4_GAME };
-void f4_done(uint32_t iw, uint32_t ih, uint32_t ow, uint32_t oh, enum f4_backend backend, uint32_t us, const char *state);
+#include "vka_f4.h"
 int ndsr_fsr4(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int transfer);
 #endif
 extern _Atomic int g_ndsr_fits, g_scene_low, g_dlss_ran;
