@@ -76,7 +76,24 @@
      let mut sb = [0u8; SUPERBLOCK];
      file.seek(SeekFrom::Start(0))?;
      file.read_exact(&mut sb)
-@@ -2031,7 +2038,7 @@ fn stage_nup_bounded(
+@@ -528,13 +535,14 @@ fn read_toc(file: &mut File, limits: &ImportLimits) -> Result<(Toc, u64), Writer
+     let blob_offset = u64_at(&sb, 0x38);
+     if header_size < SUPERBLOCK as u64
+         || u16_at(&sb, 6) != 1
+-        || toc_offset != header_size
++        || toc_offset < header_size
++        || blob_offset < header_size
+         || u64_at(&sb, 0x40) != physical
+         || u32_at(&sb, 0x4c) != 0
+         || blob_offset % 16 != 0
+         || toc_offset
+             .checked_add(toc_size)
+-            .map_or(true, |e| e > blob_offset)
++            .map_or(true, |e| e > physical)
+         || blob_offset > physical
+     {
+         return Err(bad("superblock is invalid or unsupported"));
+@@ -2031,7 +2039,7 @@ fn stage_nup_bounded(
      };
      limits.validate()?;
      cancelled(token)?;

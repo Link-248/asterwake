@@ -23,9 +23,12 @@ pub(crate) fn convert(
         let mut header = [0u8; SUPERBLOCK];
         input.rewind()?;
         input.read_exact(&mut header)?;
-        let end = u64_at(&header, 8) + u64_at(&header, 16);
-        input.rewind()?;
-        copy_exact(&mut input, &mut out, end)?;
+        // The table may stand anywhere in the NUP. In the index, and so in a rebuilt NUP, it follows the header.
+        input.seek(SeekFrom::Start(u64_at(&header, 8)))?;
+        header[4..6].copy_from_slice(&(SUPERBLOCK as u16).to_le_bytes());
+        header[8..16].copy_from_slice(&(SUPERBLOCK as u64).to_le_bytes());
+        out.write_all(&header)?;
+        copy_exact(&mut input, &mut out, u64_at(&header, 16))?;
         for p in &toc.packages {
             input.seek(SeekFrom::Start(p.meta_offset))?;
             copy_exact(&mut input, &mut out, p.meta_size as u64)?;
@@ -173,10 +176,40 @@ mod tests {
         fs::remove_dir(&dir).unwrap();
     }
 
+    /// The same NUP with its table `gap` bytes after the header, or last in the file
+    fn moved(nup: &[u8], gap: Option<usize>) -> Vec<u8> {
+        let size = u64_at(nup, 16) as usize;
+        let mut table = nup[SUPERBLOCK..SUPERBLOCK + size].to_vec();
+        let mut out = nup.to_vec();
+        let at = if let Some(gap) = gap {
+            out.splice(SUPERBLOCK..SUPERBLOCK, vec![0; gap]);
+            let files = 0x30 + u32_at(&table, 4) as usize * PACKAGE + u64_at(&table, 8) as usize * DIRECTORY;
+            let packages = (0..u32_at(&table, 4) as usize).map(|i| 0x30 + i * PACKAGE + 32);
+            for field in packages.chain((0..u64_at(&table, 16) as usize).map(|i| files + i * FILE + 16)) {
+                let old = u64_at(&table, field);
+                if old != 0 { table[field..field + 8].copy_from_slice(&(old + gap as u64).to_le_bytes()); }
+            }
+            let blob = u64_at(nup, 56) + gap as u64;
+            out[56..64].copy_from_slice(&blob.to_le_bytes());
+            SUPERBLOCK + gap
+        } else {
+            out[SUPERBLOCK..SUPERBLOCK + size].fill(0);
+            out.resize((out.len() + 15) & !15, 0);
+            out.len()
+        };
+        out.resize(out.len().max(at + size), 0);
+        out[at..at + size].copy_from_slice(&table);
+        out[8..16].copy_from_slice(&(at as u64).to_le_bytes());
+        out[24..56].copy_from_slice(&crate::hash::sha256(&table));
+        let end = out.len() as u64;
+        out[64..72].copy_from_slice(&end.to_le_bytes());
+        out
+    }
+
     #[test]
     fn round_trip() {
-        for compressed in [false, true] {
-            let top = std::env::temp_dir().join(format!("aw-restore-{}-{compressed}", std::process::id()));
+        for (compressed, place) in [(false, "first"), (true, "first"), (true, "gap"), (false, "last")] {
+            let top = std::env::temp_dir().join(format!("aw-restore-{}-{compressed}-{place}", std::process::id()));
             let dir = top.join(HIDDEN).join("0");
             fs::create_dir_all(&dir).unwrap();
             let nup = dir.join("game.nup");
@@ -199,6 +232,7 @@ mod tests {
             let toc_end = SUPERBLOCK + u64_at(&original, 16) as usize;
             let digest = crate::hash::sha256(&original[SUPERBLOCK..toc_end]);
             original[24..56].copy_from_slice(&digest);
+            if place != "first" { original = moved(&original, (place == "gap").then_some(0x100)); }
             fs::write(&nup, &original).unwrap();
             let run = |cmd: &str, extra: &[&str]| {
                 let mut args = vec![cmd.into(), nup.display().to_string(), nx.display().to_string()];
