@@ -413,6 +413,29 @@ public final class GameListJvmTest {
         @Override public String toString() { return dir; }
     }
 
+    /** A supported update changes only sdk. Both versions can play, but only one can finish preparation. */
+    static void selectedUpdate(File root) throws Exception {
+        String tid = Profile.all().stream().filter(p -> p.name.equals("Two builds")).findFirst().orElseThrow().titleId;
+        File dump = new File(root, "dump");
+        version(new File(dump, "base"), tid, 2, true);
+        version(new File(dump, "updates/65536"), tid, 2, true);
+        write(new File(dump, "updates/65536/exefs/sdk"), nso(4, 4096));
+        DumpCheck.Result r = DumpCheck.check(dump, true);
+        check(r.ok() && r.buildKey == null && r.version == 65536, "selected supported update " + r.error);
+        for (String number : List.of("0", "65536")) for (int sdk : new int[]{3, 4}) {
+            Pack p = pack(new File(root, number + "-" + sdk), tid, number, "main=" + id(2), "sdk=" + id(sdk));
+            for (String m : p.modules) write(new File(p.dir, m + ".android.key"), "key");
+            write(new File(p.dir, "shaders/v-c0ffee000001/dmsh_vk.lib"), library(tid, 3));
+            check(Pack.libraryProblem(p.dir, tid) == null && p.unfinishedModule() == null, "pack complete");
+            check(BuildCheck.build(p, dump).ok(), "both versions play");
+            check(BuildCheck.played(p, dump) == (sdk == 3 ? 0 : 65536), "selected by code");
+            boolean stale = BuildCheck.target(p, dump, tid, r.version) != null;
+            check(stale == (sdk == 3), "pack target " + number + " sdk " + sdk);
+            check(ShaderState.need(false, false, stale, false) ==
+                    (sdk == 3 ? ShaderState.Need.CODE_ONLY : ShaderState.Need.NOTHING), "rebuild only stale code");
+        }
+    }
+
     public static void main(String[] a) throws Exception {
         if (a.length > 0 && a[0].equals("registered")) {
             Profile.registry = new File(a[1]);
@@ -424,6 +447,7 @@ public final class GameListJvmTest {
         File repo = new File(a[0]), run = new File(a[1]);
         String python = a[2];
         partText();
+        selectedUpdate(new File(run, "target"));
         buildCheck(repo, run, python);
         layouts(repo, run, python);
         romfsChecks(repo, run, python);

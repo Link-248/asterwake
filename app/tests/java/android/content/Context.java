@@ -6,6 +6,8 @@ import java.util.Map;
 
 public class Context {
     private final Map<String,SharedPreferences> files = new HashMap<>();
+    public File getNoBackupFilesDir() { return getFilesDir(); }
+    public Object getSystemService(String name) { throw new AssertionError(name); }
     public String getPackageName() { return "test"; }
     public <T> T getSystemService(Class<T> type) { throw new AssertionError(type); }
     public boolean bindService(Intent i, ServiceConnection connection, int flags) { throw new AssertionError(); }

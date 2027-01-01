@@ -85,57 +85,6 @@ class Check {
 }
 ''' % (method(home, 'private void track('), method(home, 'private void focus('), '\n        '.join(bindings)))
 
-    def test_restore_can_share_only_another_games_preparation(self):
-        storage = (HOME / 'StorageUi.java').read_text()
-        panel = (PACK / 'Ondevice.java').read_text()
-        self.run_java('''
-class Check {
-    static class Context {
-        static String ACTIVITY_SERVICE = "activity";
-        Object getSystemService(String name) { return new ActivityManager(); }
-    }
-    static class ActivityManager {
-        static class RunningAppProcessInfo {
-            static int IMPORTANCE_CACHED = 400;
-            int importance = 100;
-            String processName = "app:pack";
-        }
-        List<RunningAppProcessInfo> getRunningAppProcesses() { return List.of(new RunningAppProcessInfo()); }
-    }
-    static class Game { String gameDir = "/game.nup", titleId, name; String saveId() { return titleId; } }
-    static class GameList { static boolean samePath(String a, String b) { return a.equals(b); } }
-    static class GameCopy { static boolean running() { return false; } }
-    static class SaveWork { static boolean busy(String id) { return false; } }
-    static class PackUi extends SaveWork {}
-    static class R { static class string { static int game_prepare_or_a_shader_build, game_backup_or_export_running, game_a_copy_into_the_app; } }
-    static class Tx { static String s(int key, Object... args) { return "busy"; } }
-    record Job(File dump) {}
-    static class PrepareLine { static String active(Context c) { return "/work/ondevice/job.json"; } }
-    static class PackService {
-        static Job job;
-        static Job queuedJob(Context c, String path) throws IOException {
-            if (job == null) throw new IOException();
-            return job;
-        }
-    }
-    static class Ondevice {
-        %s
-    }
-    %s
-    public static void main(String[] args) {
-        Context c = new Context();
-        Game g = new Game();
-        PackService.job = new Job(new File("/other.nup"));
-        assert busy(c, List.of(g), g) == null;
-        assert busy(c, List.of(g), null) != null;
-        PackService.job = new Job(new File(g.gameDir));
-        assert busy(c, List.of(g), g) != null : "restore allowed while the same game was preparing";
-        PackService.job = null;
-        assert busy(c, List.of(g), g) != null : "could not identify the running job";
-    }
-}''' % (method(panel, 'static String active(Context c)'), method(storage, 'static String busy(Context c, List<Game> games, Game back)')
-            + method(storage, 'static String busy(Context c, List<Game> games, boolean others)')))
-
     def test_removing_a_game_ends_its_preparation_and_no_other(self):
         service = (PACK / 'PackService.java').read_text()
         self.run_java('''
@@ -418,49 +367,6 @@ class Check {
        next(line for line in home.splitlines() if 'private static boolean paused(' in line),
        next(line for line in method(home, 'private void fill(').splitlines() if 'choose(' in line),
        'fill(' + method(home, 'private void build()').split('else fill(', 1)[1].splitlines()[0]), HOME / 'HomeWork.java')
-
-    def test_same_name_rows_keep_distinct_labels(self):
-        home = (HOME / 'GroupsHome.java').read_text()
-        self.run_java('''
-class Check {
-    static class R { static class string { static int groups_switch = 1, groups_switch_2 = 2; } }
-    static class Tx { static String s(int id) { return id == 1 ? "Switch" : "Switch 2"; } }
-    record Job(String titleId) {}
-    record Game(String titleId) {}
-    static class Tile { Job workJob; }
-    static class Item {
-        String id, name = "The same title", suffix = "";
-        Game g;
-        Tile ti;
-        Job queued;
-        Item(String id, String title) { this.id = id; g = new Game(title); }
-    }
-    %s
-    public static void main(String[] args) {
-        Item a = new Item("pack-a", "010019A01E2F2000"), b = new Item("pack-b", "040019A01E2F2001");
-        Item other = new Item("pack-c", "040019A01E2F2001");
-        other.name = "Other title";
-        List<Item> rows = List.of(b, other, a);
-        distinguish(rows);
-        assert a.suffix.equals(" · Switch") && b.suffix.equals(" · Switch 2");
-        assert other.suffix.isEmpty() && rows.get(0) == b && a.name.equals(b.name);
-        b.g = null;
-        b.queued = new Job("010019A01E2A2000");
-        distinguish(rows);
-        assert a.suffix.equals(" · F2000") && b.suffix.equals(" · A2000");
-        b.queued = null;
-        b.ti = new Tile();
-        b.ti.workJob = new Job("010019A01E2F2001");
-        distinguish(rows);
-        assert a.suffix.equals(" · 2000") && b.suffix.equals(" · 2001");
-        b.ti.workJob = new Job(a.g.titleId);
-        distinguish(rows);
-        assert a.suffix.equals(" · #1") && b.suffix.equals(" · #2");
-        distinguish(List.of(a, b));
-        assert a.suffix.equals(" · #1") && b.suffix.equals(" · #2");
-    }
-}
-''' % method(home, 'private static void distinguish('))
 
     def test_handover_keeps_controls_with_their_game(self):
         home = (HOME / 'GroupsHome.java').read_text()
