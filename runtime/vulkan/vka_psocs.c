@@ -118,7 +118,7 @@ typedef struct {
 } cs_result;
 static cs_result cs_compile(VkDevice dev, PFN_vkCreateComputePipelines create, VkPipelineCache cache, VkPipelineCreateFlags flags,
                             vka_shader *cs, const vka_layout *lay, VkShaderModule mod, int track) {
-    cs_result out = {.result = VK_ERROR_INITIALIZATION_FAILED};
+    cs_result out = {.result = mod ? VK_ERROR_INITIALIZATION_FAILED : VK_ERROR_FEATURE_NOT_PRESENT};   // (no module: the shader needs what the device lacks, named in the log)
     const uint64_t id[2] = {crash_id(0, cs)};
     if (mod && !crash_skip(id[0], 0, cs->key, 0)) {
         out.subgroup = (cs->e->flags & DMSH_VK_F_SUBGROUP) ? vka_shader_sg_pin(DMSH_VK_STAGE_CS) : 0;
@@ -426,7 +426,7 @@ failed:
 int hc_build(unsigned i) {
     hc_device *h = &g_hc;
     vka_shader *cs = vka_hold_shader(g_hc_keys[i]);
-    if (!cs || cs_shared_over(cs)) { free(cs); return -1; }
+    if (!cs || cs_shared_over(cs)) { free(cs); return HC_SKIPPED; }
     vka_shader *sh[VKA_NSTAGE] = {[5] = cs};
     vka_layout lay = {0};
     int made = -1;
