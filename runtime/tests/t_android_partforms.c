@@ -9,7 +9,7 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "forms line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 enum { VKA_NSTAGE = 8, TYPED_ASK, VK_POLYGON_MODE_FILL = 0, VKA_PAD_UNITS = 16, PT_STARTS = 32 };
 typedef struct { uint64_t id; } vka_layout;
-typedef struct { uint64_t key, chash, tex, buf; dmsh_vk_entry *e; int lib, twins; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
+typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed; dmsh_vk_entry *e; int lib, twins; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
 static struct { int dev, cache_ctl, ssbo_units, memu, clip_ctl, vin_raw, vin_dyn, tex_raw, sample_shading, dual_src, raw_pages, paired_fs, twin_fs;
                 struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t framebufferColorSampleCounts, framebufferDepthSampleCounts; } limits; } props; } V;
 enum { FIRST = 100, MANY = 720, OVER = 4097 };
@@ -43,7 +43,7 @@ static void vka_shader_pin(vka_shader **sh, int n) { CHECK(sh[0] && n == (sh[2] 
 static void vka_shader_unpin(vka_shader **sh, int n) { CHECK(sh[0] && held && n == held); held = 0; }
 static int vka_shader_part_twins(vka_shader *s) { CHECK(held); return s->twins; }
 static int vka_shader_vin_uses(vka_shader *v, uint32_t *u, uint32_t *s) { vin_reads++; *u = v->u; *s = v->s; return (*u | *s) != 0; }
-static int vka_shader_int_uses(vka_shader *s, uint64_t *all, uint64_t *buf) { *all = s->tex; *buf = s->buf; return *all != 0; }
+static int vka_shader_int_uses(vka_shader *s, uint64_t *all, uint64_t *buf) { *all = s->tex; *buf = s->buf; s->int_unmixed = s->tex & ~s->joined; return *all != 0; }
 static int vka_shader_tex_range(const vka_shader *s) { return s->e->stage; }
 static uint64_t vka_shader_writes(vka_shader *s) { (void)s; return 1; }
 static const dmsh_vk_module *vka_shlib_module(int lib, const dmsh_vk_entry *e, int v) {
@@ -343,6 +343,20 @@ static void borrowed_stages(void) {
         CHECK(module_reads[fs] == 1 && !module_reads[!fs]);
         CHECK(picked == draw.picked[fs] && code == draw.ss[fs].module);
     }
+}
+static void reassigned_texels(void) {
+    const ptpair pair = {.vs = 1, .fs = 3};
+    reset(); typed = 1; V.clip_ctl = 0; shs[1].tex = 1; shs[3].tex = 3; shs[3].buf = 1;
+    plan(&pair, 1, 7, 7);   // plain, whole numbers, buffer only. The vertex has two depth modes.
+    for (int i = 0; i < 7; i++) g_pt[i].len = 17;
+    shs[1].tex |= 8; shs[1].joined = 8; shs[3].tex |= 4; shs[3].joined = 4;
+    ptplan a = plan(&pair, 1, 10, 3);
+    CHECK(a.used == 7 * 17 && a.count[PT_TEXTURE] == 7);
+    CHECK(has(1, 3, (vka_gkey){.tex_u = {[4] = 7}}) && has(1, 3, (vka_gkey){.tex_u = {[4] = 3}}));
+    CHECK(has(1, 0, (vka_gkey){.tex_u = {9}}) && has(1, 0, (vka_gkey){.gl_depth = 1, .tex_u = {9}}));
+    plan(&pair, 1, 10, 0);
+    reset(); typed = 1; V.twin_fs = 1; shs[3].tex = 7; shs[3].buf = 1; shs[3].joined = 4;
+    plan(&pair, 1, 5, 5); CHECK(twins == 2); twins = 0;   // the third mask has its own job
 }
 static void cases(void) {
     CHECK(sizeof(ptpair) == 24 && sizeof(ptjob) == 64);   // the large ordinary lists and their queue must not grow
@@ -1108,7 +1122,7 @@ static void twin_forms(void) {
     vka_free_parts = 1; CHECK(!fchdir(cwd) && !close(cwd) && !rmdir(dir));
 }
 int main(void) {
-    borrowed_stages(); cases(); inputs(); files(); twin_forms(); free(g_pt); free(g_pt_slot); free(g_pw_load);
+    borrowed_stages(); reassigned_texels(); cases(); inputs(); files(); twin_forms(); free(g_pt); free(g_pt_slot); free(g_pw_load);
     puts("android part forms: ok");
     return 0;
 }

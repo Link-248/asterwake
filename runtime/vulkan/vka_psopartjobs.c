@@ -28,13 +28,20 @@ static uint8_t pt_samples(void) {
     uint32_t counts = V.props.limits.framebufferColorSampleCounts | V.props.limits.framebufferDepthSampleCounts;
     return counts & 2 ? 2 : counts & 4 ? 4 : 1;
 }
+// The first two forms can share the plain part's compile (pt_twins). Keep the earlier mask as well
+// when a texel with an integer use can also reach float arithmetic through a reassigned variable.
+enum { PT_ALL, PT_BUFFERS, PT_UNMIXED, PT_MASKS };
+static void pt_masks(vka_shader *s, uint64_t m[PT_MASKS]) {
+    vka_shader_int_uses(s, &m[PT_ALL], &m[PT_BUFFERS]);
+    m[PT_UNMIXED] = s->int_unmixed;
+}
 // The key for both planning and making a job. A recipe contributes only the state of the shader parts on this device.
 void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {
     memset(k, 0, sizeof *k); k->samples = 1; k->gl_depth = f->depth;
     switch (f->kind) {
     case PT_RECIPE:
         memcpy(k, f->recipe, offsetof(vka_gkey, att));   // vka_pw_rec_ok checked at least this much
-        if (f->buffers) for (int r = 0; r < 5; r++) { k->tex_u[r] |= k->tex_s[r]; k->tex_s[r] = 0; }
+        if (f->texture) for (int r = 0; r < 5; r++) { k->tex_u[r] |= k->tex_s[r]; k->tex_s[r] = 0; }
         if (V.vin_raw) k->vin_u = k->vin_s = k->vin_u & k->vin_s;
         if (V.tex_raw) for (int i = 0; i < 5; i++) if (sh[i]) {
             int r = vka_shader_tex_range(sh[i]);
@@ -52,8 +59,8 @@ void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {
     case PT_TEXTURE:
         k->tex_u[0] = f->tex[0]; k->tex_u[4] = f->tex[1];
         for (int i = 2; i <= 4; i++) if (sh[i]) {
-            uint64_t all, buf;   // cached in the shader, so the jobs need no larger masks
-            if (vka_shader_int_uses(sh[i], &all, &buf)) k->tex_u[vka_shader_tex_range(sh[i])] = f->buffers ? buf : all;
+            uint64_t m[PT_MASKS]; pt_masks(sh[i], m);
+            if (m[PT_ALL]) k->tex_u[vka_shader_tex_range(sh[i])] = m[f->texture];
         }
         break;
     case PT_UINT: case PT_MIXED: case PT_DUAL: k->fs_variant = DMSH_VK_MOD_UINT + f->kind - PT_UINT; break;
@@ -150,6 +157,28 @@ static int pt_signed(const uint8_t *recipe) {
     vka_gkey k; memcpy(&k, recipe, offsetof(vka_gkey, att));
     return (k.tex_s[0] | k.tex_s[1] | k.tex_s[2] | k.tex_s[3] | k.tex_s[4]) != 0;
 }
+static int pt_textures(ptplan *a, ptpair p, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const uint64_t layout[2], int first, int depth) {
+    ptform f[PT_MASKS] = {0};
+    int any[PT_MASKS] = {0}, differs[PT_MASKS] = {0};
+    for (int i = 0; i < (p.extra ? 5 : 2); i++) {
+        int stage = i == 1 ? 2 : 1;
+        if (!(first & stage) || !sh[i]) continue;
+        uint64_t m[PT_MASKS]; pt_masks(sh[i], m);
+        for (int j = 0; j < PT_MASKS; j++) {
+            if (i < 2) f[j].tex[i] = m[j];   // extra stages take their cached masks in pt_state
+            if (m[j]) any[j] |= stage;
+            if (m[j] != m[PT_ALL]) differs[j] |= stage;
+        }
+    }
+    for (int d = 1; d >= !depth; d--) for (int j = 0; j < PT_MASKS; j++) {
+        int stages = any[j] & (d ? 3 : 1);
+        if (j != PT_ALL) stages &= differs[j];
+        if (!stages) continue;
+        f[j].kind = PT_TEXTURE; f[j].depth = d; f[j].texture = j;
+        if (pt_queue(a, p, sh, lay, layout, stages, f[j]) < 0) return 0;
+    }
+    return 1;
+}
 static int pt_forms(ptplan *a, ptpair p, const uint8_t *recipe) {
     vka_shader *sh[VKA_NSTAGE] = {0}; vka_layout lay;
     if (vka_pso_prep_skip(p.vs) || (p.fs && vka_pso_prep_skip(p.fs)) || !pt_pair(&p, sh, &lay)) return 1;
@@ -172,24 +201,7 @@ static int pt_forms(ptplan *a, ptpair p, const uint8_t *recipe) {
     int depth = (first & 1) && !V.clip_ctl && (last->e->flags & DMSH_VK_F_GL_DEPTH);
     if (depth) REQUEST(1, (ptform){0});
     if ((first & 1) && sh[4]) REQUEST(1, ((ptform){.depth = 1, .cp = 4}));   // quads, beside the default triangles
-    if (a->typed && first) {
-        ptform all = {.kind = PT_TEXTURE, .depth = 1}, buf = all; int both = 0, buffers = 0; buf.buffers = 1;
-        for (int i = 0; i < 2; i++) if ((first >> i & 1) && vka_shader_int_uses(sh[i], &all.tex[i], &buf.tex[i])) {
-            both |= 1 << i; if (buf.tex[i] && buf.tex[i] != all.tex[i]) buffers |= 1 << i;
-        }
-        if (p.extra && (first & 1)) {
-            int any = !!buf.tex[0], differs = buf.tex[0] != all.tex[0];
-            for (int i = 2; i <= 4; i++) if (sh[i]) {
-                uint64_t t, b;
-                if (vka_shader_int_uses(sh[i], &t, &b)) { both |= 1; any |= !!b; differs |= b != t; }
-            }
-            if (any && differs) buffers |= 1;
-        }
-        if (both) REQUEST(both, all);
-        if (buffers) REQUEST(buffers, buf);
-        if (depth && (both & 1)) { all.depth = 0; REQUEST(1, all); }
-        if (depth && (buffers & 1)) { buf.depth = 0; REQUEST(1, buf); }
-    }
+    if (a->typed && first && !pt_textures(a, p, sh, &lay, layout, first, depth)) goto done;
     if (first & 2) {
         for (int v = DMSH_VK_MOD_UINT; v <= DMSH_VK_MOD_DUAL; v++) {
             if (v == DMSH_VK_MOD_DUAL && !V.dual_src) continue;
@@ -214,7 +226,7 @@ static int pt_forms(ptplan *a, ptpair p, const uint8_t *recipe) {
     }
     if (recipe) {
         ptform f = {.kind = PT_RECIPE, .recipe = recipe};
-        a->recipes++; REQUEST(stages, f); if (pt_signed(recipe)) { f.buffers = 1; REQUEST(stages, f); }
+        a->recipes++; REQUEST(stages, f); if (pt_signed(recipe)) { f.texture = 1; REQUEST(stages, f); }
     }
     #undef REQUEST
     ok = 1;

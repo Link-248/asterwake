@@ -1267,14 +1267,14 @@ int vka_shader_first_group(vka_shader *s) {
 }
 int vka_shader_int_uses(vka_shader *s, uint64_t *all, uint64_t *buf) {
     if (!s->int_known) {   // (two threads at once read the same answer)
-        const uint64_t only = V.tex_raw ? vka_shader_writes(s) : ~0ull; uint64_t a = 0, b = 0;
+        const uint64_t only = V.tex_raw ? vka_shader_writes(s) : ~0ull; vka_int_masks m = {0};
         if (only && s->b && s->e->bind_count && (!s->own_mod || s->gs_in) && !s->gen) {
             size_t nb = 0; char err[256] = ""; uint32_t *w = base_words(s, &nb, err, sizeof err);
             if (w) prep_words(s->e, s->key, &w, &nb);   // (as the module: some textures become buffer textures)
-            if (w) vka_spv_int_uses(w, nb / 4, vka_shader_bind_base(s), &a, &b);
+            if (w) m = vka_spv_int_forms(w, nb / 4, vka_shader_bind_base(s));
             free(w);
         }
-        s->int_all = a & only; s->int_buf = b & only; s->int_known = 1;
+        s->int_all = m.all & only; s->int_buf = m.buf & only; s->int_unmixed = m.unmixed & only; s->int_known = 1;
     }
     *all = s->int_all; *buf = s->int_buf;
     return *all != 0;

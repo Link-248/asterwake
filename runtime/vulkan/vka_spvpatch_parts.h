@@ -1,4 +1,4 @@
-// What the SPIR-V rewrites share: words of a module read and written, opcodes. The rewrites: vka_spvpatch.c (small ones), vka_spv_types.c, vka_spv_geometry.c, vka_spv_poolfb.c, vka_spv_poollist.c, vka_spv_rawload.c, vka_spv_rawgroup.c, vka_spv_rawpages.c, vka_spv_early.c, vka_spv_flat.c, vka_spv_vstore.c, vka_spv_demote.c, vka_spv_first.c, vka_spv_samesize.c, vka_spv_corners.c. Only these include it; everyone else takes vka_spvpatch.h
+// What the SPIR-V rewrites share: words of a module read and written, opcodes. The rewrites: vka_spvpatch.c (small ones), vka_spv_types.c, vka_spv_int.c, vka_spv_geometry.c, vka_spv_poolfb.c, vka_spv_poollist.c, vka_spv_rawload.c, vka_spv_rawgroup.c, vka_spv_rawpages.c, vka_spv_early.c, vka_spv_flat.c, vka_spv_vstore.c, vka_spv_demote.c, vka_spv_first.c, vka_spv_samesize.c, vka_spv_corners.c. Only these include it; everyone else takes vka_spvpatch.h
 #pragma once
 #include "vka_spvpatch.h"
 #include <stdlib.h>
@@ -35,6 +35,10 @@ enum { SCOutput = 3 };
 enum { OpConstantNull = 46, OpTypeImage = 25, OpTypeSampledImage = 27, OpTypeArray = 28, OpSampledImage = 86, OpImageSampleImplicitLod = 87, OpImageSampleExplicitLod = 88,
        OpImageSampleProjImplicitLod = 91, OpImageSampleProjExplicitLod = 92, OpImageFetch = 95, OpImageGather = 96, OpImageRead = 98, OpImage = 100,
        OpImageQuerySizeLod = 103, OpImageQuerySize = 104, OpImageQueryLod = 105, OpImageQueryLevels = 106, OpImageQuerySamples = 107, SCUniformConstant = 0 };
+static inline int texel_read_op(uint32_t op) {   // a read whose result is the texel vector (operand 3 the image or sampled image)
+    return op == OpImageSampleImplicitLod || op == OpImageSampleExplicitLod || op == OpImageSampleProjImplicitLod || op == OpImageSampleProjExplicitLod
+        || op == OpImageFetch || op == OpImageGather || op == OpImageRead;
+}
 enum { OpTypeVoid = 19, OpTypeForwardPointerX = 39, OpFunctionCall = 57, OpIAdd = 128, DecFlat = 14, BIInstanceIndex = 43 };
 int no_result(uint32_t op);
 enum { OpTypeArrayL = 28, OpConstantNullL = 46, OpEmitVertexL = 218, OpEmitStreamVertexL = 220, OpMemberDecorateL = 72, BIPositionL = 0, DecComponentL = 2 };

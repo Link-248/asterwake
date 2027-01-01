@@ -1845,6 +1845,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Check:** `t_vk_nvn joins` (background pipelines on): a shader never compiled is left out and drawn once made; a new target format, and outlines, with both parts there are drawn at once, the former without a shader module made; with `DM_VK_PSO_JOIN=0` the new format is left out.
 - **Open:** not run on a phone. Pipelines with mesh shaders, conservative rasterization, exclusive scissors or representative fragment tests, and tessellation with a generated control shader, are still made whole in the background.
 
+### A fetched integer and a later float share a shader variable (Android)
+
+- **Symptom:** Objects disappear briefly on a first visit. The missing shader part uses whole-number textures even though the shader adds to a fetched index or converts a fetched word from integer to float.
+- **Cause:** A translated shader can reuse a scalar float variable. Following every load back to every store attributed a later float operation to an earlier texel even when the shader had overwritten the variable. That one float use ruled out the integer form. A Vulkan pipeline library with float images cannot supply the part named by a draw with integer views.
+- **Fix:** `vka_spv_int.c` follows copies in both directions. For an unfiltered read, it keeps an integer use independent of the reassignment when only the route through the shared float suggests float arithmetic. A direct float use, a separate float read or a filtered sample still rules out that inference. `pt_textures` in `vka_psopartjobs.c` keeps the previous mask too. The next pass finds its stored name and adds only missing parts.
+- **Check:** `t_android_spv_intuse` covers a fetched index, a storage image and counterexamples with float uses. `t_android_partforms` checks updates, both vertex depth modes and a driver that can make two pixel forms with the plain one.
+
 ### Shader parts are made before the first play (Android)
 
 - **Symptom:** (Android) a first visit to a place leaves draws out, or holds the frame, while its shaders compile: nothing before play compiles graphics shaders of a game without recorded recipes.

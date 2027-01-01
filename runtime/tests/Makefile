@@ -961,7 +961,7 @@ $(B)/t_android_spv_first_group: t_android_spv_first_group.c $(SPVPATCH) $(VKA)/v
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_spv_first_group.c $(SPVPATCH)
 	$@
 
-# Float textures a shader treats as whole numbers (vka_spv_types.c), whose second version is made before play; needs a GLSL compiler
+# Float textures a shader treats as whole numbers (vka_spv_int.c), whose second version is made before play; needs a GLSL compiler
 run: $(B)/t_android_spv_intuse
 $(B)/t_android_spv_intuse: t_android_spv_intuse.c $(SPVPATCH) $(VKA)/vka_spvpatch.h | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -I../.. -o $@ t_android_spv_intuse.c $(SPVPATCH)

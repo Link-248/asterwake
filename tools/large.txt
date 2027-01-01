@@ -255,7 +255,6 @@ runtime/vulkan/vka_psocache.c save_now 76
 runtime/vulkan/vka_psohold.c pw_main 159
 runtime/vulkan/vka_psolib.c 882
 runtime/vulkan/vka_psolib.c lib_make 69
-runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
@@ -274,7 +273,6 @@ runtime/vulkan/vka_spv_poolfb.c pf_pass 176
 runtime/vulkan/vka_spv_rawload.c rl_analyse 81
 runtime/vulkan/vka_spv_rawload.c vka_spv_rawload 116
 runtime/vulkan/vka_spv_rawpages.c vka_spv_rawpages 64
-runtime/vulkan/vka_spv_types.c iu_uses 92
 runtime/vulkan/vka_spv_types.c vka_spv_fout_finite 105
 runtime/vulkan/vka_spv_types.c vka_spv_fout_retype 108
 runtime/vulkan/vka_spv_types.c vka_spv_img_retype 178

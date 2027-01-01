@@ -21,11 +21,11 @@ void pt_twins(ptplan *a) {
     for (ptjob *j = a->job; j < a->job + a->n; j++) {
         if (!j->need[1] || g_pt[j->need[1] - 1].len) continue;
         if (j->form.kind == PT_PLAIN) { host = j; host->form.twin[0] = host->form.twin[1] = 0; }
-        else if (j->form.kind == PT_TEXTURE && host && !memcmp(&host->p, &j->p, sizeof j->p)) { host->form.twin[j->form.buffers] = j->need[1]; j->need[1] = 0; }
+        else if (j->form.kind == PT_TEXTURE && j->form.texture < 2 && host && !memcmp(&host->p, &j->p, sizeof j->p)) { host->form.twin[j->form.texture] = j->need[1]; j->need[1] = 0; }
     }
 }
 ptform pt_twin_form(vka_shader *fs, int i) {
-    ptform f = {.kind = PT_TEXTURE, .depth = 1, .buffers = (uint8_t)i}; uint64_t all = 0, buf = 0;
+    ptform f = {.kind = PT_TEXTURE, .depth = 1, .texture = (uint8_t)i}; uint64_t all = 0, buf = 0;
     vka_shader_int_uses(fs, &all, &buf); f.tex[1] = i ? buf : all;
     return f;
 }

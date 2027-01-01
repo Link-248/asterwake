@@ -19,7 +19,7 @@ void pt_layouts(void);
 int pt_layout_key(uint64_t k);
 enum { PT_PLAIN, PT_TEXTURE, PT_RECIPE, PT_UINT, PT_MIXED, PT_DUAL, PT_CENTROID, PT_LATE, PT_BOTH, PT_VIN, PT_ALPHA, PT_REASONS };
 typedef struct {
-    uint8_t kind, depth, buffers, cp;
+    uint8_t kind, depth, texture, cp;   // texture: which mask to take from each shader (of a recipe: 1 its signed masks as unsigned)
     union { const uint8_t *recipe; uint64_t tex[2]; struct { uint32_t u, s; } vin; uint8_t alpha; uint32_t twin[2]; };   // twin: of a plain job, see pt_twins
 } ptform;
 typedef struct { ptpair p; ptform form; uint32_t need[2], bytes; } ptjob;   // need: record number + 1, stable when the index grows
