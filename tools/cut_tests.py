@@ -11,8 +11,9 @@ import ratchet
 
 ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / 'tools/cut_tests.txt'
-# ponytail: the two usual ways, tools/parts.py and a search for where a definition begins or ends. Another way is for the review to see
-CUT = re.compile(r'''\btools\.parts\b|\bimport parts\b|\.index\(\s*(?:start\b|[rf]*["'](?:\\n {0,4}\}|(?:static|int|void|struct|typedef|enum|private|public|protected|final|def|class|#define) ))''')
+# ponytail: tools/parts.py, and a search for where a definition or a comment begins or ends, or for its #include lines. Another way is for the review to see
+CUT = re.compile(r'''\btools\.parts\b|\bimport parts\b|\.index\(\s*start\b|startswith\(\(?["']#include|\[[^\[\]\n]{1,40}:\w+\.index\(\w+, |'''
+                 r'''(?:\.(?:index|find|split|partition)\(|\b(?:between|cut|keys_between)\(\w+, )\s*[rf]*["'](?:\\n|[ ])*(?:(?<=\\n|  )\}|@Override|// |/\*\*|(?!void main\()(?:static|int|void|struct|typedef|enum|private|public|protected|final|def|class|#define) )''')
 
 
 def measure(root):

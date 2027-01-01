@@ -1,0 +1,16 @@
+app/tests/test_android_dialogs.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_dumpmeta.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_gamecopy.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_gamelanguage.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_layer.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_prepare_code_only.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_prepare_texts.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_readiness_library.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_recommend.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_selftest_window.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_settings_help.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_android_thor_kirby.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+app/tests/test_nsp_formats.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+runtime/tests/test_android_window_wait.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+runtime/tests/test_vka_present_rejected.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
+runtime/tests/test_vka_report_time.py  # older than the rule, which did not see indented text or a helper until 2027-01-01
