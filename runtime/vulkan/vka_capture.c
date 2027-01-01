@@ -706,6 +706,14 @@ void vka_capture_trigger(void) {
     }
 }
 
+// Only complete captures get the end marker that lets replay start.
+static inline int cap_finish(void) {
+    if (!g_cap_failed && !g_cap_w.err) return cap_close(&g_cap_w);
+    fclose(g_cap_w.f);
+    g_cap_w.f = NULL;
+    return 0;
+}
+
 // Hook: nvnQueuePresentTexture, before the present is queued
 void nvn_cap_present(const tex_t *t, const int crop[4]) {
     if (!g_cap_frame && !(g_cap_at_s > 0) && !g_cap_done && getenv("DM_NVN_CAPTURE")) g_cap_frame = -1;   // asked for while the game runs (ctl.txt "env"): once a run, @0.001 for the next frame
@@ -739,12 +747,7 @@ void nvn_cap_present(const tex_t *t, const int crop[4]) {
         cap_put(&g_cap_w, CAP_PHSH, g_cap_cur_submit, hb.p, hb.n, 0); cap_buf_free(&hb);
     }
     uint64_t raw = g_cap_w.raw;
-    // Only complete captures get the end marker that lets replay start.
-    int ok = 0;
-    if (g_cap_failed || g_cap_w.err) {
-        fclose(g_cap_w.f);
-        g_cap_w.f = NULL;
-    } else ok = cap_close(&g_cap_w);
+    int ok = cap_finish();
     char hex[65]; for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", p.sha256[i]);
     LOG("%sDM_NVN_CAPTURE: frame %d: %u submits, %llu segments, %u regions, %u textures (%llu read back, %.1f MB; %llu not captured), %llu addresses outside the pools, %llu registered textures outside them (%llu texture records written without storage, %llu textures with neither storage nor an image); "
         "%.1f MB in %.0f ms → %s%s; live digest %s (%ux%u VkFormat %u)",
