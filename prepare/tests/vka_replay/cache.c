@@ -86,8 +86,11 @@ static char *stamp(int lib, int dead, vka_pck_ent *prior, size_t nprior,
 #include "vka_psocs.c"
 #undef vka_compute_report_log
 #define vka_tf_shader(...) 0
+#define vka_shader_tex_range(...) 0
 int vka_free_parts;
+uint32_t vka_large_last;
 #include "vka_pso.c"
+#include "vka_psopad.c"
 static VkResult driver_read(VkDevice device, VkPipelineCache cache, size_t *size, void *out) {
     assert(device == V.dev && cache == g_pc && !lost);
     if (!out) {

@@ -13,6 +13,7 @@
 #define vka_rp_compat(...) VK_NULL_HANDLE
 #define gettid() 1
 #include "vka_pso.c"
+#include "vka_psopad.c"
 
 int vka_free_parts;
 uint32_t vka_vs_base, vka_large_last;
