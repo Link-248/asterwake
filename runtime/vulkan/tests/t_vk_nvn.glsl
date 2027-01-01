@@ -256,6 +256,13 @@ layout(set = 0, binding = 0, std430) buffer B { uvec4 v[]; } b;
 layout(set = 1, binding = 0) uniform texture2D pool[];
 void main() { b.v[0] = uvec4(textureSize(pool[b.v[1].x], 0), 0, 0); }
 #endif
+#ifdef CSPLIST  // 16 texels of the list (buffer texture) whose pool ID is v[1].x, from texel v[1].y on, as the translator reads one
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer B { uvec4 v[]; } b;
+layout(set = 1, binding = 0) uniform utexture2D pool[1 << 20];
+void main() { for (int i = 0; i < 16; i++) { uint x = b.v[1].y + uint(i); b.v[2 + i] = texelFetch(pool[b.v[1].x], ivec2(x & 0x3FFFu, x >> 14u), 0); } b.v[0] = uvec4(textureSize(pool[b.v[1].x], 0), 0, 0); }
+#endif
 #ifdef CSROW    // a word a workgroup: MUL times the read buffer's, plus c.x, plus what the shader may see of z (0 and 1); for jobs of several shaders between two barriers
 layout(local_size_x = 1) in;
 layout(set = 0, binding = 0, std430) buffer B { uint v[]; } b;

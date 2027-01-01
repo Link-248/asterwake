@@ -70,6 +70,8 @@ DIRECT_STUBS = r'''
 #include <string.h>
 #include <vulkan/vulkan_core.h>
 #define VKA_ENV(name, value) 1
+#define VKA_NO_LIST 0xFFFFFFC0u
+static uint32_t *vka_list_word;
 #define VLOGQ(...) ((void)0)
 enum { TBUF_ROW = 16384 };
 typedef struct { VkFormat vk, view; uint32_t bpb; } vka_fmt;
@@ -132,8 +134,14 @@ int main(void) {
     g_sg[0].serial = 2; vka_seg_gen++; int n = 0, k; assert(!vka_tbuf_direct(&t, NULL));
     while ((k = vka_tbuf_direct_moved(ids, 2))) { n += k; gpu_done(); }
     assert(n == 2002 && !live && vka_tbuf_direct(&t, cb));
-    // The device's alignment: refused, and not tried again while it lies there
-    tb_t odd = list(5000, 0x130010, 60); tries = 0; assert(!vka_tbuf_direct(&odd, cb) && !vka_tbuf_direct(&odd, cb) && tries == 1 && live == 1);
+    // Without the table a list that does not start at 64 bytes is refused, and with one where its texels do not divide them; not tried again while it lies there
+    tb_t odd = list(5000, 0x130010, 60); tries = 0; assert(!vka_tbuf_direct(&odd, cb) && !vka_tbuf_direct(&odd, cb) && !tries && live == 1 && vka_tbuf_list_word(5000) == VKA_NO_LIST);
+    uint32_t table[1]; vka_list_word = table;
+    odd.id = 5010; assert(vka_tbuf_direct(&odd, cb) && bound == 0x30000 && info.extent.width == 64 && vka_tbuf_list_word(5010) == (60 << 6 | 4));
+    assert(!vka_tbuf_direct(&odd, NULL));   // a binding of its own has no table: it gets a copy
+    part.id = 5011; part.addr += 48; assert(vka_tbuf_direct(&part, cb) && info.extent.width == 16384 && info.extent.height == 3 && vka_tbuf_list_word(5011) == (40000 << 6 | 12));
+    tb_t three = list(5012, 0x130010, 60); three.f.bpb = 12; three.bytes = 720; assert(!vka_tbuf_direct(&three, cb) && vka_tbuf_list_word(5012) == VKA_NO_LIST && vka_tbuf_list_word(5013) == VKA_NO_LIST);
+    odd.addr += 48; assert(vka_tbuf_direct(&odd, cb) && vka_tbuf_direct(&odd, NULL) && vka_tbuf_list_word(5010) == 60 << 6);
     // The end of the memory: Turnip's texel reads take only the list, other drivers get the room they ask for
     tb_t end = list(5001, 0x1fff00, 64); assert(vka_tbuf_direct(&end, cb)); V.driver_id = 0; end.id = 5002; assert(!vka_tbuf_direct(&end, cb));
     end = list(5003, 0x1fff00, 80); assert(!vka_tbuf_direct(&end, cb));   // past it

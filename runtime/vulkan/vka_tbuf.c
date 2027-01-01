@@ -257,7 +257,7 @@ void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) {
     tb_t t; int is2d;
     if (!cb || !tb_of(id, &t)) return;
     if (!shape(dim, &is2d)) { VRED_ONCE("buffer texture ID %d read as an image of shape %#x (not 1D or 2D): not bound", id, dim); return; }
-    if (is2d && vka_tbuf_direct(&t, cb)) return;
+    if (is2d && vka_tbuf_direct(&t, NULL)) return;
     pthread_mutex_lock(&g_mu);
     img_fit(0, 0, vka_frame());   // (a limit lowered live)
     timg *x = img_find(&t, is2d); if (!x) x = img_make(&t, is2d);

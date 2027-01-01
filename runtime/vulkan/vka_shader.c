@@ -393,7 +393,7 @@ static PFN_vkCreateShaderModule g_csm_next; static PFN_vkDestroyShaderModule g_d
 typedef struct { VkShaderModule early, late; int kind; } pfb_twin;
 static pfb_twin *g_tw; static size_t g_ntw, g_twcap; static pthread_mutex_t g_twmu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_pfb_mods, g_pfb_sites, g_pfb_early, g_pfb_blind;
-static VkResult VKAPI_CALL csm_pfb_(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+static VkResult VKAPI_CALL csm_report(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
     unsigned fl = vka_tex_pfb_flags();
     if (!fl || !ci || !ci->pCode || ci->codeSize < 20) return g_csm_next(d, ci, a, m);
     size_t on = 0; int sites = 0, kind = 0; char err[200] = "";
@@ -429,6 +429,17 @@ static VkResult VKAPI_CALL csm_pfb_(VkDevice d, const VkShaderModuleCreateInfo *
         VLOGQ(shader, "texture pool reads: %llu modules report the pool IDs they read (%llu reads given the code, %llu pixel modules with early depth tests and a twin without, %llu refused; DM_VK_POOL_FB=0 off)",
              (unsigned long long)nm, (unsigned long long)atomic_load(&g_pfb_sites), (unsigned long long)atomic_load(&g_pfb_early), (unsigned long long)atomic_load(&g_pfb_blind));
     return r;
+}
+// Before that: reads of a list through the pool take its start and length from the table (vka_spv_poollist.c, with DM_VK_TBUF_DIRECT)
+static VkResult VKAPI_CALL csm_pfb_(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+    size_t on = 0; int sites = 0;
+    uint32_t *o = vka_tex_pfb_flags() && vka_list_word && ci && ci->pCode ? vka_spv_pool_lists(ci->pCode, ci->codeSize / 4, DMSH_VK_SET_POOL, DMSH_VK_POOL_TEX_BINDING, VKA_POOL_FB_SET, VKA_POOL_LIST_BINDING, &on, &sites) : NULL;
+    if (!o) return csm_report(d, ci, a, m);
+    static _Atomic uint64_t made, reads; uint64_t n = atomic_fetch_add(&made, 1) + 1, k = atomic_fetch_add(&reads, (uint64_t)sites) + (uint64_t)sites;
+    if (!(n & (n - 1))) VLOGQ(shader, "buffer textures: %llu modules read lists through the pool by their start and length (%llu reads; DM_VK_TBUF_DIRECT)", (unsigned long long)n, (unsigned long long)k);
+    VkShaderModuleCreateInfo c2 = *ci; c2.codeSize = on * 4; c2.pCode = o;
+    VkResult r = csm_report(d, &c2, a, m);
+    free(o); return r;
 }
 // ---------- Raw global memory loads (DM_VK_RAWLOAD, vka_spv_rawload): the 16-byte raw loads of a module read through the pool table entry kept last ----------
 // On by default with Turnip, 0 on other drivers; DM_VK_RAWLOAD=1 rewrites every module that has a wide raw load helper so its calls read through the entry the helper chose last (the same words, the

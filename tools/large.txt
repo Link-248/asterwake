@@ -187,7 +187,7 @@ runtime/services/hle_sf.c sf_send_locked 65
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1110  # buffer textures straight from guest memory, off by default
+runtime/vulkan/vka.h 1112  # lists read in place at any address
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -260,7 +260,7 @@ runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
-runtime/vulkan/vka_shader.c 2686  # tells a shader the device can never take from a failure worth another try, beside refusal()
+runtime/vulkan/vka_shader.c 2697  # lists read in place at any address
 runtime/vulkan/vka_shader.c lib_load 66
 runtime/vulkan/vka_shader.c vka_prog_shaders 90
 runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66
@@ -297,10 +297,10 @@ runtime/vulkan/vka_texmem.c 1256  # what a game needs counts its textures in sto
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1290  # buffer textures straight from guest memory, off by default
+runtime/vulkan/vka_texpool.c 1295  # lists read in place at any address
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 64
-runtime/vulkan/vka_texpool.c write_tex 74
+runtime/vulkan/vka_texpool.c write_tex 75  # lists read in place at any address
 runtime/vulkan/vka_texsparse.c upload_sparse_parts 104
 runtime/vulkan/vka_texup.c 1022  # buffer textures straight from guest memory, off by default
 runtime/vulkan/vka_texup.c upload_mt 86

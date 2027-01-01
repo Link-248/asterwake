@@ -1,19 +1,24 @@
 // Buffer textures read as 2D images, straight from guest memory. The translator reads a 1D fetch at (x & 0x3FFF, x >> 14), which is where a linear image of 16384-texel rows
 // has texel x of a buffer: such an image bound to the placed memory at the buffer texture's address is the buffer texture. Nothing is copied, a shader reads what the memory
-// holds when it runs, and every registered ID can have one. vka_tbuf.c copies the ones this cannot take (the device's alignment, a list in several pieces of a virtual pool).
+// holds when it runs, and every registered ID can have one. vka_tbuf.c copies the ones this cannot take (texels that do not divide 64 bytes, a list in several pieces of a virtual pool).
+//
+// An image starts at a multiple of 64 bytes and ends with a whole row; a list does neither. Readers through the pool take both from a table (vka_spv_poollist.c): the image then
+// begins up to 63 bytes before the list. Without that most lists of a frame were copied, and a copied list is zeros to the first frame that reads it: Stellar Blade writes a new
+// list of particle counters to reset each frame, and lost the resets of every frame whose list was not at a multiple of 64 (hundreds of particles drawn from lists of 64).
 //
 // The pool of texture handles needs this most. Unreal Engine 5 names thousands of lists that way, many of them new each frame. Copies had to wait until a shader reported the
 // read, and held 256 lists: the first reads and every list past those were zeros (Stellar Blade goes over 256 two seconds in).
 #if defined(__ANDROID__)
 #include "vka_mem_parts.h"
 #include "vka_tbuf_parts.h"
+#include "vka_spvpatch.h"
 
 typedef struct { VkDeviceMemory mem; VkDeviceSize off, room; uint64_t physical, serial; } place_t;   // serial: the segment's, never used again
-typedef struct { int id, format, refused; uint32_t elems, segments; uint64_t addr, bytes, pages; place_t at; VkImage img; VkImageView v; } direct_t;
+typedef struct { int id, format, refused, whole; uint32_t elems, start, segments; uint64_t addr, bytes, pages; place_t at; VkImage img; VkImageView v; } direct_t;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static direct_t **g_by_id, **g_all; static int g_n, g_cap;   // (g_mu held) one entry an ID, kept for its next registration
 
-static int on(void) {
+int vka_tbuf_direct_on(void) {
     static int v = -1;
     if (v < 0) v = VKA_ENV("DM_VK_TBUF_DIRECT", 0) != 0;
     return v;
@@ -58,11 +63,13 @@ static int device_reads(const tb_t *t, uint32_t w, uint32_t h, VkImageCreateFlag
     VkImageFormatProperties p;
     return !vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, t->f.vk, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_LINEAR, VK_IMAGE_USAGE_SAMPLED_BIT, flags, &p) && w <= p.maxExtent.width && h <= p.maxExtent.height;
 }
+enum { ALIGN = 64 };   // what Adreno wants of a linear image; a device that wants more takes the lists that lie so
 static int make(direct_t *e, const tb_t *t) {
     // A read past a list's end gives 0, which the image's size sees to, except in the last row of a list of several rows: there it would read what lies behind the list, or a page
-    // that is not mapped (Stellar Blade: 76 GPU page faults, up to 53 KiB past the end of its pools). Those are copied
-    if (t->elems > TBUF_ROW && t->elems % TBUF_ROW) return 0;
-    uint32_t w = t->elems < TBUF_ROW ? t->elems : TBUF_ROW, h = (t->elems + TBUF_ROW - 1) / TBUF_ROW;
+    // that is not mapped (Stellar Blade: 76 GPU page faults, up to 53 KiB past the end of its pools). Readers of the table stop at the length, the others get a copy
+    uint32_t before = e->at.off % ALIGN; e->start = before / t->f.bpb; e->whole = !before && (t->elems <= TBUF_ROW || !(t->elems % TBUF_ROW));
+    if (!e->whole && (!vka_list_word || before % t->f.bpb || t->elems >= VKA_NO_LIST >> 6)) return 0;
+    uint32_t n = e->start + t->elems, w = n < TBUF_ROW ? n : TBUF_ROW, h = (n + TBUF_ROW - 1) / TBUF_ROW;
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = t->f.vk != t->f.view ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0, .imageType = VK_IMAGE_TYPE_2D, .format = t->f.vk,
                             .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR, .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
                             .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED};   // (its first layout change keeps the bytes)
@@ -70,10 +77,10 @@ static int make(direct_t *e, const tb_t *t) {
     VkMemoryRequirements mr; vk.vkGetImageMemoryRequirements(V.dev, e->img, &mr);
     VkSubresourceLayout l; vk.vkGetImageSubresourceLayout(V.dev, e->img, &(VkImageSubresource){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0}, &l);
     // Turnip asks for the memory of four whole rows, room its attachments need: a list near the end of its pool has less behind it, and a texel read takes none of it
-    uint64_t need = turnip() ? t->bytes : mr.size;
-    int fits = V.guest_type < 32 && mr.memoryTypeBits >> V.guest_type & 1 && !(e->at.off % mr.alignment) && !l.offset && (h == 1 || l.rowPitch == (VkDeviceSize)TBUF_ROW * t->f.bpb) && need <= e->at.room;
+    uint64_t need = turnip() ? before + t->bytes : mr.size; VkDeviceSize at = e->at.off - before;
+    int fits = V.guest_type < 32 && mr.memoryTypeBits >> V.guest_type & 1 && !(at % mr.alignment) && !l.offset && (h == 1 || l.rowPitch == (VkDeviceSize)TBUF_ROW * t->f.bpb) && need <= e->at.room + before;
     VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = e->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = t->f.view, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    if (fits && !vk.vkBindImageMemory(V.dev, e->img, e->at.mem, e->at.off) && !vk.vkCreateImageView(V.dev, &vi, NULL, &e->v)) return 1;
+    if (fits && !vk.vkBindImageMemory(V.dev, e->img, e->at.mem, at) && !vk.vkCreateImageView(V.dev, &vi, NULL, &e->v)) return 1;
     static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)
         VLOGQ(tex, "buffer texture ID %d (%u elements of format %#x, %#llx in its memory, %#llx bytes behind it): not read in place (alignment %#llx, size %#llx, row %#llx, types %#x): copied",
               t->id, t->elems, t->format, (unsigned long long)e->at.off, (unsigned long long)e->at.room, (unsigned long long)mr.alignment, (unsigned long long)mr.size, (unsigned long long)l.rowPitch, mr.memoryTypeBits);
@@ -88,7 +95,7 @@ static direct_t *entry(int id) {
     e->id = id; g_all[g_n++] = e; return g_by_id[id] = e;
 }
 VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) {
-    if (!on() || t->id <= 0 || t->id >= 1 << 20) return VK_NULL_HANDLE;
+    if (!vka_tbuf_direct_on() || t->id <= 0 || t->id >= 1 << 20) return VK_NULL_HANDLE;
     uint32_t segments = atomic_load(&vka_seg_gen); uint64_t pages = nvn_sparse_gen();   // (before the lookups: a change meanwhile is seen at the next one)
     pthread_mutex_lock(&g_mu);
     direct_t *e = cb ? entry(t->id) : g_by_id ? g_by_id[t->id] : NULL; VkImageView v = VK_NULL_HANDLE; place_t p;
@@ -104,8 +111,13 @@ VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) {
             static int noted; if (!noted++) VLOGQ(tex, "buffer textures: read as images straight from guest memory (first: texture ID %d, %u elements, VkFormat %d; DM_VK_TBUF_DIRECT)", t->id, t->elems, t->f.vk);
         }
     }
+    if (v && !cb && !e->whole) v = VK_NULL_HANDLE;
     pthread_mutex_unlock(&g_mu);
     return v;
+}
+uint32_t vka_tbuf_list_word(int id) {   // for ID id's slot as it is now: the list's length << 6 | its start, in texels
+    pthread_mutex_lock(&g_mu); const direct_t *e = g_by_id ? g_by_id[id] : NULL; uint32_t r = e && e->v ? e->elems << 6 | e->start : VKA_NO_LIST; pthread_mutex_unlock(&g_mu);
+    return r;
 }
 // ID id's slot names an image over guest memory
 int vka_tbuf_is_direct(int id) {

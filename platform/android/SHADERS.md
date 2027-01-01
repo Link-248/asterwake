@@ -199,6 +199,7 @@ The alpha test uses specialization constant `DMSH_VK_SPEC_ALPHA_FUNC`. The refer
 | 1 | 0 | `SAMPLED_IMAGE[2^20]`: the NVN texture pool by texture ID. Update-after-bind, partially bound |
 | 1 | 1 | `SAMPLER[4096]`: the NVN sampler pool by sampler ID |
 | 2 | 0 | `STORAGE_BUFFER`, 128 KiB, a set of its own (Qualcomm's driver never wrote it as set 1 binding 3), bound with set 1 when pool reads are reported: the bitmap of the texture IDs shaders read through the texture pool. Not in the library: the replay adds the code that writes it to every module it makes (`vka_spv_poolfb.c vka_spv_pool_fb`; [Textures read only through the pool](../../docs/reference/rendering.md#textures-read-only-through-the-pool-were-never-made-android)) |
+| 2 | 1 | `STORAGE_BUFFER`, 4 MiB, only with `DM_VK_TBUF_DIRECT=1`: for each texture ID that names a buffer texture, where it starts in its image and how long it is. The replay adds the code that reads it (`vka_spv_poollist.c`) |
 
 No push constants: NVN2's pushed constants (`c[24]`, 256 bytes) are a uniform buffer like the driver segments.
 

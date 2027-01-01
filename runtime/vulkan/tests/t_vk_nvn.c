@@ -68,7 +68,7 @@ static uint32_t rnd(uint32_t x) { x *= 0x9E3779B1u; x ^= x >> 15; x *= 0x85EBCA7
 
 // ---------- The shader library, made in memory ----------
 #define ST DMSH_VK_STAGE_BINDINGS
-enum { S_VS, S_VSA, S_VSI, S_VSV, S_VSU, S_VSR, S_FSF, S_FSPS, S_FSU, S_FSI, S_FS2, S_FSD, S_FS1, S_FST, S_FSTW, S_CSF, S_CSU, S_CSI, S_CSA, S_CS3, S_CSB, S_CSBU, S_CSD, S_CSS, S_CSG, S_CSR, S_CSR2, S_CSR3, S_CIMG, S_CSEP, S_MS, S_MSU, S_MST, S_TSU, S_FSALPHA, S_TE, S_FSPUSH, S_CSPUSH, S_MS3, S_MST3, S_TS3, S_VSP, S_CSP, S_VSC, S_MSL, S_MSF, S_VSN, S_FSN, S_MSX, S_MSTX, S_TSX, S_GSM1, S_GSM2, S_GSM3, S_GSA, S_MSC, S_FSC, S_N };
+enum { S_VS, S_VSA, S_VSI, S_VSV, S_VSU, S_VSR, S_FSF, S_FSPS, S_FSU, S_FSI, S_FS2, S_FSD, S_FS1, S_FST, S_FSTW, S_CSF, S_CSU, S_CSI, S_CSA, S_CS3, S_CSB, S_CSBU, S_CSD, S_CSS, S_CSG, S_CSR, S_CSR2, S_CSR3, S_CIMG, S_CSEP, S_MS, S_MSU, S_MST, S_TSU, S_FSALPHA, S_TE, S_FSPUSH, S_CSPUSH, S_MS3, S_MST3, S_TS3, S_VSP, S_CSP, S_CSPL, S_VSC, S_MSL, S_MSF, S_VSN, S_FSN, S_MSX, S_MSTX, S_TSX, S_GSM1, S_GSM2, S_GSM3, S_GSA, S_MSC, S_FSC, S_N };
 static const struct { const uint32_t *spv; size_t n; int stage, dim, fmask, ftypes; const uint32_t *dual; size_t dn; } SH[S_N] = {
 #define V_(x) x, sizeof x
     [S_VS] = {V_(spv_vs), 0}, [S_VSA] = {V_(spv_vsa), 0}, [S_VSI] = {V_(spv_vsi), 0}, [S_VSV] = {V_(spv_vsv), 0}, [S_VSU] = {V_(spv_vsu), 0}, [S_VSR] = {V_(spv_vsr), 0, 1},
@@ -77,7 +77,7 @@ static const struct { const uint32_t *spv; size_t n; int stage, dim, fmask, ftyp
     [S_CSF] = {V_(spv_csf), 5, 1}, [S_CSU] = {V_(spv_csu), 5, 1 | DMSH_VK_DIM_UINT}, [S_CSI] = {V_(spv_csi), 5, 1 | DMSH_VK_DIM_SINT}, [S_CSA] = {V_(spv_csa), 5, 1 | DMSH_VK_DIM_ARRAY},
     [S_CS3] = {V_(spv_cs3), 5, 2}, [S_CSB] = {V_(spv_csb), 5, 5}, [S_CSBU] = {V_(spv_csbu), 5, 5 | DMSH_VK_DIM_UINT}, [S_CSD] = {V_(spv_csf), 5, 1}, [S_CSS] = {V_(spv_css), 5, 1}, [S_CSG] = {V_(spv_csg), 5, 1}, [S_CSR] = {V_(spv_csr), 5, 1}, [S_CSR2] = {V_(spv_csr2), 5}, [S_CSR3] = {V_(spv_csr3), 5}, [S_CIMG] = {V_(spv_cimg), 5, 1}, [S_CSEP] = {V_(spv_css), 5, 1},
     [S_MS] = {V_(spv_ms), DMSH_VK_STAGE_MS}, [S_MSL] = {V_(spv_msl), DMSH_VK_STAGE_MS}, [S_MSF] = {V_(spv_msf), DMSH_VK_STAGE_MS}, [S_MSU] = {V_(spv_msu), DMSH_VK_STAGE_MS}, [S_MST] = {V_(spv_mst), DMSH_VK_STAGE_MS}, [S_TSU] = {V_(spv_tsu), DMSH_VK_STAGE_TS},
-    [S_FSALPHA] = {V_(spv_fsalpha), 4, -1, 1}, [S_TE] = {V_(spv_te), DMSH_VK_STAGE_TES}, [S_MS3] = {V_(spv_ms3), DMSH_VK_STAGE_MS}, [S_MST3] = {V_(spv_mst3), DMSH_VK_STAGE_MS}, [S_TS3] = {V_(spv_ts3), DMSH_VK_STAGE_TS}, [S_VSP] = {V_(spv_vsp), 0}, [S_CSP] = {V_(spv_csp), 5},
+    [S_FSALPHA] = {V_(spv_fsalpha), 4, -1, 1}, [S_TE] = {V_(spv_te), DMSH_VK_STAGE_TES}, [S_MS3] = {V_(spv_ms3), DMSH_VK_STAGE_MS}, [S_MST3] = {V_(spv_mst3), DMSH_VK_STAGE_MS}, [S_TS3] = {V_(spv_ts3), DMSH_VK_STAGE_TS}, [S_VSP] = {V_(spv_vsp), 0}, [S_CSP] = {V_(spv_csp), 5}, [S_CSPL] = {V_(spv_cspl), 5},
     [S_VSN] = {V_(spv_vs), 0}, [S_FSN] = {V_(spv_fsf), 4, -1, 1},   // S_VS and S_FSF under a second key, stored once (library)
     [S_VSC] = {V_(spv_vsc), 0}, [S_MSC] = {V_(spv_msc), DMSH_VK_STAGE_MS}, [S_FSC] = {V_(spv_fsc), 4, -1, 1}, [S_MSX] = {V_(spv_msx), DMSH_VK_STAGE_MS}, [S_MSTX] = {V_(spv_mstx), DMSH_VK_STAGE_MS}, [S_TSX] = {V_(spv_tsx), DMSH_VK_STAGE_TS}, [S_GSM1] = {V_(spv_gsm1), 3}, [S_GSM2] = {V_(spv_gsm2), 3}, [S_GSM3] = {V_(spv_gsm3), 3}, [S_GSA] = {V_(spv_gsa), 3},   // console programs, translated
     [S_FSPUSH] = {V_(spv_fsf), 4, -1, 1}, [S_CSPUSH] = {V_(spv_csf), 5, 1},   // their constants in the push block
@@ -190,7 +190,7 @@ static void library(void) {
         if (i == S_MSU || i == S_MST) b[nb++] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_SBUF, .desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .binding = 1, .count = 1, .reg = 0, .soff = 0xFFFF};
         if (i == S_FSALPHA) b[nb++] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_SUPPORT, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .binding = s0 + 1, .count = 1, .soff = 0xFFFF};
         if (i == S_CSR2 || i == S_CSR3) b[nb++] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_SBUF, .desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .binding = 2, .count = 1, .reg = 1, .soff = 0xFFFF};
-        else if (i == S_CSP) b[nb++] = (dmsh_vk_bind){.set = DMSH_VK_SET_POOL, .kind = DMSH_VK_KIND_TEX_POOL, .desc = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .binding = DMSH_VK_POOL_TEX_BINDING, .count = 1, .dim = 1, .soff = 0xFFFF};
+        else if (i == S_CSP || i == S_CSPL) b[nb++] = (dmsh_vk_bind){.set = DMSH_VK_SET_POOL, .kind = DMSH_VK_KIND_TEX_POOL, .desc = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .binding = DMSH_VK_POOL_TEX_BINDING, .count = 1, .dim = 1, .soff = 0xFFFF};
         else if (i == S_FST || i == S_FSTW || i == S_VSR || st == 5) { int buf = (SH[i].dim & DMSH_VK_DIM_MASK) == 5;
             b[nb++] = (dmsh_vk_bind){.kind = buf ? DMSH_VK_KIND_TBUF : DMSH_VK_KIND_TEX, .desc = buf ? VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .binding = st == 5 ? 2 : i == S_VSR ? s0 + 1 : s0, .count = 1, .reg = 0,
                                     .skind = buf ? 0 : DMSH_VK_KIND_SAMP_TEX, .sreg = 0, .dim = SH[i].dim, .soff = buf ? 0xFFFF : 0};
@@ -283,7 +283,7 @@ static void begin(void) {
 static void submit(void) { NVNcommandHandle h = P(nvnCommandBufferEndRecording)(&cmd); CHECK(h); P(nvnQueueSubmitCommands)(&queue, 1, &h); P(nvnQueueFinish)(&queue); }
 static void barrier(void) { P(nvnCommandBufferBarrier)(&cmd, NVN_BARRIER_ORDER_PRIMITIVES_BIT | NVN_BARRIER_INVALIDATE_TEXTURE_BIT | NVN_BARRIER_INVALIDATE_SHADER_BIT); }
 
-typedef struct { int target, w, h, d, levels, samples, flags; const int *swz; } texinfo;
+typedef struct { int target, w, h, d, levels, samples, flags; const int *swz; int off; } texinfo;   // off: bytes its storage starts behind the alignment
 static NVNtexture *mktex(NVNformat f, texinfo i) {
     NVNtexture *t = calloc(1, sizeof *t); NVNtextureBuilder b = {0}; if (!i.target) i.target = NVN_TEXTURE_TARGET_2D;
     P(nvnTextureBuilderSetDevice)(&b, &dev); P(nvnTextureBuilderSetDefaults)(&b); P(nvnTextureBuilderSetTarget)(&b, i.target); P(nvnTextureBuilderSetFlags)(&b, i.flags);
@@ -292,7 +292,7 @@ static NVNtexture *mktex(NVNformat f, texinfo i) {
     if (i.swz) P(nvnTextureBuilderSetSwizzle)(&b, i.swz[0], i.swz[1], i.swz[2], i.swz[3]);
     size_t n = P(nvnTextureBuilderGetStorageSize)(&b), al = P(nvnTextureBuilderGetStorageAlignment)(&b); if (al < 4096) al = 4096;
     arena = (arena + al - 1) / al * al; if (arena + n > SIZE) arena = O_TEX; CHECK(arena + n <= SIZE);   // every group's textures are dead by the time the arena comes round
-    memset(base + arena, 0, n); P(nvnTextureBuilderSetStorage)(&b, &pool, (ptrdiff_t)arena); arena += n;
+    memset(base + arena, 0, n); P(nvnTextureBuilderSetStorage)(&b, &pool, (ptrdiff_t)arena + i.off); arena += n + (size_t)i.off;
     if (!P(nvnTextureInitialize)(t, &b)) { free(t); return NULL; }
     return t;
 }
@@ -872,6 +872,27 @@ static void g_texahead(void) {   // (sizes, not texels: SwiftShader does not unp
     w = pooled(NVN_FORMAT_RGB_DXT1, 4); T(w == 64, "a texture past the trial: width %u in the fourth job", w);
     w = pooled(NVN_FORMAT_RGB_DXT1, 1); T(w == 64, "a new texture once one was read: width %u at its first read", w);
     unsetenv("DM_VK_TEX_AHEAD"); nxhost_env_changed();
+}
+// Lists (buffer textures) only the shader names, at any address, read in the first job after their registration. An image begins at 64 bytes and ends with a whole row: a list that did
+// not was copied, and zeros to that job. Past its end lie other bytes, and a read there gives 0
+static void g_poollists(void) {
+    static const struct { NVNformat f; int bpb; } F[] = {{NVN_FORMAT_R32UI, 4}, {NVN_FORMAT_RGBA32UI, 16}, {NVN_FORMAT_R8UI, 1}}; static const int N[] = {1, 100, 16380, 40000}, off[] = {0, 16, 20, 48, 63};
+    if (!vka_tbuf_direct_on()) return;   // (the copies' empty slot: lavapipe crashes at a texel of one)
+    for (int f = 0; f < 3; f++) for (int n = 0; n < 4; n++) for (int o = 0; o < 5; o++) {
+        int w = F[f].bpb, len = N[n] * w; if (off[o] % w) continue;
+        NVNtexture *t = TEX(F[f].f, .target = NVN_TEXTURE_TARGET_BUFFER, .w = N[n], .off = off[o]); CHECK(t); uint32_t id = (uint32_t)handle(t, NULL, nearest()) & 0xFFFFF, *b = out(0);
+        uint8_t *m = (uint8_t *)(uintptr_t)P(nvnTextureGetTextureAddress)(t); CHECK(m && (uintptr_t)m % 64 == (uintptr_t)off[o]); memset(m - off[o], 0xEE, (size_t)(len + off[o] + 4096)); arena += 4096;
+        for (int i = 0; i < len; i++) m[i] = (uint8_t)(i * 7 + i / 251 + 1);
+        const int at[] = {0, N[n] / 2, 16384 - 8, N[n] - 8, N[n] + 300}; int bad = 0;
+        for (int k = 0; k < 5; k++) {
+            if (at[k] < 0) continue;
+            memset(b, 0xEE, 512); b[4] = id; b[5] = (uint32_t)at[k]; begin(); P(nvnCommandBufferBindProgram)(&cmd, program(-1, -1, S_CSPL), NVN_SHADER_STAGE_COMPUTE_BIT);
+            P(nvnCommandBufferBindStorageBuffer)(&cmd, NVN_SHADER_STAGE_COMPUTE, 0, (uintptr_t)b, 4 * K); ubo(NVN_SHADER_STAGE_COMPUTE, (int[4]){0}, 16); P(nvnCommandBufferDispatchCompute)(&cmd, 1, 1, 1); barrier(); submit();
+            for (int i = 0; i < 16; i++) { uint32_t want = 0; if (at[k] + i < N[n]) memcpy(&want, m + (at[k] + i) * w, w < 4 ? (size_t)w : 4); bad += b[8 + 4 * i] != want; }
+            T(b[0] == (uint32_t)(N[n] < 16384 ? N[n] : 16384), "list of %d texels of %d bytes at %d: width %u", N[n], w, off[o], b[0]);
+        }
+        T(!bad, "list of %d texels of %d bytes at %d, read by the shader alone: %d of 80 wrong", N[n], w, off[o], bad); free(t);
+    }
 }
 static void g_firstreport(void) {   // samples passed reported with no reset before it (so it runs before any other group): the difference of two reports is what was drawn between them
     NVNtexture *t = rt32(); uint64_t *r = (uint64_t *)out(512 * K); memset(r, 0xEE, 256); begin(); states(); target(t, NULL);
@@ -2091,6 +2112,7 @@ int main(int argc, char **argv) {
         printf("%s: %d checks, %d wrong\n", g_fails ? "FAILED" : "passed", g_checks, g_fails); fflush(stdout); _exit(g_fails); }
     setenv("DM_VK_ZSHARE_BIND_MB", "4", 0);
     setenv("DM_VK_SHUFFLE_LDS", "1", 0);   // (Turnip's default: one shader here has such a module)
+    setenv("DM_VK_TBUF_DIRECT", "1", 0);   // (read once: the group poollists; 0 copies them, and the first job reads zeros)
     setenv("DM_SCENE_HOLD", "1", 0);   // (read once: the group gputime)
     setenv("DM_VK_CLIP_CONTROL", "1", 0);   // (every other group uses the depth range 0 to 1, where it changes nothing)
     if (argc == 2 && (!strcmp(argv[1], "joins") || !strcmp(argv[1], "parts") || !strcmp(argv[1], "held"))) setenv("DM_VK_PSO_ASYNC", "2", 1);   // (read once: the group runs alone)
@@ -2110,7 +2132,7 @@ int main(int argc, char **argv) {
         if (!getenv("T_LOGGED")) for (int i = 0; i < 4; i++) { char k[1100]; snprintf(k, sizeof k, "%s%s", getenv("DM_VK_PCACHE"), ((const char *[]){"", ".keys", ".unfinished", ".busy"})[i]); unlink(k); } }
     setvbuf(stdout, NULL, _IOLBF, 0); static uint8_t nx[] = "NintendoSDK_nnSdk-19_0_0 spec: NX"; static module_t sdk = {.name = "sdk"}; sdk.base = nx; sdk.key_page_off = sdk.size = sizeof nx; g_mod = &sdk; g_nmod = 1;
     void crash_install(void); crash_install(); setenv("DM_NVN_CONTROL_RECORDS", "1", 0); setup(); printf("DEVICE %s\n", V.props.deviceName);
-    static const struct { const char *n; void (*f)(void); } G[] = {{"firstreport", g_firstreport}, {"texahead", g_texahead}, {"firstgroup", g_firstgroup}, {"rows", g_rows}, {"formats", g_formats}, {"targets", g_targets}, {"blend", g_blend}, {"advanced", g_advanced}, {"logic", g_logic}, {"mask", g_mask}, {"depth", g_depth}, {"stencil", g_stencil}, {"prims", g_prims}, {"loadprims", g_loadprims}, {"vertex", g_vertex}, {"viewport", g_viewport},
+    static const struct { const char *n; void (*f)(void); } G[] = {{"firstreport", g_firstreport}, {"texahead", g_texahead}, {"poollists", g_poollists}, {"firstgroup", g_firstgroup}, {"rows", g_rows}, {"formats", g_formats}, {"targets", g_targets}, {"blend", g_blend}, {"advanced", g_advanced}, {"logic", g_logic}, {"mask", g_mask}, {"depth", g_depth}, {"stencil", g_stencil}, {"prims", g_prims}, {"loadprims", g_loadprims}, {"vertex", g_vertex}, {"viewport", g_viewport},
         {"copies", g_copies}, {"upload", g_upload}, {"cputex", g_cputex}, {"clears", g_clears}, {"samplepos", g_samplepos}, {"quiet", g_quiet}, {"present", g_present}, {"resize", g_resize}, {"persample", g_persample}, {"points", g_points}, {"rateimage", g_rateimage}, {"coarsesurf", g_coarsesurf}, {"zeros", g_zeros},
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
         {"geowait", g_geowait},

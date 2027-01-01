@@ -1,4 +1,4 @@
-// What the SPIR-V rewrites share: words of a module read and written, opcodes. The rewrites: vka_spvpatch.c (small ones), vka_spv_types.c, vka_spv_geometry.c, vka_spv_poolfb.c, vka_spv_rawload.c, vka_spv_rawgroup.c, vka_spv_rawpages.c, vka_spv_early.c, vka_spv_flat.c, vka_spv_vstore.c, vka_spv_demote.c, vka_spv_first.c, vka_spv_samesize.c, vka_spv_corners.c. Only these include it; everyone else takes vka_spvpatch.h
+// What the SPIR-V rewrites share: words of a module read and written, opcodes. The rewrites: vka_spvpatch.c (small ones), vka_spv_types.c, vka_spv_geometry.c, vka_spv_poolfb.c, vka_spv_poollist.c, vka_spv_rawload.c, vka_spv_rawgroup.c, vka_spv_rawpages.c, vka_spv_early.c, vka_spv_flat.c, vka_spv_vstore.c, vka_spv_demote.c, vka_spv_first.c, vka_spv_samesize.c, vka_spv_corners.c. Only these include it; everyone else takes vka_spvpatch.h
 #pragma once
 #include "vka_spvpatch.h"
 #include <stdlib.h>

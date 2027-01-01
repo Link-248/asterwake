@@ -1925,7 +1925,7 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 
 - **Symptom:** a game that keeps its per-object data in buffer textures (Unreal Engine on the Switch 2) is slow: each submission copies them into images first, between full barriers.
 - **Cause:** the console's fetch does not say whether its texture is a buffer or 1D, so the translator reads a 2D slot at `(x & 0x3FFF, x >> 14)`, and Vulkan cannot read a buffer through an image descriptor.
-- **Fix (experimental, `DM_VK_TBUF_DIRECT=1`):** the slot gets a linear image over the buffer's own memory, without a copy: [Buffer textures on Android](rendering.md#buffer-textures-on-android).
+- **Fix (experimental, `DM_VK_TBUF_DIRECT=1`):** the slot gets a linear image over the buffer's own memory, without a copy: [Buffer textures on Android](rendering.md#buffer-textures-on-android), at any address: [Lists at any address](rendering.md#lists-at-any-address-read-through-the-pool-android).
 
 ### An early discard ahead of texture reads (Android)
 
