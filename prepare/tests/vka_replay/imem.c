@@ -50,6 +50,30 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAll
     return VK_SUCCESS;
 }
 static VkResult bind_image(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize o) { return VK_SUCCESS; }
+static vka_imem first;
+static int retire_first;
+static VkResult reject_shared(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize o) {
+    assert(m == first.dm && Z.n == 1 && Z.e[0].refs == 2);
+    // Completion can release the old image while the new binding is in the driver.
+    if (retire_first) vka_imem_free(&first);
+    assert(live == 1);
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static void zero_bind(void) {
+    VkMemoryRequirements mr = {.size = 8 * MB, .alignment = 4096};
+    int fresh, key = 1;
+    VkImage a = (VkImage)(uintptr_t)1, b = (VkImage)(uintptr_t)2;
+    vk.vkGetImageMemoryRequirements2 = NULL;
+    assert(!vka_imem_bind_zero(a, 0, &mr, &key, sizeof key, &first, &fresh) && fresh);
+    vk.vkBindImageMemory = reject_shared;
+    vka_imem next;
+    assert(vka_imem_bind_zero(b, 0, &mr, &key, sizeof key, &next, &fresh) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(!fresh && !next.dm && live == 1 && Z.n == 1 && Z.e[0].refs == 1);
+    retire_first = 1;
+    assert(vka_imem_bind_zero(b, 0, &mr, &key, sizeof key, &next, &fresh) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(!fresh && !next.dm && !first.dm && !Z.n);
+    assert(made == 1 && live == 0);
+}
 static void requirements(VkDevice d, const VkImageMemoryRequirementsInfo2 *info, VkMemoryRequirements2 *r) {
     VkMemoryDedicatedRequirements *req = r->pNext;
     assert(req && req->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS);
@@ -322,6 +346,7 @@ int main(int argc, char **argv) {
     set_number("DM_VK_IMGMEM_BLOCK_MB", !strcmp(argv[1], "blocks") ? 4 : 64);
     set_number("DM_VK_IMGMEM_READY", !strcmp(argv[1], "blocks"));
     if (!strcmp(argv[1], "blocks")) blocks();
+    else if (!strcmp(argv[1], "zero_bind")) zero_bind();
     else if (!strcmp(argv[1], "holes")) holes();
     else if (!strcmp(argv[1], "ahead")) ahead();
     else if (!strcmp(argv[1], "mixed")) mixed();

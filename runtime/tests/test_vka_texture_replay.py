@@ -2047,6 +2047,9 @@ int main(void) {
     def test_block_made_ahead(self):
         run_replay("imem", "blocks")
 
+    def test_last_zero_image_retires_during_failed_bind(self):
+        run_replay("imem", "zero_bind")
+
     def test_larger_images_take_space_in_blocks(self):
         run_replay("imem", "holes")
 

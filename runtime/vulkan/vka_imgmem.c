@@ -412,6 +412,13 @@ VkResult vka_imem_bind_kind(VkImage img, uint32_t type, const VkMemoryRequiremen
 // first image. *fresh: 1 when this call made it (the caller counts its bytes once). VK_SUCCESS, or the Vulkan error with nothing bound (the caller binds the image as before).
 // An image the driver requires a dedicated allocation for is refused (VK_ERROR_FEATURE_NOT_PRESENT): a dedicated allocation names one image
 static vkz_tab Z;
+static void zero_release(VkDeviceMemory dm) {
+    pthread_mutex_lock(&g_imu);
+    int last = vkz_unref(&Z, (uint64_t)(uintptr_t)dm);
+    pthread_mutex_unlock(&g_imu);
+    if (last < 0) VRED_ONCE("zero-shared image memory given back twice or never taken (left as it is)");
+    if (last == 1) vk.vkFreeMemory(V.dev, dm, NULL);
+}
 VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh) {
     memset(m, 0, sizeof *m); *fresh = 0;
     if (klen > VKZ_KEY) return VK_ERROR_FEATURE_NOT_PRESENT;
@@ -438,7 +445,8 @@ VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequiremen
         if (k < 0) { m->dm = dm; return VK_SUCCESS; }   // no room in the table: the allocation is this image's own (size 0: freed outside the stats)
         *fresh = 1;
     } else if ((r = vk.vkBindImageMemory(V.dev, img, dm, 0))) {
-        pthread_mutex_lock(&g_imu); vkz_unref(&Z, (uint64_t)(uintptr_t)dm); pthread_mutex_unlock(&g_imu);   // (not the last: the entry's other images hold it)
+        // Completion may have retired every other image while the driver was binding this one.
+        zero_release(dm);
         return r;
     }
     m->dm = dm; m->size = mr->size; m->z = 1;
@@ -530,9 +538,7 @@ void vka_imem_finish(const vka_imem *src, const vka_imem *dst, uint32_t runs, in
 void vka_imem_free(vka_imem *m) {
     if (!m->dm) return;
     if (m->z) {   // a zero-shared allocation: freed with its last image
-        pthread_mutex_lock(&g_imu); int last = vkz_unref(&Z, (uint64_t)(uintptr_t)m->dm); pthread_mutex_unlock(&g_imu);
-        if (last < 0) VRED_ONCE("zero-shared image memory given back twice or never taken (left as it is)");
-        if (last == 1) vk.vkFreeMemory(V.dev, m->dm, NULL);
+        zero_release(m->dm);
         memset(m, 0, sizeof *m); return;
     }
     if (!m->blk) {

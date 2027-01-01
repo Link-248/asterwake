@@ -814,6 +814,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** a texture ID in the bindless table that names an image made its own in the middle of a submission is written again at the next submission (as after `img_storage_upgrade`), so a bindless sample later in that same submission reads the zeros of the shared memory. GPU writes into a zero-shared image's storage through buffers (copies or shader stores into the pool) are not its content on the replay, as for every ST_ZERO image. If the game draws into the R8 targets on another course, they get their full memory then (a 341 MiB allocation at that moment); the sparse-residency forms for that case are a separate step.
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md) 1.8.0 on the Honor PNM-N49 (2026-11-04).
 
+### A failed image binding loses the last reference to shared memory (Android)
+
+- **Symptom:** After an image fails to bind shared zero-filled memory, the allocation remains live even though the last image using it has retired and the shared table is empty.
+- **Cause** `vka_imem_bind_zero` takes a reference before calling the driver outside the image allocator lock. The completion thread can destroy the previous image during that call. On failure, undoing the new reference removes the last entry. The old error path ignored that result and lost the memory handle.
+- **Fix** In `vka_imgmem.c`, both image retirement and a failed binding use `zero_release`. The caller that removes the last reference frees the allocation outside the lock. A failed bind still returns the driver's error.
+- **Check** `test_last_zero_image_retires_during_failed_bind` refuses a binding with the previous image still live, then retires that image during another refusal. One allocation remains after the first refusal and none after the second.
+
 ### Zero-sharing capped at 32 MiB leaves out the large targets it was made for (Android)
 
 - **Symptom:** none seen by players yet. With `DM_VK_BIGIMG_MB` the four `16384x16384 … format 0x1` targets of Mario Kart World 1.8.0 are expected to show again with memory of their own (341.2 MiB each), and the stats' `zero-shared:` line to have no such allocation.
