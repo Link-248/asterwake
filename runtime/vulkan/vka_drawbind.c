@@ -995,7 +995,7 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
     int count = -1;   // first raw-memory binding has yet to resolve this stage's table
     VkFormat paired = VK_FORMAT_UNDEFINED, view_formats[512];
     int mixed = 0, separate = n; uint32_t start = g_w.n;
-    int drawn = vka_texkeep_on && !meta && st != 5 && r == g_wk.r[st]; const texkeep *keep = drawn ? vka_texkeep(st) : NULL; const texkeep_one *kept = keep ? keep->t : NULL;   // the draw before's textures (a mesh draw's compute form walks its stages elsewhere)
+    int drawn = vka_texkeep_on && !meta && st != 5 && r == g_wk.r[st]; const texkeep *keep = drawn ? vka_texkeep(st) : NULL; const texkeep_one *kept = keep ? keep->t : NULL;   // the textures an earlier draw had (a mesh draw's compute form walks its stages elsewhere)
     for (int i = 0; i < n; i++) {
         if (g_w.n == 512) { VRED_ONCE("more than 512 descriptors in one draw"); return 0; }
         uint32_t k = g_w.n;

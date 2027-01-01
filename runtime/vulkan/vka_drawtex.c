@@ -1,12 +1,13 @@
-// Drawing, one part: the textures of a draw as its shaders see them: kept from the draw before, and read as integers where their format has them
+// Drawing, one part: the textures of a draw as its shaders see them: kept within a frame, and read as integers where their format has them
 #if defined(__ANDROID__)
 #include "vka_draw_parts.h"
-// The textures of each stage that are the draw before's (vka_texkeep.c): asked after the walk, and again after anything that can make or let go of an image
+// The stages whose textures were bound before in this frame (vka_texkeep.c): asked after the walk, and again after anything that can make or let go of an image
 void tex_keep_check(vka_shader *const sh[VKA_NSTAGE]) {
     vka_texkeep_on = VKA_ENV("DM_VK_TEX_KEEP", 1) && !vka_atlas_on() && !vka_grid_enabled && !tex_peek_on(0);   // (those follow each binding)
+    static texkeep none;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (st == 5 || !sh[st]) continue;
-        if (vka_texkeep_on) vka_texkeep_check(st, sh[st], g_wk.r[st], g_wk.n[st], g_wk.pool[st]); else g_texkeep[st].same = 0;
+        if (vka_texkeep_on) vka_texkeep_check(st, sh[st], g_wk.r[st], g_wk.n[st], g_wk.pool[st]); else g_texkeep[st] = (texkeep_now){&none, 0, 0};
     }
 }
 // A graphics stage's float textures and images bound to texture views of an integer format (an R16G16_UINT, R32_UINT or RGBA8_UINT view): on the Switch the shader gets the
@@ -43,11 +44,11 @@ void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t ts[5])
     static const int st_of[] = {0, 1, 2, 3, 4, 6, 7};
     for (size_t j = 0; j < sizeof st_of / sizeof *st_of; j++) {
         int st = st_of[j]; vka_shader *s = sh[st]; if (!s) continue;
-        texkeep *kp = &g_texkeep[st];
-        if (!kp->same) { if (V.tex_raw) raw_classes(st); kp->tex_u = kp->tex_s = 0; }   // (those it marks are passed over below)
+        texkeep *kp = g_texkeep[st].k; int same = g_texkeep[st].same;
+        if (!same) { if (V.tex_raw) raw_classes(st); kp->tex_u = kp->tex_s = 0; }   // (those it marks are passed over below)
         else if (V.tex_raw || (kp->tex_u | kp->tex_s)) for (int i = 0; i < kp->nt; i++) g_wk.r[st][kp->t[i].at].dim = kp->t[i].dim;
         int rg = vka_shader_tex_range(s); if (rg < 0 || rg >= 5) continue;
-        if (kp->same) { tu[rg] |= kp->tex_u; ts[rg] |= kp->tex_s; continue; }
+        if (same) { tu[rg] |= kp->tex_u; ts[rg] |= kp->tex_s; continue; }
         vka_res *r = g_wk.r[st]; uint64_t um = 0, sm = 0, fm = 0, lo = vka_shader_bind_base(s);
         for (int i = 0; i < g_wk.n[st]; i++) {
             if (!r[i].tid || (r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) continue;

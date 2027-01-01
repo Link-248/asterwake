@@ -25,7 +25,7 @@ class MipViews(unittest.TestCase):
             take('runtime/vulkan/vka_tex.c', 'swz1 g_fb_im g_fb_lv g_nfb g_fb_bits fb_bit vka_tex_feedback view_aspect view_of'),
             take('runtime/vulkan/vka_tex.c', 'in_fb_image in_fb'),
             take('runtime/vulkan/vka_tex.c', 'vmemo g_vm g_sm vm_slot vm_current vm_hit'),
-            take('runtime/vulkan/vka_tex.c', 'isamp img_samp vka_tex_img_samp vka_tex_memo_stamp'),
+            take('runtime/vulkan/vka_tex.c', 'isamp img_samp vka_tex_img_samp vka_tex_memo_stamp vka_tex_read'),
             (VK / 'vka_texkeep.h').read_text().split('#include "vka.h"', 1)[1],
             (VK / 'vka_texkeep.c').read_text().split('uint64_t vka_frame(void);', 1)[1].rsplit('#endif', 1)[0],
             take('runtime/vulkan/vka_tex.c', 'vka_tex_drop_pool'),
@@ -86,6 +86,7 @@ static vka_img *grid_image;
 static void grid_bound(vka_img *im) { grid_image = im; }
 static void gpu_read(vka_img *im, uint64_t frame, uint64_t fence) { assert(im && frame == 12 && !fence); reads++; }
 static uint64_t vka_rp_fence(void) { ++fence_calls; return recording_fence; }
+static void img_used(vka_img *im) { if (im->last_fence < recording_fence) im->last_fence = recording_fence; }
 static VkSampler vka_samp_id_rec(int id) { ++sampler_calls; return sampler_missing ? VK_NULL_HANDLE : (VkSampler)(uintptr_t)2; }
 static VkSampler vka_samp_view_rec(int id, const VkFormat *fmt, int count) {
     assert(count == 1 && *fmt == VK_FORMAT_R8_UINT);
@@ -454,17 +455,18 @@ int main(void) {
         case 3: assert(vksm_put(&map, 3, &c)); vksm_del(&map, 3); break;
         case 4: attachment = &c; vka_tex_feedback(&attachment, &level, 1); break;
         case 5: case 6: vka_tex_feedback(NULL, NULL, 0); break;
-        case 7: recording_fence++; break;
+        case 7: case 11: recording_fence++; break;
         case 8: case 9: case 10: slot->ver = atomic_load(&g_tver[3]); slot->gen = atomic_load(&g_tgen); slot->epoch = vksm_stamp_of(g_map_epochs, 3).value; break;   // resolved again
         }
         const vka_shader *sh = (const vka_shader *)(uintptr_t)(16 + 16 * !(rand() % 8));
         vka_res r[2] = {{.what = VKA_R_BUF, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
                         {.what = VKA_R_TEX, .desc = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .dim = 1, .tid = 3, .sid = rand() % 8 ? 1 : rand() % 3}};
         if (!(rand() % 50)) r[0].desc = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        int same = vka_texkeep_check(1, sh, r, 2, 0); const texkeep *k = vka_texkeep(1); assert(same || !k);
+        vka_texkeep_check(1, sh, r, 2, 0); const texkeep *k = vka_texkeep(1);
+        assert(!k || c.last_fence >= recording_fence);
         uint64_t f = 0, e = UINT64_MAX; VkDescriptorImageInfo ii[2] = {{0}};
         int got = vka_tex_img_samp(3, r[1].sid, 1, 0, &f, &e, &ii[1].imageView, &ii[1].sampler);
-        if (k) { assert(got && k->nt == 1 && k->t[0].ii.imageView == ii[1].imageView && k->t[0].ii.sampler == ii[1].sampler && c.last_fence >= recording_fence); kept++; }
+        if (k) { assert(got && k->nt == 1 && k->t[0].ii.imageView == ii[1].imageView && k->t[0].ii.sampler == ii[1].sampler); kept++; }
         else vka_texkeep_fill(1, sh, r, 2, 0, ii);
     }
     assert(kept > 20000);

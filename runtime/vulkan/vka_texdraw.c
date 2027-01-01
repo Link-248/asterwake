@@ -106,12 +106,13 @@ int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     }
     return vka_tex_id_in_pass(id);
 }
+void vka_tex_read(vka_img *im) { im->last_frame = vka_frame(); img_used(im); gpu_read(im, im->last_frame, 0); }   // a draw being recorded samples it
 // vka_tex_id_view for the recording thread (one thread at a time: the replay worker, or the submitting thread inline), with the memo; storage images take the full path
 static VkImageView id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {
     if (storage || id <= 0 || id >= (1 << 20) || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL);
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim) && (!actual || m->fmt != VK_FORMAT_UNDEFINED)) {
-        if (m->im) { m->im->last_frame = vka_frame(); img_used(m->im); gpu_read(m->im, m->im->last_frame, 0); if (vka_grid_enabled) grid_bound(m->im); }
+        if (m->im) { vka_tex_read(m->im); if (vka_grid_enabled) grid_bound(m->im); }
         if (actual) *actual = m->fmt;
         return m->v;
     }
@@ -262,11 +263,11 @@ int vka_tex_img_samp(int tid, int sid, uint8_t dim, int filter, uint64_t *frame,
     return 1;
 }
 // What a texture's view v, just looked up, stands on (vka_texkeep.c). 0: it is not remembered here, or the open pass draws into it
-int vka_tex_memo_stamp(int id, uint8_t dim, VkImageView v, uint64_t *images, uint32_t *ver, uint16_t *bucket, uint32_t *epoch) {
+int vka_tex_memo_stamp(int id, uint8_t dim, VkImageView v, vka_img **im, uint32_t *ver, uint16_t *bucket, uint32_t *epoch) {
     if (id <= 0 || id >= TEX_IDS) return 0;
     const vmemo *m = vm_slot(id, dim);
     if (!v || m->v != v || !m->im || !vm_hit(m, id, dim)) return 0;
-    *images |= fb_bit(m->im->img); *ver = m->ver; *bucket = m->bucket; *epoch = m->epoch;
+    *im = m->im; *ver = m->ver; *bucket = m->bucket; *epoch = m->epoch;
     return 1;
 }
 // The Vulkan format texture ID id is viewed in (its texture view's, else its own), UNDEFINED for none. Not its image's: textures of one memory and shape share an image made in
