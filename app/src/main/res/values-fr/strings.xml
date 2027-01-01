@@ -468,7 +468,7 @@
     <string name="game_texture_detail">Détail des textures</string>
     <string name="game_texture_full">Complet</string>
     <string name="game_texture_softest">Le plus doux</string>
-    <string name="game_texture_detail_note">Automatique garde tous les détails et n\'adoucit que si la mémoire manque. Plus doux omet le niveau le plus fin des grandes textures : moins de saccades au chargement de nouvelles zones, un peu moins net de près. Complet garde tous les niveaux, Le plus doux en omet deux</string>
+    <string name="game_texture_detail_note">Automatique garde tous les détails et n\'adoucit que si l\'économiseur de RAM est activé ou si la mémoire manque. Plus doux omet le niveau le plus fin des grandes textures : moins de saccades au chargement de nouvelles zones, un peu moins net de près. Complet garde tous les niveaux, Le plus doux en omet deux</string>
     <string name="game_the_game_ends_unsaved_progress">Le jeu se termine ; la progression non enregistrée est perdue. Le journal reste pour Partager le journal.</string>
     <string name="game_the_game_s_own">Celui du jeu</string>
     <string name="game_the_game_will_follow_global">Le jeu suivra les paramètres globaux. Les lignes d\'environnement supplémentaire sont conservées.</string>

@@ -468,7 +468,7 @@
     <string name="game_texture_detail">Dettaglio texture</string>
     <string name="game_texture_full">Pieno</string>
     <string name="game_texture_softest">Il più morbido</string>
-    <string name="game_texture_detail_note">Automatico mantiene tutti i dettagli e li riduce solo quando la memoria scarseggia. Più morbido omette il livello più fine delle texture grandi: meno scatti quando si caricano nuove aree, un po\' meno nitide da vicino. Pieno mantiene tutti i livelli, Il più morbido ne omette due</string>
+    <string name="game_texture_detail_note">Automatico mantiene tutti i dettagli e li riduce solo con il Risparmio RAM attivo o quando la memoria scarseggia. Più morbido omette il livello più fine delle texture grandi: meno scatti quando si caricano nuove aree, un po\' meno nitide da vicino. Pieno mantiene tutti i livelli, Il più morbido ne omette due</string>
     <string name="game_the_game_ends_unsaved_progress">Il gioco termina; i progressi non salvati vanno persi. Il log resta per «Condividi log».</string>
     <string name="game_the_game_s_own">Quello del gioco</string>
     <string name="game_the_game_will_follow_global">Il gioco seguirà le impostazioni globali. Le righe dell\'ambiente aggiuntivo vengono mantenute.</string>

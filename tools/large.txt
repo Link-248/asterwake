@@ -227,7 +227,7 @@ runtime/vulkan/vka_mem.c place 104
 runtime/vulkan/vka_mem.c pool_need 91
 runtime/vulkan/vka_mem.c unplace_after 118
 runtime/vulkan/vka_mem.c vka_mem_join_due 100
-runtime/vulkan/vka_memfile.c dm_gfx_pool_fileback 80
+runtime/vulkan/vka_memfile.c dm_gfx_pool_fileback 79
 runtime/vulkan/vka_memgeo.c geo_create 67
 runtime/vulkan/vka_memu.c vka_memu_bench 71
 runtime/vulkan/vka_memu_lanes.c lanes32 114
@@ -286,7 +286,7 @@ runtime/vulkan/vka_spvpatch.c vka_spv_sink 63
 runtime/vulkan/vka_spvpatch.c vka_spv_subgroup_single 77
 runtime/vulkan/vka_tess_default.h vka_default_control 96
 runtime/vulkan/vka_tess_default.h vt_reflect 100
-runtime/vulkan/vka_tex.c 2711  # drawn mip chains are written back in Switch 1 games too
+runtime/vulkan/vka_tex.c 2704  # drawn mip chains are written back in Switch 1 games too
 runtime/vulkan/vka_tex.c img_create_ 155
 runtime/vulkan/vka_tex.c mtl_tex_write_region 90
 runtime/vulkan/vka_tex.c vka_tex_get 160

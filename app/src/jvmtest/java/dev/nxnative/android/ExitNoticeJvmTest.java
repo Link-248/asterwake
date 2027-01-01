@@ -25,7 +25,7 @@ public final class ExitNoticeJvmTest {
         switch (a[0]) {
             case "cause": System.out.println("cause " + ExitNotice.cause(ExitNotice.parse(file(a[1])), Integer.parseInt(a[2]), Integer.parseInt(a[3]), a[4].equals("-") ? null : a[4],
                     a[5].equals("1"), file(a[6]))); break;
-            case "ram": System.out.println("ram " + ExitNotice.ramSaverStart(a[1].equals("1"), a[2].equals("1"), a[3].equals("1"), Integer.parseInt(a[4]), Long.parseLong(a[5]) << 30)); break;
+            case "ram": System.out.println("ram " + ExitNotice.ramSaverStart(a[1].equals("1"), Integer.parseInt(a[2]), a[3].equals("1"), Integer.parseInt(a[4]), Long.parseLong(a[5]) << 30)); break;
             case "pending": System.out.println("pending " + ExitNotice.pending(ExitNotice.parse(file(a[1])))); break;
             case "running": System.out.println("running " + ExitNotice.runningPid(ExitNotice.parse(file(a[1])), a[2].equals("-") ? null : a[2])); break;
             case "message": System.out.println("message " + esc(a.length > 3 ? ExitNotice.message(a[1], a[2], a[3]) : ExitNotice.message(a[1], a[2]))); break;

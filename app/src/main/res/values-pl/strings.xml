@@ -469,7 +469,7 @@
     <string name="game_texture_detail">Szczegółowość tekstur</string>
     <string name="game_texture_full">Pełna</string>
     <string name="game_texture_softest">Najłagodniej</string>
-    <string name="game_texture_detail_note">Automatycznie zachowuje pełne szczegóły i łagodzi je tylko, gdy brakuje pamięci. Łagodniej pomija najdokładniejszy poziom dużych tekstur: mniej przycięć przy wczytywaniu nowych obszarów, z bliska nieco mniej ostro. Pełna zachowuje wszystkie poziomy, Najłagodniej pomija dwa</string>
+    <string name="game_texture_detail_note">Automatycznie zachowuje pełne szczegóły i łagodzi je tylko, gdy włączone jest oszczędzanie RAM lub brakuje pamięci. Łagodniej pomija najdokładniejszy poziom dużych tekstur: mniej przycięć przy wczytywaniu nowych obszarów, z bliska nieco mniej ostro. Pełna zachowuje wszystkie poziomy, Najłagodniej pomija dwa</string>
     <string name="game_the_game_ends_unsaved_progress">Gra się kończy; niezapisany postęp przepada. Log zostaje dla Udostępnij log.</string>
     <string name="game_the_game_s_own">Własny plik gry</string>
     <string name="game_the_game_will_follow_global">Gra będzie używać ustawień globalnych. Linie dodatkowego środowiska zostają.</string>

@@ -308,9 +308,8 @@ class ReplayTextures(unittest.TestCase):
     def test_area_trim_does_not_reduce_texture_detail(self):
         run_texture("loading_detail")
 
-    def test_large_texture_checks_current_pressure_only_on_small_devices(self):
-        run_texture("large_detail")
-        run_texture("large_detail", "larger")
+    def test_ram_saver_starts_with_softer_textures(self):
+        run_texture("saver_detail")
 
 
 if __name__ == "__main__":

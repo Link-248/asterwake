@@ -3,7 +3,9 @@ package android.app;
 import java.util.List;
 
 public class ActivityManager {
-    public static class MemoryInfo {}
+    public static class MemoryInfo { public long totalMem; }
+    public long totalMem;
+    public void getMemoryInfo(MemoryInfo info) { info.totalMem = totalMem; }
     public boolean allowed = true;
     public boolean isActivityStartAllowedOnDisplay(android.content.Context c, int display, android.content.Intent i) { return allowed; }
     public static class RecentTaskInfo { public int taskId = 1; }

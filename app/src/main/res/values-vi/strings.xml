@@ -466,7 +466,7 @@
     <string name="game_texture_detail">Độ chi tiết kết cấu</string>
     <string name="game_texture_full">Đầy đủ</string>
     <string name="game_texture_softest">Mờ nhất</string>
-    <string name="game_texture_detail_note">Tự động giữ đầy đủ chi tiết và chỉ làm mờ hơn khi thiếu bộ nhớ. Mức Mờ hơn bỏ qua mức chi tiết cao nhất của kết cấu lớn, giúp giảm khựng khi tải khu vực mới nhưng hình ảnh hơi mờ hơn ở gần. Mức Đầy đủ giữ mọi mức chi tiết, Mờ nhất bỏ qua hai mức</string>
+    <string name="game_texture_detail_note">Tự động giữ đầy đủ chi tiết và chỉ làm mờ hơn khi bật Tiết kiệm RAM hoặc thiếu bộ nhớ. Mức Mờ hơn bỏ qua mức chi tiết cao nhất của kết cấu lớn, giúp giảm khựng khi tải khu vực mới nhưng hình ảnh hơi mờ hơn ở gần. Mức Đầy đủ giữ mọi mức chi tiết, Mờ nhất bỏ qua hai mức</string>
     <string name="game_the_game_ends_unsaved_progress">Trò chơi sẽ kết thúc và tiến trình chưa lưu sẽ mất. Nhật ký vẫn còn để bạn chọn Chia sẻ nhật ký.</string>
     <string name="game_the_game_s_own">Có sẵn trong trò chơi</string>
     <string name="game_the_game_will_follow_global">Trò chơi sẽ dùng cài đặt chung. Các dòng biến môi trường bổ sung vẫn được giữ lại.</string>

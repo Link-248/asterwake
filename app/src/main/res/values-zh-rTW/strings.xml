@@ -466,7 +466,7 @@
     <string name="game_texture_detail">紋理細節</string>
     <string name="game_texture_full">完整</string>
     <string name="game_texture_softest">最柔和</string>
-    <string name="game_texture_detail_note">自動保留完整細節，僅在記憶體不足時變柔和。更柔和省略大紋理最精細的一級：載入新區域時卡頓更少，近看略微模糊。完整保留所有級別，最柔和省略兩級</string>
+    <string name="game_texture_detail_note">自動保留完整細節，僅在開啟記憶體節省或記憶體不足時變柔和。更柔和省略大紋理最精細的一級：載入新區域時卡頓更少，近看略微模糊。完整保留所有級別，最柔和省略兩級</string>
     <string name="game_the_game_ends_unsaved_progress">遊戲將結束；未儲存的進度會丟失。記錄檔會保留，可用於“分享記錄檔”。</string>
     <string name="game_the_game_s_own">遊戲自帶</string>
     <string name="game_the_game_will_follow_global">遊戲將跟隨全局設定。額外環境變量行會保留。</string>

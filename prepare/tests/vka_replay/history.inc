@@ -197,7 +197,7 @@ static void keep_windows(void) {
 
 // A deliberate trim between areas is not a measure of what fits in memory.
 static void loading_detail(void) {
-    set_number("DM_VK_RAM_SAVER", 1);
+    set_number("DM_VK_RAM_SAVER", 0);
     available_mb = 4096;
     vktl_cfg cfg = {.saver = 1};
     vka_img scene = {.bytes = 480 * VKTL_MIB}, old = {.bytes = 1800 * VKTL_MIB};
@@ -212,13 +212,13 @@ static void loading_detail(void) {
         img_limit_update(frame, cfg);
         if (i) assert(g_img_load.on && g_img_lim == VKTL_FLOOR && g_img_ws == scene.bytes);
     }
-    assert(!g_soft_auto && !g_soft_tight && !soft_on(0));
+    assert(!g_soft_auto && !g_soft_tight && !soft_on());
 }
 
-// Automatic starts at full detail on On. New textures must follow the working
+// Automatic starts at full detail without RAM saver. New textures must follow the working
 // set even when the player has not changed a setting since the first upload.
 static void automatic_detail(void) {
-    set_number("DM_VK_RAM_SAVER", 1);
+    set_number("DM_VK_RAM_SAVER", 0);
     set_number("DM_VK_IMG_LIMIT_MB", 1024);
     vktl_cfg cfg = {.saver = 1};
     vka_img image = {.bytes = 960 * VKTL_MIB};
@@ -232,22 +232,22 @@ static void automatic_detail(void) {
         image.last_frame = frame;
         img_limit_update(frame, cfg);
     }
-    assert(g_soft_tight == VKSOFT_AUTO_RUN - 1 && !soft_on(0));
+    assert(g_soft_tight == VKSOFT_AUTO_RUN - 1 && !soft_on());
     set_number("DM_VK_TEX_SOFT_AUTO", 0);
     frame += 60;
     image.last_frame = frame;
     img_limit_update(frame, cfg);
-    assert(!g_soft_tight && !soft_on(0));
+    assert(!g_soft_tight && !soft_on());
     set_number("DM_VK_TEX_SOFT_AUTO", 1);
     unsigned generation = vka_env_gen;
     for (int i = 0; i < VKSOFT_AUTO_RUN; i++) {
-        assert(!soft_on(0));
+        assert(!soft_on());
         frame += 60;
         image.last_frame = frame;
         img_limit_update(frame, cfg);
     }
     assert(g_soft_auto && generation == vka_env_gen);
-    assert(soft_on(0));
+    assert(soft_on());
     // A long run still needs a recent sample. Crossing the threshold alone saves no storage.
     g_soft_n = 6;
     g_soft_bytes = 15 * VKTL_MIB;
@@ -257,7 +257,7 @@ static void automatic_detail(void) {
         img_limit_update(frame, cfg);
     }
     set_number("DM_VK_TEX_SOFT", 0);
-    assert(!soft_on(0));
+    assert(!soft_on());
     g_soft_auto = 0;
     // A zero saver count doesn't rule out an ordinary cache trim.
     g_img_evict_b = 432 * VKTL_MIB;
@@ -265,17 +265,13 @@ static void automatic_detail(void) {
     g_img_saver.psi_some10 = 4.25;
     img_saver_log();
     set_number("DM_VK_TEX_SOFT", 1);
-    assert(soft_on(0));
+    assert(soft_on());
     assert(!unsetenv("DM_VK_TEX_SOFT"));
-    set_number("DM_VK_RAM_SAVER", 2);
-    assert(soft_on(0));
+    for (int level = 2; level >= 0; level--) { set_number("DM_VK_RAM_SAVER", level); assert(soft_on() == (level > 0)); }
 }
 
-// A single large array can land between samples. The next texture gets a fresh
-// decision, even if the working set and the settings generation haven't changed.
-static void large_detail(int larger_device) {
-    total_mb = larger_device ? 11113 : 7073;
-    available_mb = 421;
+// RAM saver makes eligible textures softer from the first one on, whatever memory is left. The player's choice wins.
+static void saver_detail(void) {
     test_pool_flags = CACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
     tex_t t = {.has_layout = 1, .mem = storage, .pool = &test_pool,
                .d = {.width = 1365, .height = 1365, .depth = 90, .levels = 11, .samples = 1,
@@ -284,38 +280,20 @@ static void large_detail(int larger_device) {
     nvn_tex_layout(&t.d, &t.L);
     assert(t.L.layers == 90 && t.L.size >= 56 * VKTL_MIB && vka_fmt_of(t.d.format, &f));
     assert(storage_mode(&t, storage, &f, 0, 1) == ST_TRACK);
-    assert(!soft_want(&t, &f, ST_TRACK));
-    set_number("DM_VK_RAM_SAVER", 1);
-    if (larger_device) {
-        assert(!soft_want(&t, &f, ST_TRACK));
-        return;
+    int before = meminfo_reads;
+    for (int level = 0; level < 3; level++) {
+        set_number("DM_VK_RAM_SAVER", level);
+        assert(soft_want(&t, &f, ST_TRACK) == (level > 0) && soft_want(&t, &f, ST_FILL) == (level > 0));
+        assert(soft_levels(&t) == (level > 1 ? 2 : 1));
     }
-    unsigned generation = vka_env_gen;
-    assert(soft_want(&t, &f, ST_TRACK));
+    set_number("DM_VK_RAM_SAVER", 1);
     t.d.format = NVN_FORMAT_RGBA_ASTC_8x8_SRGB;
     assert(vka_fmt_of(t.d.format, &f) && soft_want(&t, &f, ST_TRACK));
-    t.L.size = 56 * VKTL_MIB;   // Test the reserve boundary in whole MiB.
-    available_mb = 512 + 56;
-    assert(!soft_want(&t, &f, ST_TRACK));
-    available_mb--;
-    assert(soft_want(&t, &f, ST_FILL));
-    available_mb = -1;   // unreadable
-    assert(!soft_want(&t, &f, ST_TRACK));
-    available_mb = 0;
-    assert(soft_want(&t, &f, ST_TRACK));
-    assert(!g_soft_auto && !g_soft_tight && vka_env_gen == generation);
-    int before = meminfo_reads;
     assert(!soft_want(&t, &f, ST_ZERO));
     t.has_layout = 0;
     assert(!soft_want(&t, &f, ST_TRACK));
     t.has_layout = 1;
-    t.L.size = 16 * VKTL_MIB - 1;
-    assert(!soft_want(&t, &f, ST_TRACK));
-    t.L.size++;
-    set_number("DM_VK_TEX_SOFT_AUTO", 0);
-    assert(!soft_want(&t, &f, ST_TRACK));
-    set_number("DM_VK_TEX_SOFT_AUTO", 1);
-    set_number("DM_VK_TEX_SOFT", 0);   // Full, even at zero available
+    set_number("DM_VK_TEX_SOFT", 0);   // Full
     assert(!soft_want(&t, &f, ST_TRACK));
     set_number("DM_VK_TEX_SOFT", 1);
     assert(soft_want(&t, &f, ST_TRACK));
@@ -323,7 +301,7 @@ static void large_detail(int larger_device) {
     assert(!soft_want(&t, &f, ST_TRACK));   // a copy needs every level, even with Softer
     free(g_soft_hard.k);
     g_soft_hard = (vksoft_set){0};
-    assert(meminfo_reads == before);
+    assert(meminfo_reads == before && !g_soft_auto && !g_soft_tight);
 }
 
 static void batch_claims(void) {

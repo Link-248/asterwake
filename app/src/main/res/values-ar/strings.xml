@@ -471,7 +471,7 @@
     <string name="game_texture_detail">تفاصيل الخامات</string>
     <string name="game_texture_full">كاملة</string>
     <string name="game_texture_softest">الأنعم</string>
-    <string name="game_texture_detail_note">«تلقائي» يُبقي التفاصيل كاملة ولا يخففها إلا عند نقص الذاكرة. «أنعم» يحذف أدق مستوى من الخامات الكبيرة: تقطّع أقل عند تحميل مناطق جديدة، وخامات أقل حدة قليلاً عن قرب. «كاملة» تُبقي كل المستويات، و«الأنعم» يحذف مستويين</string>
+    <string name="game_texture_detail_note">«تلقائي» يُبقي التفاصيل كاملة ولا يخففها إلا عند تشغيل «توفير الذاكرة» أو نقص الذاكرة. «أنعم» يحذف أدق مستوى من الخامات الكبيرة: تقطّع أقل عند تحميل مناطق جديدة، وخامات أقل حدة قليلاً عن قرب. «كاملة» تُبقي كل المستويات، و«الأنعم» يحذف مستويين</string>
     <string name="game_the_game_ends_unsaved_progress">تنتهي اللعبة؛ ويضيع التقدم غير المحفوظ. يبقى السجل لـ «مشاركة السجل».</string>
     <string name="game_the_game_s_own">ملف اللعبة نفسها</string>
     <string name="game_the_game_will_follow_global">ستتبع اللعبة الإعدادات العامة. تبقى أسطر متغيرات البيئة الإضافية.</string>

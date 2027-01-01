@@ -604,7 +604,7 @@
     X(DM_VK_TEX_RETYPE,          1, live, tex, "", 0, "0: a graphics stage's float textures and images bound to texture views of an integer format (R16G16_UINT,...") \
     X(DM_VK_TEX_SCOPED,          1, live, tex, "", 0, "0: every texture the game throws away expires the whole memo of texture views, not only its own views") \
     X(DM_VK_TEX_SOFT,            VKS_AT_USE, live, tex, "", 0, "0 / 1: overrides the profile's tex_soft (Game settings › Texture detail: Full is 0, Softer 1, Automatic unset): large block-compressed...") \
-    X(DM_VK_TEX_SOFT_AUTO,       1, live, tex, "", 0, "0: disable automatic detail reduction for sustained cache pressure and large uploads on the 8 GB tier") \
+    X(DM_VK_TEX_SOFT_AUTO,       1, live, tex, "", 0, "0: disable automatic detail reduction for sustained cache pressure") \
     X(DM_VK_TEX_SOFT_LEVELS,     VKS_AT_USE, live, tex, "", 0, "=<n>: how many of the finest levels a soft texture (DM_VK_TEX_SOFT) leaves out, 1 to 3, at least two levels...") \
     X(DM_VK_TEX_SPV,             VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<file>:<binding>[,…]: SPIR-V modules and the set 0 binding of a float texture (combined image and sampler,...") \
     X(DM_VK_TEX_STATS,           VKS_AT_USE, live, tex, "", 0, "=<fragment shader key>[,…]: the first draw of each frame with one of those fragment shaders has level 0 of...") \

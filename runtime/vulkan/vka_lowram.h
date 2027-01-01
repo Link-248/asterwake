@@ -26,7 +26,7 @@ static inline int vklr_own_pages(int sw, int saver, uint64_t mem_total) {
     return saver > 0 && mem_total > 10 * 1024 * VKTL_MIB && mem_total <= VKLR_MEM_TOTAL_MAX;
 }
 // RAM saver: Strong (DM_VK_RAM_SAVER=2; Game settings > RAM saver, the default on a phone of 8 GB or less). The level alone decides, not the device. On top of level 1:
-// soft textures on with two levels left out (vka_tex.c soft_on, soft_levels), pools from VKLR_STRONG_PLACE_PART_MB placed by parts, the prewarm pick at
+// soft textures with two levels left out instead of one (vka_tex.c soft_levels), pools from VKLR_STRONG_PLACE_PART_MB placed by parts, the prewarm pick at
 // VKLR_STRONG_PREWARM_PCT of sessions (heavy and mesh recipes stay: vka_pw_saver_keep). Resolution and view distances stay as set by the player.
 #define VKLR_STRONG_PLACE_PART_MB 64
 #define VKLR_STRONG_PREWARM_PCT 40

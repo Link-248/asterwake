@@ -466,7 +466,7 @@
     <string name="game_texture_detail">Detail tekstur</string>
     <string name="game_texture_full">Penuh</string>
     <string name="game_texture_softest">Paling buram</string>
-    <string name="game_texture_detail_note">Otomatis mempertahankan detail penuh dan hanya menguranginya saat memori hampir habis. Lebih buram mengabaikan tingkat detail tertinggi tekstur besar. Game lebih jarang tersendat saat memuat area baru, tetapi tekstur agak buram dari dekat. Penuh mempertahankan semua tingkat dan Paling buram mengabaikan dua tingkat</string>
+    <string name="game_texture_detail_note">Otomatis mempertahankan detail penuh dan hanya menguranginya saat Penghemat RAM aktif atau memori hampir habis. Lebih buram mengabaikan tingkat detail tertinggi tekstur besar. Game lebih jarang tersendat saat memuat area baru, tetapi tekstur agak buram dari dekat. Penuh mempertahankan semua tingkat dan Paling buram mengabaikan dua tingkat</string>
     <string name="game_the_game_ends_unsaved_progress">Game berakhir dan progres yang belum disimpan akan hilang. Log tetap tersedia di Bagikan log.</string>
     <string name="game_the_game_s_own">Bawaan game</string>
     <string name="game_the_game_will_follow_global">Game akan mengikuti setelan global. Baris variabel lingkungan tambahan dipertahankan.</string>

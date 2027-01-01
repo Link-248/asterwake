@@ -1326,19 +1326,12 @@ uint32_t soft_levels(const tex_t *t) {
 // a texture's pool is placed Vulkan memory once the GPU has an address in it (vka_mem.c): one VkDeviceMemory, committed when allocated, mapped at the pool's address, so
 // dropping those pages (madvise) frees nothing; releasing them would take splitting the pool's allocation (open). DM_VK_TEX_SOFT=0 / 1 overrides the profile (live: images made from then on)
 int g_soft_auto, g_soft_tight;   // (under g_tmu) DM_VK_TEX_SOFT_AUTO found that the scene's images hardly fit; for how many texture limit updates in a row (vksoft_auto)
-static int soft_on(uint64_t size) {
+static int soft_on(void) {
     // Cache only the player's override. Under Automatic, memory pressure can change g_soft_auto without a settings refresh.
     double setting = VKA_ENVF("DM_VK_TEX_SOFT", NAN);
     if (!isnan(setting)) return (int)setting != 0;
-    int saver = VKA_ENV("DM_VK_RAM_SAVER", 0);
-    if (g_soft_auto || DM_GAME_TEX_SOFT || vklr_strong(saver)) return 1;
-    // Large arrays can arrive between working set samples during a load. Check the
-    // reserve for this image only, without latching lower detail for the next area.
-    if (size < VKLR_STRONG_ROOM_MIN || saver != 1 || !VKA_ENV("DM_VK_TEX_SOFT_AUTO", 1) || !vktl_8gb(vka_mem_total())) return 0;
-    uint64_t total, avail;
-    vka_ram_now(&total, &avail);
-    vktl_cfg cfg = img_cfg();
-    return avail && vktl_8gb(total) && vktl_sub(avail, size) < vktl_reserve(total, &cfg, 0);
+    // With RAM saver from the first texture on: an area's load fills the memory long before the working set says so (Ocarina of Time on 12 GB devices: none was ever made softer)
+    return g_soft_auto || DM_GAME_TEX_SOFT || VKA_ENV("DM_VK_RAM_SAVER", 0) > 0;
 }
 static int soft_array_on(uint64_t size) {
     double setting = VKA_ENVF("DM_VK_TEX_SOFT", NAN);
@@ -1352,7 +1345,7 @@ int soft_want(const tex_t *t, const vka_fmt *f, int mode) {   // caller holds g_
     vksoft_tex c = soft_desc(t, f->bw);
     int array = t->d.target == NVN_TEXTURE_TARGET_2D_ARRAY && vksoft_array_candidate(&c, (uint32_t)t->d.depth, t->L.size);
     if (f->kind >= 3 || (!array && !vksoft_candidate(&c)) || vksoft_has(&g_soft_hard, (uint64_t)(uintptr_t)t->mem)) return 0;
-    return vksoft_candidate(&c) ? soft_on(t->L.size) : soft_array_on(t->L.size);
+    return vksoft_candidate(&c) ? soft_on() : soft_array_on(t->L.size);
 }
 static void soft_line(char *b, size_t n) {   // caller holds g_tmu
     snprintf(b, n, "soft textures: %llu now without their finest level, %.1f MiB of storage left out of their images (%llu made, %llu made whole again: the game copied from them)",

@@ -467,7 +467,7 @@
     <string name="game_texture_detail">Texturdetails</string>
     <string name="game_texture_full">Voll</string>
     <string name="game_texture_softest">Am weichsten</string>
-    <string name="game_texture_detail_note">Automatisch behält volle Details und wird nur weicher, wenn der Speicher knapp wird. Weicher lässt bei großen Texturen die feinste Stufe weg: weniger Ruckler beim Laden neuer Gebiete, aus der Nähe etwas weicher. Voll behält alle Stufen, Am weichsten lässt zwei weg</string>
+    <string name="game_texture_detail_note">Automatisch behält volle Details und wird nur weicher, wenn der RAM-Sparer an ist oder der Speicher knapp wird. Weicher lässt bei großen Texturen die feinste Stufe weg: weniger Ruckler beim Laden neuer Gebiete, aus der Nähe etwas weicher. Voll behält alle Stufen, Am weichsten lässt zwei weg</string>
     <string name="game_the_game_ends_unsaved_progress">Das Spiel wird beendet; nicht gespeicherter Fortschritt geht verloren. Das Log bleibt für „Log teilen“.</string>
     <string name="game_the_game_s_own">Das Eigene des Spiels</string>
     <string name="game_the_game_will_follow_global">Das Spiel folgt den globalen Einstellungen. Zeilen für die zusätzliche Umgebung bleiben erhalten.</string>

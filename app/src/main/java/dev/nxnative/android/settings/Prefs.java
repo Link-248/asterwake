@@ -211,7 +211,7 @@ public final class Prefs {
     /** The recommended frame rate cap as the launcher stores it (Recommend.cap), null for none */
     public static Integer recCap(Context c, String titleId) { return Recommend.cap(rec(c, titleId, Recommend.FPS_CAP), limited(titleId)); }
     /** What Reset to defaults forgets beside the settings: hidden notices, what was measured, choices of older versions, the Recommended / Custom card */
-    private static final String[] RESET_TOO = {"memory_notice", "ram_saver", "ram_saver_strong", "ram_saver2", "ram_saver_killed", "custom_card"};
+    private static final String[] RESET_TOO = {"memory_notice", "ram_saver", "ram_saver_strong", "ram_saver2", "ram_saver_killed", "ram_saver_killed_on", "ram_saver_killed_run", "custom_card"};
     /** Game settings › Reset to defaults: every choice of the game's own back to the main screen's default (Extra environment's lines stay) */
     public static void resetGame(Context c, String titleId) {
         SharedPreferences.Editor e = of(c).edit();
@@ -547,8 +547,8 @@ public final class Prefs {
         cheatsOn(c, titleId, s);
     }
     /**
-     * RAM saver (per game; the default is ramSaverDefault): DM_VK_RAM_SAVER=1 trims the Vulkan texture cache to keep the process under 70% of the phone's RAM, with one background
-     * compile in play. Lines in env.txt or the game's own lines win.
+     * RAM saver (per game; the default is ramSaverDefault): DM_VK_RAM_SAVER=1 trims the Vulkan texture cache to keep the process under 70% of the phone's RAM, with softer textures
+     * and one background compile in play. Lines in env.txt or the game's own lines win.
      */
     public static boolean ramSaver(Context c, String titleId) { return ramSaverLevel(c, titleId) > 0; }
     /** 0 Off, 1 On, 2 Strong (DM_VK_RAM_SAVER=2: also softest textures, fewer pipelines made ahead). "ram_saver_level"
@@ -567,8 +567,15 @@ public final class Prefs {
         Setting.RAM_SAVER.set(c, titleId, v);
         of(c).edit().remove(gameKey("ram_saver2", titleId)).commit();
     }
-    /** Android stopped the game for memory while it was played (ExitWatch.end) */
-    public static void memoryKilled(Context c, String titleId) { if (titleId != null) of(c).edit().putBoolean(gameKey("ram_saver_killed", titleId), true).commit(); }
+    /** Android stopped the game for memory while it was played (ExitWatch.end, which can tell of one run several times): noted with whether RAM saver was on in that run */
+    public static void memoryKilled(Context c, String titleId, String run) {
+        if (titleId == null || run.equals(of(c).getString(gameKey("ram_saver_killed_run", titleId), null))) return;
+        of(c).edit().putBoolean(gameKey(ramSaver(c, titleId) ? "ram_saver_killed_on" : "ram_saver_killed", titleId), true)
+                .putString(gameKey("ram_saver_killed_run", titleId), run).commit();
+    }
+    private static int killed(Context c, String titleId) {
+        return of(c).getBoolean(gameKey("ram_saver_killed_on", titleId), false) ? 2 : of(c).getBoolean(gameKey("ram_saver_killed", titleId), false) ? 1 : 0;
+    }
     /** The graphics chip stopped in this game's last run: its next start leaves marks that say which part of the picture it was in (once; they cost a little speed) */
     public static void gpuLost(Context c, String titleId) { if (titleId != null) of(c).edit().putBoolean(gameKey("gpu_lost", titleId), true).apply(); }
     public static boolean takeGpuLost(Context c, String titleId) {
@@ -589,7 +596,7 @@ public final class Prefs {
         android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
         am.getMemoryInfo(m);
         Profile pr = Profile.of(titleId);
-        return ExitNotice.ramSaverStart(pr != null && pr.ramSaver, of(c).getBoolean(gameKey("ram_saver_killed", titleId), false), Profile.switch2(titleId), memoryNote(c, titleId), m.totalMem);
+        return ExitNotice.ramSaverStart(pr != null && pr.ramSaver, killed(c, titleId), Profile.switch2(titleId), memoryNote(c, titleId), m.totalMem);
     }
     public static String[] ramSaverNames() { return new String[] {Tx.s(R.string.game_ram_saver_off), Tx.s(R.string.game_ram_saver_on), Tx.s(R.string.game_ram_saver_strong)}; }
     /** Until 2026-12-09 RAM saver had two switches. "ram_saver" is not carried over (soft textures, the part that helped, are everyone's default now); Strong
@@ -606,7 +613,7 @@ public final class Prefs {
     /**
      * Texture detail (per game; the Advanced rows DM_VK_TEX_SOFT and DM_VK_TEX_SOFT_LEVELS hold it, also set on the Advanced page and by the fix finder): 0 Full (DM_VK_TEX_SOFT=0), 1 Softer (soft textures,
      * one level left out), 2 Softest (DM_VK_TEX_SOFT_LEVELS=2; 3 from the Advanced row shows as Softest too). Unset is Automatic: full detail (or the profile's, texDetailDefault),
-     * softer by itself only while the scene does not fit the memory (DM_VK_TEX_SOFT_AUTO) or with RAM saver Strong
+     * softer by itself with RAM saver (On Softer, Strong Softest) or while the scene does not fit the memory (DM_VK_TEX_SOFT_AUTO)
      */
     public static int texDetail(Context c, String titleId) {
         int saver = ramSaverLevel(c, titleId);   // moves an old Strong before reading the Advanced rows
@@ -645,9 +652,9 @@ public final class Prefs {
                 AdvancedSettings.own(c, "DM_VK_TEX_SOFT_LEVELS", id)) < 2;
         return saver || detail ? new MemoryDefaults(saver, detail) : null;
     }
-    /** Match soft_on and soft_levels at startup. The explicit choice wins over Strong. */
+    /** Match soft_on and soft_levels at startup. The explicit choice wins over RAM saver. */
     public static int texDetail(String titleId, int saver, String on, String lv) {
-        if (on == null || on.isEmpty() ? saver < 2 && texDetailDefault(titleId) == 0 : textureNumber(on) == 0) return 0;
+        if (on == null || on.isEmpty() ? saver < 1 && texDetailDefault(titleId) == 0 : textureNumber(on) == 0) return 0;
         if (lv == null || lv.isEmpty()) return saver >= 2 ? 2 : 1;
         int levels = textureNumber(lv);
         return levels == 0 || levels == 1 ? 1 : 2;   // soft_levels clamps to 1..3

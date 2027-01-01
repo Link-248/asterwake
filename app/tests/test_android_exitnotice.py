@@ -63,7 +63,8 @@ class ExitNotice(unittest.TestCase):
                 ('a Switch 2 game measured to fit no longer', 0, 0, 1, FITS, (0, 0, 0)),
                 ('a profile only stands in for the measurement', 1, 0, 0, UNMEASURED, (2, 1, 0)),
                 ('and gives way to it', 1, 0, 1, FITS, (0, 0, 0)),
-                ('Android stopped it for memory, whatever was measured', 0, 1, 0, FITS, (2, 1, 1))):
+                ('Android stopped it for memory, whatever was measured', 0, 1, 0, FITS, (2, 1, 1)),
+                ('and again with RAM saver on', 0, 2, 0, FITS, (2, 2, 2))):
             for gib, level in zip((7, 11, 15), levels):
                 self.assertEqual(self.java('ram', asked, killed, switch2, measured, gib), str(level), (what, gib))
 

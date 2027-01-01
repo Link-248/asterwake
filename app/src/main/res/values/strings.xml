@@ -484,7 +484,7 @@
     <string name="game_texture_detail">Texture detail</string>
     <string name="game_texture_full">Full</string>
     <string name="game_texture_softest">Softest</string>
-    <string name="game_texture_detail_note">Automatic keeps full detail and goes softer only when memory runs short. Softer leaves out the finest level of large textures: fewer hitches when new areas load, slightly softer up close. Full keeps every level, Softest leaves out two</string>
+    <string name="game_texture_detail_note">Automatic keeps full detail and goes softer only with RAM saver on or when memory runs short. Softer leaves out the finest level of large textures: fewer hitches when new areas load, slightly softer up close. Full keeps every level, Softest leaves out two</string>
     <string name="game_the_game_ends_unsaved_progress">The game ends; unsaved progress is lost. The log stays for Share a log.</string>
     <string name="game_the_game_s_own">The game\'s own</string>
     <string name="game_the_game_will_follow_global">The game will follow global settings. Extra environment lines are kept.</string>

@@ -466,7 +466,7 @@
     <string name="game_texture_detail">テクスチャの精細度</string>
     <string name="game_texture_full">フル</string>
     <string name="game_texture_softest">最低</string>
-    <string name="game_texture_detail_note">「自動」は最大の精細さを保ち、メモリが不足したときだけソフトにします。「よりソフト」では大きなテクスチャの最も精細なレベルを省きます。新しいエリアの読み込み時に引っかかりが減り、近くでは少しぼやけます。「フル」は全レベルを保持し、「最低」は2レベル省きます</string>
+    <string name="game_texture_detail_note">「自動」は最大の精細さを保ち、「RAM節約」がオンのときかメモリが不足したときだけソフトにします。「よりソフト」では大きなテクスチャの最も精細なレベルを省きます。新しいエリアの読み込み時に引っかかりが減り、近くでは少しぼやけます。「フル」は全レベルを保持し、「最低」は2レベル省きます</string>
     <string name="game_the_game_ends_unsaved_progress">ゲームを終了します。セーブしていない進行状況は失われます。「ログを共有」用にログは残ります。</string>
     <string name="game_the_game_s_own">ゲーム付属</string>
     <string name="game_the_game_will_follow_global">ゲームは全体設定に従います。追加の環境変数の行は残ります。</string>

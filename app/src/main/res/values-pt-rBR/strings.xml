@@ -468,7 +468,7 @@
     <string name="game_texture_detail">Nível de detalhe das texturas</string>
     <string name="game_texture_full">Completo</string>
     <string name="game_texture_softest">Mínimo</string>
-    <string name="game_texture_detail_note">Automático mantém todos os detalhes e só os reduz quando falta memória. A opção “Mais suave” omite o nível mais detalhado de texturas grandes. Há menos travadinhas ao carregar novas áreas e um pouco menos de nitidez de perto. Completo mantém todos os níveis e Mínimo omite dois</string>
+    <string name="game_texture_detail_note">Automático mantém todos os detalhes e só os reduz com a Economia de RAM ativada ou quando falta memória. A opção “Mais suave” omite o nível mais detalhado de texturas grandes. Há menos travadinhas ao carregar novas áreas e um pouco menos de nitidez de perto. Completo mantém todos os níveis e Mínimo omite dois</string>
     <string name="game_the_game_ends_unsaved_progress">O jogo será encerrado e o progresso não salvo será perdido. O log continuará disponível em Compartilhar log.</string>
     <string name="game_the_game_s_own">Do próprio jogo</string>
     <string name="game_the_game_will_follow_global">O jogo seguirá as configurações globais. As linhas de variáveis de ambiente extras serão mantidas.</string>

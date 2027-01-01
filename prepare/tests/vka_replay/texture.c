@@ -317,7 +317,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "keep_windows")) keep_windows();
     else if (!strcmp(argv[1], "automatic_detail")) automatic_detail();
     else if (!strcmp(argv[1], "loading_detail")) loading_detail();
-    else if (!strcmp(argv[1], "large_detail")) large_detail(argc > 2);
+    else if (!strcmp(argv[1], "saver_detail")) saver_detail();
     else if (!strcmp(argv[1], "batch_claims")) batch_claims();
     else if (!strcmp(argv[1], "mip_bitmap")) mip_bitmap();
     else if (!strcmp(argv[1], "restore_current")) restore_current();

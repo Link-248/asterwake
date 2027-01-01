@@ -116,17 +116,18 @@ public class SettingsTest {
         if (texDetail(c, "g") != 2 || ownTexDetail(c, "g")) throw new AssertionError("automatic Strong");
         advice(2, false, false);
         if (texDetail("g", 2, "0", null) != 0 || texDetail("g", 2, null, "1") != 1 ||
-                texDetail("g", 2, "1", null) != 2 || texDetail("g", 1, null, "2") != 0 ||
+                texDetail("g", 2, "1", null) != 2 || texDetail("g", 1, null, "2") != 2 || texDetail("g", 1, null, null) != 1 ||
                 texDetail("g", 1, "0.0", null) != 0 || texDetail("g", 2, null, "1.0") != 1 ||
                 texDetail("g", textureNumber("2 # strong"), null, null) != 2 ||
                 texDetail("g", 0, "", "") != 0 || texDetail("g", 2, "", "0") != 1)
             throw new AssertionError("run overrides");
         if (!softOfferBlocked("g", 1, List.of("DM_VK_TEX_SOFT=0")) ||
                 !softOfferBlocked("g", 0, List.of("DM_VK_RAM_SAVER=2")) ||
-                softOfferBlocked("g", 2, List.of("DM_VK_RAM_SAVER=2", "DM_VK_RAM_SAVER=1")))
+                !softOfferBlocked("g", 0, List.of("DM_VK_RAM_SAVER=1")) ||
+                softOfferBlocked("g", 2, List.of("DM_VK_RAM_SAVER=2", "DM_VK_RAM_SAVER=0")))
             throw new AssertionError("next launch overrides");
         ramSaverLevel(c, "g", 1);
-        if (texDetail(c, "g") != 0) throw new AssertionError("ordinary saver");
+        if (texDetail(c, "g") != 1 || ownTexDetail(c, "g")) throw new AssertionError("ordinary saver");
         advice(1, false, false);
         advice(2, true, false);
         advice(2, false, false, "DM_VK_RAM_SAVER=1");
@@ -166,6 +167,21 @@ public class SettingsTest {
         firstWrite(() -> ramSaverLevel(c, "g"), "0", null);
     }
 
+    /** Android closes a game for memory: RAM saver comes on, and Strong if it was on. One run told of twice counts once. */
+    static void memoryKills() {
+        c.processes.totalMem = 15L << 30;
+        int[] levels = {1, 1, 2, 2};
+        String[] runs = {"1.1", "1.1", "2.9", "3.9"};
+        assert ramSaverLevel(c, "k") == 0;
+        for (int i = 0; i < runs.length; i++) {
+            memoryKilled(c, "k", runs[i]);
+            assert ramSaverLevel(c, "k") == levels[i] : runs[i];
+        }
+        resetGame(c, "k");
+        assert ramSaverLevel(c, "k") == 0;
+        memoryKilled(c, null, "4.9");
+    }
+
     public static void main(String[] args) {
         BuildConfig.NX_PROFILES = "A".repeat(16) + "\tFixture\t0\tunknown\t0";
         inherit(ROTATION, true, false);
@@ -177,5 +193,6 @@ public class SettingsTest {
         editions(p.titleId);
         limits(p);
         textures();
+        memoryKills();
     }
 }

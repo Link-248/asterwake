@@ -467,7 +467,7 @@
     <string name="game_texture_detail">Doku ayrıntısı</string>
     <string name="game_texture_full">Tam</string>
     <string name="game_texture_softest">En yumuşak</string>
-    <string name="game_texture_detail_note">Otomatik tüm ayrıntıyı korur, yalnızca bellek azaldığında yumuşatır. Daha yumuşak, büyük dokuların en ince seviyesini atlar: yeni bölgeler yüklenirken daha az takılma, yakından biraz daha yumuşak. Tam tüm seviyeleri korur, En yumuşak iki seviyeyi atlar</string>
+    <string name="game_texture_detail_note">Otomatik tüm ayrıntıyı korur, yalnızca RAM tasarrufu açıkken veya bellek azaldığında yumuşatır. Daha yumuşak, büyük dokuların en ince seviyesini atlar: yeni bölgeler yüklenirken daha az takılma, yakından biraz daha yumuşak. Tam tüm seviyeleri korur, En yumuşak iki seviyeyi atlar</string>
     <string name="game_the_game_ends_unsaved_progress">Oyun kapanır; kaydedilmemiş ilerleme kaybolur. Günlük, Günlüğü paylaş için kalır.</string>
     <string name="game_the_game_s_own">Oyunun kendi dosyası</string>
     <string name="game_the_game_will_follow_global">Oyun genel ayarları izleyecek. Ek ortam satırları korunur.</string>

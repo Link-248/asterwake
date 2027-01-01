@@ -105,10 +105,11 @@ public final class ExitNotice {
     public static final int UNMEASURED = 0, NEEDS = 1, FITS = 2;
     /** RAM saver's level while the player chose none: 0 Off, 1 On, 2 Strong. A device over 12 GB has room: On only once Android stopped the game there for memory. On a smaller one
      *  a game that needs it (measured, or stopped for memory) gets Strong at 8 GB or less (MemTotal at most 9 GiB) and On at 12 GB; so does a Switch 2 game, made for 12 GB,
-     *  and one whose profile asks, until it was measured to fit */
-    public static int ramSaverStart(boolean asked, boolean killed, boolean switch2, int measured, long totalMem) {
-        if (totalMem > (12L << 30)) return killed ? 1 : 0;
-        if (!killed && measured != NEEDS && (measured == FITS || !asked && !switch2)) return 0;
+     *  and one whose profile asks, until it was measured to fit. Stopped with RAM saver on already (killed 2; 1: without it), it gets Strong on any device */
+    public static int ramSaverStart(boolean asked, int killed, boolean switch2, int measured, long totalMem) {
+        if (killed > 1) return 2;
+        if (totalMem > (12L << 30)) return killed;
+        if (killed == 0 && measured != NEEDS && (measured == FITS || !asked && !switch2)) return 0;
         return totalMem <= (9L << 30) ? 2 : 1;
     }
 
