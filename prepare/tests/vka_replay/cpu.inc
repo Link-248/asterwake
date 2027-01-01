@@ -45,6 +45,14 @@ static void storage_test(int second) {
         assert(mode(comp, 0, NVN_TEXTURE_FLAGS_IMAGE) != ST_TRACK);
         assert(mode(comp, 1, NVN_TEXTURE_FLAGS_SPARSE) == off);   // the flag alone, in an ordinary pool, says nothing (test_vka_sparse_flag.py)
     }
+    // A small mip chain in a cached pool is tracked from a first draw too, on both consoles: only then is the drawing written back for a CPU that moves it
+    { static uint8_t tile[0x34600]; vka_fmt rg = {.bw = 1, .bh = 1, .bpb = 2};
+      tex_t c = {.mem = tile, .pool = &test_pool, .serial = 3, .d = {.flags = NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT, .target = NVN_TEXTURE_TARGET_2D, .samples = 1, .format = NVN_FORMAT_RG8, .levels = 9, .width = 260, .height = 260, .depth = 1}};
+      nvn_tex_layout(&c.d, &c.L); assert(c.L.size == sizeof tile); first_use = -1; mode(0, 0, 0); first_use = 1; test_pool_flags = CACHED;
+      assert(storage_mode(&c, tile, &rg, 0, 0) == ST_TRACK);
+      test_pool_flags = UNCACHED; assert(storage_mode(&c, tile, &rg, 0, 0) != ST_TRACK); test_pool_flags = CACHED;
+      c.d.flags = 0; assert(storage_mode(&c, tile, &rg, 0, 0) == ST_ZERO);   // (an ordinary target: no write-back, so nothing is read from its storage)
+      c.d.flags = NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT; set_number("DM_VK_STORAGE_FIRST_USE", 0); assert(storage_mode(&c, tile, &rg, 0, 0) == ST_ZERO); }
     // An evicted render target made again over empty storage has lost its content, tracked or not: the eviction rule must still learn from it
     test_pool_flags = UNCACHED; flushed = gpu_over = 0; tex_t t = {.mem=storage, .L.size=sizeof storage};
     storage[0] = 0; assert(mode(0, 1, 0) == ST_TRACK && starts_empty(&t, ST_TRACK) && starts_empty(&t, ST_ZERO));

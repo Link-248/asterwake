@@ -958,13 +958,16 @@ static int gpu_image_over(const uint8_t *mem) {   // caller holds g_tmu; images 
     int k; for (vka_img *im = mem ? live_first(mem, &k) : NULL; im; im = live_next(im, mem, &k)) if (im->mem == mem && im->gpu_owned && !img_pool_dead(im)) return 1;
     return 0;
 }
-static int nvn2_sampled_content(const tex_t *t, const vka_fmt *f, unsigned pf, int sampled) {
-    static int on = -1; if (on < 0) on = VKA_ENV("DM_VK_STORAGE_FIRST_USE", 2) != 0 && vka_nvn2();   // (vka_nvn2: captures too)
+static int plain_content(const tex_t *t, const vka_fmt *f, unsigned pf) {   // an uncompressed texture the CPU can reach and no GPU-drawn image lies over
     const nvn_texdesc *d = &t->d;
-    if (!on || !sampled || !t->pool || t->has_layout || compressed(f) || f->kind >= 3) return 0;
+    if (!t->pool || t->has_layout || compressed(f) || f->kind >= 3) return 0;
     if (pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL)) return 0;
     if (d->flags & (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) return 0;
     return !gpu_image_over(t->mem);
+}
+static int nvn2_sampled_content(const tex_t *t, const vka_fmt *f, unsigned pf, int sampled) {
+    static int on = -1; if (on < 0) on = VKA_ENV("DM_VK_STORAGE_FIRST_USE", 2) != 0 && vka_nvn2();   // (vka_nvn2: captures too)
+    return on && sampled && plain_content(t, f, pf);
 }
 static void gpr_gone(vka_img *im) { gpr_del(&g_gpr, im); }
 static void gpr_note(vka_img *im) { if (im->live_ix) gpr_add(&g_gpr, im); }   // (live_del takes it out)
@@ -1006,11 +1009,11 @@ static int storage_mode(const tex_t *t, const uint8_t *c, const vka_fmt *f, int 
     // SPARSE only says that a virtual pool may map the texture page by page. In any other pool it is an ordinary texture: Everspace (Unreal) sets it on every streamed one and
     // writes them after their first draw; filled once, they kept the all-zero blocks of before (magenta rocks, white particles)
     else if (comp && !(d->flags & (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)) && !((d->flags & NVN_TEXTURE_FLAGS_SPARSE) && (pf & NVN_MEMORY_POOL_FLAGS_VIRTUAL)) && mem_any_mapped(c, t)) want = ST_TRACK;
-    // A partial first render must preserve the other texels and levels for a later buffer copy.
+    // A first render must keep the other texels and levels, and only a tracked chain is written back for a later copy (mip_store). Switch 1 games that sample it first: the rules below
     else if (d->flags == NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT && d->levels > 1 && d->target == NVN_TEXTURE_TARGET_2D &&
              d->levels <= 16 && (f->bpb == 1 || f->bpb == 2 || f->bpb == 4) &&
              t->L.size <= VKTL_PARK_ONCE_MAX && !d->pkg_layout && !t->L.tileH && !t->L.tileD &&
-             (pf & NVN_MEMORY_POOL_FLAGS_CPU_CACHED) && nvn2_sampled_content(t, f, pf, 1)) want = ST_TRACK;
+             (pf & NVN_MEMORY_POOL_FLAGS_CPU_CACHED) && VKA_ENV("DM_VK_STORAGE_FIRST_USE", 2) && (!sampled || vka_nvn2()) && plain_content(t, f, pf)) want = ST_TRACK;
     else if (nvn2_sampled_content(t, f, pf, sampled)) {
         want = ST_TRACK;
         if (LOG_ON(tex) && g_nvn2_first[0] < 4) {

@@ -626,6 +626,30 @@ static void g_cputex(void) {
         }
     }
 }
+// A small mip chain the GPU draws and the CPU then moves with memcpy: its texture at the new place shows the drawing (Tears of the Kingdom's and Ocarina of Time's terrain normals)
+static NVNtexture *chain_at(NVNmemoryPool *p, ptrdiff_t at, size_t *n) {
+    NVNtexture *t = calloc(1, sizeof *t); NVNtextureBuilder b = {0}; P(nvnTextureBuilderSetDevice)(&b, &dev); P(nvnTextureBuilderSetDefaults)(&b); P(nvnTextureBuilderSetTarget)(&b, NVN_TEXTURE_TARGET_2D);
+    P(nvnTextureBuilderSetFlags)(&b, NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT); P(nvnTextureBuilderSetSize2D)(&b, 260, 260); P(nvnTextureBuilderSetFormat)(&b, NVN_FORMAT_RG8); P(nvnTextureBuilderSetLevels)(&b, 9);
+    *n = P(nvnTextureBuilderGetStorageSize)(&b); P(nvnTextureBuilderSetStorage)(&b, p, at); CHECK(P(nvnTextureInitialize)(t, &b)); return t;
+}
+// Mesa's software driver writes guest memory with its own threads, which block the signal a write to a watched page raises and never get past it. A GPU raises none
+static uint8_t *g_open; static size_t g_open_n; static PFN_vkQueueSubmit g_submit1;
+static VkResult VKAPI_CALL x_submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) { CHECK(!mprotect(g_open, g_open_n, PROT_READ | PROT_WRITE)); return g_submit1(q, n, s, f); }
+static void g_movedmips(void) {
+    enum { SZ = 4 * M, NEW = 2 * M }; uint8_t *m = vka_mem_mapped(SZ); CHECK(m); NVNmemoryPool *p = calloc(1, sizeof *p); NVNmemoryPoolBuilder pb = {0};
+    P(nvnMemoryPoolBuilderSetDevice)(&pb, &dev); P(nvnMemoryPoolBuilderSetDefaults)(&pb); P(nvnMemoryPoolBuilderSetFlags)(&pb, NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED);
+    P(nvnMemoryPoolBuilderSetStorage)(&pb, m, SZ); CHECK(P(nvnMemoryPoolInitialize)(p, &pb)); memset(m, 0, SZ);
+    g_open = m; g_open_n = SZ; g_submit1 = vk.vkQueueSubmit; vk.vkQueueSubmit = x_submit;
+    size_t n; NVNtexture *t = chain_at(p, 0, &n); begin();
+    for (int l = 0; l < 9; l++) { NVNtextureView v; P(nvnTextureViewSetDefaults)(&v); P(nvnTextureViewSetLevels)(&v, l, 1); const NVNtexture *c = t; const NVNtextureView *cv = &v; int s = 260 >> l;
+        P(nvnCommandBufferSetRenderTargets)(&cmd, 1, &c, &cv, NULL, NULL); P(nvnCommandBufferSetViewport)(&cmd, 0, 0, s, s); P(nvnCommandBufferSetScissor)(&cmd, 0, 0, s, s); clearf((float)(l + 1) / 15, 1, 0, 0); }
+    submit(); P(nvnTextureFinalize)(t); free(t); memcpy(m + NEW, m, n); memset(m, 0, n);   // (the game's own move, after its fence)
+    t = chain_at(p, NEW, &n);
+    for (int l = 0; l < 9; l++) { memset(out(0), 0, 4 * K); begin(); fetch(S_CSF, handle(t, NULL, nearest()), l, 0, W, 0); submit(); const float *c = px(0, 0, 0);
+        T(fabsf(c[0] - (float)(l + 1) / 15) < 0.003f && c[1] == 1, "a drawn chain moved by the CPU: level %d reads %g %g, expected %g 1", l, c[0], c[1], (float)(l + 1) / 15); }
+    P(nvnTextureFinalize)(t); free(t);
+    vk.vkQueueSubmit = g_submit1;
+}
 // SetPointSize: how many pixels one point covers whose vertex shader writes no size. A second command buffer starts with the size the first one left
 static void g_points(void) {
     static const float S[] = {1, 4, 8, 1}; NVNtexture *t = rt32(); float w1[4] = {1, 1, 1, 1};
@@ -2133,7 +2157,7 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0); static uint8_t nx[] = "NintendoSDK_nnSdk-19_0_0 spec: NX"; static module_t sdk = {.name = "sdk"}; sdk.base = nx; sdk.key_page_off = sdk.size = sizeof nx; g_mod = &sdk; g_nmod = 1;
     void crash_install(void); crash_install(); setenv("DM_NVN_CONTROL_RECORDS", "1", 0); setup(); printf("DEVICE %s\n", V.props.deviceName);
     static const struct { const char *n; void (*f)(void); } G[] = {{"firstreport", g_firstreport}, {"texahead", g_texahead}, {"poollists", g_poollists}, {"firstgroup", g_firstgroup}, {"rows", g_rows}, {"formats", g_formats}, {"targets", g_targets}, {"blend", g_blend}, {"advanced", g_advanced}, {"logic", g_logic}, {"mask", g_mask}, {"depth", g_depth}, {"stencil", g_stencil}, {"prims", g_prims}, {"loadprims", g_loadprims}, {"vertex", g_vertex}, {"viewport", g_viewport},
-        {"copies", g_copies}, {"upload", g_upload}, {"cputex", g_cputex}, {"clears", g_clears}, {"samplepos", g_samplepos}, {"quiet", g_quiet}, {"present", g_present}, {"resize", g_resize}, {"persample", g_persample}, {"points", g_points}, {"rateimage", g_rateimage}, {"coarsesurf", g_coarsesurf}, {"zeros", g_zeros},
+        {"copies", g_copies}, {"upload", g_upload}, {"cputex", g_cputex}, {"movedmips", g_movedmips}, {"clears", g_clears}, {"samplepos", g_samplepos}, {"quiet", g_quiet}, {"present", g_present}, {"resize", g_resize}, {"persample", g_persample}, {"points", g_points}, {"rateimage", g_rateimage}, {"coarsesurf", g_coarsesurf}, {"zeros", g_zeros},
 #if defined(DM_VK_SPARSE_GEOMETRY) && DM_VK_SPARSE_GEOMETRY
         {"geowait", g_geowait},
 #endif
