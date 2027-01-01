@@ -34,10 +34,6 @@ int plat_mem_read(uint64_t addr, void *out, size_t len) { abort(); }
 nvn_compute_tail nvn_prog_compute_tail(const prog_t *p) { abort(); }
 const char *nvn_sparse_buffer_snapshot(uint64_t a, uint64_t *generation) { abort(); }
 void vka_storage_pool(uint64_t a, char *out, size_t n) { abort(); }
-uint64_t vka_buffer_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off, uint64_t *physical) { abort(); }
-int vka_drv_c2(const vka_bstate *s, int st, int pool, int local, vka_c2_src *from, uint8_t *d) { abort(); }
-void vka_drv_fill_stage(const vka_bstate *s, int st, int bank, int pool, uint8_t *d, int local) { abort(); }
-size_t vka_drv_size(int st, int bank) { abort(); }
 int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) { abort(); }
 uint64_t vka_mem_gen(void) { abort(); }
 uint64_t vka_mem_sink(void) { abort(); }

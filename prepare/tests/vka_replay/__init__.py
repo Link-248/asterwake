@@ -55,8 +55,11 @@ def run_replay(name, *args, sources=(), capture=False, cwd=None, tsan=False):
     return subprocess.run([exe, *args], check=True, env=env, cwd=cwd, timeout=120, **output).stdout
 
 
+texture_sources = (
+    HERE / 'sample_draw.c', VKA / 'vka_bind.c', VKA / "vka_imgmem.c", VKA / "vka_hostmem.c",
+    REPO / 'runtime/gpu/nvn_tex.c', REPO / 'runtime/gpu/nvn_deswizzle.c',
+)
+
+
 def run_texture(*args, capture=False):
-    return run_replay("texture", *args, capture=capture, sources=(
-        HERE / 'sample_draw.c', VKA / "vka_imgmem.c", VKA / "vka_hostmem.c",
-        REPO / 'runtime/gpu/nvn_tex.c', REPO / 'runtime/gpu/nvn_deswizzle.c',
-    ))
+    return run_replay("texture", *args, capture=capture, sources=texture_sources)

@@ -247,11 +247,26 @@ static int integer(void) {
     return 0;
 }
 
+static void local_handles(void) {
+    NVNcommandBuffer c;
+    _Alignas(8) uint8_t bytes[256];
+    h_nvnCommandBufferInitialize(&c, NULL);
+    cmd_new_segment(CB(&c), bytes, sizeof bytes);
+    h_nvnCommandBufferBeginRecording(&c);
+    CB(&c)->tex_base = (1u << 20);
+    CB(&c)->samp_base = (4u << 12);
+    const uint32_t local = 7 | (2u << 20);
+    uint64_t handle = (1ull << 32) | local;
+    p_bind_handles *record = bind_handles(&c, OP_BIND_TEX, 1, 0, 1, &handle);
+    assert(record->stage == (1 | VKA_LOCAL_STAGE) && record->h[0] == vka_direct_handle(local, local + (1u << 20)));
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     if (!strcmp(argv[1], "linear")) linear();
     else if (!strcmp(argv[1], "mirror")) mirror();
     else if (!strcmp(argv[1], "control")) return control();
     else if (!strcmp(argv[1], "clear")) return integer();
+    else if (!strcmp(argv[1], "handles")) local_handles();
     else abort();
 }

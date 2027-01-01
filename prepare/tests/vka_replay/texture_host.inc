@@ -18,6 +18,7 @@ static uint8_t staging[1 << 20];
 static int allow_scratch, fail_scratch;
 static VkDeviceSize scratch_offset;
 int vka_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off, VkDeviceAddress *bda) {
+    if (reading_uniforms) return addr != alias;
     addr_queries++;
     if (addr != addressable || len > addressable_bytes) return 0;
     *buf = (VkBuffer)2;
@@ -26,6 +27,11 @@ int vka_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off, VkDe
     return 1;
 }
 uint64_t vka_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    if (reading_uniforms && physical) {
+        if (buf) *buf = (VkBuffer)2;
+        if (off) *off = addr;
+        return len;
+    }
     if (addr < placed) return 0;
     uint64_t rest = 0x10000 - ((addr - guest_base) & 0xffff);
     return len < rest ? len : rest;
@@ -69,8 +75,9 @@ void vka_after(uint64_t submit, void (*fn)(void *), void *arg) {
 }
 void vka_rp_image_move(void) {}
 uint64_t vka_rp_prep_fence(void) { return prep == UINT64_MAX ? fence : prep; }
-uint64_t vka_scratch_bytes(uint32_t *blocks) { if (blocks) *blocks = 1; return sizeof staging; }
+uint64_t vka_scratch_bytes(uint32_t *blocks) { if (blocks) *blocks = 1; return array_cur ? array_pending + array_capacity : sizeof staging; }
 int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+    if (array_cur) return layer_scratch(n, align, out);
     assert(allow_scratch && n && n <= sizeof staging && align);
     if (fail_scratch || (pages.im && !begin_sparse_upload())) return 0;
     if (pages.im) pages.staged += n;
@@ -86,8 +93,9 @@ VkCommandBuffer vka_up_begin(void) { abort(); }
 VkCommandBuffer vka_up_cur(VkCommandBuffer cb) { return cb; }
 void vka_up_end(void) { abort(); }
 int vka_up_on(void) { return 0; }
-VkCommandBuffer vka_up_next(VkCommandBuffer cb, VkDeviceSize next) { abort(); }
+VkCommandBuffer vka_up_next(VkCommandBuffer cb, VkDeviceSize next) { assert(array_cur); return layer_next(cb, next); }
 VkCommandBuffer vka_up_point(VkCommandBuffer cb) {
+    if (array_cur) return layer_next(cb, 0);
     return pages.fail == COMMAND_FAIL && pages.count == pages.at ? VK_NULL_HANDLE : cb;
 }
 void vka_up_throttle(void) {}

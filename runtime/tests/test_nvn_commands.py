@@ -18,7 +18,7 @@ class Commands(unittest.TestCase):
 
     def test_recording(self):
         gpu = REPO / "runtime/gpu"
-        for case in ("linear", "mirror", "control", "clear"):
+        for case in ("linear", "mirror", "control", "clear", "handles"):
             with self.subTest(case=case):
                 run_replay("commands", case, sources=(gpu / "nvn_tex.c", gpu / "nvn_deswizzle.c"))
 
