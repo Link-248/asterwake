@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The mesh emulation's helper passes (memu_setup.comp, memu_dist.comp): the batch's records, the arena's control words and the arena (vka_memu_abi.h). See vka_memu.c.
 #include "../vka_memu_abi.h"
+#ifndef MEMU_HOST_LAYOUT
 layout(std430, binding = 0) buffer Rec { uint r[]; };
 layout(std430, binding = 1) buffer Ctl { uint ctl[]; };
 layout(std430, binding = 2) buffer Arena { uint a[]; };
 layout(push_constant) uniform P { uint first, n, cap, most; } pc;   // the batch's first record, its records, the arena's words, the words of the largest arena there can be
+#endif
 
 // words arena words aligned to align, or ~0 when the arena has no room (the counter keeps growing past it: the host reads how much the submission wanted)
 uint alloc(uint words, uint align) {
