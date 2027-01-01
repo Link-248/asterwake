@@ -58,7 +58,25 @@ index 791798e9..41494c90 100644
     struct fd_dev_info dev_info;
     const struct fd_dev_info *info;
     uint8_t oq_wfi; /* 0 per query, 1 per primary sysmem pass, 2 per primary pass with predicate ordering */
-+   bool init_sync; /* TU_INIT_SYNC: caches cleared and idle after a command buffer's fixed registers too (A7XX; A8XX only when asked for, untested) */
++   bool init_sync; /* TU_INIT_SYNC: caches cleared and idle after a command buffer's fixed registers too (A7XX; A8XX only when asked for, untested); off once the app uses the zero page */
     bool br_regs; /* TU_BR_REGS: RB registers at 0x8e00-0x8eff are written by BR alone (A7XX) */
     bool spill_wfi; /* TU_SPILL_WFI: wait for idle between draws whose VS spills and draws whose VS does not (Adreno 740) */
+ 
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -587,8 +587,14 @@ kgsl_sparse_vma_init(struct tu_device *dev,
+    if (flags & TU_SPARSE_VMA_REPLAYABLE)
+       req.flags |= KGSL_MEMFLAGS_USE_CPU_MAP;
+ 
++   /* With the kernel's zero page in use the Adreno 740 now and then reads
++    * zeros, or nothing, where there is memory. Clearing the caches more often
++    * made that more frequent.
++    */
+    if (!(flags & TU_SPARSE_VMA_MAP_ZERO))
+       req.flags |= KGSL_MEMFLAGS_VBO_NO_MAP_ZERO;
++   else
++      dev->physical_device->init_sync = false;
+ 
+    req.flags |= kgsl_align_flag(align);
  

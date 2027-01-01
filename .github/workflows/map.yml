@@ -1,0 +1,63 @@
+# The live map of the code and its health: https://link-248.github.io/asterwake/, made by tools/map from main after every push, merged pull requests included.
+# It has no pull request trigger on purpose: only what is on main can publish or reach the secret. Nothing waits for this, and no other workflow depends on it.
+name: map
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: map-${{ github.ref }}
+  cancel-in-progress: true   # only the newest commit matters
+
+jobs:
+  make:
+    name: Make the map
+    runs-on: ubuntu-24.04   # its image has the Android NDK and Chrome
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the trends go five weeks back
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      # The days already counted. Without them they are counted again, so a lost cache only costs time
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: map-history.json
+          key: map-history-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: map-history-
+      - name: Make the page and open it in Chrome at four widths
+        env:
+          MAP_PRIVATE_WORDS: ${{ secrets.MAP_PRIVATE_WORDS }}
+        run: python tools/map/make.py --out site --history map-history.json
+      - name: Stop if anything private is in it
+        env:
+          MAP_PRIVATE_WORDS: ${{ secrets.MAP_PRIVATE_WORDS }}
+        run: python tools/map/private.py site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  publish:
+    name: Publish
+    needs: make
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write      # to publish the page
+      id-token: write   # to prove to Pages which workflow it comes from
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
