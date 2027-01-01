@@ -1,9 +1,9 @@
-package dev.nxnative.android;
+package dev.nxnative.android.library;
 
 import java.util.Arrays;
 
-/** SampleQueue on the JVM, driven by app/tests/test_android_samplequeue.py: every rule below is checked in place, "ok" on the last line when all hold, an AssertionError otherwise */
-public final class SampleQueueJvmTest {
+/** SampleQueue on the desktop launcher: every rule below is checked in place, "ok" on the last line when all hold, an AssertionError otherwise */
+public final class SampleQueueTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
     public static void main(String[] a) {

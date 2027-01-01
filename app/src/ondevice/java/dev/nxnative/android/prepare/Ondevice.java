@@ -1453,7 +1453,7 @@ public final class Ondevice {
             // (also one that ended while Home was closed and whose shaders an app update has made old since: playable)
             if (job != null && (job.gpuPhase() || !alive) && !addedKey(job).equals(Prefs.open(a, "ondevice").getString("added", "")) && (ready || playable(job))) addGame(job);
             boolean was = view.getVisibility() == View.VISIBLE;
-            if (job == null || onGameCard(job, ready, alive)) { keepScreen(false); view.setVisibility(View.GONE); placedFor = null; needSeen = null; needBase = false; closeSheet(); if (was) a.refresh(); return; }
+            if (job == null || PreparationActions.onGameCard(a, job, ready, alive)) { keepScreen(false); view.setVisibility(View.GONE); placedFor = null; needSeen = null; needBase = false; closeSheet(); if (was) a.refresh(); return; }
             view.setVisibility(View.VISIBLE);
             // The list puts this card where its game's card would be. When the card switches to another game's job, the list has to be rebuilt too.
             // That happens after an APK update: the card first shows another game's finished job, then a background shader update takes it over,
@@ -1582,30 +1582,8 @@ public final class Ondevice {
             show();
             startService(j);
         }
-        /** The list's card of this job's game with its pack; for a job of program n &gt; 0 (prepareProgram) the dump's card, whose edition switch plays that pack (Edition.forPlay) */
-        Game listedGame(Job j) {
-            for (Game g : Game.load(a)) if (GameList.samePath(g.gameDir, j.dump().getPath()) && (j.program() > 0 || GameList.samePath(g.packDir, j.pack().getPath()))) return g;
-            return null;
-        }
-
-        /** Whether the list has this job's game with its pack (listedGame) */
+        Game listedGame(Job j) { return PreparationActions.listedGame(a, j); }
         boolean listed(Job j) { return listedGame(j) != null; }
-
-        private boolean onGameCard(Job j, boolean ready, boolean alive) {
-            if (ready && !j.gpuPhase()) return listed(j) || relinked(j);
-            return !alive && j.lostPack() && listed(j);
-        }
-
-        /** A relink can keep the playable pack while the finished job still names the old file.
-         * Editions, repairs and work in progress still need the original source match. */
-        private boolean relinked(Job j) {
-            if (j.program() != 0 || !"done".equals(j.state()) || j.version() < 0) return false;
-            for (Game g : Game.load(a)) {
-                if (!g.titleId.equalsIgnoreCase(j.titleId()) || !GameList.samePath(g.packDir, j.pack().getPath())) continue;
-                if (GameList.version(Game.key(g)) == j.version() && Game.ready(g)) return true;
-            }
-            return false;
-        }
 
         /** The finished job's game into the list (its dump and pack); a picked pack folder (Folders) follows to the new pack */
         void addGame(Job j) {
@@ -1616,7 +1594,7 @@ public final class Ondevice {
                 if (c != null && Edition.offered(c)) android.widget.Toast.makeText(a, Tx.s(R.string.groups_ready_to_play) + " · " + Edition.name(c), android.widget.Toast.LENGTH_LONG).show();
                 return;
             }
-            if (listed(j) || !j.dump().exists() && relinked(j)) return;   // a late receipt must not restore a missing file
+            if (listed(j) || !j.dump().exists() && PreparationActions.relinked(a, j)) return;   // a late receipt must not restore a missing file
             Pack p;
             try { p = Pack.read(j.pack()); } catch (IOException e) { return; }
             if (p.simulated) return;
@@ -1753,17 +1731,15 @@ public final class Ondevice {
         }
 
         private void resumeChecked(Found f, Job paused) {
-            if (paused.file.equals(f.existing) && paused.version() == f.r.version && paused.titleId().equals(f.r.titleId)) try {
-                Job j = Job.read(f.existing);
-                if (j.sameRequest(paused) && "paused".equals(j.state()) && ("user".equals(j.reason()) || j.gpuUserPaused())) {
-                    String path = j.file.getPath();
-                    if (PrepareLine.queued(a).contains(path) || path.equals(PrepareLine.active(a)) && alive()) return;
-                    select(j);
-                    show();
-                    startService(j);
-                    return;
-                }
-            } catch (IOException e) { /* the check outlived the job */ }
+            Job j = PreparationActions.resume(paused, f.existing, f.r.version, f.r.titleId);
+            if (j != null) {
+                String path = j.file.getPath();
+                if (PrepareLine.queued(a).contains(path) || path.equals(PrepareLine.active(a)) && alive()) return;
+                select(j);
+                show();
+                startService(j);
+                return;
+            }
             a.refresh();
         }
 

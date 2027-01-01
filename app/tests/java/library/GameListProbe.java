@@ -33,7 +33,7 @@ public final class GameListProbe {
         n++;
     }
 
-    static final String FIX_TID = "0100000000AB0000";
+    public static final String FIX_TID = "0100000000AB0000";
 
     public static void write(File f, byte[] b) throws IOException {
         f.getParentFile().mkdirs();
@@ -69,7 +69,7 @@ public final class GameListProbe {
     }
 
     /** A dump folder: base (main seed 1, sdk seed 3) and update 65536 (main updMain, sdk seed 3), each with a RomFS file */
-    static File dump(File d, int updMain) throws IOException {
+    public static File dump(File d, int updMain) throws IOException {
         write(new File(d, "base/exefs/main"), nso(1, 4096));
         write(new File(d, "base/exefs/sdk"), nso(3, 4096));
         write(new File(d, "base/exefs/main.npdm"), npdm(FIX_TID));
@@ -436,7 +436,7 @@ public final class GameListProbe {
         }
     }
 
-    static void profiles() {
+    public static void profiles() {
         BuildConfig.NX_PROFILES = FIX_TID + "\tFixture\t0\tunknown\t65536 main=" + id(2) + " sdk=" + id(3)
                 + "\n040074A01BF12000\tDonkey Kong Bananza\t0\tunknown\t458752 main=e25c90c1c136638885659fd55bf8a03b sdk=18265daea2105b31f25346adfbbd09b5\t\t\t\t\t\tSystem/RegionLangMask.txt|4|main"
                 + "\n" + FIX2 + "\tFixture Two\t0\tunknown\t0 @1.8.0 main=" + id(11) + " sdk=" + id(3)
@@ -840,9 +840,9 @@ public final class GameListProbe {
     }
 
     /** A shader library of this version, scan 123456abcdef, with n empty entries (dmsh_vk_header) */
-    static byte[] library(String tid, int n) { return library(tid, n, "c0ffee000001", "abc123abc123"); }
+    public static byte[] library(String tid, int n) { return library(tid, n, "c0ffee000001", "abc123abc123"); }
 
-    static byte[] library(String tid, int n, String chain, String abi) {
+    public static byte[] library(String tid, int n, String chain, String abi) {
         int end = 128 + 64 * n;
         java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(end + 16 + 24).order(java.nio.ByteOrder.LITTLE_ENDIAN);   // n entries of one module, which is 20 bytes of the blob
         b.putInt(0, ShaderLibs.MAGIC).putInt(4, ShaderLibs.VERSION).putInt(72, n).putInt(76, 128).putInt(84, end).putInt(88, 1).putInt(92, end).putLong(96, end + 16).putLong(104, 24);

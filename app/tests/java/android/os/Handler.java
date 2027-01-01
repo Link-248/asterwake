@@ -14,6 +14,7 @@ public class Handler {
     public boolean postDelayed(Runnable r, long ms) {
         return tasks.add(new Task(this, r, SystemClock.uptimeMillis() + ms, order.getAndIncrement()));
     }
+    public boolean hasCallbacks(Runnable r) { return tasks.stream().anyMatch(t -> t.owner == this && t.action == r); }
     public void removeCallbacks(Runnable r) { tasks.removeIf(t -> t.owner == this && t.action == r); }
     public void removeCallbacksAndMessages(Object token) { tasks.removeIf(t -> t.owner == this); }
     static long next() { Task t = tasks.peek(); return t == null ? Long.MAX_VALUE : t.due; }

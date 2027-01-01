@@ -9,7 +9,7 @@ import java.util.List;
 import static dev.nxnative.android.library.GameListProbe.*;
 
 public class FrontendTest {
-    static File made(File dir, String id, String version, int sdk) throws Exception {
+    public static File made(File dir, String id, String version, int sdk) throws Exception {
         pack(dir, id, version, "main=" + id(2), "sdk=" + id(sdk));
         write(new File(dir, "shaders/v-c0ffee000001/dmsh_vk.lib"), library(id, 3));
         for (String m : List.of("main", "sdk")) {

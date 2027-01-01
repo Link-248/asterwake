@@ -19,7 +19,7 @@ import java.util.Set;
  * this APK, {@link #SKIP_MS}); an interrupted check (Play, the app closed or killed) resumes from what it translated (shader_sample.py) but waits {@link #BACKOFF_MS} after the
  * interruption ({@link #interruptedAt}, {@link #backoffLeft}); the line meanwhile starts the next pack that is ready ({@link #startNext(java.util.function.Predicate)}).
  * <p>
- * Keys are opaque strings (Ondevice uses the pack folder's path). No Android classes: SampleQueueJvmTest (app/tests/test_android_samplequeue.py) runs it on the JVM.
+ * Keys are opaque strings (Ondevice uses the pack folder's path). No Android classes: SampleQueueTest runs it on the JVM.
  */
 public final class SampleQueue {
     /** A check that cannot start (the service did not run it, not for the lock) this many times is given up for this process */
