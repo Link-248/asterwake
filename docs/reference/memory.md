@@ -1061,6 +1061,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Cause** `later_copy` can run out of room in its own blocks or fail to make a mapped block. The old warning came after both paths had returned the same result. The game may overwrite the original data before the draw runs.
 - **Check** Read the reason on the first warning. `no block fits` gives the aligned request after all 16 blocks of 4 MiB were tried. `could not make a mapped block` points to `vka_mem_mapped`. Only a failure logs, once. `test_later_buffer_failure` checks both paths.
 
+### Two compilers reserve the same shader constants (Android)
+
+- **Symptom:** concurrent builds of pipelines with a common stage use more static uniform storage than the shaders in the table. One duplicate can push the next allocation into another 4 MiB block.
+- **Cause:** both compilers can miss the same shader before either publishes it. Each reserved a span for the shader's c1 bytes in `make_new`. The second result to reach `sh_settle` was discarded. Its span in the static buffer could never be reused.
+- **Fix:** `vka_shader.c` reserves and fills the uniform span only for the entry that wins the key, under the existing table lock and before another build can see it. The descriptor still names the same constants at the device's uniform buffer alignment. All RAM saver levels use this path.
+- **Check:** `test_shader_constant_storage_has_a_single_owner` in `runtime/tests/test_vka_texture_replay.py` interleaves two builds with room for one span, checks the published bytes and allocation count, and tries a private parent and a failed allocation.
+
 ### A small shader constant takes another static buffer (Android)
 
 - **Symptom:** Static Vulkan memory grows by 4 MiB for a small allocation just after a buffer that took its whole block.

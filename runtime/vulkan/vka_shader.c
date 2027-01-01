@@ -294,9 +294,8 @@ uint64_t vka_shader_lib_id(void) {
 // ---------- Static memory: buffers that live as long as the process ----------
 typedef struct { VkBuffer buf; VkDeviceMemory mem; uint8_t *ptr; VkDeviceSize size, used; } stblk;
 static stblk g_st;
-int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+static int static_locked(VkDeviceSize n, VkDeviceSize align, vka_span *out) {   // caller holds g_mu
     if (!align) align = 16;
-    pthread_mutex_lock(&g_mu);
     VkDeviceSize o = (g_st.used + align - 1) / align * align;
     if (!g_st.buf || o + n > g_st.size) {
         stblk b = {0}; b.size = n > (4u << 20) ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : 4u << 20;
@@ -314,15 +313,19 @@ int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
         if (!p) {
             if (created) vk.vkDestroyBuffer(V.dev, b.buf, NULL);
             if (allocated) vk.vkFreeMemory(V.dev, b.mem, NULL);
-            pthread_mutex_unlock(&g_mu);
             VRED("static block of %llu bytes not allocated", (unsigned long long)b.size);
             return 0;
         }
         *out = (vka_span){b.buf, p, 0};
         if (n < b.size) { b.ptr = p; b.used = n; g_st = b; }   // a full buffer leaves the previous tail available
     } else { g_st.used = o + n; *out = (vka_span){g_st.buf, g_st.ptr + o, o}; }
-    pthread_mutex_unlock(&g_mu);
     return 1;
+}
+int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+    pthread_mutex_lock(&g_mu);
+    int ok = static_locked(n, align, out);
+    pthread_mutex_unlock(&g_mu);
+    return ok;
 }
 
 // ---------- Physical pointers without 64-bit integers (vka_spv_i64_ptr), on a device that reports no shaderInt64 ----------
@@ -616,8 +619,7 @@ VkShaderModule vka_shader_pfb_pick(VkShaderModule m, int a2c, int alpha_func, in
 }
 
 // ---------- Shaders by key ----------
-// By key and library; a shader of the run-time layer by key and entry hash under g_ly_tag instead: it keeps its own copy of the entry (vka_shlib_extract), so a new layer
-// whose entry for the key is byte for byte the same finds the same shader (its modules and pipelines are not made again) and the replaced layer's mapping can go
+// A layer shader owns its entry (vka_shlib_extract). Key and entry hash under g_ly_tag let a replacement layer reuse the shader after unmapping the old layer.
 typedef struct { uint64_t key; vka_shader *sh; const vka_shlib *lib; uint64_t ch; } shent;
 static shent *g_sh; static size_t g_shcap, g_shn;
 static const vka_shlib g_ly_tag;   // (never read: the layer's shaders' lib in the table)
@@ -1402,6 +1404,10 @@ void vka_shader_unpin(vka_shader *const *sh, int n) {
     pthread_mutex_unlock(&g_mu);
 }
 // A new shader of key from L (not in the table yet)
+static void shader_failed(vka_shader *s, const char *why) {
+    s->bad = 1;
+    static _Atomic int n; if (atomic_fetch_add(&n, 1) < 64) VRED("shader %016llx (%s): %s; its draws are skipped", (unsigned long long)s->key, s->e ? stage_name(s->e->stage) : "?", why);
+}
 static vka_shader *make_new(const vka_shlib *L, uint64_t key, int private_parent) {
     const dmsh_vk_entry *e = vka_shlib_find(L, key);
     const dmsh_vk_bind *binds = e ? vka_shlib_binds(L, e) : NULL;
@@ -1423,8 +1429,7 @@ static vka_shader *make_new(const vka_shlib *L, uint64_t key, int private_parent
         const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
         if (!why && !m) why = "no base module";
         memset(s->fcomp, 0xf, sizeof s->fcomp);
-        // No module yet for a task / mesh shader drawn through compute (converted at first draw, with the same binding records), nor, with modules given back after
-        // their builds (rel_on), for any shader: its first pipeline build makes it (vka_shader_module), so a shader that is resolved and never built holds none
+        // Defer modules until a pipeline build under rel_on, or until task or mesh conversion at first draw.
         int deferred = (private_parent && e->stage == DMSH_VK_STAGE_CS) || (V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) || rel_on();
         if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module_(V.dev, L, e, m, key, &why, err, sizeof err,
             e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, mixed ? legacy : NULL, vin, s, deferred);
@@ -1435,15 +1440,8 @@ static vka_shader *make_new(const vka_shlib *L, uint64_t key, int private_parent
             else if (s->gs_fx < 0) VRED("geometry shader %016llx: memory writes not put under a claim (%s): drawn as it is, its writes repeated by the device's runs of each primitive", (unsigned long long)key, e2);
             else if (s->gs_fx) VLOGQ(shader, "geometry shader %016llx: %d memory writes, made by one run per primitive (a claim word per primitive at set 0 binding %d)", (unsigned long long)key, s->gs_fx, VKA_GS_CLAIM_BINDING);
         }
-        if (!why && !private_parent && e->c1_len) {   // the c1 bytes: a uniform buffer of their own, made once
-            if (vka_static(e->c1_len, V.ub_align, &s->c1)) { memcpy(s->c1.ptr, vka_shlib_c1(L, e), e->c1_len); s->c1_len = e->c1_len; }
-            else why = "no static memory for its c1 bytes";
-        }
     }
-    if (why) {
-        s->bad = 1;
-        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 64) VRED("shader %016llx (%s): %s; its draws are skipped", (unsigned long long)key, e ? stage_name(e->stage) : "?", why);
-    }
+    if (why) shader_failed(s, why);
     return s;
 }
 vka_shader *vka_shader_loaded(uint64_t key) {
@@ -1481,8 +1479,15 @@ static vka_shader *sh_settle(uint64_t key, const vka_shlib *tag, uint64_t ch, vk
     if (h) {
         if (s->mods[0]) vk.vkDestroyShaderModule(V.dev, s->mods[0], NULL);
         free(s); s = h->sh; if (own) { vka_shlib_close(own); free(own); }
+    } else {
+        // Static uniform spans cannot be returned. Only the winner reserves its constants, before publication.
+        if (!s->bad && s->e->c1_len) {
+            uint32_t n = s->e->c1_len;
+            if (static_locked(n, V.ub_align, &s->c1)) { memcpy(s->c1.ptr, vka_shlib_c1(s->lib, s->e), n); s->c1_len = n; }
+            else shader_failed(s, "no static memory for its c1 bytes");
+        }
+        sh_put(key, tag, ch, s);
     }
-    else sh_put(key, tag, ch, s);
     pthread_mutex_unlock(&g_mu);
     return s->bad ? NULL : s;
 }
@@ -1528,14 +1533,9 @@ static const vka_shlib *pw_library(vka_lyh **held) {
     *held = vka_ly_get(&g_ly);
     return *held ? (*held)->obj : NULL;
 }
-// A key the prepared library lacks is NULL here, as layer_make's is for the layer: vka_shader_by_key then asks the layer, and a key neither has counts as
-// incompatible in the prewarm's summary. vka_shader_make on such a key recorded a bad shader and printed "not in the shader library; its draws are skipped" for
-// every shader the prewarm list takes from the layer (Ocarina of Time on a kept library: the first 64 at every launch, each then made from the layer; no draw skipped)
-// A sampled keep plays the layer's entry of a stage where it differs from the kept library's (vka_prog_shaders, vka_kept_layer_wins), another shader object than the kept
-// entry's. The prewarm takes that one too, so its pipelines are made with the others before play: it used to make the kept entry's, and each differing shader's
-// pipelines were compiled at its first draw (0.3.45-aw36, Ocarina of Time's rewritten raw-load vertex shaders: 5 to 7 pipelines and 3 to 9 s in one frame in Castle Town).
-// NULL = the kept library's shader is the one played (no sampled keep, the layer lacks the key or has the same bytes), or the layer's was refused.
-// Not covered: a program that lacks a stage in the kept library takes every stage the layer has, also of the same bytes; a prewarm record is resolved a key at a time
+// A missing key returns NULL so prewarm can try the layer without caching a failed shader. With a sampled keep,
+// prewarm must choose the same changed entry as vka_prog_shaders or its first draw compiles again. It resolves
+// one key at a time, so cannot predict a whole program switching to the layer for a missing stage.
 static int pw_layer_differs(const vka_shlib *layer, const dmsh_vk_entry *e, const dmsh_vk_entry *main_entry) {
     return vka_kept_layer_wins(g_kept, 0, 1, vka_shlib_entry_hash(layer, e) == vka_shlib_entry_hash(&g_lib, main_entry));
 }

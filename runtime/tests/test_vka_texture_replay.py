@@ -1572,13 +1572,12 @@ int main(void) {
     def test_mip_copy_after_shared_block_fault(self):
         run_texture("mip_exclusive")
 
-    def test_failed_static_block_releases_only_acquired_resources(self):
-        # The write bitmap shares static blocks with shader constants. A failed
-        # growth must leave the old block usable and release the partial one.
+    @staticmethod
+    def static_source():
         shader = (DM / "runtime/vulkan/vka_shader.c").read_text()
         block = shader[shader.index("// ---------- Static memory:"):
                        shader.index("// ---------- Physical pointers")]
-        run_fixture(r"""
+        return r"""
 #include <assert.h>
 #include <pthread.h>
 #include <vulkan/vulkan_core.h>
@@ -1608,7 +1607,7 @@ static VkResult map(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize n
 }
 static void destroy(VkDevice d, VkBuffer b, const VkAllocationCallbacks *a) { assert(buffers == 2); --buffers; }
 static void release(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) { assert(allocations == 2); --allocations; }
-static struct { VkDevice dev; } V;
+static struct { VkDevice dev; int memu, ub_align; } V;
 static struct {
     PFN_vkCreateBuffer vkCreateBuffer;
     PFN_vkGetBufferMemoryRequirements vkGetBufferMemoryRequirements;
@@ -1617,8 +1616,14 @@ static struct {
     PFN_vkMapMemory vkMapMemory;
     PFN_vkDestroyBuffer vkDestroyBuffer;
     PFN_vkFreeMemory vkFreeMemory;
+    PFN_vkDestroyShaderModule vkDestroyShaderModule;
 } vk = {create, req, alloc, attach, map, destroy, release};
-""" + block + r"""
+""" + block
+
+    def test_failed_static_block_releases_only_acquired_resources(self):
+        # The write bitmap shares static blocks with shader constants. A failed
+        # growth must leave the old block usable and release the partial one.
+        run_fixture(self.static_source() + r"""
 int main(void) {
     vka_span span;
     assert(vka_static(16, 16, &span) && span.ptr == data);
@@ -1634,6 +1639,61 @@ int main(void) {
     // A buffer used in full has no room for the next shader constant.
     assert(vka_static(16, 32, &span) && span.buf == first && span.off == 96);
     assert(buffers == 2 && allocations == 2);
+}
+""")
+
+    def test_shader_constant_storage_has_a_single_owner(self):
+        shader = (DM / "runtime/vulkan/vka_shader.c").read_text()
+        table = shader[shader.index("typedef struct { uint64_t key; vka_shader *sh;"):
+                       shader.index("static const char *stage_name(")]
+        build = shader[shader.index("// A new shader of key"):shader.index("vka_shader *vka_shader_loaded(")]
+        settle = shader[shader.index("static vka_shader *sh_settle("):shader.index("// A shader of the run-time layer LY")]
+        run_fixture(self.static_source() + r"""
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include "vka_shlib.h"
+typedef struct {
+    const dmsh_vk_entry *e; const dmsh_vk_bind *b; const vka_shlib *lib;
+    uint64_t key, chash; VkShaderModule mods[1]; int bad, gs_fx; uint8_t fcomp[8];
+    vka_span c1; uint32_t c1_len;
+} vka_shader;
+uint32_t vka_vs_base, vka_importing;
+#define vka_needs_names(...) 0
+#define vka_texel_bindings(...) 0
+#define vka_shlib_entry_hash(...) 1
+#define vka_shlib_find(L,k) ((L)->ent)
+#define vka_shlib_module(L,...) ((L)->mod)
+#define vka_shlib_close(...) abort()
+#define refusal(e) NULL
+#define rel_on() 1
+#define spv_module_(...) VK_NULL_HANDLE
+#define VKA_ENV(k,d) (d)
+#define gs_words(...) 0
+#define VLOGQ(...) ((void)0)
+""" + table + build + settle + r"""
+int main(void) {
+    dmsh_vk_entry e = {.key = 7, .stage = DMSH_VK_STAGE_VS, .c1_len = 16};
+    dmsh_vk_module module = {0}; dmsh_vk_bind bind = {0};
+    uint8_t constants[16] = {8, 6, 7, 5}, tail[16] = {0};
+    vka_shlib lib = {.ent = &e, .bind = &bind, .mod = &module, .blob = constants};
+    g_st = (stblk){.buf = (VkBuffer)(uintptr_t)1, .ptr = tail, .size = sizeof tail};
+    // Two misses before publication. Only the second compiler wins the key.
+    vka_shader *a = make_new(&lib, 7, 0), *b = make_new(&lib, 7, 0);
+    assert(sh_settle(7, &lib, 0, b, NULL) == b);
+    assert(sh_settle(7, &lib, 0, a, NULL) == b);
+    assert(vka_shader_make(&lib, 7) == b && g_shn == 1);
+    assert(b->c1_len == sizeof constants && !memcmp(b->c1.ptr, constants, sizeof constants));
+    assert(!allocations && !buffers && b->c1.ptr == tail);
+    // A private parent never publishes a game uniform buffer. A failed growth
+    // still caches the failure and cannot overwrite the published constants.
+    vka_shader *private = make_new(&lib, 7, 1);
+    assert(private && !private->c1_len && !allocations);
+    free(private);
+    dmsh_vk_entry e2 = e; e2.key = 8; lib.ent = &e2; fail = 1;
+    assert(!vka_shader_make(&lib, 8) && g_shn == 2);
+    assert(!vka_shader_make(&lib, 8) && g_shn == 2 && !memcmp(tail, constants, sizeof tail));
+    free(sh_find(8, &lib, 0)->sh); free(b); free(g_sh);
 }
 """)
 
