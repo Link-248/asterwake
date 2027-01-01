@@ -67,16 +67,16 @@ class OutputBindings(unittest.TestCase):
 #undef VRED
 #define VRED(...) abort()
 #include "vulkan/vka_fixed.c"
-#include "vulkan/vka_draw_rules.h"
+#include "vulkan/vka_drawstate.c"
+
+struct r_state R = {.ncolor = 4};
 
 static void check(unsigned outputs, unsigned channels, unsigned components, unsigned expected) {
-    struct r_state R = {.ncolor = 4};
     static vka_dstate state;
     vka_dstate *d = &state;
     dmsh_vk_entry entry = {.fout_mask = outputs};
     vka_shader shader = {.e = &entry}, *fs = &shader;
-    vka_gkey k = {0};
-    int variant = 0;
+    draw_ctx x = {.d = d, .fs = fs};
     d->chmask.mask = channels;
     d->color.blend_en = 15;
     for (unsigned i = 0; i < 4; i++) {
@@ -88,16 +88,11 @@ static void check(unsigned outputs, unsigned channels, unsigned components, unsi
             .eq_rgb = NVN_BLEND_EQUATION_ADD, .eq_a = NVN_BLEND_EQUATION_ADD,
         };
     }
-    for (unsigned i = 0; i < R.ncolor; i++) {
-        k.cfmt[i] = R.cf[i];
-        draw_output out = draw_target(fs, variant, i, R.ckind[i], channels, d->color.blend_en);
-        k.att[i].mask = out.mask;
-        k.att[i].en = out.blend;
-    }
+    draw_colours(&x);
     for (unsigned i = 0; i < 4; i++) {
-        assert(k.cfmt[i] == R.cf[i]);
-        assert(k.att[i].mask == ((expected >> (4 * i)) & 15));
-        assert(k.att[i].en == ((outputs >> i) & 1));
+        assert(x.k.cfmt[i] == R.cf[i]);
+        assert(x.k.att[i].mask == ((expected >> (4 * i)) & 15));
+        assert(x.k.att[i].en == ((outputs >> i) & 1));
     }
 }
 
@@ -113,6 +108,9 @@ int main(void) {
 
     def test_draw_decisions(self):
         run_replay('draw_rules')
+
+    def test_instance_run_and_later_list(self):
+        run_replay('draw_runs')
 
     def test_cpu_rewrites_a_handle_between_recording_and_replay(self):
         replay_source(deferred_bind_fixture() + r"""

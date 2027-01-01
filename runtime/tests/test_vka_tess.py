@@ -92,9 +92,12 @@ static uint8_t *cmd_alloc(NVNcommandBuffer *c, size_t size) {
         source += section(draw, 'int vka_state_op(', '    case OP_SET_TEX_POOL:')
         source += section(draw, '    case OP_BIND_STATE:', '    case OP_BIND_VATTR:')
         source += '    } return 1; }\n'
-        source += 'static uint32_t multisample(vka_gkey *out, const vka_dstate *d) { vka_gkey k = *out;\n'
-        source += section(draw, '    k.raster_flags = d->raster.flags |', '    if (d->color.logic_op !=')
-        source += '    *out = k; return mask_state; }\n'
+        source += r'''
+#include "vulkan/vka_draw_samples.h"
+static uint32_t multisample(vka_gkey *k, const vka_dstate *d) {
+    return draw_sample_key(k, d, V.discard_rect, V.depth_clamp, V.sample_shading, V.sample_mask_dyn);
+}
+'''
         source += section(hle, 'NVN(nvnCommandBufferSetPatchSize,', '\n') + '\n'
         source += 'static void replay(vka_dstate *d, const void *a, unsigned op) { switch (op) {\n'
         source += section(draw, 'case OP_PATCH_SIZE:', '\n') + '\ndefault: assert(0); } }\n'

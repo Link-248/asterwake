@@ -387,7 +387,7 @@ static int patch_draw_ok(const vka_dstate *d, vka_shader *const sh[], int indexe
     return 1;
 }
 
-int draw_start(draw_ctx *x) {
+static int draw_start(draw_ctx *x) {
     vka_dstate *d = x->d;
     const p_set_rt *rt = x->rt;
     int has_rt = x->has_rt;
@@ -396,7 +396,7 @@ int draw_start(draw_ctx *x) {
     const p_draw *dw = x->dw;
     const p_draw_idx *di = x->di;
     if (!g_draw_cb || vka_hung() || !draws_on() || !statics()) { DRAW_COUNT_AS(1597, VKS_STATE, VKS_N, NULL); return 0; }
-    if (draw_fast_join(x)) {   // DM_VK_INSTANCE: the run's next object, no walk
+    if (g_inst_on && draw_fast_join(x)) {   // DM_VK_INSTANCE: the run's next object, no walk
         if (VKA_ENV("DM_VK_SHADER_STATS", 0) && g_ss_last >= 0) { ss_ent *e = &g_ss[g_ss_last]; e->draws++; e->joined++; e->inst++; e->verts += di->count > 0 ? di->count : 0; ss_tick(); }
         return 0;
     }
@@ -444,7 +444,7 @@ static int draw_emulated_stages(draw_ctx *x) {
 // An NVN2 mesh draw (nvnCommandBufferDrawMeshTasks, hle_nvn.c): the task (optional) and mesh shaders of one program, the fragment stage's shader, in a mesh pipeline
 // (vka_pso.c pstate_fill) drawn with vkCmdDrawMeshTasksEXT: no vertex input, primitive type or index buffer
 
-int draw_mesh_stages(draw_ctx *x) {
+static __attribute__((noinline)) int draw_mesh_stages(draw_ctx *x) {
     vka_dstate *d = x->d;
     const p_set_rt *rt = x->rt;
     int has_rt = x->has_rt;
@@ -490,7 +490,7 @@ int draw_mesh_stages(draw_ctx *x) {
     return !V.memu || draw_emulated_stages(x);
 }
 
-int draw_vertex_stages(draw_ctx *x) {
+static int draw_vertex_stages(draw_ctx *x) {
     vka_dstate *d = x->d;
     const p_set_rt *rt = x->rt;
     int has_rt = x->has_rt;
@@ -536,7 +536,7 @@ int draw_vertex_stages(draw_ctx *x) {
     return 1;
 }
 
-int draw_primitive(draw_ctx *x) {
+static int draw_primitive(draw_ctx *x) {
     vka_dstate *d = x->d;
     const p_set_rt *rt = x->rt;
     int has_rt = x->has_rt;
@@ -585,7 +585,7 @@ int draw_primitive(draw_ctx *x) {
     return 1;
 }
 
-int draw_source(draw_ctx *x) {
+static int draw_source(draw_ctx *x) {
     vka_dstate *d = x->d;
     const p_set_rt *rt = x->rt;
     int has_rt = x->has_rt;
@@ -635,5 +635,11 @@ int draw_source(draw_ctx *x) {
         ss_tick();
     }
     return 1;
+}
+
+int draw_prepare(draw_ctx *x) {
+    if (!draw_start(x)) return 0;
+    if (!(x->mesh ? draw_mesh_stages(x) : draw_vertex_stages(x))) return 0;
+    return draw_primitive(x) && draw_source(x);
 }
 #endif
