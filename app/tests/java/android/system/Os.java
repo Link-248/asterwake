@@ -4,6 +4,7 @@ import java.io.FileDescriptor;
 import java.util.concurrent.*;
 
 public class Os {
+    public static StructStat fstat(FileDescriptor fd) { return new StructStat(); }
     public static int fail, error, open;
     public static FileDescriptor open(String name, int flags, int mode) throws ErrnoException {
         if (fail == 1) throw new ErrnoException(error);

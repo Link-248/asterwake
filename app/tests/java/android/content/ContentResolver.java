@@ -8,6 +8,10 @@ import java.util.*;
 
 /** A tree of documents with independent reported lengths, provider errors and streams. */
 public class ContentResolver {
+    public android.os.ParcelFileDescriptor openFileDescriptor(Uri uri, String mode) throws FileNotFoundException {
+        if (!"r".equals(mode) || !files.containsKey(uri.toString())) throw new FileNotFoundException(uri.toString());
+        return new android.os.ParcelFileDescriptor();
+    }
     public record Entry(String id, String name, String mime, Long bytes) {}
     public final Map<String,List<Entry>> children = new HashMap<>();
     public final Map<String,byte[]> files = new HashMap<>();
