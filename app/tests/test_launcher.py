@@ -1,0 +1,63 @@
+"""Compile the launcher once with the SDK, then run each subject in a fresh JVM."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+HERE = Path(__file__).resolve().parent
+SRC = HERE.parent / 'src'
+JAVA = HERE / 'java'
+RES = SRC / 'main/res'
+SDK = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT', '')) / 'platforms/android-36/android.jar'
+
+
+def resources(out):
+    """Assign distinct IDs from the default resources without running Gradle."""
+    groups = {'string': ['app_name']}   # supplied by Gradle
+    for file in sorted((RES / 'values').glob('*.xml')):
+        for row in ET.parse(file).getroot():
+            kind = 'array' if row.tag == 'string-array' else row.tag
+            groups.setdefault(kind, []).append(row.attrib['name'].replace('.', '_'))
+    for folder in sorted(RES.glob('drawable*')) + [RES / 'font']:
+        groups.setdefault(folder.name.split('-')[0], []).extend(sorted(f.stem for f in folder.glob('*.*')))
+    with (out / 'R.java').open('w', encoding='utf-8') as f:
+        print('package dev.nxnative.android; public final class R {', file=f)
+        index = 0
+        for kind, names in groups.items():
+            print('public static final class', kind, '{', file=f)
+            for name in sorted(set(names)):
+                index += 1
+                print(f'public static final int {name} = {index};', file=f)
+            print('}', file=f)
+        print('}', file=f)
+
+
+def compile_launcher(out):
+    resources(out)
+    sources = [p for tree in ('main', 'ondevice') for p in (SRC / tree / 'java').rglob('*.java')]
+    javac = ['javac', '-J-XX:ActiveProcessorCount=2', '-encoding', 'UTF-8', '-d', out]
+    subprocess.run([*javac, '-cp', SDK, out / 'R.java', JAVA / 'BuildConfig.java', *sources], check=True)
+    classpath = os.pathsep.join(map(str, (out, SDK)))
+    tests = sorted(JAVA.rglob('*Test.java'))
+    subprocess.run([*javac, '-cp', classpath, *JAVA.glob('android/**/*.java'), *tests], check=True)
+    return classpath, tests
+
+
+class Launcher(unittest.TestCase):
+    def test_launcher(self):
+        with tempfile.TemporaryDirectory() as folder:
+            classpath, tests = compile_launcher(Path(folder))
+            for test in tests:
+                name = '.'.join(test.relative_to(JAVA).with_suffix('').parts)
+                with self.subTest(name=name), tempfile.TemporaryDirectory() as work:
+                    subprocess.run(['java', '-ea', '-Duser.language=en', '-Duser.country=US', '-cp', classpath,
+                                    'dev.nxnative.android.' + name], cwd=work, check=True, timeout=30)
+
+    def test_hold_translations(self):
+        for file in RES.glob('values*/strings.xml'):
+            names = {row.get('name') for row in ET.parse(file).getroot()}
+            if 'boot_hold_title' in names:
+                for key in ('step_recorded', 'step_compute', 'finishing', 'start_now'):
+                    self.assertIn('boot_hold_' + key, names, file)
