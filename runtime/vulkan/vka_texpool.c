@@ -412,24 +412,6 @@ VkSampler vka_samp_default(void) {
 
 static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSwizzle)(n + 1) : VK_COMPONENT_SWIZZLE_IDENTITY; }   // NVN ZERO ONE R G B A = Vulkan's minus 1
 
-// A mip-chain pass may sample level n-1 through a view of all levels while
-// writing level n. Exclude the attached level only for overlapping layers.
-// A 3D sampler sees every slice of its mip.
-static inline uint32_t feedback_levels(const vka_img *im, uint32_t l0, uint32_t nl, uint32_t a0, uint32_t na) {
-    for (int i = 0; i < g_nfb; i++) {
-        if (g_fb_im[i] != im->img) continue;
-        const VkImageSubresourceLayers *r = &g_fb_sub[i];
-        if (r->mipLevel <= l0 || r->mipLevel >= l0 + nl) continue;
-        int separate = im->d.target != NVN_TEXTURE_TARGET_3D && (a0 >= r->baseArrayLayer + r->layerCount || a0 + na <= r->baseArrayLayer);
-        static _Atomic int seen[2];
-        if (!atomic_load_explicit(&seen[separate], memory_order_relaxed) && !atomic_exchange(&seen[separate], 1))
-            VLOG("a pass samples the texture it renders (serial %llu level %u layers %u+%u) through levels %u+%u layers %u+%u: %s",
-                 (unsigned long long)im->serial, r->mipLevel, r->baseArrayLayer, r->layerCount, l0, nl, a0, na,
-                 separate ? "separate layers, all levels kept" : "sampled through the levels below it");
-        if (!separate) nl = r->mipLevel - l0;
-    }
-    return nl;
-}
 VkImageAspectFlags view_aspect(const treg_ent *e, const vka_img *im) {   // what texture e's view reads: colour, depth, or stencil under DEPTH_STENCIL_MODE_STENCIL
     return im->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : (im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) && (e->t.stencil || (e->has_v && e->v.set_dsmode && e->v.dsmode)) ? VK_IMAGE_ASPECT_STENCIL_BIT :
            im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_STENCIL_BIT;
@@ -462,8 +444,7 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
         for (int i = 0; i < 4; i++) { VkComponentSwizzle s = *c[i] == VK_COMPONENT_SWIZZLE_IDENTITY ? (VkComponentSwizzle)(VK_COMPONENT_SWIZZLE_R + i) : *c[i]; *c[i] = s == VK_COMPONENT_SWIZZLE_R ? VK_COMPONENT_SWIZZLE_B : s == VK_COMPONENT_SWIZZLE_B ? VK_COMPONENT_SWIZZLE_R : s; }
     }
     VkImageViewType vt = vt_want >= 0 ? (VkImageViewType)vt_want : view_type(tgt, na);
-    // A sampled cube array can contain just one cube. A plain cube view may also name that
-    // cube as layer 0 + 1. Only expand this unambiguous first cube.
+    // An array can have one cube. Expand a plain cube at layer 0 + 1 only when it unambiguously names that first cube.
     if (V.cube_views && !storage && !e->img && (im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) {
         if (tgt == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY && vt_want < 0 && V.image_cube_array &&
             na == 6 && (!v || !v->set_layers || v->nlayers <= 6))
@@ -496,9 +477,10 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     if (nl > mip_count - l0) nl = mip_count - l0;
     l0 += im->lvk;   // (a level child: from its parent's level lvk)
     if (slice) { a0 = v && v->set_layers ? v->min_layer : 0; nl = 1; if (a0 >= (im->depth >> l0 ? im->depth >> l0 : 1)) return VK_NULL_HANDLE; }
-    if (vt_want >= 0 && !storage) nl = feedback_levels(im, l0, nl, a0, na);
+    VkImageAspectFlags aspect = view_aspect(e, im);
+    if (vt_want >= 0 && !storage) nl = feedback_levels(im, l0, nl, a0, na, aspect, vt == VK_IMAGE_VIEW_TYPE_3D);
     VkImageUsageFlags need = storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
-    return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, view_aspect(e, im), l0, nl, a0, na, storage ? NULL : &m, actual, need);
+    return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, aspect, l0, nl, a0, na, storage ? NULL : &m, actual, need);
 }
 
 // DM_VK_IMG_UPGRADE=0: no image intent from a binding: made and kept without storage use, the binding reads as unbound (as before); live

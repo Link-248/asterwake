@@ -22,7 +22,7 @@ class MipViews(unittest.TestCase):
             take('runtime/vulkan/vka_tex.c', 'view_type'),
             take('runtime/vulkan/vka_tex.c', 'sub_range sparse_base'),
             take('runtime/vulkan/vka_tex.c', 'sparse_layers'),
-            take('runtime/vulkan/vka_tex.c', 'swz1 g_fb_im g_fb_sub g_nfb g_fb_bits fb_bit vka_tex_feedback feedback_levels view_aspect view_of'),
+            take('runtime/vulkan/vka_tex.c', 'swz1 g_fb_im g_fb_sub g_nfb g_fb_reads g_fb_bits fb_bit vka_tex_feedback feedback_levels view_aspect view_of'),
             take('runtime/vulkan/vka_tex.c', 'in_fb_image in_fb'),
             take('runtime/vulkan/vka_tex.c', 'vmemo g_vm g_sm vm_slot vm_current vm_hit'),
             take('runtime/vulkan/vka_tex.c', 'isamp img_samp g_slots g_slot_hit slot_of vka_slot_ready vka_slot_class vka_slot_img_samp vka_slot_stats'),
@@ -236,9 +236,16 @@ static void layer_feedback(void) {
     e.v.min_layer=0;
     assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_2D,0,VK_FORMAT_UNDEFINED,NULL));
     assert(view_layer==0 && view_start==0 && view_count==1);
+    assert(!g_fb_reads);  // level 1 was excluded from the sampled view
+    e.v.set_levels=1; e.v.base_level=1; e.v.nlevels=1; e.v.min_layer=1;
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_2D,0,VK_FORMAT_UNDEFINED,NULL) && !g_fb_reads);
+    e.v.min_layer=0;
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_2D,0,VK_FORMAT_UNDEFINED,NULL) && g_fb_reads==im.aspect);
+    e.v.set_levels=0;
     // The first cube ends just before the attachment. The second overlaps it.
     sub.baseArrayLayer=6; sub.layerCount=2;
     vka_tex_feedback(&target,&sub,1);
+    assert(!g_fb_reads);
     e.v.nlayers=6;
     assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_CUBE,0,VK_FORMAT_UNDEFINED,NULL) && view_count==4);
     e.v.min_layer=6;

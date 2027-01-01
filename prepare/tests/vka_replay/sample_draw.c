@@ -100,6 +100,16 @@ void pass_after_clears(const p_set_rt *rt, const vka_dstate *d) {
     vka_rp_end();
 }
 
+void start_sampling(const p_set_rt *rt, const vka_dstate *d, int depth) {
+    vka_shader vs = {0};
+    vka_shader *sh[VKA_NSTAGE] = {&vs};
+    assert(!R.on && rp_begin(rt, 1, NULL, 0, d, 0, sh) == 1);
+    g_wk.n[0] = 1;
+    g_wk.r[0][0] = (vka_res){.what = VKA_R_TEX, .tid = 1, .dim = 1};
+    R.dread = depth_sampled(sh, d);
+    assert(R.dread == depth && !draw_writes(sh, d));
+}
+
 void bind_published(vka_img *im, tex_t *t) {
     static vka_dstate state;
     vka_shader *shaders[VKA_NSTAGE] = {0};

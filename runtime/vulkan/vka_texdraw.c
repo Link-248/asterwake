@@ -68,14 +68,28 @@ VkImageView vka_tex_id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage
 VkImage g_fb_im[9];
 VkImageSubresourceLayers g_fb_sub[9];
 int g_nfb;
+uint32_t g_fb_reads;
 uint64_t g_fb_bits;
 void vka_tex_feedback(vka_img *const *ims, const VkImageSubresourceLayers *ranges, int n) {
+    g_fb_reads = 0;
     g_nfb = n > 9 ? 9 : n;
     for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]->img; g_fb_sub[i] = ranges[i]; }
     if (V.replay_hot && g_nfb > 1) {
         g_fb_bits = 0;
         for (int i = 0; i < g_nfb; i++) g_fb_bits |= fb_bit(g_fb_im[i]);
     }
+}
+// Called only at a clear after an ordering barrier. The direct view lookup
+// already checked overlap with the attachment. Match the clear to that range.
+int vka_tex_clear_read(const vka_pclear *c) {
+    for (uint32_t reads = g_fb_reads; reads;) {
+        unsigned i = __builtin_ctz(reads) / 3;
+        const VkImageSubresourceLayers *a = &g_fb_sub[i];
+        if (((reads >> (3 * i)) & c->asp) && g_fb_im[i] == c->im->img && a->mipLevel == c->lv &&
+            a->baseArrayLayer == c->l0 && a->layerCount == c->nl) return 1;
+        reads &= ~(7u << (3 * i));
+    }
+    return 0;
 }
 static int in_fb_image(VkImage img) {
     if (V.replay_hot) {

@@ -82,7 +82,7 @@ static void depth_clear_order(tex_t *t) {
     }
     map_del(z.serial);
 }
-static void draw_clear_order(tex_t *t) {
+static void clear_targets(tex_t *t) {
     S.has_rt = S.has_sc = 1;
     S.rt = (p_set_rt){.n = 2, .color = {t, t}, .has_cview = {0, 1}};
     S.rt.cview[1] = (view_t){.set_levels = 1, .base_level = 1, .nlevels = 1};
@@ -93,6 +93,9 @@ static void draw_clear_order(tex_t *t) {
     vk.vkCmdEndRendering = end_clear;
     vk.vkCmdClearAttachments = clear_row;
     vk.vkCmdClearColorImage = clear_level;
+}
+static void draw_clear_order(tex_t *t) {
+    clear_targets(t);
     for (unsigned x = 0; x <= 160; x += 80) {
         memset(first_row, 0, sizeof first_row);
         short_width = clear_passes = 0;
@@ -106,6 +109,46 @@ static void draw_clear_order(tex_t *t) {
         for (unsigned i = 0; i < 260; i++) assert(first_row[i] == (i >= x ? 0.75f : i < 120 ? 0.25f : 0));
     }
     depth_clear_order(t);
+}
+void start_sampling(const p_set_rt *, const vka_dstate *, int);
+static void sample_then_clear(tex_t *t) {
+    clear_targets(t);
+    vka_img ds = publishing_image((uintptr_t)painted);
+    ds.img = (VkImage)2;
+    ds.d.format = 0x36;
+    ds.aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    ds.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    paint_target->usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    assert(vka_fmt_of(ds.d.format, &ds.f));
+    tex_t z = {.serial = 43, .pool = &test_pool, .mem = painted, .d = ds.d, .L = ds.L};
+    assert(vksm_put(&g_smap, z.serial, &ds));
+    S.rt.depth = &z;
+    S.sc = (p_scissor){0, 0, 96, 80};
+    static treg_ent entries[2];
+    g_treg = entries;
+    g_ntreg = 2;
+    for (int depth = 1; depth >= 0; depth--) for (int i = 0; i < 5; i++) {
+        // A vertex sample, an ordering barrier, then a scissored clear.
+        // Control cases omit ordering, read another mip or clear another aspect.
+        int level = i == 2 ? 2 : 0, split = i == 4;
+        entries[1] = (treg_ent){.t = depth ? z : *t, .pgen = pool_generation, .has_v = 1,
+                                .v = {.set_levels = 1, .base_level = level, .nlevels = 1}};
+        clear_passes = 0;
+        start_sampling(&S.rt, &S.d, depth);
+        assert(view_of(entries+1, depth ? &ds : paint_target, VK_IMAGE_VIEW_TYPE_2D, 0, 0, NULL));
+        if (i) assert(vka_rp_game_barrier(i == 1 ? NVN_BARRIER_INVALIDATE_TEXTURE_BIT : NVN_BARRIER_ORDER_PRIMITIVES_BIT));
+        if (split) assert(vka_rp_game_barrier(NVN_BARRIER_INVALIDATE_SHADER_BIT));
+        uint64_t before = vka_n_bar;
+        if (depth || i == 3) {
+            pending = i == 3 ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+            clear_ds(&(p_clear_ds){0.25f, i != 3, 7, i == 3 ? 255 : 0});
+        } else clear_color(&(p_clear_color){0, 15, {0.5f}}, OP_CLEAR_COLOR, 0);
+        assert(vka_n_bar == before + split);  // the first pass's full barrier before the clear
+        assert(!!clear_width == !split);
+        pass_after_clears(&S.rt, &S.d);
+        assert(clear_passes == 1 + split && !pending);
+    }
+    map_del(z.serial);
 }
 static void paint_copy(VkCommandBuffer cb, VkBuffer b, VkImage i, VkImageLayout l,
                        uint32_t n, const VkBufferImageCopy *r) {

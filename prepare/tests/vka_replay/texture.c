@@ -269,6 +269,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "paired")) paired();
     else if (!strcmp(argv[1], "repeated_colour")) colour_targets(draw_repeated_colour);
     else if (!strcmp(argv[1], "clear_order")) colour_targets(draw_clear_order);
+    else if (!strcmp(argv[1], "sample_then_clear")) colour_targets(sample_then_clear);
     else if (!strcmp(argv[1], "takeover")) takeover(atoi(argv[2]));
     else abort();
 }

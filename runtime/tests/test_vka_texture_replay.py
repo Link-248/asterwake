@@ -1712,6 +1712,9 @@ int main(void) {
     def test_scissored_clears_keep_order_across_the_render_area(self):
         run_texture("clear_order")
 
+    def test_ordered_clear_follows_shader_reads_of_the_same_attachment(self):
+        run_texture("sample_then_clear")
+
     def test_dirty_published_chain_taken_over_before_paint(self):
         run_texture("takeover", "0")
         run_texture("takeover", "1")

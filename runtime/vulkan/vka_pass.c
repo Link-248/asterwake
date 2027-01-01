@@ -780,19 +780,14 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
 }
 int vka_pass_keep(void) { return g_pass_keep; }
 void vka_rp_set_rt(const p_set_rt *rt) { if (R.on && rt && rt_same(rt, 1, &R.rt, R.has_rt)) R.rt_cont = 1; }
-// A game barrier (nvnCommandBufferBarrier) with a draw pass open. NVN orders the work before it against the work after it (ORDER_PRIMITIVES / ORDER_FRAGMENTS, the cache
-// invalidations); the replay used to end the pass there and record a full barrier, so every barrier between draws into the same targets cost a pass end, a store and a
-// load of every attachment on a tiler (the next draw reopens it with LOAD). Inside a pass Vulkan already keeps the attachment writes of draws in rasterization order, so
-// what a barrier between two draws of one pass can order is: memory the earlier draws wrote with shader stores (the pass then ends at once
-// ), and an attachment of the pass that a later draw samples (a feedback read: the pass ends before that draw, bar_hazard). Everything
-// else the draws read was written before the pass began, behind the barrier that ended what wrote it. DM_VK_BAR_KEEP=1 takes such barriers inside the pass (live;
-// default 0 until phone-checked); the counts are in the replay statistics line either way
+// Rasterization orders attachment writes. Shader stores end the pass at the
+// barrier. Keep the requested order for later draws (bar_hazard) and clears
+// that overwrite a sampled attachment (vka_rp_clear).
 int vka_rp_game_barrier(uint32_t bits) {
-    (void)bits;
     if (!R.on) return 0;
     g_bar_in++;
     if (R.swrite || R.block_mask || !VKA_ENV("DM_VK_BAR_KEEP", 1)) return 0;
-    R.bar_pending = 1; g_bar_kept++;
+    R.bar_pending |= 0x80000000u | bits; g_bar_kept++;
     if (R.df) g_zs.nbk++;
     if (g_zlog_pass && zlog_room()) VLOG("zlog game barrier %#x kept inside pass %llu", bits, (unsigned long long)vka_n_rp);
     return 1;
@@ -826,6 +821,13 @@ int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_
     (void)d;
     if (!g_draw_cb || !has_rt || !draws_on()) return 0;
     if (R.on && !rt_same(rt, has_rt, &R.rt, R.has_rt)) return 0;
+    const uint32_t order = NVN_BARRIER_ORDER_PRIMITIVES_BIT | NVN_BARRIER_ORDER_FRAGMENTS_BIT | NVN_BARRIER_ORDER_FRAGMENTS_TILED_BIT;
+    if (R.on && (R.bar_pending & order) && vka_tex_clear_read(c)) {
+        static int told;
+        if (!told) { told = 1; VLOG("ordered clear after sampling an attachment: pass %llu serial %llu level %u layers %u+%u aspects %#x",
+                          (unsigned long long)vka_n_rp, (unsigned long long)c->im->serial, c->lv, c->l0, c->nl, c->asp); }
+        vka_rp_end();   // the clear can still start the next pass
+    }
     if (!R.on) {
         if (PC.n && (!rt_same(rt, has_rt, &PC.rt, 1) || PC.n == NPC)) pc_flush();
         if (!PC.n) PC.rt = *rt;
@@ -843,7 +845,4 @@ int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_
     if (c->asp & VK_IMAGE_ASPECT_DEPTH_BIT) { g_zs.ncl++; if (g_zlog_pass && zlog_room()) VLOG("zlog depth clear inside pass %llu: %.6f at %d,%d %ux%u", (unsigned long long)vka_n_rp, c->in.depthStencil.depth, rc.offset.x, rc.offset.y, rc.extent.width, rc.extent.height); }
     return 1;
 }
-#ifdef NX_FSR4_LITE
-#endif
-uint64_t vka_frame(void);
 #endif

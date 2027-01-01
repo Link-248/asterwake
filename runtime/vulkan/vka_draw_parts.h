@@ -109,7 +109,7 @@ extern struct r_state {
     uint32_t cnl[8], dnl; VkExtent2D cext[8], dext;      
     mdi_source mdi;                                      
     int swrite;                                          
-    int bar_pending;                                     
+    uint32_t bar_pending;   // pending NVN barrier bits and a high bit for the barrier itself (even with bits 0)
     unsigned block_mask;                                 
     unsigned block_new;                                  
     int rt_cont, dread;                                  

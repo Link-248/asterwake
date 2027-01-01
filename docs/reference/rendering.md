@@ -1536,9 +1536,15 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 ### Game barriers ending the draw pass on the Vulkan replay
 
 - **Symptom:** (Android) more render passes a frame than the game's render target changes explain (the replay statistics' `render passes` and `full barriers`; DKB's level ~100 passes and ~265 full barriers a frame); on a tiler each pass end stores every attachment and the reopening pass loads it again.
-- **Cause:** every game barrier (`nvnCommandBufferBarrier`, `OP_BARRIER`) ended the open pass and recorded a full barrier (`vka_exec.c`), so a barrier between draws into the same targets split the pass in two. Inside one pass Vulkan already keeps the attachment writes of its draws in rasterization order; what such a barrier can still order is memory the earlier draws wrote with shader stores, and an attachment of the pass that a later draw samples.
-- **Fix:** `vka_rp_game_barrier` (`vka_draw.c`) with `DM_VK_BAR_KEEP=1` (live, default 0 until phone-checked) takes a barrier inside the pass when no draw of the pass wrote memory; the draws after it are checked (`bar_hazard`): one that writes memory (a storage buffer or image, raw global stores, a geometry shader's claim), reads the texture pool directly, or samples a texture whose image is an attachment of the pass (`vka_tex_id_in_pass`, any level) ends the pass first, with its full barrier. The replay statistics line `game barriers inside a draw pass per frame: …` counts the barriers that came with a pass open, those taken inside it and those that ended it later, with the switch on or off.
+- **Cause:** every game barrier ended the pass, even between ordinary writes to the same attachments. Vulkan already puts those attachment writes in rasterization order.
+- **Fix:** `vka_rp_game_barrier` in `vka_pass.c` (`DM_VK_BAR_KEEP=1`, live, default on) ends a pass with shader stores or block targets. Other passes can keep the barrier pending. A subsequent draw that writes memory, reads the texture pool directly or samples an attachment ends the pass first (`bar_hazard`). The replay statistics line `game barriers inside a draw pass per frame` counts the barriers taken inside the pass and those that ended it later at a draw.
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md) (from the code; not yet measured on the phone: the count says how many of the level's passes the switch can merge).
+
+### Clearing a sampled attachment after an ordering barrier
+
+- **Symptom:** a pass can sample the next clear value for colour, depth or stencil. The first matching sequence logs `ordered clear after sampling an attachment`.
+- **Cause:** a draw bound the attachment for a shader read. NVN ordered the draw before the clear. Replay kept the barrier and issued `vkCmdClearAttachments` in the same pass. Rasterization order between attachment operations cannot order an earlier vertex shader read before the overwrite.
+- **Fix:** the existing sampled view check records the aspects it can read at the attachment's mip and layers (`feedback_levels`). After an ordering bit, `vka_rp_clear` ends the pass and records its full barrier before a clear of that range. The clear can still start the next pass. An invalidation alone, a different mip or another aspect leaves the pass open. `test_vka_texture_replay.py` checks the pass count and recorded barriers.
 
 ### Texture uploads deswizzled one after another on the replay thread on the Vulkan replay
 

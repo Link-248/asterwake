@@ -537,9 +537,34 @@ VkSampler vka_samp_default(void);
 extern VkImage g_fb_im[9];
 extern VkImageSubresourceLayers g_fb_sub[9];
 extern int g_nfb;
+extern uint32_t g_fb_reads;   // three aspect bits per attachment, on the recording thread
 extern uint64_t g_fb_bits;
 static inline uint64_t fb_bit(VkImage img) {
     return UINT64_C(1) << (((uint64_t)(uintptr_t)img * UINT64_C(0x9e3779b97f4a7c15)) >> 58);
+}
+// A mip-chain pass may sample level n-1 through a view of all levels while
+// writing level n. Exclude the attached level only for overlapping layers.
+// A 3D sampler sees every slice of its mip.
+static inline uint32_t feedback_levels(const vka_img *im, uint32_t l0, uint32_t nl, uint32_t a0, uint32_t na, VkImageAspectFlags aspect, int volume) {
+    for (int i = 0; i < g_nfb; i++) {
+        if (g_fb_im[i] != im->img) continue;
+        const VkImageSubresourceLayers *r = &g_fb_sub[i];
+        if (r->mipLevel < l0 || r->mipLevel >= l0 + nl) continue;
+        int separate = !volume && (a0 >= r->baseArrayLayer + r->layerCount || a0 + na <= r->baseArrayLayer);
+        if (r->mipLevel == l0) {
+            // The view includes the attachment. A later ordered clear must wait
+            // for the shader read, even if no shader writes memory.
+            if (!separate) g_fb_reads |= aspect << (3 * i);
+            continue;
+        }
+        static _Atomic int seen[2];
+        if (!atomic_load_explicit(&seen[separate], memory_order_relaxed) && !atomic_exchange(&seen[separate], 1))
+            VLOG("a pass samples the texture it renders (serial %llu level %u layers %u+%u) through levels %u+%u layers %u+%u: %s",
+                 (unsigned long long)im->serial, r->mipLevel, r->baseArrayLayer, r->layerCount, l0, nl, a0, na,
+                 separate ? "separate layers, all levels kept" : "sampled through the levels below it");
+        if (!separate) nl = r->mipLevel - l0;
+    }
+    return nl;
 }
 VkImageAspectFlags view_aspect(const treg_ent *e, const vka_img *im);
 VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, VkFormat ovr, VkFormat *actual);
