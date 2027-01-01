@@ -21,7 +21,7 @@ class Converter(unittest.TestCase):
     @unittest.skipUnless(nxformat_source(), 'no cargo, or NXFORMAT_SOURCE_DIR not set')
     def test_patched_converter_under_android_storage(self):
         """Staged as platform/android/host/CMakeLists.txt does it. nx_restore.rs hides an ancestor folder as Android hides /storage/emulated."""
-        host = launcher_src.APP.parents[1] / 'platform/android/host'
+        host = Path(__file__).resolve().parents[2] / 'platform/android/host'
         with tempfile.TemporaryDirectory() as tmp:
             packer = Path(tmp) / 'packer'
             shutil.copytree(nxformat_source() / 'packer', packer)
