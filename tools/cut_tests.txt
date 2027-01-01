@@ -27,12 +27,10 @@ runtime/tests/test_android_join.py
 runtime/tests/test_android_mlfg.py
 runtime/tests/test_android_motion_async.py
 runtime/tests/test_auto_defaults.py
-runtime/tests/test_dmsh_value_stores.py
 runtime/tests/test_guest_alloc.py
 runtime/tests/test_vk_encoder_wait.py
 runtime/tests/test_vk_kgsl_fault.py
 runtime/tests/test_vk_loss_retirement.py
-runtime/tests/test_vk_placeholder.py
 runtime/tests/test_vk_raw_write_logs.py
 runtime/tests/test_vka_capture.py
 runtime/tests/test_vka_fileback.py

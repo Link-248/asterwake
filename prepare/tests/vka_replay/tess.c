@@ -10,24 +10,8 @@ void patch_size(NVNcommandBuffer *out, int value);
 int patch_ok(const vka_dstate *d, vka_shader *const sh[], int indexed);
 int warning_count(void);
 void set_nvn2(void);
-#define vka_shader_module(s, variant) ((VkShaderModule)(s))
-#define vka_shader_module_id(m) ((uint64_t)(uintptr_t)(m))
-#define vka_shader_same(k, h) ((void)0)
-#define vka_shader_pin(...) ((void)0)
-#define vka_tf_shader(...) 0
-#define vka_tf_module(...) VK_NULL_HANDLE
+#include "pipeline_modules.h"
 #define vka_shader_vin_module(...) VK_NULL_HANDLE
-#define vka_shader_gs_module(...) VK_NULL_HANDLE
-#define vka_shader_gs_link_module(...) VK_NULL_HANDLE
-#define vka_shader_multi_vp(...) 0
-#define vka_shader_fout_module(...) VK_NULL_HANDLE
-#define vka_shader_spec_module(...) VK_NULL_HANDLE
-#define vka_shader_tex_range(...) (-1)
-#define vka_shader_tex_module(...) VK_NULL_HANDLE
-#define vka_shader_pfb_pick(m, ...) (m)
-#define vka_shader_sg_pin(...) 0
-#define vka_memu_fragment_slot(...) 0
-#define vka_cons_quarters(q) 0
 
 static int controls[33];
 static VkResult module(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *out) {

@@ -5,6 +5,9 @@ from vka_replay import VKA, run_replay, texture_sources
 
 
 class OutputBindings(unittest.TestCase):
+    def test_unbound_numeric_classes_without_learned_formats(self):
+        run_replay("placeholder", sources=(VKA.parent / "gpu/nvn_tex.c",))
+
     def test_aliases_share_storage_and_keep_their_own_views(self):
         run_replay("texture_aliases", sources=texture_sources)
 
