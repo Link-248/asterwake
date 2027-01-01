@@ -38,7 +38,7 @@ static struct {
     size_t holes, staged;
 } pages;
 
-int nvn_sparse_any(const void *pool, uint64_t a, uint64_t n) { return pages.im != NULL; }
+int nvn_sparse_any(const void *pool, uint64_t a, uint64_t n) { return inspect_views ? view_any(pool, a, n) : pages.im != NULL; }
 uint64_t nvn_sparse_buffer_run(uint64_t a, uint64_t n, uint64_t *physical) { abort(); }
 static uint8_t *region_data;
 static uint64_t region_size, region_gathered;
@@ -64,6 +64,7 @@ uint64_t nvn_sparse_copy_tiles(const void *pool, void *dst, uint64_t a, uint64_t
 }
 uint64_t nvn_sparse_gen(void) { return pages.im ? pages.gen + pages.other : generation; }
 int nvn_sparse_mapped(const void *pool, uint64_t a, uint64_t n) {
+    if (inspect_views) return view_mapped(pool, a, n);
     vka_img *im = pages.im;
     assert(im);
     if (pages.scenario != LAYER_VIEWS) return 1;

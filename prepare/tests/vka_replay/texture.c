@@ -97,15 +97,27 @@ static int refuse_image;
 static int renderer_errors;
 #undef VRED
 #define VRED(...) (void)(renderer_errors++)
+static _Thread_local unsigned walks;
+static uint64_t counted_offset(const nvn_texdesc *d, unsigned level) {
+    walks++;
+    return nvn_tex_level_offset(d, level);
+}
+#define nvn_tex_level_offset counted_offset
 #include "vulkan/vka_tex.c"
 #include "vulkan/vka_texfmt.c"
 #include "vulkan/vka_texgw.c"
 #include "vulkan/vka_texup.c"
 #include "vulkan/vka_texsparse.c"
+#undef nvn_tex_level_offset
 #include "vulkan/vka_texmem.c"
 #include "vulkan/vka_texover.c"
+#include "view_host.inc"
+#define image_view record_view
 #include "vulkan/vka_texpool.c"
+#undef image_view
+#define grid_bound(im) (inspect_views ? (void)(grid_image = (im)) : grid_bound(im))
 #include "vulkan/vka_texdraw.c"
+#undef grid_bound
 #include "vulkan/vka_texkeep.c"
 #include "vulkan/vka_texread.c"
 #include "vulkan/vka_texgrid.c"
@@ -138,7 +150,8 @@ uint64_t nvn_dirty_now(void) { return generation; }
 int nvn_dirty_since_span(const void *span, const void *p, size_t len, uint64_t stamp) { return nvn_dirty_since(p, len, stamp); }
 int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) { return 0; }
 uint64_t vka_frame(void) { return frame; }
-uint64_t vka_rp_fence(void) { return fence; }
+static unsigned fence_calls;
+uint64_t vka_rp_fence(void) { fence_calls++; return fence; }
 static unsigned test_pool_flags;
 static int sparse_device, dense_pool, transient, reserved;
 static VkDeviceSize actual = 65536;
@@ -214,6 +227,7 @@ static VkResult format_dense(VkPhysicalDevice pd, VkFormat fmt, VkImageType type
 #include "copies.inc"
 #include "retry.inc"
 #include "readback.inc"
+#include "views.inc"
 
 int main(int argc, char **argv) {
     assert(argc >= 2);
@@ -221,6 +235,9 @@ int main(int argc, char **argv) {
     vk.vkGetPhysicalDeviceFormatProperties = format_properties;
     vk.vkGetPhysicalDeviceImageFormatProperties = format_dense;
     if (!strcmp(argv[1], "storage")) { assert(argc == 3); storage_test(atoi(argv[2])); }
+    else if (!strcmp(argv[1], "sparse_policy")) sparse_policy();
+    else if (!strcmp(argv[1], "region_order")) region_order();
+    else if (!strcmp(argv[1], "views")) views();
     else if (!strcmp(argv[1], "flush")) flush_test();
     else if (!strcmp(argv[1], "wide")) { assert(argc == 3); wide_test(argv[2]); }
     else if (!strcmp(argv[1], "saver_returns")) saver_returns();

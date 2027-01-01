@@ -1,4 +1,4 @@
-"""Which textures the replay takes from guest storage, with and without the tex_dirty_upload profile key."""
+"""Texture storage, sampled subresources, cached descriptors and write order."""
 import unittest
 
 if __package__:
@@ -15,6 +15,15 @@ class CpuTextures(unittest.TestCase):
 
     def test_a_texture_the_game_flushes_after_its_first_use_is_followed(self):
         run_texture("flush")
+
+    def test_view_types_and_subresource_ranges(self):
+        run_texture("views")
+
+    def test_sparse_storage_and_residency(self):
+        run_texture("sparse_policy")
+
+    def test_overlapping_region_order(self):
+        run_texture("region_order")
 
 
 if __name__ == "__main__":

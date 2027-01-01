@@ -367,3 +367,18 @@ static void soft_arrays(void) {
     img_destroy(im);
     free(t.mem);
 }
+
+static tex_region_write_t w[400000]; static int bar[400000];
+static void order_batch(int n) {
+    for (int i = 0, from = 0; i < n; i++) { bar[i] = (i ? bar[i - 1] : 0) + reg_needs_barrier(w, &from, i); w[i].copied = 1; }
+}
+static void region_order(void) {
+    srand(1);
+    for (int i = 0; i < 4000; i++) w[i] = (tex_region_write_t){.serial = 1 + rand() % 2, .level = rand() % 2, .count = 1, .w = 1 + rand() % 9, .h = 1 + rand() % 9, .x = rand() % 500, .y = rand() % 500};
+    order_batch(4000);
+    for (int i = 0; i < 4000; i++) for (int j = 0; j < i; j++) { w[j].copied = 1; if (reg_write_overlap(&w[j], &w[i])) assert(bar[j] < bar[i]); }
+    for (int i = 0; i < 400000; i++) w[i] = (tex_region_write_t){.serial = 1, .count = 1, .w = 1, .h = 1, .x = i % 1000, .y = i / 1000};
+    order_batch(200); assert(!bar[199]);   // boxes beside each other: none, as before
+    clock_t t = clock(); for (int i = 0; i < 400000; i++) w[i].copied = 0;
+    order_batch(400000); assert(clock() - t < 10 * CLOCKS_PER_SEC);   // comparing each with all before it: 80 billion steps
+}

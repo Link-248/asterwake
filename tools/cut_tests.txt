@@ -47,7 +47,6 @@ runtime/tests/test_vk_compute_wait.py
 runtime/tests/test_vk_encoder_wait.py
 runtime/tests/test_vk_kgsl_fault.py
 runtime/tests/test_vk_loss_retirement.py
-runtime/tests/test_vk_mip_views.py
 runtime/tests/test_vk_placeholder.py
 runtime/tests/test_vk_raw_write_logs.py
 runtime/tests/test_vka_affinity.py
@@ -71,11 +70,8 @@ runtime/tests/test_vka_partslive.py
 runtime/tests/test_vka_pool_release.py
 runtime/tests/test_vka_pre_exposure.py
 runtime/tests/test_vka_reconstruction.py
-runtime/tests/test_vka_region_order.py
 runtime/tests/test_vka_sparse_buffers.py
 runtime/tests/test_vka_sparse_events.py
-runtime/tests/test_vka_sparse_flag.py
-runtime/tests/test_vka_sparse_strong.py
 runtime/tests/test_vka_tess.py
 runtime/tests/test_vka_texture_replay.py
 runtime/tests/test_vka_texture_storage.py

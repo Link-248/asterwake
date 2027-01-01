@@ -1,139 +1,3 @@
-"""Inspect the Vulkan replay's sampled view types and subresource ranges."""
-from pathlib import Path
-import shutil
-import subprocess
-import tempfile
-import unittest
-from tools.parts import take
-INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
-
-
-DM = Path(__file__).resolve().parents[2]
-VK = DM / 'runtime/vulkan'
-NVN = DM / 'runtime/nvn'
-
-
-@unittest.skipUnless(shutil.which("cc"), "C compiler required")
-class MipViews(unittest.TestCase):
-    def test_view_types_and_subresource_ranges(self):
-        header = (VK / "vka.h").read_text()
-        replay = [
-            header.split("} vka_img;", 1)[1].split("// The layers", 1)[0],
-            take('runtime/vulkan/vka_tex.c', 'view_type'),
-            take('runtime/vulkan/vka_tex.c', 'sub_range sparse_base'),
-            take('runtime/vulkan/vka_tex.c', 'sparse_layers'),
-            take('runtime/vulkan/vka_tex.c', 'swz1 g_fb_im g_fb_sub g_nfb g_fb_reads g_fb_bits fb_bit vka_tex_feedback feedback_levels view_aspect view_of'),
-            take('runtime/vulkan/vka_tex.c', 'in_fb_image in_fb'),
-            take('runtime/vulkan/vka_tex.c', 'vmemo g_vm g_sm vm_slot vm_current vm_hit'),
-            take('runtime/vulkan/vka_tex.c', 'isamp img_samp vka_tex_img_samp vka_tex_memo_stamp vka_tex_read'),
-            (VK / 'vka_texkeep.h').read_text().split('#include "vka.h"', 1)[1],
-            (VK / 'vka_texkeep.c').read_text().split('uint64_t vka_frame(void);', 1)[1].rsplit('#endif', 1)[0],
-            take('runtime/vulkan/vka_tex.c', 'vka_tex_drop_pool'),
-            take('runtime/vulkan/vka_tex.c', 'redirty_id redirty_ids sparse_redirty'),
-        ]
-        harness = r'''
-#include <assert.h>
-#include <stdatomic.h>
-#include <pthread.h>
-static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
-#include <vulkan/vulkan_core.h>
-#include "gpu/nvn_obj.h"
-#include "vulkan/vka_soft.h"
-#define VLOG(...) ((void)0)
-#define VLOGQ(g, ...) ((void)0)
-#define LOGQ(g, ...) ((void)0)
-#define LOG_ON(g) 0
-typedef struct { VkFormat vk, view; } vka_fmt;
-typedef struct vka_img {
-    struct vka_img *par;
-    VkImage img; VkImageAspectFlags aspect; VkImageCreateFlags cflags; vka_fmt f; nvn_texdesc d;
-    uint32_t base, levels, lvk, vtrack, vmin, layers, w, h, depth, samples;
-    nvn_texlayout L; uint64_t bneed; int dcap;
-    const void *vpool; const uint8_t *mem;
-    uint8_t *vmins;
-    int pdead, track; struct { uint64_t size; } m;
-    uint64_t serial, last_frame, last_fence; uint32_t smap_n; const void *pool;
-} vka_img;
-typedef struct { tex_t t; view_t v; uint8_t has_v, img; } treg_ent;
-#define VKA_SMAP_IM vka_img
-#include "vulkan/vka_smap.h"
-static vksm_epochs g_map_epochs;
-static vksm g_smap;
-static vka_img *g_live[1]; static int g_nlive;
-static int park_drop_locked(vka_img *im) { return 0; }
-static void live_del(vka_img *im) { assert(g_nlive == 1 && g_live[0] == im); --g_nlive; }
-static void unref_locked(vka_img *im) { assert(im->pdead); }
-static struct { int replay_hot, descriptor_join, cube_views, image_cube_array; } V;
-static smap_ent mapped[4];
-static smap_ent *map_get(uint64_t serial) { return &mapped[serial]; }
-#define TREG_EACH(id) for (int id = 1; id < g_ntreg; id++)
-static treg_ent g_treg[4]; static int g_ntreg=4, *g_tdirty, g_ntd, g_tdcap; static uint8_t *g_tdflag;
-static _Atomic uint32_t versions[4], *g_tver=versions, g_tgen;
-static void memo_flush(void) { atomic_fetch_add(&g_tgen, 1); }
-static void redirty_id(int id);
-enum { TEX_IDS = 4, SAMP_IDS = 4 };
-static _Atomic uint32_t samp_versions[SAMP_IDS], *g_sver=samp_versions;
-static unsigned sampler_calls, fence_calls;
-#include "vulkan/vka_bind.h"
-typedef struct vka_shader vka_shader;
-static int buffer_id = -1, sampler_missing;
-static uint64_t recording_fence = 20;
-#define VKA_ENV(k, d) (d)
-static int vka_tex_id_is_buffer(int id) { return id == buffer_id; }
-static uint64_t vka_frame(void) { return 12; }
-static int reads, vka_grid_enabled;
-static vka_img *grid_image;
-static void grid_bound(vka_img *im) { grid_image = im; }
-static void gpu_read(vka_img *im, uint64_t frame, uint64_t fence) { assert(im && frame == 12 && !fence); reads++; }
-static uint64_t vka_rp_fence(void) { ++fence_calls; return recording_fence; }
-static void img_used(vka_img *im) { if (im->last_fence < recording_fence) im->last_fence = recording_fence; }
-static VkSampler vka_samp_id_rec(int id) { ++sampler_calls; return sampler_missing ? VK_NULL_HANDLE : (VkSampler)(uintptr_t)2; }
-static VkSampler vka_samp_view_rec(int id, const VkFormat *fmt, int count) {
-    assert(count == 1 && *fmt == VK_FORMAT_R8_UINT);
-    ++sampler_calls; return (VkSampler)(uintptr_t)3;
-}
-static VkSampler vka_samp_default(void) { return (VkSampler)(uintptr_t)4; }
-static void dirty(int **ids, int *n, int *cap, uint8_t **flag, int max, int id) { ++*n; }
-static int vka_fmt_of(int f, vka_fmt *out) { return 0; }
-static uint32_t view_start, view_count, view_layer, view_layers;
-static VkImageViewType view_kind;
-static VkImageUsageFlags view_need;
-static VkComponentMapping components;
-static VkImageView image_view(vka_img *i, VkFormat f, VkImageViewType type, VkImageAspectFlags asp,
-                              uint32_t lv, uint32_t nl, uint32_t a, uint32_t na, const VkComponentMapping *m,
-                              VkFormat *actual, VkImageUsageFlags need) {
-    view_need = need;
-    components = m ? *m : (VkComponentMapping){0};
-    view_start=lv; view_count=nl; view_kind=type; view_layer=a; view_layers=na;
-    return (VkImageView)(uintptr_t)1;
-}
-// Level zero is complete only in selected layers. Every tail is mapped.
-static uint32_t complete;
-static uint64_t mapped_end, hole;
-static int sparse_levels_on(void) { return 1; }
-static int nvn_sparse_mapped(const void *pool, uint64_t a, uint64_t len) {
-    const nvn_texlayout *layout=pool;
-    assert(len && a+len<=layout->size);
-    if (mapped_end) {
-        uint64_t start = a % layout->layer_size;
-        assert(start + len <= layout->layer_size);
-        return start + len <= mapped_end && (!hole || a >= hole + 4096 || a + len <= hole);
-    }
-    return a%layout->layer_size || (complete & (1u<<(a/layout->layer_size)));
-}
-static int nvn_sparse_any(const void *pool, uint64_t a, uint64_t len) {
-    if (!mapped_end) return nvn_sparse_mapped(pool,a,len);
-    for (uint64_t i=0;i<len;i+=4096) if (nvn_sparse_mapped(pool,a+i,1)) return 1;
-    return 0;
-}
-static unsigned walks;
-static uint64_t level_offset_counted(const nvn_texdesc *d, unsigned lv) {
-    walks++;
-    return nvn_tex_level_offset(d,lv);
-}
-#define nvn_tex_level_offset level_offset_counted
-REPLAY
-#undef nvn_tex_level_offset
 static void cube_views(int enabled) {
     const int pool = -1;
     const VkImageViewType flat = VK_IMAGE_VIEW_TYPE_2D_ARRAY, cube = VK_IMAGE_VIEW_TYPE_CUBE,
@@ -400,7 +264,19 @@ static void sparse_views(void) {
     hole=mapped_end=0;
 #undef LEVELS
 }
-int main(void) {
+static void views(void) {
+    inspect_views = 1;
+    set_number("DM_VK_BIND_SLOTS", 1);
+    frame = 12;
+    fence = 20;
+    vk.vkCreateSampler = create_sampler;
+    g_nsamp_slots = 16;
+    V.props.limits.maxSamplerAllocationCount = 64;
+    mtl_reg_samp(1, &(samp_par){.magf = NVN_MAG_FILTER_LINEAR});
+    static treg_ent entries[4];
+    static _Atomic uint32_t versions[4];
+    static _Atomic uint8_t buffers[4];
+    g_treg = entries; g_ntreg = 4; g_tver = versions; g_tisbuf = buffers;
     slice_views();
     layer_feedback();
     sparse_views();
@@ -436,7 +312,7 @@ int main(void) {
     p.base=2; p.levels=2; expect_view(&p,-1,0,0,2); expect_view(&p,0,1,0,1);
     p.vtrack=1; p.vmin=3; expect_view(&p,-1,0,1,1);
     g_treg[1].t.serial=1; g_treg[2].t.serial=1; g_treg[3].t.serial=3;
-    mapped[1].im=&p; mapped[3].im=&c;
+    assert(vksm_put(&g_smap, 1, &p) && vksm_put(&g_smap, 3, &c));
     vmemo old={.id=1,.dim=1,.im=&p}, alias={.id=2,.dim=1,.im=&p}, unrelated={.id=3,.dim=1,.im=&c};
     assert(vm_hit(&old,1,1) && vm_hit(&alias,2,1));
     p.vmin=2;
@@ -451,46 +327,46 @@ int main(void) {
     assert(!vm_hit(&unrelated,3,1));
     VkImageView view;
     VkSampler sampler;
-    uint64_t frame = 0, fence = UINT64_MAX;
+    uint64_t cur = 0, pending = UINT64_MAX;
     vmemo *slot = vm_slot(3, 1);
-    assert(!vka_tex_img_samp(3, 1, 1, 1, &frame, &fence, &view, &sampler) && !fence_calls);
+    assert(!vka_tex_img_samp(3, 1, 1, 1, &cur, &pending, &view, &sampler) && !fence_calls);
     *slot = (vmemo){.id=3,.dim=1,.im=&c,.v=(VkImageView)(uintptr_t)5,.fmt=VK_FORMAT_R8_UINT,
                     .bucket=vksm_epoch_bucket(3),.epoch=vksm_stamp_of(g_map_epochs,3).value};
-    c.last_fence = 21;
-    assert(vka_tex_img_samp(3, 1, 1, 1, &frame, &fence, &view, &sampler));
-    assert(sampler == (VkSampler)(uintptr_t)3 && view == slot->v && fence_calls == 1);
-    assert(c.last_frame == 12 && c.last_fence == 21 && reads == 1 && !grid_image);
+    c.last_fence = 21; c.gpu_again = 1;
+    assert(vka_tex_img_samp(3, 1, 1, 1, &cur, &pending, &view, &sampler));
+    assert(sampler == (VkSampler)(uintptr_t)1 && view == slot->v && fence_calls == 1);
+    assert(c.last_frame == 12 && c.last_fence == 21 && !c.gpu_again && !grid_image);
     slot->id = 0;
-    assert(vka_tex_img_samp(3, 1, 1, 1, &frame, &fence, &view, &sampler));
-    assert(sampler_calls == 1 && fence_calls == 1);
-    ++samp_versions[1];
-    assert(!vka_tex_img_samp(3, 1, 1, 1, &frame, &fence, &view, &sampler));
+    assert(vka_tex_img_samp(3, 1, 1, 1, &cur, &pending, &view, &sampler));
+    assert(created == 1 && fence_calls == 1);
+    ++g_sver[1];
+    assert(!vka_tex_img_samp(3, 1, 1, 1, &cur, &pending, &view, &sampler));
     slot->id = 3;
     vka_grid_enabled = 1;
-    assert(vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
-    assert(sampler_calls == 2 && sampler == (VkSampler)(uintptr_t)2);
+    assert(vka_tex_img_samp(3, 1, 1, 0, &cur, &pending, &view, &sampler));
+    assert(created == 2 && sampler == (VkSampler)(uintptr_t)2);
     assert(grid_image == &c);
     vka_grid_enabled = 0;
-    assert(vka_tex_img_samp(3, 0, 1, 0, &frame, &fence, &view, &sampler));
-    assert(sampler == (VkSampler)(uintptr_t)4);
+    assert(vka_tex_img_samp(3, 0, 1, 0, &cur, &pending, &view, &sampler));
+    assert(sampler == (VkSampler)(uintptr_t)3);
     attachment = &p;
     vka_tex_feedback(&attachment,&sub,1);
-    assert(!vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(!vka_tex_img_samp(3, 1, 1, 0, &cur, &pending, &view, &sampler));
     vka_tex_feedback(NULL,NULL,0);
     assert(vksm_put(&map,3,&c));
     vksm_del(&map,3);
-    assert(!vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(!vka_tex_img_samp(3, 1, 1, 0, &cur, &pending, &view, &sampler));
     slot->epoch = vksm_stamp_of(g_map_epochs,3).value;
-    buffer_id = 3;
-    assert(!vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
-    buffer_id = -1;
-    assert(vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
-    sampler_missing = 1;
-    assert(!vka_tex_img_samp(3, 2, 1, 0, &frame, &fence, &view, &sampler));
-    sampler_missing = 0;
-    recording_fence = 22; fence = UINT64_MAX;
-    assert(vka_tex_img_samp(3, 2, 1, 0, &frame, &fence, &view, &sampler));
-    assert(sampler == (VkSampler)(uintptr_t)2 && c.last_fence == recording_fence);
+    buffers[3] = 1;
+    assert(!vka_tex_img_samp(3, 1, 1, 0, &cur, &pending, &view, &sampler));
+    buffers[3] = 0;
+    assert(vka_tex_img_samp(3, 1, 1, 0, &cur, &pending, &view, &sampler));
+    // ID 256 has not been registered yet.
+    assert(!vka_tex_img_samp(3, 256, 1, 0, &cur, &pending, &view, &sampler));
+    mtl_reg_samp(256, &(samp_par){.magf = NVN_MAG_FILTER_LINEAR});
+    fence = 22; pending = UINT64_MAX;
+    assert(vka_tex_img_samp(3, 256, 1, 0, &cur, &pending, &view, &sampler));
+    assert(sampler == (VkSampler)(uintptr_t)2 && c.last_fence == fence);
     // Whatever changes between two draws, a stage's kept textures are what the lookups alone give, and they are really kept
     *slot = (vmemo){.id=3,.dim=1,.im=&c,.v=(VkImageView)(uintptr_t)5,.fmt=VK_FORMAT_R8_UINT,.ver=atomic_load(&g_tver[3]),.gen=atomic_load(&g_tgen),
                     .bucket=vksm_epoch_bucket(3),.epoch=vksm_stamp_of(g_map_epochs,3).value};
@@ -499,39 +375,30 @@ int main(void) {
         switch (rand() % 60) {
         case 0: atomic_fetch_add(&g_tver[3], 1); break;
         case 1: atomic_fetch_add(&g_tgen, 1); break;
-        case 2: ++samp_versions[1 + rand() % 2]; break;
+        case 2: ++g_sver[rand() % 2 ? 1 : 256]; break;
         case 3: assert(vksm_put(&map, 3, &c)); vksm_del(&map, 3); break;
         case 4: attachment = &c; vka_tex_feedback(&attachment, &sub, 1); break;
         case 5: case 6: vka_tex_feedback(NULL, NULL, 0); break;
-        case 7: case 11: recording_fence++; break;
+        case 7: case 11: fence++; break;
         case 8: case 9: case 10: slot->ver = atomic_load(&g_tver[3]); slot->gen = atomic_load(&g_tgen); slot->epoch = vksm_stamp_of(g_map_epochs, 3).value; break;   // resolved again
         }
         const vka_shader *sh = (const vka_shader *)(uintptr_t)(16 + 16 * !(rand() % 8));
         vka_res r[2] = {{.what = VKA_R_BUF, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
-                        {.what = VKA_R_TEX, .desc = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .dim = 1, .tid = 3, .sid = rand() % 8 ? 1 : rand() % 3}};
+                        {.what = VKA_R_TEX, .desc = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .dim = 1, .tid = 3, .sid = rand() % 8 ? 1 : rand() % 2 ? 0 : 256}};
         if (!(rand() % 50)) r[0].desc = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         vka_texkeep_check(1, sh, r, 2, 0); const texkeep *k = vka_texkeep(1);
-        assert(!k || c.last_fence >= recording_fence);
+        assert(!k || c.last_fence >= fence);
         uint64_t f = 0, e = UINT64_MAX; VkDescriptorImageInfo ii[2] = {{0}};
         int got = vka_tex_img_samp(3, r[1].sid, 1, 0, &f, &e, &ii[1].imageView, &ii[1].sampler);
         if (k) { assert(got && k->nt == 1 && k->t[0].ii.imageView == ii[1].imageView && k->t[0].ii.sampler == ii[1].sampler); kept++; }
         else vka_texkeep_fill(1, sh, r, 2, 0, ii);
     }
     assert(kept > 20000);
-    vka_tex_feedback(NULL, NULL, 0); recording_fence = 22;
-    c.pool = &c; g_live[0] = &c; g_nlive = 1;
+    vka_tex_feedback(NULL, NULL, 0); fence = 22;
+    c.refs = 2; c.pool = &c; live_add(&c);
     V.descriptor_join = 1;   // (the joined image and sampler memo goes with the pool)
     vka_tex_drop_pool(c.pool);
-    assert(c.pdead && !g_nlive);
-    assert(!vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(c.pdead && c.refs == 1 && !g_nlive);
+    assert(!vka_tex_img_samp(3, 1, 1, 0, &cur, &pending, &view, &sampler));
     free(map.e);
 }
-'''
-        with tempfile.TemporaryDirectory() as tmp:
-            c = Path(tmp) / "views.c"
-            exe = Path(tmp) / "views"
-            c.write_text(harness.replace("REPLAY", "\n".join(replay)))
-            subprocess.run(["cc", "-std=gnu11", *INCLUDES, "-I", str(DM / "third_party/vulkan-headers/include"),
-                            "-I", str(VK), "-I", str(NVN), "-I", str(Path(__file__).resolve().parents[2] / 'runtime/gpu'),
-                            str(c), str(NVN.parent / "gpu/nvn_tex.c"), "-o", str(exe)], check=True)
-            subprocess.run([str(exe)], check=True)

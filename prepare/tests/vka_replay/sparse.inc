@@ -227,3 +227,36 @@ static void replace_slot(const char *scenario) {
         assert(!g_ntd && replacements == 1 && updates == 1 && vkps_serial(&g_sv[0], 1) == 12);
     }
 }
+
+static void sparse_policy(void) {
+    test_pool_flags = UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+    for (int i = 0; i < 2; i++) {
+        storage[0] = i;
+        assert(mode(1, 1, NVN_TEXTURE_FLAGS_SPARSE) == ST_TRACK);
+    }
+    test_pool_flags |= NVN_MEMORY_POOL_FLAGS_VIRTUAL;
+    assert(mode(1, 1, NVN_TEXTURE_FLAGS_SPARSE) != ST_TRACK);
+    sparse_device = 1;
+    assert(mode(1, 1, NVN_TEXTURE_FLAGS_SPARSE) == ST_SPARSE);
+
+    // Strong caps sampled arrays but leaves GPU writes in residency tiles.
+    tex_t t = {.mem = storage, .pool = &test_pool,
+               .d = {.flags = NVN_TEXTURE_FLAGS_SPARSE, .format = NVN_FORMAT_RGBA8,
+                     .target = NVN_TEXTURE_TARGET_2D_ARRAY, .width = 4096, .height = 4096,
+                     .depth = 4, .levels = 10, .samples = 1}};
+    vka_fmt fmt;
+    assert(vka_fmt_of(t.d.format, &fmt));
+    nvn_tex_layout(&t.d, &t.L);
+    tex_t g = t;
+    g.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;
+    g.d.target = NVN_TEXTURE_TARGET_2D;
+    g.d.depth = 1;
+    nvn_tex_layout(&g.d, &g.L);
+    for (int saver = 0; saver <= 2; saver++) {
+        set_number("DM_VK_RAM_SAVER", saver);
+        assert(res_candidate(&t, &fmt, 0) == (saver < 2));
+        assert(res_candidate(&g, &fmt, 0));
+    }
+    set_number("DM_VK_SPARSE_DENSE_MB", 0);
+    assert(res_candidate(&t, &fmt, 0));
+}
