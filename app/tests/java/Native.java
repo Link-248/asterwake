@@ -2,6 +2,16 @@ package dev.nxnative.android;
 
 /** JNI calls made by the panel and audio controller. */
 public final class Native {
+    public static float[] controls;
+    public static int action;
+    public static String controller;
+    public static byte[] ctrlState() { return controller.getBytes(java.nio.charset.StandardCharsets.UTF_8); }
+    public static void ctrlButton(int a) { action = a; }
+    public static void picturePlace(float x, float y) {}
+    public static void touch(int action, int pointer, float x, float y) {}
+    public static void touchLayout(float w, float h, float x, float y, float pw, float ph) {}
+    public static int touchControlsSet(float[] layout) { controls = layout.clone(); return layout.length / 6; }
+    public static void touchControlsEnable(boolean on) {}
     public static int changes;
     public static boolean interrupted;
     public static void audioInterrupt(boolean on) { interrupted = on; }

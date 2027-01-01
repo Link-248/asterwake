@@ -1,4 +1,4 @@
-package dev.nxnative.android;
+package dev.nxnative.android.play;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Set;
 
 /** TouchHidden (the on-screen controls the player hid) on the JVM: parsing, the round trip, toggling, the last visible control, an unknown key. Prints "ok" or throws */
-public final class TouchHiddenJvmTest {
+public final class TouchHiddenTest {
     private static void check(boolean c, String what) { if (!c) throw new AssertionError(what); }
 
     public static void main(String[] args) {

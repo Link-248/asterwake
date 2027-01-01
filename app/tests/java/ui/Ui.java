@@ -6,6 +6,7 @@ import android.view.View;
 import android.widget.*;
 
 public class Ui {
+    public static boolean groups() { return false; }
     public static TextView body(Context c, CharSequence s) { return new TextView(c); }
     public static ProgressBar progress(Context c) { return new ProgressBar(c); }
     public static View add(LinearLayout box, View child, int gap) { box.addView(child); return child; }
