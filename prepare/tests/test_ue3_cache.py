@@ -6,7 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zlib
 
 os.environ.setdefault('DM_GAME', '010015100B514000')
@@ -181,6 +181,17 @@ class Ue3CacheTests(unittest.TestCase):
             host.side_effect = split_decoder.DecoderServiceError('service stopped')
             with self.assertRaisesRegex(split_decoder.DecoderServiceError, 'service stopped'):
                 ue3.ue3_body(d, 'p.xxx', host)
+
+    def test_oodle_under_the_flag_of_the_format_it_replaced(self):
+        raw = bytes([7]) * 64
+        stream = b'\x8c\x0a\x03\xff\xff\x07'   # one fill block
+        for flags in (ue3.ZLIB, ue3.LZO):
+            with self.subTest(flags=flags):
+                d, summary = cooked(flags, chunk((64, stream)))
+                host = Mock(return_value=raw)
+                self.assertEqual(ue3.ue3_body(d, 'p.xxx', host), summary + raw)
+                host.assert_called_once_with(stream, 64)
+                self.assertTrue(ue3.oodle_package(io.BytesIO(d)))
 
     def test_missing_flags_and_literal_prefixes(self):
         # Even a complete zlib stream of the requested output length can be

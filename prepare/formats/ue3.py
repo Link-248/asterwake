@@ -79,6 +79,8 @@ def _ambiguous(data, size):
 
 
 def _decode(data, size, flags, method, label, oodle):
+    if method == LZX: _bad_block(label, flags, data, 'unsupported LZX block')
+    why = 'unknown UE3 compression'
     if method == ZLIB or flags is None and data and data[0] & 0x8f == 8:
         try:
             z = zlib.decompressobj()
@@ -87,17 +89,19 @@ def _decode(data, size, flags, method, label, oodle):
             raw = z.decompress(data, size + 258)
             if z.eof and len(raw) == size and not z.unused_data: return raw
         except zlib.error: pass
-        if method == ZLIB: _bad_block(label, flags, data, 'invalid zlib stream or length')
-    if method == LZX: _bad_block(label, flags, data, 'unsupported LZX block')
-    # A port can assign Oodle a bit of its own. Check the whole stream first.
-    if method != LZO and oodle_stream(data, size):
+        if method == ZLIB: why = 'invalid zlib stream or length'
+    if method == LZO:
+        try: return lzo1x.decompress(data, size)
+        except ValueError as e: why = e
+    # A port can give Oodle a bit of its own, or keep the flag of the format Oodle replaced. Check the whole stream first.
+    if oodle_stream(data, size):
         if flags is None and data[-3:] == LZO_END and _ambiguous(data, size):
             _bad_block(label, flags, data, 'ambiguous LZO1X and Oodle block')
         return oodle(data, size)
-    if method == LZO or flags is None and data[-3:] == LZO_END:
+    if flags is None and data[-3:] == LZO_END:
         try: return lzo1x.decompress(data, size)
-        except ValueError as e: _bad_block(label, flags, data, e)
-    _bad_block(label, flags, data, 'unknown UE3 compression')
+        except ValueError as e: why = e
+    _bad_block(label, flags, data, why)
 
 
 def ue3_body(d, label, oodle):
@@ -136,7 +140,7 @@ def _oodle_block(read, pos, stored, raw, flags):
         return read(pos + offset, min(5, stored - offset)) if offset < stored else b''
 
     if not oodle_stream(frame, raw, stored=stored): return False
-    if flags is not None: return True
+    if flags is not None and _method(flags) != LZO: return True
     tail = read(pos + stored - 3, 3)
     if not tail: return False
     return tail != LZO_END or not _ambiguous(read(pos, stored), raw)
@@ -186,7 +190,7 @@ def oodle_package(stream):
         if i == first:
             flags = _flags(head, i, us, end - i, read)
             if i + 4 > len(head) and flags is None: return False
-            if _method(flags) in (ZLIB, LZO, LZX): return False
+            if _method(flags) == LZX: return False
         for k in range(blocks):
             row = read(i + 16 + 8 * k, 8)
             if not row: return False
