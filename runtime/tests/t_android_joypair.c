@@ -103,6 +103,61 @@ static void slow_sensor(void) {
     CHECK(reached(&gone, 2) && disables == 2, "no extra teardown or live listener");
 }
 
+#include <assert.h>
+
+static void join_start_case(void) {
+    ctrl_arg arg = {.min=1, .max=2};
+    pad_join_start(&g_join, &arg, g_slots.owner, 3);
+    g_joining = 1;
+}
+static void join(int d) {
+    assert(nxhost_input_key(d, AK_BUTTON_L1, true));
+    assert(nxhost_input_key(d, AK_BUTTON_R1, true));
+}
+static void join_and_play(void) {
+    g_slots = (pad_slots){0};
+    memset(g_pad, 0, sizeof g_pad);
+    memset(g_known, 0, sizeof g_known);
+    g_held = 0;
+    g_map_on = 1;
+    char buf[2048]; int shown = 1;
+    for (int i=0; i<2; i++) { g_slots.owner[i] = owner(i); known_set(i, "pad", i); g_pad[i].map = &g_map; }
+    g_labelled[1] = 1;
+    for (int mode=0; mode<4; mode++) {
+        g_labelled[0] = mode == 3 ? 0 : mode;
+        nxin_map_parse(&g_map, mode == 3 ? "BUTTON_A=NONE,BUTTON_B=NONE,BUTTON_X=A,BUTTON_Y=B" : "", NULL, 0);
+        int ok = mode == 3 ? AK_BUTTON_X : mode ? AK_BUTTON_A : AK_BUTTON_B;
+        int cancel = mode == 3 ? AK_BUTTON_Y : mode ? AK_BUTTON_B : AK_BUTTON_A;
+        join_start_case(); join(0); join(1);
+        nxhost_ctrl_state(buf, sizeof buf);
+        shown &= !!(strstr(buf, mode == 3 ? "\tX\tY\n" : mode ? "\tA\tB\n" : "\tB\tA\n"));
+        shown &= !!(strstr(buf, mode == 3 ? "2\t1\tpad\t-\t\tX\t\n" : "2\t1\tpad\t-\t\tA\t\n"));
+        assert(nxhost_input_key(1, mode == 3 ? AK_BUTTON_Y : AK_BUTTON_B, true) && !g_join.done);
+        assert(nxhost_input_key(0, ok, true) && g_join.done == 1 && !g_pad[0].keys);
+        join_start_case(); join(0);
+        assert(nxhost_input_key(0, cancel, true) && g_join.done == -1);
+        g_joining = 0;
+        assert(nxhost_input_key(0, ok, true) && g_pad[0].keys == DM_BTN_A);
+        nxhost_input_key(0, ok, false);
+        assert(nxhost_input_key(0, cancel, true) && g_pad[0].keys == DM_BTN_B);
+        nxhost_input_key(0, cancel, false);
+    }
+    nxin_map_parse(&g_map, "", NULL, 0);
+    join_start_case(); join(1); join(0);
+    nxhost_ctrl_state(buf, sizeof buf);
+    shown &= !!strstr(buf, "1\t1\tpad\t-\t\tA\tB\n2\t0\tpad\t-\t\tB\t\n");
+    nxin_map_parse(&g_map, "BUTTON_A=NONE,BUTTON_B=NONE", NULL, 0);
+    join_start_case(); join(0);
+    nxhost_ctrl_state(buf, sizeof buf);
+    shown &= !!strstr(buf, "1\t0\tpad\t-\t\t\t\n");
+    join_start_case(); nxhost_ctrl_button(1); assert(!g_join.done);
+    nxhost_ctrl_button(2); assert(g_join.player[0] == HANDHELD);
+    nxhost_ctrl_button(1); assert(g_join.done == 1);
+    join_start_case(); nxhost_ctrl_button(0); assert(g_join.done == -1);
+    g_joining = 0;
+    assert(shown);
+}
+
 int main(void) {
     slow_sensor();
     enum { LEAD = 7, OTHER = 9 };
@@ -185,6 +240,7 @@ int main(void) {
     atomic_store(&gpu_ms, 0);
     nxhost_lifecycle(1); wait_lifecycle(); CHECK(guest_susp && audio_susp, "the next time in the background it is suspended");
     nxhost_lifecycle(2); wait_lifecycle(); CHECK(!guest_susp, "and runs on the return");
+    join_and_play();
     printf("t_android_joypair: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
