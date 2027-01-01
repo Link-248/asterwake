@@ -388,6 +388,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 
 ## Mapping SVCs
 
+### A transfer memory handle returned as the address of the work buffer
+
+- **Symptom:** a service client creates transfer memory successfully but has no valid handle to send or close. On a 32-bit client the handle can equal the work buffer's address.
+- **Cause:** the default SVC answer cleared just the result register. The next register still held the address passed to `CreateTransferMemory`. The owner could also shrink the heap or release the pages during the loan.
+- **Fix:** SVC 0x15 borrows the writable heap or committed alias range and publishes a transfer memory object in the kernel handle table. The owner sees the loan and its permissions in `QueryMemory`. A service can keep a reference after the handle closes. The last release returns the pages, including on failure to publish a handle. The permissions apply to memory queries and checked copies. As with other loans the host leaves native page protections alone.
+- **Check:** `t_svc_memory` exercises range overlap, permissions, rollback on a full table, reuse of a closed handle slot and the last release. `arm32-program` creates, queries and closes a loan from ARM and Thumb code.
+
 ### `svcQueryMemory` must report each module's real layout
 
 - **Symptom:** C++ exception aborts in `nn::ro::detail::GetExceptionInfo`.
@@ -814,6 +821,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** a texture ID in the bindless table that names an image made its own in the middle of a submission is written again at the next submission (as after `img_storage_upgrade`), so a bindless sample later in that same submission reads the zeros of the shared memory. GPU writes into a zero-shared image's storage through buffers (copies or shader stores into the pool) are not its content on the replay, as for every ST_ZERO image. If the game draws into the R8 targets on another course, they get their full memory then (a 341 MiB allocation at that moment); the sparse-residency forms for that case are a separate step.
 - **Found on:** [Mario Kart World](../../titles/0400C3F00006E000/README.md) 1.8.0 on the Honor PNM-N49 (2026-11-04).
 
+### A failed image binding loses the last reference to shared memory (Android)
+
+- **Symptom:** After an image fails to bind shared zero-filled memory, the allocation remains live even though the last image using it has retired and the shared table is empty.
+- **Cause** `vka_imem_bind_zero` takes a reference before calling the driver outside the image allocator lock. The completion thread can destroy the previous image during that call. On failure, undoing the new reference removes the last entry. The old error path ignored that result and lost the memory handle.
+- **Fix** In `vka_imgmem.c`, both image retirement and a failed binding use `zero_release`. The caller that removes the last reference frees the allocation outside the lock. A failed bind still returns the driver's error.
+- **Check** `test_last_zero_image_retires_during_failed_bind` refuses a binding with the previous image still live, then retires that image during another refusal. One allocation remains after the first refusal and none after the second.
+
 ### Zero-sharing capped at 32 MiB leaves out the large targets it was made for (Android)
 
 - **Symptom:** none seen by players yet. With `DM_VK_BIGIMG_MB` the four `16384x16384 … format 0x1` targets of Mario Kart World 1.8.0 are expected to show again with memory of their own (341.2 MiB each), and the stats' `zero-shared:` line to have no such allocation.
@@ -1061,12 +1075,26 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Cause** `later_copy` can run out of room in its own blocks or fail to make a mapped block. The old warning came after both paths had returned the same result. The game may overwrite the original data before the draw runs.
 - **Check** Read the reason on the first warning. `no block fits` gives the aligned request after all 16 blocks of 4 MiB were tried. `could not make a mapped block` points to `vka_mem_mapped`. Only a failure logs, once. `test_later_buffer_failure` checks both paths.
 
+### Two compilers reserve the same shader constants (Android)
+
+- **Symptom:** concurrent builds of pipelines with a common stage use more static uniform storage than the shaders in the table. One duplicate can push the next allocation into another 4 MiB block.
+- **Cause:** both compilers can miss the same shader before either publishes it. Each reserved a span for the shader's c1 bytes in `make_new`. The second result to reach `sh_settle` was discarded. Its span in the static buffer could never be reused.
+- **Fix:** `vka_shader.c` reserves and fills the uniform span only for the entry that wins the key, under the existing table lock and before another build can see it. The descriptor still names the same constants at the device's uniform buffer alignment. All RAM saver levels use this path.
+- **Check:** `test_shader_constant_storage_has_a_single_owner` in `runtime/tests/test_vka_texture_replay.py` interleaves two builds with room for one span, checks the published bytes and allocation count, and tries a private parent and a failed allocation.
+
 ### A small shader constant takes another static buffer (Android)
 
 - **Symptom:** Static Vulkan memory grows by 4 MiB for a small allocation just after a buffer that took its whole block.
 - **Cause** Static spans live for the process. The allocator can append only to its current block. A whole-block request such as a shared-memory spill buffer left no space in its new block and hid the unused end of the old one.
 - **Fix** Return the whole buffer's span at offset zero and keep the preceding block open. Subsequent small spans still start after the last used byte at the requested alignment. No bound buffer is moved or released.
 - **Check** The static block case in `runtime/tests/test_vka_texture_replay.py` checks the handle, offset and allocation count after a whole-block request and checks cleanup at each failure point.
+
+### Linked pipelines left behind by the optimizer (Android)
+
+- **Symptom:** live Vulkan pipelines grow by one per successful background replacement even with the same set of graphics keys and shader libraries.
+- **Cause:** linking the libraries creates a separate executable. The optimizer stored the whole pipeline in the same entry and lost the linked handle. Closing the cache or freeing the libraries cannot destroy that executable. A draw may already have read the handle, even before inline recording reserves a fence.
+- **Fix:** `vka_psoopt.c` passes the old handle back in the finished job. At commit `vka_exec.c` puts the batch on the completion list through the last reserved fence. This covers earlier draws on a queue with a higher fence number too. Later draws read the new handle from the entry. A failed or skipped build keeps the linked pipeline. This applies at every RAM saver setting.
+- **Check:** `runtime/tests/test_vka_opt_calm.py` follows replacements through commit and completion, including a failed allocation and a GPU hang. `runtime/tests/test_vka_completion.py` checks submission and fence order. The number of bytes the driver gives back per pipeline is unknown.
 
 ### Pipeline cache of earlier shader libraries (Android)
 

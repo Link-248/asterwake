@@ -10,7 +10,6 @@ void vka_rcg_results(void) {}
 int vka_tf_geometry_active(void) { return 0; }
 void vka_nan_pass(VkCommandBuffer cb, vka_img *const *im, const uint32_t *lv, const uint32_t *l0, int n) { abort(); }
 void vka_part_split(void) { abort(); }
-void vka_clear_outside(const vka_pclear *clear) { abort(); }
 uint64_t nvn_new_serial(void) { abort(); }
 VkImageView vka_tbuf_image_view(int id, uint8_t dim) { abort(); }
 VkImageView vka_tbuf_image_view_format(int id, uint8_t dim, VkFormat *fmt) { abort(); }
@@ -27,7 +26,6 @@ void mtl_stats(uint64_t *passes, uint64_t *draws) {
 
 vka_img *vka_pso_kept_im;
 int vka_oq_counting(void) { return 0; }
-int vka_grid_paint_context(char *buf, size_t size, int skip) { abort(); }
 uint64_t vka_rp_gate_last(void) { return 0; }
 void prefix_transfer_note(VkBuffer b, VkDeviceSize off, VkDeviceSize n, const char *site) { abort(); }
 void prefix_update_drop(uint64_t dst, uint64_t n, uint64_t done, const char *site) { abort(); }

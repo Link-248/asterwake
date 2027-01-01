@@ -1,4 +1,4 @@
-"""The background optimizer yields to a burst of links and to Strong's memory reserve."""
+"""The optimizer yields to links and Strong's reserve and retires replaced executables."""
 import subprocess
 import tempfile
 import unittest
@@ -56,12 +56,30 @@ static void gate_leave(int tok) { assert(tok == 1 && busy == 1); busy--; }
 typedef int VkPipeline, pstate;
 typedef struct { uint64_t key; } vka_shader;
 typedef struct { VkPipeline p; int linked; } gval;
-typedef struct { gval *g; vka_shader *sh[8]; } opt_job;
+typedef int vka_layout, vka_gkey;
+#define VKA_NSTAGE 8
+@JOB@
+static int built = 42, original = 13, hung, no_mem, destroyed[16];
+static void (*finish)(void *);
+static opt_job *pending;
+static uint64_t vka_fence_last(void) { return 17; }   // earlier work on another queue may have a higher fence
+static int vka_after_copy(uint64_t fence, void (*fn)(void *), const void *arg, size_t n) {
+    assert(fence == 17 && n == sizeof pending && !finish);
+    if (no_mem) return 0;
+    finish = fn; memcpy(&pending, arg, n); return 1;
+}
+static void destroy(int device, VkPipeline p, void *unused) {
+    assert(device == 1 && !unused && p >= 13 && p < 16 && !destroyed[p]++);
+}
+static struct { int dev; } V = {1};
+static struct { void (*vkDestroyPipeline)(int, VkPipeline, void *); } vk = {destroy};
+#define vka_hung() hung
+@RETIRE@
 static int g_opt_waiting, g_nopt, compiling;
 #define unf_has(k) 0
 #define gate_heavy(...) 1
 #define pstate_fill(...) 1
-#define full_pipeline(...) 42
+#define full_pipeline(...) built
 #define VK_NULL_HANDLE 0
 #define spec_begin(k) (++compiling)
 #define spec_end(k) (--compiling)
@@ -71,14 +89,14 @@ static int g_opt_waiting, g_nopt, compiling;
 #define pstate_free free
 static void worker(uint64_t before, uint64_t at_build, int replace) {
     vka_shader sh = {7};
-    gval g = {13, 1};
+    gval g = {original, 1};
     opt_job *j = calloc(1, sizeof *j);
     j->g = &g; j->sh[0] = &sh;
     avail = before; after = at_build; g_opt_waiting = 1; g_nopt = 0;
     uint64_t worked;
 @WORK@
     assert(worked == 0 && !busy && !compiling && !g_opt_waiting);
-    assert(g.p == (replace ? 42 : 13) && g.linked == !replace && g_nopt == replace);
+    assert(g.p == (replace ? 42 : original) && g.linked == !replace && g_nopt == replace);
 }
 static int attempt(uint64_t before, uint64_t at_build) {
     avail = before; after = at_build;
@@ -97,8 +115,19 @@ int main(void) {
     assert(!attempt(702, 2500) && reads == 1 && logs == 1);
     assert(!attempt(2500, 967) && logs == 2);   // lost the room while waiting, returned the slot
     assert(attempt(2048, 2048) && attempt(0, 0));
-    worker(702, 2500, 0); worker(2500, 967, 0); worker(2500, 2500, 1);
-    saver = 1; worker(702, 400, 1); saver = 2;
+    worker(702, 2500, 0); worker(2500, 967, 0);
+    built = 0; worker(2500, 2500, 0); built = 42;
+    vka_pso_retire(); assert(!finish);       // skipped or failed, the linked pipeline stays live
+    worker(2500, 2500, 1);
+    original = 14; saver = 1; worker(702, 400, 1); saver = 2;
+    assert(!finish && !destroyed[13] && !destroyed[14]);   // inline replay has no fence yet
+    no_mem = 1; vka_pso_retire(); assert(!finish); no_mem = 0;
+    vka_pso_retire(); assert(finish && !destroyed[13] && !destroyed[14]);
+    vka_pso_retire();   // no double queue
+    finish(&pending); finish = NULL;
+    assert(destroyed[13] == 1 && destroyed[14] == 1 && g_opt_freed == 2);
+    original = 15; saver = 0; worker(702, 400, 1); saver = 2;
+    vka_pso_retire(); assert(finish); hung = 1; finish(&pending); assert(!destroyed[15]);
     floor_mb = 512; assert(attempt(702, 512) && !attempt(702, 511));
     fraction = 512 * 1024;   // 512 KiB must still stop work before and after the wait
     assert(!attempt(0, 702) && !attempt(702, 0));
@@ -122,8 +151,11 @@ class OptCalm(unittest.TestCase):
     def test_memory_before_and_after_the_gate(self):
         main = SRC.index('static void *opt_main(')
         start = SRC.index('const vka_shader *pre =', main)
-        end = SRC.index('free(j);', start) + len('free(j);')
-        self.check_code(MEM.replace('@WORK@', SRC[start:end]), take('runtime/vulkan/vka_pso.c', 'mem_avail_mb opt_low_memory opt_enter'))
+        end = SRC.index('\n    }\n    return NULL;', start)
+        path = 'runtime/vulkan/vka_pso.c'
+        retire = take(path, 'g_replaced g_opt_freed opt_defer opt_destroy vka_pso_retire')
+        stub = MEM.replace('@JOB@', take(path, 'opt_job')).replace('@RETIRE@', retire)
+        self.check_code(stub.replace('@WORK@', SRC[start:end]), take(path, 'mem_avail_mb opt_low_memory opt_enter'))
 
 
 if __name__ == '__main__':

@@ -86,6 +86,10 @@ u32 threads(void) {
     CHECK(1, m.state == 0xB && m.perm == 3 && (u32)&here >= m.base && (u32)&here < m.base + m.size);
     m = query((u32)threads & ~1u); CHECK(2, m.state == 3 && m.perm == 5 && m.base == 0x400000);
     m = query(heap + 0x1000); CHECK(3, m.state == 5 && m.base == heap && m.size == 0x2000000);
+    r = SVC(0x15, 0, heap + 0x1000, 0x3000, 1, 0);
+    m = query(heap + 0x1000);
+    CHECK(16, !r.r0 && r.r1 && r.r1 != heap + 0x1000 && m.attr == 1 && m.perm == 1 && m.size == 0x3000);
+    CHECK(17, !SVC(0x16, r.r1, 0, 0, 0, 0).r0 && query(heap + 0x1000).size == 0x2000000);
     u64 at = 0; int n = 0;   // over the whole address space, as the SDK does when it looks for a free place: without a gap, to its end
     for (; at < 0x100000000ull && n < 64; n++) { m = query((u32)at); if (m.base > at || m.base + m.size <= at) break; at = m.base + m.size; }
     CHECK(4, at == 0x100000000ull && info(36) == at);

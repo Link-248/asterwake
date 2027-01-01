@@ -228,7 +228,7 @@ run: audren-service
 .PHONY: audren-service
 audren-service: $(B)/t_audren_service
 	$(B)/t_audren_service
-$(B)/t_audren_service: t_audren_service.c audren_output.c $(AUDIO_DEPS) ../media/hle_audren_svc.c ../media/audren_fx.h ../media/audren_pitch.h ../media/audren_service.h ../media/hle_audren.c ../base/audio_sync.c ../base/audio_sync.h ../services/hle_sf.c ../guest/hle_svc.c ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
+$(B)/t_audren_service: t_audren_service.c audren_output.c $(AUDIO_DEPS) ../media/hle_audren_svc.c ../media/audren_update.h ../guest/arm32.h ../media/audren_fx.h ../media/audren_pitch.h ../media/audren_service.h ../media/hle_audren.c ../base/audio_sync.c ../base/audio_sync.h ../services/hle_sf.c ../guest/hle_svc.c ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_audren_service.c audren_output.c ../base/audio_sync.c -Istub_aaudio $(AAUDIO)
 
 run: $(B)/t_audren_layout
@@ -562,7 +562,8 @@ tsan: $(B)/t_audio_spsc_tsan $(B)/t_hid_tsan
 	TMPDIR="$(abspath $(B))" $(B)/t_hid_tsan
 
 MEM_FLAGS = -O1 -Wall -Werror -Wno-unused-function -Imemory_profile
-MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../guest/hle_svc.c ../guest/hle_guestthread.c ../guest/hle.h ../base/dm.h ../guest/mem_pretend.h
+$(addprefix $(B)/,t_heap_size t_arm32_load t_audren_service): ../guest/mem_permissions.h ../guest/handles.h ../guest/handle_table.h
+MEM_DEPS = t_svc_memory.c ../guest/mem_permissions.h ../guest/handles.h ../guest/handle_table.h memory_profile/game_profile.h ../guest/hle_svc.c ../guest/hle_guestthread.c ../guest/hle.h ../base/dm.h ../guest/mem_pretend.h
 $(B)/t_svc_memory: $(MEM_DEPS) | $(B)
 	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -o $@ t_svc_memory.c
 $(B)/t_svc_memory_unlimited: $(MEM_DEPS) | $(B)

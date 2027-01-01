@@ -420,6 +420,12 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 
 - **Found on:** [Bayonetta 2](../../titles/01007960049A0000/README.md): every frame starts with a pass whose colour target is 32x32 (then 256x256 ones) beside the 1280x720 depth buffer, and the game clears the depth there; the story's opening narration showed its scene in a 32x32 or 256x256 square of a black screen. [Bayonetta](../../titles/010076F0049A2000/README.md) needed nothing more.
 
+### Overlapping clears on a target larger than the render area
+
+- **Symptom:** A rectangle keeps the colour, depth or stencil of an earlier clear where a later clear should have replaced it. The target is larger than another attachment in the same pass.
+- **Cause:** NVN clears the selected target in command order within each scissor. A small rectangle could wait for `vkCmdClearAttachments` in the next draw pass. A later rectangle reaching beyond that pass's render area had to run before the pass. The small clear then overwrote the overlap.
+- **Fix:** For a partial clear outside the render area, record the waiting rectangles on that attachment first in the same standalone pass. A whole clear replaces only the aspects it writes. The host replay in `test_vka_texture_replay.py` checks a whole clear, partial overlap and disjoint rectangles with two mip levels bound, and depth and stencil cleared separately. The first overlap logs `overlapping clears across the render area` with the attachment and later rectangle.
+
 ### Clears of layered render targets in a pass that is not layered
 
 - **Symptom:** a point light (a lantern, a lighter) lights only one side of the room with straight, sharp edges, and everything else around it is dark as if in shadow; a dump of the shadow cube shows face 0 drawn and faces 1-5 all zero; more generally, layers above the first of an array, cube or 3D target keep their old or zero content after a clear.
@@ -481,6 +487,12 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Symptom:** NaN texels in the upper levels of a texture the game fills level by level (each level drawn from the one above), and from there NaN wherever the texture is read: black speckles in whole 2×2 quads, white blotches once bloom spreads them, and a dark frame from the eye adaptation.
 - **Cause:** a mip-chain pass renders level n while its fragment shader samples level n − 1 through a view that covers the whole chain (explicit level, linear mip filter). On NVIDIA that reads level n − 1 only.
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md#rendering): its environment cube (128×128, 8 levels, R11G11B10F, levels 1–7 drawn by `d1a506c1a94ffdfa` and `89dfaeb53f85920a`) got NaN texels; copied into the sources of the prefiltered cube (`62dc9b15931e0290`) and fed back through reflections and the cube capture every frame, they reached 59,592 NaN pixels of the first gameplay frame's scene (0 with the fix).
+
+### Sampling a different layer of the render target
+
+- **Symptom:** A texture jumps to a sharper mip level when another layer of the same array or a different cube in the same image becomes a target.
+- **Cause:** The feedback check remembered the image and mip but lost the attached layer range. Rendering to mip 1 of layer 0 cut a four-level sample of layer 1 down to level 0. These are separate Vulkan image subresources.
+- **Fix:** Carry the attachment view's layer range into `feedback_levels` and compare it with the final sampled view. Keep all requested levels for separate layers. The [mip-chain protection](#mip-chain-pass-sampling-the-level-it-renders) still applies to overlapping views, including a 3D view of a volume with a slice attached. `test_vk_mip_views.py` covers both boundaries, cubes and two attachments of the same image.
 
 ### Lower-left window origin
 
@@ -618,6 +630,13 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Cause:** NVN's `BindProgram(program, stageBits)` binds per stage, and a null program unbinds just those stages. Metroid Dread's depth prepass calls `BindProgram(program, vertex | fragment)`, then `BindProgram(null, fragment)`, and draws depth with the vertex shader alone. The host replaced its single bound program on every bind, so a null bind meant "no program bound", and all of the prepass's ~140 draws per frame were dropped. The depth buffer stayed empty, and the G-buffer passes, which test depth `EQUAL` without writing, passed no pixel.
 - **Fix:** the replay tracks the program per stage. When the stages come from different programs, or the fragment stage is unbound, it builds a composite program, which gives a vertex-only pipeline for the prepass. Games that always bind every stage from one program (Mario, Engage) are unchanged.
 - **Found on:** [Metroid Dread](../../titles/010093801237C000/README.md): the combinations it uses are (program, 0x3), (null, 0x2), (null, 0x7). [13 Sentinels: Aegis Rim](../../titles/01003FC01670C000/README.md) builds one program per GLSLC output and pairs them only through these composites ([Single-stage programs paired with a cover](shaders.md#single-stage-programs-paired-with-a-cover)).
+
+### An unused shader missing from a partially bound program
+
+- **Symptom:** a depth pass or a draw combining shaders from two programs disappears while an unused stage is missing from the shader library. The skipped draw counts as `absent`.
+- **Cause:** a missing entry set `VKA_BAD_MISSING` for the whole program. After `BindProgram` unbound just the fragment stage, the same flag still rejected the vertex shader that was ready to draw.
+- **Fix:** `resolve` in `vka_draw.c` checks the selected stage. A resolved shader stays available. The program still requests the missing entry and a draw needing it still counts as missing. The refusal bits and any earlier stage failures stand. A null slot alone cannot distinguish an absent shader from a stage the program never supplied.
+- **Check:** `test_vka_layer_bind.py` covers a depth pass, both directions of a partial bind, a missing stage that is needed and a replacement arriving with a later layer. `DM_VK_RT_LOG=skips` names the resolved pair and target on a counted skip.
 
 ### Composite program taken again after a replay state restore
 
@@ -1037,6 +1056,13 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Image moves.** Ordinary draining, load packing, early packing and idle packing all publish replacement views during recording. If the part carrying the copy fails, an empty submission can signal completion while those views still point to unwritten images.
 - **Fix.** The recorder marks each part that moves images and passes that flag to the encoder with the command buffer. Device loss or failure to end or submit a part carrying moves stops GPU work. The encoder discards later parts, presentation stops and the completion thread drains CPU effects in order. Other split part errors are logged and replay continues. For other failed commits, `vka_fence_recover` queues the original wait and signal without a command buffer, so effects follow earlier work. Failure of that empty submission still stops GPU work. Dry capture and a missing device keep their CPU path.
 - **Check.** `test_vka_completion.py` injects end and submit errors in split and final parts and checks later recording, presentation, CPU effects and empty submission recovery. `test_vk_loss_retirement.py` checks ordered retirement after device loss.
+
+### Texture transfers across parts of a placed pool
+
+- **Symptom:** textures are missing after a buffer to texture copy, or a readback leaves the old bytes. Replay reports a range outside placed guest RAM even though both parts of the pool are placed.
+- **Cause:** an ordinary NVN buffer is contiguous in the guest. Placing a pool in parts can give adjacent bytes different Vulkan buffers. A single buffer lookup failed and the split transfer path accepted only virtual pool mappings.
+- **Fix:** after a failed whole buffer lookup, `bt_runs` in `vka_copy.c` resolves each placed segment. `bt_move` gathers the active rows into GPU scratch for an upload or scatters them for a readback, recording each written range. A gap rejects the entire transfer. Ordinary buffers work with sparse copies off. The first split logs `texture copy across` with the segment and byte counts.
+- **Check:** `test_vka_copy_indirect.py` transfers a row across two different buffers in both directions and checks the bytes, barriers and destination ranges. It also checks a gap in the row with no partial transfer.
 
 ### Sparse buffer and texture copies
 
@@ -1517,9 +1543,15 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 ### Game barriers ending the draw pass on the Vulkan replay
 
 - **Symptom:** (Android) more render passes a frame than the game's render target changes explain (the replay statistics' `render passes` and `full barriers`; DKB's level ~100 passes and ~265 full barriers a frame); on a tiler each pass end stores every attachment and the reopening pass loads it again.
-- **Cause:** every game barrier (`nvnCommandBufferBarrier`, `OP_BARRIER`) ended the open pass and recorded a full barrier (`vka_exec.c`), so a barrier between draws into the same targets split the pass in two. Inside one pass Vulkan already keeps the attachment writes of its draws in rasterization order; what such a barrier can still order is memory the earlier draws wrote with shader stores, and an attachment of the pass that a later draw samples.
-- **Fix:** `vka_rp_game_barrier` (`vka_draw.c`) with `DM_VK_BAR_KEEP=1` (live, default 0 until phone-checked) takes a barrier inside the pass when no draw of the pass wrote memory; the draws after it are checked (`bar_hazard`): one that writes memory (a storage buffer or image, raw global stores, a geometry shader's claim), reads the texture pool directly, or samples a texture whose image is an attachment of the pass (`vka_tex_id_in_pass`, any level) ends the pass first, with its full barrier. The replay statistics line `game barriers inside a draw pass per frame: …` counts the barriers that came with a pass open, those taken inside it and those that ended it later, with the switch on or off.
+- **Cause:** every game barrier ended the pass, even between ordinary writes to the same attachments. Vulkan already puts those attachment writes in rasterization order.
+- **Fix:** `vka_rp_game_barrier` in `vka_pass.c` (`DM_VK_BAR_KEEP=1`, live, default on) ends a pass with shader stores or block targets. Other passes can keep the barrier pending. A subsequent draw that writes memory, reads the texture pool directly or samples an attachment ends the pass first (`bar_hazard`). The replay statistics line `game barriers inside a draw pass per frame` counts the barriers taken inside the pass and those that ended it later at a draw.
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md) (from the code; not yet measured on the phone: the count says how many of the level's passes the switch can merge).
+
+### Clearing a sampled attachment after an ordering barrier
+
+- **Symptom:** a pass can sample the next clear value for colour, depth or stencil. The first matching sequence logs `ordered clear after sampling an attachment`.
+- **Cause:** a draw bound the attachment for a shader read. NVN ordered the draw before the clear. Replay kept the barrier and issued `vkCmdClearAttachments` in the same pass. Rasterization order between attachment operations cannot order an earlier vertex shader read before the overwrite.
+- **Fix:** the existing sampled view check records the aspects it can read at the attachment's mip and layers (`feedback_levels`). After an ordering bit, `vka_rp_clear` ends the pass and records its full barrier before a clear of that range. The clear can still start the next pass. An invalidation alone, a different mip or another aspect leaves the pass open. `test_vka_texture_replay.py` checks the pass count and recorded barriers.
 
 ### Texture uploads deswizzled one after another on the replay thread on the Vulkan replay
 
@@ -1992,6 +2024,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Symptom:** part of an older scene trails the first reconstructed frame after a switch of upscaler or a new DLSS network at the same resolution.
 - **Cause:** motion vectors refer to the preceding evaluation. GSR2 retained its last mode across a bilinear or disabled evaluation. Two networks of the same size could also reuse the same history, even when one had just replaced the other at the same address.
 - **Fix:** give each network initialization a fresh identity. `vka_exec.c` starts a new history unless the same temporal backend completed the preceding evaluation of the same network and the game kept its history. A failed choice counts only the fallback that actually finished.
+
+### Motion at the output resolution in GSR2
+
+- **Symptom:** moving edges can trail another part of the scene. During upscaling, the motion field shown with `DM_VK_DLSS_SHOW` is enlarged from its upper left.
+- **Cause:** with `MVLowRes` (2) clear the network takes motion at the output resolution. The conversion pass read the render pixel's coordinates from the motion map. At twice the width and height those cover only a quarter of the field. The size of the backing image alone cannot tell the two cases apart.
+- **Fix:** `vka_dlss.c` checks the motion rectangle against its own sampled level and selects the conversion for that grid. For output motion, `gsr2_convert.comp` maps the centre of each render texel to the output grid before adding the motion base. Only the location changes. The vector scale is independent. Render-size motion keeps the same shader and a second conversion pipeline is only made if needed.
+- **Check:** the GSR2 depth line with `DM_LOG=present` gives the motion image and grid dimensions. The motion display uses the same grid. `test_vka_gsr2_motion.py` checks the texels fetched by both compiled shaders, with distinct origins and unequal scale factors. `test_vka_dlss.py` switches grids on one image.
 
 ### The DLSS network resized
 

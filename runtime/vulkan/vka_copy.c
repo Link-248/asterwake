@@ -1,6 +1,7 @@
 // Replay, one part: buffer updates, clears and copies between buffers and textures
 #if defined(__ANDROID__)
 #include "vka_exec_parts.h"
+#include "vka_target.h"
 void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
     uint64_t total = n;
     while (n) {
@@ -108,14 +109,6 @@ static VkClearColorValue color_value(const vka_fmt *f, const float rgba[4]) {
     return v;
 }
 static void level_size(const vka_img *im, uint32_t lv, uint32_t *w, uint32_t *h) { *w = im->w >> lv ? im->w >> lv : 1; *h = im->h >> lv ? im->h >> lv : 1; }
-static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl) {
-    *lv = has_v && v->set_levels ? v->base_level : 0;
-    *l0 = has_v && v->set_layers ? v->min_layer : 0;
-    if (!vka_img_lv(im, lv)) { *lv = im->levels; *nl = 0; return; }   // a level the image leaves out (a sparse texture's unmapped levels)
-    uint32_t all = vka_img_slices(im, *lv);
-    *nl = has_v && v->set_layers && v->nlayers ? v->nlayers : all - (*l0 < all ? *l0 : 0);
-    if (*l0 + *nl > all) *nl = *l0 < all ? all - *l0 : 0;
-}
 static uint32_t rgb9e5(const float c[4]) {   // the shared-exponent texel nearest to a colour (EXT_texture_shared_exponent's encoding)
     float v[3], m = 0; for (int i = 0; i < 3; i++) { v[i] = c[i] > 0 ? c[i] < 65408.f ? c[i] : 65408.f : 0; if (v[i] > m) m = v[i]; }
     int e; frexpf(m, &e); if (m == 0 || e < -15) e = -15;
@@ -124,7 +117,8 @@ static uint32_t rgb9e5(const float c[4]) {   // the shared-exponent texel neares
     return w;
 }
 // A clear of part of a level: one dynamic-rendering pass over the attachment, vkCmdClearAttachments in the rectangle
-static void clear_rect(vka_img *im, VkFormat fmt, int kind, VkImageAspectFlags asp, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, const VkClearValue *val) {
+static void clear_rect(vka_img *im, VkFormat fmt, int kind, VkImageAspectFlags asp, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rc, const VkClearValue *val,
+                       const vka_pclear *const *before, int count) {
     int color = asp == VK_IMAGE_ASPECT_COLOR_BIT; uint32_t lw, lh; level_size(im, lv, &lw, &lh);
     if (im->f.vk == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 && fmt == im->f.vk && !im->block_writer) {   // no attachment on any device: the texel, written as data
         int64_t x0 = rc.offset.x > 0 ? rc.offset.x : 0, y0 = rc.offset.y > 0 ? rc.offset.y : 0, x1 = (int64_t)rc.offset.x + rc.extent.width, y1 = (int64_t)rc.offset.y + rc.extent.height; vka_span b;
@@ -145,6 +139,11 @@ static void clear_rect(vka_img *im, VkFormat fmt, int kind, VkImageAspectFlags a
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = nl, .colorAttachmentCount = color, .pColorAttachments = color ? &a : NULL,
                           .pDepthAttachment = im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? &a : NULL, .pStencilAttachment = im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT ? &a : NULL};
     vk.vkCmdBeginRendering(g_cb, &ri);
+    for (int i = 0; i < count; i++) {
+        VkClearAttachment prev = {before[i]->asp, 0, before[i]->out};
+        VkClearRect r = {before[i]->rc, 0, nl};
+        vk.vkCmdClearAttachments(g_cb, 1, &prev, 1, &r);
+    }
     VkClearAttachment ca = {asp, 0, *val}; VkClearRect cr = {rc, 0, nl};
     vk.vkCmdClearAttachments(g_cb, 1, &ca, 1, &cr);
     vk.vkCmdEndRendering(g_cb);
@@ -169,7 +168,7 @@ static int clear_in_pass(const vka_pclear *c) {
     vka_rp_end();
     return 0;
 }
-void vka_clear_outside(const vka_pclear *c) {
+void vka_clear_outside(const vka_pclear *c, const vka_pclear *const *before, int count) {
     vka_img *im = c->im; VkClearValue val = c->out;
     if (c->ci >= 0) {
         int is3d = im->d.target == NVN_TEXTURE_TARGET_3D, some = is3d && (c->l0 || c->nl < vka_img_slices(im, c->lv));   // some of a 3D texture's slices: through a 2D-array view of them
@@ -177,10 +176,10 @@ void vka_clear_outside(const vka_pclear *c) {
             VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, c->lv, 1, is3d ? 0 : c->l0, is3d ? 1 : c->nl};
             vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
             im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, c->lv, c->l0, c->nl, c->rc);
-        } else clear_rect(im, c->fmt, c->kind, VK_IMAGE_ASPECT_COLOR_BIT, c->lv, c->l0, c->nl, c->rc, &val);
+        } else clear_rect(im, c->fmt, c->kind, VK_IMAGE_ASPECT_COLOR_BIT, c->lv, c->l0, c->nl, c->rc, &val, before, count);
     } else {
         if (c->whole) { VkImageSubresourceRange rg = {c->asp, c->lv, 1, c->l0, c->nl}; vk.vkCmdClearDepthStencilImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.depthStencil, 1, &rg); }
-        else clear_rect(im, im->f.vk, 3, c->asp, c->lv, c->l0, c->nl, c->rc, &val);
+        else clear_rect(im, im->f.vk, 3, c->asp, c->lv, c->l0, c->nl, c->rc, &val, before, count);
     }
     vka_barrier(g_cb);
 }
@@ -373,7 +372,7 @@ void clear_color(const p_clear_color *c, uint32_t op, uint32_t size) {
         return;
     }
     vka_img_written(im, sup_clear(im, lv, l0, nl, !part)); g_stat_ops++;
-    int inpass = clear_in_pass(&pc); if (!inpass) vka_clear_outside(&pc);
+    int inpass = clear_in_pass(&pc); if (!inpass) vka_clear_outside(&pc, NULL, 0);
     if (g_rcl > 0 && im->d.target == NVN_TEXTURE_TARGET_3D) { g_rcl--; const float *rgba = clear_floats(c, op, converted); VLOG("rc 3d clear: frame %llu serial %llu %ux%ux%u fmt %#x level %u slices %u+%u of %u, %s, %s, rgba %g %g %g %g", (unsigned long long)g_frame, (unsigned long long)im->serial,
         im->w, im->h, vka_img_slices(im, 0), t->d.format, lv, l0, nl, vka_img_slices(im, lv), part ? "scissored" : "whole", inpass ? "in the pass" : "outside", rgba[0], rgba[1], rgba[2], rgba[3]); }   // DM_VK_RC_LOG
 }
@@ -456,7 +455,7 @@ void clear_ds(const p_clear_ds *c) {
     if (!masked && asp && clear_in_pass(&pc)) { vka_img_written(im, sup_clear(im, lv, l0, nl, !part && asp == im->aspect)); g_stat_ops++; return; }
     vka_rp_end();
     if (masked) { stencil_masked(im, lv, l0, nl, rc, sm, (uint32_t)c->stencil & 0xff); vka_img_written(im, VKA_SUP_PART); g_stat_ops++; vka_barrier(g_cb); if (!asp) return; }
-    vka_clear_outside(&pc);
+    vka_clear_outside(&pc, NULL, 0);
     vka_img_written(im, sup_clear(im, lv, l0, nl, !part && asp == im->aspect)); g_stat_ops++;
 }
 void clear_tex(const p_clear_tex *c) {
@@ -489,7 +488,7 @@ void clear_tex(const p_clear_tex *c) {
     if (c->r.xoffset == 0 && c->r.yoffset == 0 && (uint32_t)c->r.width >= w && (uint32_t)c->r.height >= h && f.vk == im->f.vk && (!is3d || (!l0 && nl == all))) {
         VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, is3d ? 0 : l0, is3d ? 1 : nl}; vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
         im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, l0, nl, (VkRect2D){{0, 0}, {w, h}});
-    } else clear_rect(im, f.vk, f.kind, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, (VkRect2D){{c->r.xoffset, c->r.yoffset}, {(uint32_t)c->r.width, (uint32_t)c->r.height}}, &val);
+    } else clear_rect(im, f.vk, f.kind, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl, (VkRect2D){{c->r.xoffset, c->r.yoffset}, {(uint32_t)c->r.width, (uint32_t)c->r.height}}, &val, NULL, 0);
     if (g_rcl > 0 && is3d) { g_rcl--; VLOG("rc 3d cleartexture: frame %llu serial %llu %ux%ux%u fmt %#x level %u slices %u+%u of %u, rect %d,%d %dx%d, %s, value %08x %08x %08x %08x", (unsigned long long)g_frame, (unsigned long long)im->serial,
         im->w, im->h, vka_img_slices(im, 0), c->tex->d.format, lv, l0, nl, all, c->r.xoffset, c->r.yoffset, c->r.width, c->r.height, f.vk == im->f.vk ? "own format" : "view format", val.color.uint32[0], val.color.uint32[1], val.color.uint32[2], val.color.uint32[3]); }   // DM_VK_RC_LOG
     vka_img_written(im, sup_clear(im, lv, l0, nl, !c->r.xoffset && !c->r.yoffset && (uint32_t)c->r.width >= w && (uint32_t)c->r.height >= h)); g_stat_ops++;
@@ -613,22 +612,22 @@ static void ds_merge(vka_img *im, const VkBufferImageCopy *rg, int n, VkBuffer b
     vk.vkCmdDispatch(g_cb, (w + 7) / 8, (h + 7) / 8, (uint32_t)n);
     vka_dyn_invalidate();   // the draws' last push is no longer bound (vka_draw.c push_same)
 }
-// Sparse copy runs are GPU-only. Resolve the entire span before issuing any transfer.
-// Keep the common contiguous case on the stack. Split copies use the existing packed scratch image.
+// An ordinary pool placed in parts can also need several VkBuffers. Resolve the whole span before moving any bytes.
 typedef struct { VkBuffer buf; VkDeviceSize off; uint64_t physical, start, end; } bt_run;
 static int bt_runs(uint64_t a, uint64_t span, bt_run *first, bt_run **split) {
-    if (!nvn_sparse_copies() || !span || span > UINT64_MAX - a) return 0;
+    if (!span || span > UINT64_MAX - a) return 0;
+    int sparse = nvn_sparse_copies();
     bt_run *list = NULL;
     size_t count = 0, cap = 0;
     for (uint64_t at = 0; at < span;) {
-        bt_run r = {.start = at};
-        uint64_t n = vka_buffer_run(a + at, span - at, &r.buf, &r.off, &r.physical);
-        if (!n || r.physical == a + at) { free(list); return 0; }
+        bt_run r = {.physical = a + at, .start = at};
+        uint64_t n = sparse ? vka_buffer_run(a + at, span - at, &r.buf, &r.off, &r.physical)
+                            : vka_addr_run(a + at, span - at, &r.buf, &r.off);
+        // A single NVN buffer cannot switch between ordinary and virtual addressing.
+        if (!n || (at && (r.physical == a + at) != (first->physical == a))) { free(list); return 0; }
         r.end = at + n;
-        if (!at) {
-            *first = r;
-            if (n == span) return 1;
-        }
+        if (!at) *first = r;
+        if (n == span) return 1;
         if (count == cap) {
             cap = cap ? cap * 2 : 4;
             bt_run *next = realloc(list, cap * sizeof *list);
@@ -638,11 +637,12 @@ static int bt_runs(uint64_t a, uint64_t span, bt_run *first, bt_run **split) {
         list[count++] = r;
         at += n;
     }
+    static int told;
+    if (first->physical == a && !told) { told = 1; VLOG("texture copy across %zu placed segments, %llu bytes", count, (unsigned long long)span); }
     *split = list;
     return 1;
 }
-// Walk the two layouts in order. Skip pitch padding, including gaps across page boundaries.
-// One copy per backing run for tight images, even when a run ends inside a row.
+// Skip pitch padding. Tight images need one copy per run, even for a split inside a row.
 static void bt_move(const bt_run *r, const vka_span *s, int to_tex, size_t wb, size_t rows,
                     size_t row, size_t img, size_t packed, int nz) {
     if (row == wb) {
@@ -661,7 +661,6 @@ static void bt_move(const bt_run *r, const vka_span *s, int to_tex, size_t wb, s
         }
     }
 }
-// Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
 // A copy's Z is relative to its view. Check the whole interval before issuing the first batch.
 static int copy_slices_fit(const vka_img *im, unsigned lv, const view_t *view, int z, int n) {
     // A 3D texture addresses slices through Z within its mip, with a single array layer.

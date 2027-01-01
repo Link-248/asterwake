@@ -4,12 +4,15 @@
 #include <stdint.h>
 #include <stdatomic.h>
 
-typedef enum { DM_SESSION } dm_object_kind;
+typedef enum { DM_SESSION, DM_TRANSFER_MEMORY } dm_object_kind;
 typedef struct {
     dm_object_kind kind;
     _Atomic unsigned refs;
     void (*destroy)(void *);
 } dm_object;
+
+// The owner cannot release or lend these pages again until the last reference goes away.
+typedef struct { dm_object object; uint64_t addr, size; } dm_transfer_memory;
 
 static inline void dm_object_init(dm_object *o, dm_object_kind kind, void (*destroy)(void *)) {
     o->kind = kind;

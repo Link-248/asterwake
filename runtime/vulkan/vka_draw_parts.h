@@ -3,6 +3,7 @@
 #if defined(__ANDROID__)
 #include "vka_share.h"
 #include "vka.h"
+#include "vka_target.h"
 #include "vka_spvpatch.h"
 #include "vka_texprobe.h"
 #include "vka_tf.h"
@@ -108,7 +109,7 @@ extern struct r_state {
     uint32_t cnl[8], dnl; VkExtent2D cext[8], dext;      
     mdi_source mdi;                                      
     int swrite;                                          
-    int bar_pending;                                     
+    uint32_t bar_pending;   // pending NVN barrier bits and a high bit for the barrier itself (even with bits 0)
     unsigned block_mask;                                 
     unsigned block_new;                                  
     int rt_cont, dread;                                  
@@ -129,6 +130,40 @@ void ub_apply(uint64_t addr, void *out, size_t size);
 // anything else does them outside a pass first (pc_flush), as before
 enum { NPC = 16 };
 extern struct pc_state { int n; p_set_rt rt; vka_pclear c[NPC]; } PC;
+// The later rectangle needs its own pass. Move earlier clears on this
+// attachment up through the last one it overlaps to the start of that pass.
+// A whole clear supersedes just the aspects it sets.
+static inline int pc_outside(const vka_pclear *c, vka_pclear **late, int n) {
+    const vka_pclear *before[NPC];
+    int count = 0, keep = 0, end = n;
+    VkRect2D r = c->rc;
+    while (end) {
+        vka_pclear *a = late[end - 1];
+        VkRect2D q = a->rc;
+        if (a->ci == c->ci && (a->asp & c->asp) &&
+            q.offset.x < r.offset.x + r.extent.width && r.offset.x < q.offset.x + q.extent.width &&
+            q.offset.y < r.offset.y + r.extent.height && r.offset.y < q.offset.y + q.extent.height) break;
+        end--;
+    }
+    if (!end) { vka_clear_outside(c, NULL, 0); return n; }
+    static int told;
+    if (!told) {
+        told = 1;
+        VLOG("overlapping clears across the render area: serial %llu level %u slot %d aspects %#x, later %d,%d %ux%u",
+             (unsigned long long)c->im->serial, c->lv, c->ci, c->asp, r.offset.x, r.offset.y, r.extent.width, r.extent.height);
+    }
+    for (int i = 0; i < n; i++) {
+        vka_pclear *a = late[i];
+        if (i < end && a->ci == c->ci) {
+            if (!c->whole) { before[count++] = a; continue; }
+            a->asp &= ~c->asp;
+            if (!a->asp) continue;
+        }
+        late[keep++] = a;
+    }
+    vka_clear_outside(c, before, count);
+    return keep;
+}
 // The same targets: the same textures and the same views of them (field by field: the records' padding is not compared)
 static inline int view_same(const view_t *a, const view_t *b) {
     return a->set_levels == b->set_levels && a->set_layers == b->set_layers && a->set_format == b->set_format && (!a->set_levels || (a->base_level == b->base_level && a->nlevels == b->nlevels)) &&
@@ -163,7 +198,6 @@ void ind_watch_copy(void);   // DM_VK_IND_PEEK=5: the pass's indirect draws (ind
 enum { ZCLEAR_MIN_PIXELS = 1 << 20, ZCLEAR_MAX_DRAWS = 128 };   // DM_VK_ZCLEAR_DRAW: a smaller clear is not worth it; more draws would lose more to the missing early depth rejection
 void vka_rp_end(void);
 void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
-void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl);
 static inline unsigned adv_mask(const blend_st *b);
 int uses_src1(const blend_st *b);
 // Opens the pass over the bound targets: 0 = it cannot (no target can be an attachment), logged; -1 = no pass needed: the draw has no target and no other effect

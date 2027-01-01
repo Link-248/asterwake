@@ -10,6 +10,7 @@ typedef struct {
     size_t size;
     aud_buffer input, output;
     unsigned copies;
+    uint32_t work_handle;
 } aud_request;
 typedef struct {
     uint64_t value;

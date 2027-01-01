@@ -12,6 +12,79 @@ VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
 
 @unittest.skipUnless(shutil.which("cc"), "C compiler required")
 class LayerBind(unittest.TestCase):
+    def test_ready_stage_of_incomplete_program(self):
+        state = take(VK / "vka_draw.c", "vka_state_op")
+        bind = state[state.index("case OP_BIND_PROGRAM:"):state.index("case OP_BIND_STATE:")]
+        code = r"""
+#include "gpu/nvn_obj.h"
+#include <assert.h>
+#define VKA_NSTAGE 8
+typedef struct { int id; } vka_shader;
+""" + take(VK / "vka.h", "vka_progsh VKA_BAD_MISSING") + r"""
+typedef struct { const prog_t *bst[VKA_NSTAGE], *cprog; } state;
+static void bind(state *d, const prog_t *program, int mask) {
+    const p_bind_program *a = &(p_bind_program){program,mask};
+    switch (OP_BIND_PROGRAM) {
+""" + bind + r"""
+    }
+}
+static unsigned generation=1, lookups, wanted;
+static vka_shader vert, frag, other;
+static unsigned vka_layer_gen(void) { return generation; }
+static void vka_layer_want(const prog_t *p) { assert(p->serial==1 || p->serial==3); wanted++; }
+static int vka_prog_shaders(const prog_t *p, vka_progsh *ps) {
+    lookups++;
+    *ps=(vka_progsh){0};
+    if (p->serial==2) ps->sh[1]=&other;
+    else if (p->serial==3) { ps->sh[1]=&other; ps->bad=VKA_BAD_MISSING; }
+    else {
+        ps->sh[0]=&vert; ps->layer_gen=generation;
+        if (generation==1) ps->bad=VKA_BAD_MISSING;
+        else if (generation==2) ps->bad=1u<<1;
+        else ps->sh[1]=&frag;
+    }
+    return 1;
+}
+#define VKA_BAD_STAYS (VKA_BAD_MISSING<<1)
+#define vks_stays_missing(...) 0
+""" + take(VK / "vka_draw.c", "g_pm resolve") + r"""
+static unsigned draw(state *d, vka_shader *expected) {
+    unsigned bad=0;
+    vka_shader *sh[5];
+    for (int i=0;i<5;i++) assert(resolve(d->bst[i],i,&sh[i],&bad));
+    assert(sh[0]==&vert && sh[1]==expected);
+    return bad;
+}
+int main(void) {
+    const prog_t p={.serial=1,.nstage=2}, q={.serial=2,.nstage=1};
+    state d={0};
+    bind(&d,&p,NVN_SHADER_STAGE_VERTEX_BIT | NVN_SHADER_STAGE_FRAGMENT_BIT);
+    bind(&d,NULL,NVN_SHADER_STAGE_FRAGMENT_BIT);
+    assert(!draw(&d,NULL));  // depth only, even while p's fragment is missing
+    bind(&d,&q,NVN_SHADER_STAGE_FRAGMENT_BIT);
+    assert(!draw(&d,&other) && lookups==2);
+    bind(&d,&p,NVN_SHADER_STAGE_FRAGMENT_BIT);
+    assert(draw(&d,NULL)==(VKA_BAD_MISSING|2) && wanted && lookups==2);
+    generation++;
+    assert(draw(&d,NULL)==2 && lookups==3);  // found but refused
+    generation++;
+    assert(!draw(&d,&frag) && lookups==4);
+    const prog_t r={.serial=3,.nstage=2};
+    bind(&d,&r,NVN_SHADER_STAGE_FRAGMENT_BIT);
+    assert(!draw(&d,&other));  // r's vertex is missing, only its fragment was selected
+    vka_shader *sh;
+    unsigned bad=0;
+    assert(resolve(&r,0,&sh,&bad) && !sh && bad==(VKA_BAD_MISSING|1));
+    assert(resolve(&r,1,&sh,&bad) && sh==&other && bad==(VKA_BAD_MISSING|1));
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "program"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Werror", "-fsanitize=address,undefined",
+                            *INCLUDES, "-I", VK.parent / "gpu", "-x", "c", "-", "-o", exe], input=code,
+                           text=True, check=True)
+            subprocess.run([exe], check=True)
+
     def test_missing_vertex_program(self):
         parts = VK / "vka_draw_parts.h"
         code = r"""

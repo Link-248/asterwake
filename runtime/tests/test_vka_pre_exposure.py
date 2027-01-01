@@ -29,12 +29,14 @@ class PreExposure(unittest.TestCase):
 #include "gpu/nvn_obj.h"
 #define VKA_ENV(name, value) (value)
 """ + pre + "\n" + scale + r"""
-static float gsr_history(float exposure) {
+static float gsr_history(float exposure, int full) {
     const p_dlss *o = &(p_dlss){.pre_exposure = exposure};
-    int iw = 16, ih = 16, sx = 0, sy = 0;
+    int iw = 16, ih = 16, ow = 32, oh = 24, sx = 0, sy = 0;
     float mvs[2] = {1,1}, kfov = 1, rst = 0;
     struct { float vrej, vlo, vk; } T = {0};
 """ + colour + "\n" + convert + r"""
+    assert(pc3.motion_grid[0] == (full ? 2.0f : 0.0f));
+    assert(pc3.motion_grid[1] == (full ? 1.5f : 0.0f));
     return exposure * pc3.range;
 }
 static float frame(float exposure, int reset) {
@@ -47,7 +49,8 @@ static float frame(float exposure, int reset) {
 int main(int argc, char **argv) {
     // Same light, multiplied by 0.5, 2 and 0.5 on consecutive frames.
     if (argc > 1) {
-        assert(gsr_history(0.5f) == 0.02f && gsr_history(2) == 0.02f);
+        for (int full = 0; full <= 1; full++)
+            assert(gsr_history(0.5f, full) == 0.02f && gsr_history(2, full) == 0.02f);
         return 0;
     }
     assert(frame(0.5f, 1) == 1);

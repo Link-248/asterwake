@@ -28,6 +28,7 @@ static int memory_getpagesize(void) {
 static uint64_t test_total, test_avail;
 #define RAM_READ(t, a) (*(t) = test_total, *(a) = test_avail)
 #define POOL_RESERVE ((int64_t)1 << 20)
+#include "guest/handle_table.h"
 #include "guest/hle_svc.c"
 #undef abort
 #undef mprotect
@@ -245,6 +246,14 @@ static void ownership(void) {
 }
 
 // The loaded image on a 4 KiB host. Only the first page is executable.
+static uint32_t transfer(uintptr_t addr, size_t bytes, unsigned perm, uint32_t want) {
+    uint64_t r[31] = {0, addr, bytes, perm};
+    svc_dispatch(0x15, r, 0);
+    assert(r[0] == want);
+    if (want) return 0;
+    assert(r[1] <= UINT32_MAX && h_slot((uint32_t)r[1]));
+    return (uint32_t)r[1];
+}
 static void small_module(void) {
     uint8_t *b = mmap(NULL, 0xc000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     assert(b != MAP_FAILED);
@@ -254,6 +263,9 @@ static void small_module(void) {
     expect((uintptr_t)b + 0x2000, (uintptr_t)b + 0x2000, 0x2000, 4, 0, 3);
     assert(!map(stack, (uintptr_t)b + 0x2000, P));
     assert(!unmap(stack, (uintptr_t)b + 0x2000, P));
+    // A static buffer can be lent too, code cannot.
+    assert(transfer((uintptr_t)b, 0x1000, 0, BAD) == 0);
+    dm_object_release(dm_handle_take(transfer((uintptr_t)b + 0x3000, 0x1000, 0, 0), DM_TRANSFER_MEMORY));
     g_nmod = 0; memset(g_mod, 0, sizeof test_modules); assert(!munmap(b, 0xc000));
 }
 
@@ -799,6 +811,52 @@ static void heap_permissions(void) {
     expect(heap, heap, 2 * unit, 5, 0, 3);
     assert(!resize(0));
 }
+static void transfer_memory(void) {
+    assert(!resize(0x200000));
+    uint32_t h = transfer(heap + P, 2 * P, 1, 0);
+    expect(heap + P, heap + P, 2 * P, 5, 1, 1);
+    uint8_t b = 5;
+    assert(dm_guest_write_checked(heap + P, &b, 1) && !dm_guest_read_checked(heap + P, &b, 1));
+    assert(map(stack, heap, 2 * P) == BAD && call(2, heap + P, P, 3) == BAD && resize(0) == BAD);
+    transfer(heap + 2 * P, 2 * P, 0, BAD);
+    transfer(heap + 1, P, 0, 0xcc01);
+    transfer(heap, 0, 0, 0xca01);
+    transfer(heap, P + 1, 0, 0xca01);
+    transfer(heap, P, 2, 0xd801);
+    transfer(heap + 0x200000 - P, 2 * P, 0, BAD);
+    assert(!call(2, heap + 6 * P, P, 1));
+    transfer(heap + 5 * P, 2 * P, 0, BAD);
+    assert(!call(2, heap + 6 * P, P, 3));
+
+    // A service holds the pages while the game's handle closes and the slot is reused.
+    dm_transfer_memory *held = dm_handle_get(h, DM_TRANSFER_MEMORY);
+    assert(held && held->addr == heap + P && held->size == 2 * P && !dm_handle_get(h, DM_SESSION));
+    dm_object_release(dm_handle_take(h, DM_TRANSFER_MEMORY));
+    uint32_t h2 = transfer(heap + 3 * P, P, 0, 0);
+    assert(h != h2 && h_index(h) == h_index(h2) && !dm_handle_get(h, DM_TRANSFER_MEMORY));
+    expect(heap + 3 * P, heap + 3 * P, P, 5, 1, 0);
+    assert(dm_guest_read_checked(heap + 3 * P - 1, &b, 1) == 0);
+    assert(dm_guest_read_checked(heap + 3 * P, &b, 1));
+    assert(resize(0) == BAD);
+    dm_object_release(held);
+    expect(heap, heap, 3 * P, 5, 0, 3);
+    dm_object_release(dm_handle_take(h2, DM_TRANSFER_MEMORY));
+    assert(!resize(0));
+
+    assert(!pages(1, alias + P, 2 * P));
+    transfer(alias, 2 * P, 3, BAD);
+    // Failure to publish a handle must undo the loan.
+    for (int i = 1; i < MAX_H; i++) { assert(!g_h[i].type); g_h[i].type = O_RESERVED; }
+    transfer(alias + P, P, 3, 0xd201);
+    for (int i = 1; i < MAX_H; i++) h_free(i);
+    expect(alias + P, alias + P, 2 * P, 5, 0, 3);
+    h = transfer(alias + P, P, 3, 0);
+    expect(alias + P, alias + P, P, 5, 1, 3);
+    assert(!dm_guest_write_checked(alias + P, &b, 1));
+    assert(pages(0, alias, 3 * P) == BAD);
+    dm_object_release(dm_handle_take(h, DM_TRANSFER_MEMORY));
+    assert(!pages(0, alias + P, 2 * P));
+}
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--heap-probe")) {
         mem_init();
@@ -829,7 +887,7 @@ int main(int argc, char **argv) {
     assert(STACK_REGION ? stack == heap + info(I_HeapSize) && info(I_StackSize) == STACK_REGION && info(I_AslrSize) == RESERVE + STACK_REGION
                         : stack == alias + DM_GAME_MEM_ALIAS && info(I_StackSize) == DM_GAME_MEM_STACK && info(I_AslrSize) == RESERVE);
     lazy_commit(); alias_lifecycle(); ownership(); unmap_gives_pages_back(); small_module(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
-    guest_helper(); read_mapped_race(); address_space_walk(); physical_arguments(); permission_arguments(); heap_permissions();
+    guest_helper(); read_mapped_race(); address_space_walk(); physical_arguments(); permission_arguments(); heap_permissions(); transfer_memory();
     if (!DM_GAME_MEM_MAP_LIMIT) metadata_limit();
     else reported_lower();
     ask_back();

@@ -753,8 +753,8 @@ static uint64_t sub_commit(uint64_t reserved, int final) {
     g_slot[(g_slot_i - 1) % NSLOT].fence = fence;
     if (vka_grid_enabled) vka_grid_commit(r ? 0 : fence);
     if (vka_nan_on() || vka_texstats_on()) vka_nan_commit(fence);
-    vka_scratch_retire(fence);
-    vka_memu_retire(fence);   // (mesh draws through compute: the submission's arena)
+    vka_scratch_retire(fence); vka_memu_retire(fence);   // scratch buffers and the mesh arena
+    vka_pso_retire();
     if (r) {
         static _Atomic int nred; if (atomic_fetch_add(&nred, 1) < 8) VRED("submission %llu: %d (its effects run without the GPU)", (unsigned long long)fence, r);
         vka_qtrace(QT_SUBMIT_ERR, S.serial, fence, 0, (uint32_t)r, 0, 0, 0, NULL);
@@ -861,10 +861,10 @@ static void dlss_eval(const p_dlss *record) {
                  o->flags & 1 ? "HDR" : "LDR", o->flags & 0x40 ? "on" : "off", o->pre_exposure,
                  o->tex[DLSS_EXPOSURE] ? "given (not used)" : "none", o->tex[DLSS_BIAS] ? "given (not used)" : "none", o->mv[0], o->mv[1]); }
     }
-    if (VKA_ENV("DM_VK_DLSS_SHOW", 0)) {   // the game's motion data as the picture: red = x, green = y, only their positive part (turn the camera both ways), in input pixels when the motion scale is 1
-        vka_img *m = o->tex[DLSS_MOTION] ? vka_tex_get(o->tex[DLSS_MOTION], g_cb) : NULL; uint32_t ml = 0;
+    if (VKA_ENV("DM_VK_DLSS_SHOW", 0)) {   // the field used by reconstruction, red = x, green = y
+        vka_img *m = o->tex[DLSS_MOTION] ? vka_tex_get(o->tex[DLSS_MOTION], g_cb) : NULL; uint32_t ml = 0, full = vka_dlss_output_motion(o, iw, ih, ow, oh);
         VkImageView v = m && (m->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && m->samples == 1 && vka_img_lv(m, &ml) ? vka_view(m, m->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, ml, 1, 0, 1, NULL) : VK_NULL_HANDLE;
-        if (v && vka_dlss_scale(g_cb, v, o->base[DLSS_MOTION][0], o->base[DLSS_MOTION][1], iw, ih, vka_img_mip_dim(m->w, ml), vka_img_mip_dim(m->h, ml), d, dl, dx, dy, ow, oh, enc)) {
+        if (v && vka_dlss_scale(g_cb, v, o->base[DLSS_MOTION][0], o->base[DLSS_MOTION][1], full ? ow : iw, full ? oh : ih, vka_img_mip_dim(m->w, ml), vka_img_mip_dim(m->h, ml), d, dl, dx, dy, ow, oh, enc)) {
             vka_img_read(m); vka_img_written(d, VKA_SUP_COPY); g_stat_ops++; return;
         }
     }
