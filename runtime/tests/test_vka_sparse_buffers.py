@@ -93,6 +93,7 @@ static int g_crumb_lv;
 #define VKA_ENV(name, value) (value)
 #define VLOG(...) ((void)0)
 static uint64_t vka_frame(void) { return 0; }
+static void late_use(uint64_t a, uint64_t n) { (void)a; (void)n; }
 static void ssbo_unplaced(uint64_t a, uint64_t n, int mapped) { errors++; }
 static void prefix_dropped(uint64_t a, uint64_t n, const char *op, unsigned missing) {}
 static void prefix_transfer_note(VkBuffer b, VkDeviceSize o, VkDeviceSize n, const char *op) {}
