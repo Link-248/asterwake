@@ -34,9 +34,7 @@ runtime/tests/test_vka_joins.py
 runtime/tests/test_vka_kept_pipeline.py
 runtime/tests/test_vka_memu.py
 runtime/tests/test_vka_partslive.py
-runtime/tests/test_vka_pool_release.py
 runtime/tests/test_vka_pre_exposure.py
 runtime/tests/test_vka_reconstruction.py
 runtime/tests/test_vka_sparse_events.py
-runtime/tests/test_vka_unplace.py
 runtime/tests/test_vka_virtual_placement.py
