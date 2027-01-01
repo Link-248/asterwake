@@ -419,6 +419,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Fix:** when `objmap` holds no host state for the object, `opus_class_member` (`hle_codec.c`) reads the word at `hw - 8` through the kernel (`plat_mem_read`, so an object at the start of a mapping fails the check instead of faulting) and compares it with the software class's vtable (`_ZTVN2nn5codec11OpusDecoderE` or `_ZTVN2nn5codec22OpusMultiStreamDecoderE`, + 0x10). On a match the C hooks run the `sdk`'s software C functions on the game's object in place, and `Finalize` does not free it; the decoder statistics count only the C interface's own decoders. Decoders of the game's own libopus (a game module that exports it) keep their host state and are not looked up this way. Covered by `t_opus_hw`.
 - **Found on:** Just Dance 2022 (`0100EA6014BB8000` v0, SDK 11.4.0), not in the games table; not run here.
 
+### An Opus packet wakes an unrelated event
+
+- **Symptom:** a waiter on a reused event wakes when a decoder manager completes a packet.
+- **Cause:** Execute looked up the event at the manager's original address each time. Reusing its storage gave the new event the previous manager's completions.
+- **Fix:** save the completion binding when initializing the manager. Execute signals only that binding.
+- **Check:** `t_opus_hw` replaces the event between Enqueue and Execute, then retrieves the decoded PCM without signalling the replacement.
+
 ### SDK 21's hardware Opus decoder manager
 
 - **Symptom:** `game called nn::diag abort: Result 0xe15` under `nn::codec::GetHardwareOpusDecoderManagerWorkBufferSize` (`sdk+0x323180`), the game's sound setup.
