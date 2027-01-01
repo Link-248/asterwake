@@ -1,9 +1,9 @@
 """NXSD keeps table, control and code orders independent."""
 import struct
-import unittest
 
-from test_split_legacy import stage
-from test_split_pieces import g, scan, words
+from split_samples import legacy_stage as stage
+import split_samples as g
+from split_samples import scan, words
 
 
 def package(stages, order, code_order):
@@ -23,18 +23,12 @@ def package(stages, order, code_order):
     return data
 
 
-class Separate(unittest.TestCase):
+class Separate(g.ScanCase):
     stages = [stage('vs', 36), stage('ps', 37), stage('cs', 38, 512)]
     order = (2, 0, 1)
-
-    def check(self, data, stages, bad=False):
-        found, pairs, extra, log = scan(data)
-        self.assertEqual(list(found.values()), stages, log)
-        self.assertEqual(list(found), [g.shader_program.skey(*s) for s in stages])
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(bad), log)
-        if bad:
-            self.assertIn('objects.bin', log)
+    def check(self, data, stages, issue=False):
+        extra, _ = super().check(data, stages, issue)
+        if issue:
             self.assertEqual(extra[0], 'unreadable')
 
     def test_permutation(self):

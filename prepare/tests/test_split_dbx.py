@@ -1,18 +1,14 @@
 """Uniform tables and unversioned graphics programs in SHADERS records."""
 import os
 import struct
-import unittest
 from unittest.mock import patch
 
-from test_split_pieces import g, scan, words
+import split_samples as g
+from split_samples import words
 import shader_dbx
 
 
-def old_stage(kind, tag):
-    ctl, code = g.nvn1(kind, tag)
-    # Older records also declare the stage and both lengths outside the NVN program.
-    word = (1 if kind == 'vs' else 5) << 10 | 1
-    return ctl[:4] + bytes(4) + ctl[8:], code[:48] + words(word) + code[52:]
+from split_samples import old_stage
 
 
 def library(stages, count=2):
@@ -29,16 +25,8 @@ def library(stages, count=2):
     return head + words(len(payload)) + payload + words(len(table)) + b''.join(reversed(table))
 
 
-class Database(unittest.TestCase):
+class Database(g.ScanCase):
     stages = [old_stage(t, i) for i, t in enumerate(('vs', 'ps', 'vs', 'ps'), 12)]
-
-    def check(self, data, expected, issue=False):
-        found, pairs, _, log = scan(data)
-        self.assertEqual(list(found), [g.shader_program.skey(*s) for s in expected], log)
-        self.assertEqual(list(found.values()), expected)
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('objects.bin', log)
 
     def test_program_order_and_uniform_tables(self):
         for count in (0, 1, 3):

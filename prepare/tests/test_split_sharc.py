@@ -3,7 +3,8 @@ import lzma
 import struct
 import unittest
 
-from test_split_pieces import g, program, scan, words
+import split_samples as g
+from split_samples import program, words
 
 
 def compress(data):
@@ -19,17 +20,10 @@ def archive(*members):
     return head + table + bytes(20) + bytes(13) + data
 
 
-class Sharc(unittest.TestCase):
+class Sharc(g.ScanCase):
     stages = (g.nvn1('vs', 64), g.nvn1('ps', 65))
     output = program(stages)
-
-    def check(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data)
-        keys = [g.shader_program.skey(*s) for s in stages]
-        self.assertEqual(list(found.items()), list(zip(keys, stages)))
-        self.assertEqual(pairs, {tuple(keys)} if keys else set())
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('objects.bin', log)
+    paired = True
 
     def test_with_and_without_end_marker(self):
         for n in (0, 4):

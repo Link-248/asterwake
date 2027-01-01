@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-import test_split_pieces  # noqa: F401 (prepare paths)
+import split_samples  # noqa: F401 (prepare paths)
 import piece_lengths
 
 

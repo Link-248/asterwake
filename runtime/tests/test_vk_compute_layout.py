@@ -31,7 +31,7 @@ class ComputeWait(unittest.TestCase):
 
 
 def vectors():
-    from test_split_generic import zip_nvn2
+    from split_samples import zip_nvn2
     ctl, _ = zip_nvn2('cs', 0, n=256)
     ctl = bytearray(ctl)
     struct.pack_into('<I', ctl, 0x38, 16)

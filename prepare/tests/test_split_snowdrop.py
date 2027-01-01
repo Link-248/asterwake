@@ -9,7 +9,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from test_split_generic import nvn2, zstd
+from split_samples import nvn2, zstd
 import scan_files, shader_key, shader_program, split_config
 
 

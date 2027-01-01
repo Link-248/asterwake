@@ -18,8 +18,8 @@ from test_nup import have_zstd, nup, write_nup
 with tempfile.TemporaryDirectory() as profile, patch.dict(os.environ, DM_GAME=profile):
     (Path(profile) / 'game.tsv').write_text('shader_groups\t\nshader_note\tfixture\n')
     import split_config, bundle_members, game_archives, game_freak, kpka, kt_archive, mvgl, nlg, scan_files, shader_archives, shader_capcom, shader_monolith, shader_resources, shader_unreal, shader_zip
-from test_split_targeted import bnsh, vs, ps, sarc
-from test_split_generic import nvn2, rfrm
+from split_samples import bnsh, vs, ps, sarc
+from split_samples import nvn2, rfrm
 from test_split_shared import inline, pixel, pak_file
 from test_split_retro_pak import pak
 from test_split_bnd2 import bundle

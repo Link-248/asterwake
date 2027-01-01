@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from test_split_pieces import block, g, scan, words
+import split_samples as g
+from split_samples import block, scan, words
 import unmarked
 
 

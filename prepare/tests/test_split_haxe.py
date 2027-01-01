@@ -6,7 +6,8 @@ import os
 import unittest
 from unittest.mock import patch
 
-from test_split_pieces import g, scan, words
+import split_samples as g
+from split_samples import words
 from shader_generic import gen_more
 
 
@@ -17,17 +18,10 @@ def item(stage, tail=b'\x01\x01r\0', delta=0):
     return b's%d:' % len(text) + text
 
 
-class Haxe(unittest.TestCase):
+class Haxe(g.ScanCase):
     stages = g.nvn1('vs', 142), g.nvn1('ps', 143)
     data = b'prefix' + item(stages[0], b'\xff\xff\xff') + item(stages[1], b'\xfe\xfe') + b'\0end'
-
-    def check(self, data, stages, issue=False):
-        actual, pairs, _, log = scan(data, rel='main')
-        self.assertEqual(list(actual.values()), list(stages))
-        self.assertEqual(list(actual), [g.shader_program.skey(*s) for s in stages])
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('main', log)
+    path = 'main'
 
     def test_main(self):
         self.check(self.data, self.stages)

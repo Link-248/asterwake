@@ -2,7 +2,8 @@
 import struct
 import unittest
 
-from test_split_pieces import block, g, scan, words
+import split_samples as g
+from split_samples import block, words
 
 
 def mate(stage, delta=0):
@@ -25,25 +26,19 @@ def archive(entries, delta=0):
     return b'2KPR\1' + bytes(8) + words(len(entries), len(index), len(meta)) + index + meta + data
 
 
-class Rpkg(unittest.TestCase):
+class Rpkg(g.ScanCase):
     vertex = g.nvn2('vs', 15, 256, 224)
     pixel = g.nvn2('ps', 17, 256, 224)
-
-    def verify(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data, '2')
-        self.assertEqual(list(found.items()), [(g.shader_program.skey(*v), v) for v in stages])
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('objects.bin', log)
+    generation = '2'
 
     def test_stored_and_lz4(self):
-        self.verify(archive([(mate(self.vertex), False), (mate(self.pixel), True)]), [self.vertex, self.pixel])
+        self.check(archive([(mate(self.vertex), False), (mate(self.pixel), True)]), [self.vertex, self.pixel])
 
     def test_index_and_program_lengths(self):
         entries = [(mate(self.pixel), True)]
         for delta in (-1, 1):
-            self.verify(archive(entries, delta), [], True)
-            self.verify(archive([(mate(self.vertex, delta), True), *entries]), [self.pixel], True)
+            self.check(archive(entries, delta), [], True)
+            self.check(archive([(mate(self.vertex, delta), True), *entries]), [self.pixel], True)
 
 
 if __name__ == '__main__':

@@ -2,7 +2,8 @@
 import unittest
 import zlib
 
-from test_split_pieces import g, program, scan, words
+import split_samples as g
+from split_samples import program, scan, words
 from shader_generic import gen_sign
 
 

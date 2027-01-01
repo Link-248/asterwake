@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Camelot's archive reader (prepare/formats/cra.py, ported from nxnative b6dbb851) on synthetic data: the file table and the code that locates it, the scramble and its checksum, NARC members and the packing kinds.
 The real archive's 8,671 files passing the game's own checksums is the check of the key and the variants; this keeps the layouts from drifting without the game's files."""
-import atexit, io, lz4.block, os, shutil, struct, subprocess, sys, tempfile, unittest, zlib
+import atexit, io, os, shutil, struct, subprocess, sys, tempfile, unittest, zlib
 from unittest import mock
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import cra, scan_jobs
+from prepare.tests.split_samples import block, deflate
 
 
 def adrp_add(at, reg, target):
@@ -193,11 +194,11 @@ class Members(unittest.TestCase):
 
     def test_kinds(self):
         text = b'BNSH\0\0\0\0 shaders shaders shaders shaders ' * 40
-        lz4d = b'\x94\0\0\0' + struct.pack('<I', len(text)) + lz4.block.compress(text, store_size=False)
+        lz4d = b'\x94\0\0\0' + struct.pack('<I', len(text)) + block(text)
         self.assertEqual(cra.undo(lz4d), text)
         z = cra.zstd_mod().compress(text)
         self.assertEqual(cra.undo(b'Z\0\0\0' + struct.pack('<I', len(text)) + z), text)
-        c = zlib.compressobj(wbits=-15); raw = c.compress(text) + c.flush()
+        raw = deflate(text)
         self.assertEqual(cra.undo(b'\x30' + struct.pack('>I', len(text)) + bytes(11) + raw), text)
         self.assertEqual(cra.undo(b'\x70' + struct.pack('>I', 3) + bytes(11) + b'abc'), b'abc')
         chunks = [lz4d, b'Z\0\0\0' + struct.pack('<I', len(text)) + z]

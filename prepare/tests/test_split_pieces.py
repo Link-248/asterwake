@@ -1,75 +1,12 @@
 """Programs across independently compressed blocks, through the whole file scan."""
-import contextlib
-import io
-import os
-from pathlib import Path
-import struct
-import tempfile
 import unittest
 from unittest.mock import patch
 import zlib
 
-import lz4.block
-import test_split_generic as g
+import split_samples as g
 
 
-def words(*values):
-    return struct.pack(f'<{len(values)}I', *values)
-
-
-def program(stages):
-    head = bytearray(144 * (1 + len(stages)))
-    head[:4] = bytes.fromhex('91688619')
-    head[76:80] = words(len(stages))
-    data = bytearray()
-    for i, (ctl, code) in enumerate(stages, 1):
-        p = 144 * i
-        head[p:p + 12] = words(len(ctl) + len(code), len(head) + len(data), 0)
-        head[p + 48:p + 64] = words(0, len(ctl), len(code), len(ctl))
-        data += ctl + code
-    head[68:72] = words(len(head) + len(data))
-    return bytes(head + data)
-
-
-def deflate(data):
-    encoder = zlib.compressobj(wbits=-15)
-    return encoder.compress(data) + encoder.flush()
-
-
-def block(data):
-    return lz4.block.compress(data, store_size=False)
-
-
-def chunks(parts, encode, layout):
-    blocks = [encode(part) for part in parts]
-    sizes = [(len(b), len(p)) for b, p in zip(blocks, parts)]
-    if layout == 'fzlc':
-        pos = 12 + 12 * len(parts)
-        table = bytearray(b'FZLC' + words(len(parts), pos))
-        for n, raw in sizes:
-            pos += n
-            table += words(n, raw, pos)
-        return bytes(table) + b''.join(blocks)
-    prefix = bytes(range(256)) * 8
-    if layout == 'table':
-        return prefix + words(len(parts)) + b''.join(words(*s) for s in sizes) + b''.join(blocks)
-    return prefix + b''.join({'direct': b'', 'size': words(n), 'both': words(raw, n),
-                             'reverse': words(n, raw)}[layout] + b for (n, raw), b in zip(sizes, blocks))
-
-
-def scan(data, generation='1', rel='objects.bin'):
-    with tempfile.TemporaryDirectory() as folder, patch.object(g.split_config, 'GENERIC', True), \
-            patch.dict(os.environ, DM_SPLIT_NVN=generation, DM_SPLIT_GENERIC='1'):
-        path = Path(folder) / Path(rel).name
-        path.write_bytes(data)
-        job = (str(path), rel)
-        big, regular = g.scan_jobs.scan_jobs([job])
-        assert not big and list(regular) == [job], (big, regular)
-        log = io.StringIO()
-        with contextlib.redirect_stdout(log):
-            _, found, pairs, extra = g.scan_files.scan_file(job)
-        actual = {key: (entry[2], g.shader_program.entry_code(entry)) for key, entry in found.items()}
-        return actual, pairs, extra, log.getvalue()
+from split_samples import block, chunks, deflate, program, scan, words
 
 
 class Pieces(unittest.TestCase):

@@ -3,7 +3,8 @@ import struct
 import unittest
 import zlib
 
-from test_split_pieces import g, program, scan, words
+import split_samples as g
+from split_samples import program, words
 
 
 def packed(data, stored=()):
@@ -24,16 +25,10 @@ def archive(*items):
     return (struct.pack('<8s3Q', b'b000', len(items), 256 + len(body), 256) + index).ljust(256, b'\0') + body
 
 
-class Lnk(unittest.TestCase):
+class Lnk(g.ScanCase):
     stages = g.nvn1('vs', 42), g.nvn1('ps', 43)
-
-    def check(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data, rel='index.lnk')
-        keys = [g.shader_program.skey(*s) for s in stages]
-        self.assertEqual(list(found.items()), list(zip(keys, stages)))
-        self.assertEqual(pairs, {tuple(keys)} if keys else set())
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('index.lnk', log)
+    path = 'index.lnk'
+    paired = True
 
     def test_cut(self):
         for cut in (2, 55, 645, 2841):

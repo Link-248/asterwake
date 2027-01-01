@@ -1,15 +1,10 @@
 """Some ZIP writers use different path separators in the two name fields."""
-import contextlib
 import io
-import os
-import tempfile
 import unittest
 import zipfile
-from pathlib import Path
-from unittest.mock import patch
 
-from test_split_pieces import g, program
-import game_archives
+import split_samples as g
+from split_samples import program
 
 
 def archive(data, separator=b'\\', method=zipfile.ZIP_DEFLATED):
@@ -20,16 +15,7 @@ def archive(data, separator=b'\\', method=zipfile.ZIP_DEFLATED):
     return buf.getvalue().replace(name.encode(), name.encode().replace(b'/', separator), 1)
 
 
-def scan_zip(data, generation="1"):
-    with tempfile.TemporaryDirectory() as root, patch.object(g.split_config, 'GENERIC', True), \
-            patch.dict(os.environ, DM_SPLIT_NVN=generation, DM_SPLIT_GENERIC='1'):
-        path = Path(root) / 'bundle.pak'
-        path.write_bytes(data)
-        names = tuple(zipfile.ZipFile(io.BytesIO(data)).namelist())
-        with contextlib.redirect_stdout(io.StringIO()) as log:
-            _, found, pairs, extra = g.scan_files.scan_file((str(path), path.name, (game_archives.ZIP, names)))
-        actual = {key: (entry[2], g.shader_program.entry_code(entry)) for key, entry in found.items()}
-        return actual, pairs, extra, log.getvalue()
+from split_samples import scan_zip
 
 
 class ZipNames(unittest.TestCase):

@@ -15,27 +15,17 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-import lz4.block
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
-import test_split_generic as g
+import split_samples as g
 import decomp, scan_cache, scan_files, scan_pool, scan_windows, shader_generic, shader_key, shader_program, shader_split, split_config, unmarked
 
 
-def body(n, seed):   # bytes that pack about as well as shader code does
-    r = random.Random(seed); words = [r.randbytes(8) for _ in range(300)]
-    return b''.join(r.choice(words) for _ in range(n // 8))
+from split_samples import body, compressible_stage as prog, block as pack
 
 
-def prog(st, tag, nvn=g.nvn1, n=0x900):
-    ctl, code = nvn(st, tag, n=n); k = 0x80
-    return ctl, code[:k] + body(n - k - 8, tag) + code[-8:]
-
-
-def pack(b, **k): return lz4.block.compress(b, store_size=False, **k)
-
-
-def raw_deflate(b): c = zlib.compressobj(9, zlib.DEFLATED, -15); return c.compress(b) + c.flush()
+def raw_deflate(data):
+    return g.deflate(data, level=9)
 
 
 class Unmarked(unittest.TestCase):

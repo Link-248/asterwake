@@ -204,13 +204,13 @@ class SplitDecoder(unittest.TestCase):
             finally: t.join(2)
 
     def test_lz4_sage_record_matches_predecoded_key(self):
-        import lz4.block
+        from prepare.tests.split_samples import block
         code, ctl = bytes(128), bytearray(216)
         ctl[:8] = uepak.CTL_NVN2
         struct.pack_into('<I', ctl, 0x44, len(code))
         ctl[0x56] = 5
         raw = b'Global/Test\0' + struct.pack('<I', len(code)) + code + struct.pack('<I', len(ctl)) + ctl
-        stored = lz4.block.compress(raw, store_size=False)
+        stored = block(raw)
         self.assertEqual((len(stored), len(raw)), (49, 364))
         def archive(data):
             return (struct.pack('<III', 2, 0, 1) + bytes(20) + struct.pack('<II', 0, 1) +

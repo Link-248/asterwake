@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import test_split_pieces as p
+import split_samples as p
 import piece_lengths
 import raw_pieces
 import shader_containers
@@ -137,7 +137,7 @@ class NativeChains(unittest.TestCase):
         rng = random.Random(51)
         parts = [raw_pieces.GLSLC[:1], raw_pieces.GLSLC[1:] + b'z' * 70, rng.randbytes(321)]
         for layout, encode in (('size', p.deflate), ('both', p.deflate), ('reverse', p.block), ('table', p.block),
-                               ('table', p.g.zstd.compress), ('size', bytes), ('both', bytes)):
+                               ('table', p.zstd.compress), ('size', bytes), ('both', bytes)):
             body = p.chunks(parts, encode, layout)[2048:]
             for i in range(32):
                 with self.subTest(layout=layout, encode=encode, offset=i):

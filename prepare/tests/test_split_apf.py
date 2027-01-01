@@ -3,7 +3,8 @@ import struct
 import unittest
 import zlib
 
-from test_split_pieces import block, g, program, scan, words
+import split_samples as g
+from split_samples import block, program, words
 
 
 def check(data):
@@ -31,32 +32,25 @@ def archive(items, split=1, delta=0):
     return h + check(h) + data[:index - 60] + entries + data[index - 60:]
 
 
-class Apf(unittest.TestCase):
+class Apf(g.ScanCase):
     stages = [g.nvn1(st, i) for i, st in enumerate(('vs', 'ps', 'vs', 'ps'), 41)]
-
-    def assert_scan(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data)
-        keys = [g.shader_program.skey(*v) for v in stages]
-        self.assertEqual(list(found.items()), list(zip(keys, stages)))
-        self.assertEqual(pairs, set(zip(keys[::2], keys[1::2])))
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('objects.bin', log)
+    paired = True
 
     def test_mixed_and_amended(self):
         for codec in (0, 1, 5):
             data = archive([(asset(self.stages[:2]), codec), (asset(self.stages[2:]), 5)])
-            with self.subTest(codec=codec): self.assert_scan(data, self.stages)
+            with self.subTest(codec=codec): self.check(data, self.stages)
 
     def test_reject_bad_directory_before_decoding(self):
         items = [(asset(self.stages), 5)]
         data = archive(items)
         for bad in (data[:-1], data[:55] + b'x' + data[56:], data[:-1] + b'y', archive(items, delta=1)):
-            with self.subTest(length=len(bad)): self.assert_scan(bad, [], True)
+            with self.subTest(length=len(bad)): self.check(bad, [], True)
 
     def test_one_bad_member(self):
         data = bytearray(archive([(asset(self.stages[:2]), 0), (asset(self.stages[2:]), 5)]))
         data[60] ^= 1
-        self.assert_scan(data, self.stages[2:], True)
+        self.check(data, self.stages[2:], True)
 
 
 if __name__ == '__main__':

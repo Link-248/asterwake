@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from prepare.tests.test_split_targeted import vs
+from prepare.tests.split_samples import vs
 import scan_files, scan_jobs, shader_exefs, shader_program
 
 
@@ -42,8 +42,8 @@ class WideMvglSplit(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec('lz4'), 'lz4 is unavailable')
     def test_compressed_member(self):
-        import lz4.block
-        self.check_archive('<QII', lambda data: lz4.block.compress(data, store_size=False))
+        from prepare.tests.split_samples import block
+        self.check_archive('<QII', block)
 
     def test_nxvs_in_main_uses_its_offsets(self):
         ctl, code = vs(1)

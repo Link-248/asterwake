@@ -8,8 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_split_dbx import old_stage
-from test_split_pieces import g, words
+from split_samples import old_stage
+import split_samples as g
+from split_samples import words
 
 
 def compress(data):

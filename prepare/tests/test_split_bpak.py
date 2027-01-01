@@ -1,9 +1,9 @@
 """A BPAK shader archive indexes compressed, code-first SBC records at the end."""
 import struct
-import unittest
 
-from test_split_dbx import old_stage
-from test_split_pieces import block, g, scan, words
+from split_samples import old_stage
+import split_samples as g
+from split_samples import block, scan, words
 
 
 def sbc(kind, stage):
@@ -24,16 +24,9 @@ def packed(records):
     return b'BPAK' + words(1, 2, 1, len(records), len(index)) + payload + index
 
 
-class CompressedPrograms(unittest.TestCase):
+class CompressedPrograms(g.ScanCase):
     stages = [old_stage('vs', 75), old_stage('ps', 76), g.nvn1('cs', 77, n=512)]
-
-    def check(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data, rel='library.bpak')
-        self.assertEqual(list(found), [g.shader_program.skey(*s) for s in stages], log)
-        self.assertEqual(list(found.values()), stages)
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('library.bpak', log)
+    path = 'library.bpak'
 
     def test_all_stages(self):
         data = packed([sbc(t, s) for t, s in zip((0, 1, 5), self.stages)])

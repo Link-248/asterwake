@@ -2,7 +2,8 @@
 import struct
 import unittest
 
-from test_split_pieces import g, scan, words
+import split_samples as g
+from split_samples import scan, words
 
 
 def frame(key, stage, change=0):
@@ -31,16 +32,10 @@ def pack(*caches):
     return bytes(data + table)
 
 
-class Pck(unittest.TestCase):
+class Pck(g.ScanCase):
     vs, ps, vs2, ps2 = (g.nvn1(st, i) for i, st in enumerate(('vs', 'ps', 'vs', 'ps'), 31))
-
     def check(self, data, stages, indices, issue=False):
-        actual, pairs, _, log = scan(data)
-        keys = [g.shader_program.skey(*v) for v in stages]
-        self.assertEqual(list(actual.items()), list(zip(keys, stages)))
-        self.assertEqual(pairs, {(keys[a], keys[b]) for a, b in indices})
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('objects.bin', log)
+        self.assert_records(scan(data), stages, issue, links=indices)
 
     def test_reordered(self):
         stages = self.vs, self.vs2, self.ps2, self.ps

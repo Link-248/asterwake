@@ -421,7 +421,7 @@ class ParallelCpkWorkers(unittest.TestCase):
     def setUp(self):
         with mock.patch.dict(os.environ, DM_GAME='0400486024DEC000'):
             import prepare_split
-            from test_split_targeted import bnsh, ps, vs
+            from split_samples import bnsh, ps, vs
         self.prepare_split = prepare_split
         self.bnsh, self.ps, self.vs = bnsh, ps, vs
         self.lib = libnxcpk()

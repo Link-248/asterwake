@@ -3,14 +3,13 @@ import struct
 import unittest
 import zlib
 
-from test_split_apart import replace
-from test_split_pieces import block, chunks, deflate, g, scan, words
+from split_samples import replace
+import split_samples as g
+from split_samples import block, chunks, deflate, scan, words
 from test_split_tgp import archive, member
 
 
-def stage(kind, tag, n=256, own=2176):
-    ctl, code = g.nvn1(kind, tag, n, own)
-    return replace(ctl, 4, 0), code
+from split_samples import legacy_stage as stage
 
 
 def packed(a, b):

@@ -5,11 +5,11 @@ import os
 from pathlib import Path
 import struct
 import tempfile
-import unittest
 from unittest.mock import patch
 import zlib
 
-from test_split_pieces import g, scan, words
+import split_samples as g
+from split_samples import words
 
 LZHAM = 0x04040404
 
@@ -31,7 +31,7 @@ def archive(items, *, marker=0x12345678, shift=0):
     return struct.pack('<QQ', 16 + len(body), len(index)) + body + index
 
 
-class Datnx(unittest.TestCase):
+class Datnx(g.ScanCase):
     vs = g.nvn1('vs', 38)
     ps = g.nvn1('ps', 39)
     data = b''.join(vs)
@@ -41,14 +41,7 @@ class Datnx(unittest.TestCase):
     # Independent encoding of g.nvn1('vs', 38), 15-bit dictionary, compression level 1.
     compressed = bytes.fromhex('0e4a41620d2d4341276980100ae16800800fd36fdfd53fdfd7ed4f'
                                'd4c00d51f80cdb8935dbc2b1a00091430820063583c2c0c054f603a4')
-
-    def check(self, buf, stages, issue=False):
-        found, pairs, _, log = scan(buf, rel='volume.DATNX')
-        self.assertEqual(list(found), [g.shader_program.skey(*s) for s in stages], log)
-        self.assertEqual(list(found.values()), stages)
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('volume.DATNX', log)
+    path = 'volume.DATNX'
 
     def test_order_and_empty_entries(self):
         empty = bytes.fromhex('0e88c000000001')

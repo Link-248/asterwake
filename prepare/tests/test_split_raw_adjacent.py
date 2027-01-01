@@ -2,8 +2,8 @@
 import unittest
 from unittest import mock
 
-from prepare.tests.test_split_generic import nvn2
-from prepare.tests.test_split_targeted import ps, vs
+from prepare.tests.split_samples import nvn2
+from prepare.tests.split_samples import ps, vs
 import shader_exefs
 
 

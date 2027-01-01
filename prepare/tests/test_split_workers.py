@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 with patch.dict(os.environ, DM_GAME='0400486024DEC000'):
     import prepare_split
-from test_split_targeted import bnsh, ps, vs
+from split_samples import bnsh, ps, vs
 import decomp, scan_cache, scan_errors, scan_files, scan_pool, split_config, split_decoder
 
 
@@ -160,7 +160,7 @@ class Workers(unittest.TestCase):
     def test_a_file_with_lz4_goes_to_the_main_interpreter(self):
         # lz4's C module does not load in a second interpreter, and the generic finder took that for a Python without it: the file's programs were lost
         import lz4.frame
-        from test_split_generic import junk, nvn2, record
+        from split_samples import junk, nvn2, record
         path = Path(self.files[0][0]).parent / 'packed.dat'
         path.write_bytes(junk(50) + lz4.frame.compress(record([nvn2('vs', 62), nvn2('ps', 63)])) + junk(50))
         files = self.files + [(str(path), path.name)]
@@ -192,7 +192,7 @@ class Workers(unittest.TestCase):
 
     def test_large_packs_of_materials_are_not_held_twice(self):
         # Metroid Prime 4 on the phone: its packs went to the workers, whose results came back in copies (4.7 GB), because the size was asked for after the pack's reader took the file
-        from test_split_generic import mtrl_pak, nvn2, rfrm, snvn_chunk
+        from split_samples import mtrl_pak, nvn2, rfrm, snvn_chunk
         folder = Path(self.files[0][0]).parent
         programs = [[nvn2('vs', 1000 + i, 0x40000), nvn2('ps', 2000 + i, 0x40000)] for i in range(16)]   # 8 MB of shaders
         res = b'RFRM' + bytes(16) + b'MTRL' + bytes(8) + decomp.zstd_mod().compress(rfrm(b'MTRL', [(b'NVN2', snvn_chunk(programs))]))

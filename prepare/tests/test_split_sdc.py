@@ -5,8 +5,9 @@ import unittest
 import zipfile
 import zlib
 
-from test_split_pieces import g, program, words
-from test_split_zip_names import scan_zip
+import split_samples as g
+from split_samples import program, words
+from split_samples import scan_zip
 
 
 def archive(payload, pad=bytes(7)):
@@ -40,16 +41,10 @@ def indexed(records):
     return words(len(records), len(records), len(chunks), 28) + table + chunks
 
 
-class Sdc(unittest.TestCase):
+class Sdc(g.ScanCase):
     stages = [g.nvn1(t, tag) for t, tag in (('vs', 181), ('ps', 182))]
-
     def check(self, data, stages, issue=False):
-        found, pairs, _, log = scan_zip(data)
-        keys = [g.shader_program.skey(*s) for s in stages]
-        self.assertEqual(list(found.items()), list(zip(keys, stages)))
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('compiled.SDC', log)
+        self.assert_records(scan_zip(data), stages, issue, 'compiled.SDC')
 
     def test_both_tables(self):
         a, b = self.stages

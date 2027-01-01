@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from test_split_pieces import g, words
+import split_samples as g
+from split_samples import words
 
 
 def library(stage, version, metadata=b''):

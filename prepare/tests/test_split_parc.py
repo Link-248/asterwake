@@ -2,7 +2,8 @@
 import struct
 import unittest
 
-from test_split_pieces import g, program, scan
+import split_samples as g
+from split_samples import program
 
 
 def packed(raw, order='<', payload=None):
@@ -29,17 +30,10 @@ def archive(items, order='<'):
     return head + names + bytes(32) + table + blob
 
 
-class Parc(unittest.TestCase):
+class Parc(g.ScanCase):
     stages = [g.nvn1(st, i) for i, st in enumerate(('vs', 'ps', 'vs', 'ps'), 151)]
     first, second = program(stages[:2]), program(stages[2:])
-
-    def check(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data)
-        keys = [g.shader_program.skey(*s) for s in stages]
-        self.assertEqual(list(found.items()), list(zip(keys, stages)))
-        self.assertEqual(pairs, set(zip(keys[::2], keys[1::2])))
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('objects.bin', log)
+    paired = True
 
     def test_endian_and_storage(self):
         for order in ('<', '>'):

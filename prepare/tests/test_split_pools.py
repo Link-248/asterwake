@@ -2,7 +2,8 @@
 import struct
 import unittest
 
-from test_split_pieces import g, scan, words
+import split_samples as g
+from split_samples import scan, words
 
 
 def chunked(d, n=293):
@@ -28,17 +29,10 @@ def pools(stages):
     return bytes(main), bytes(codes)
 
 
-class Pools(unittest.TestCase):
+class Pools(g.ScanCase):
     stages = [g.nvn1(t, i, n=512 if t == 'cs' else 256) for i, t in enumerate(('vs', 'ps', 'cs'), 209)]
-
     def check(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data)
-        keys = [g.shader_program.skey(*s) for s in stages]
-        self.assertEqual(list(found), keys, log)
-        self.assertEqual(list(found.values()), stages)
-        self.assertEqual(pairs, {tuple(keys[:2])} if stages else set())
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('objects.bin', log)
+        self.assert_records(scan(data), stages, issue, links=[(0, 1)] if stages else [])
 
     def test_stored_and_chunked(self):
         main, code = pools(self.stages)

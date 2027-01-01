@@ -12,7 +12,7 @@ from unittest import mock
 import lz4.block
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
-import test_split_generic as g
+import split_samples as g
 from test_unity_shader_2021_3 import serialized_file, write
 import unityfs
 import scan_cache, scan_files, scan_pool, shader_archives, shader_program, shader_unity, split_config

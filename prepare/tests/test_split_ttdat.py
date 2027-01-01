@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from prepare.tests.test_split_targeted import bnsh, ps, vs
+from prepare.tests.split_samples import bnsh, ps, vs
 import scan_files, scan_jobs, shader_program
 
 

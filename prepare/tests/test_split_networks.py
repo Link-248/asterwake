@@ -4,9 +4,10 @@ import io
 import struct
 import unittest
 
-from test_split_apart import replace
-from test_split_pieces import g, scan, words
-from test_split_targeted import sarc
+from split_samples import replace
+import split_samples as g
+from split_samples import scan, words
+from split_samples import sarc
 import shader_blob
 import unmarked
 

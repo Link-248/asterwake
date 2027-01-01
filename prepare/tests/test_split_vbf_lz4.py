@@ -5,7 +5,7 @@ import unittest
 import zlib
 from pathlib import Path
 
-from prepare.tests.test_split_targeted import vs
+from prepare.tests.split_samples import vs
 import scan_files, shader_program
 
 

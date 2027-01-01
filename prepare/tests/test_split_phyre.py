@@ -1,10 +1,10 @@
 """Phyre instance lists can put the control blob before each code area."""
 import struct
-import unittest
 from unittest.mock import patch
 
-from test_split_legacy import stage
-from test_split_pieces import g, scan, words
+from split_samples import legacy_stage as stage
+import split_samples as g
+from split_samples import scan, words
 import unmarked
 
 
@@ -36,15 +36,10 @@ def package():
     return cluster([(b'Vertex', [(a[0] + bytes(33), a[1])]), (b'Fragment', [b])]) + cluster([(b'Compute', [c])])
 
 
-class Clusters(unittest.TestCase):
-    def check(self, data, stages, bad=False):
-        found, pairs, extra, log = scan(data)
-        self.assertEqual(list(found), [g.shader_program.skey(*s) for s in stages], log)
-        self.assertEqual(list(found.values()), list(stages))
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(bad), log)
-        if bad:
-            self.assertIn('objects.bin', log)
+class Clusters(g.ScanCase):
+    def check(self, data, stages, issue=False):
+        extra, _ = super().check(data, stages, issue)
+        if issue:
             self.assertEqual(extra[0], 'unreadable')
 
     def test_multiple_clusters_and_padding(self):

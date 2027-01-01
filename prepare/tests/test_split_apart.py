@@ -12,7 +12,7 @@ from unittest import mock
 import zlib
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
-import test_split_generic as g
+import split_samples as g
 import scan_files, shader_archives, shader_generic, shader_program, split_config, unmarked
 
 
@@ -54,8 +54,7 @@ def primitive(a, b, gap=600):
     return bytes(d)
 
 
-def replace(d, at, value):
-    return d[:at] + struct.pack('<I', value) + d[at + 4:]
+from split_samples import replace
 
 
 class Apart(unittest.TestCase):
@@ -136,7 +135,7 @@ class Apart(unittest.TestCase):
         self.assertEqual(g.found_keys(shader_generic.generic_programs(a[1] + a[0] + g.record([b, p]), '/ok')[0]), g.keys([b, p]))
 
     def test_a_run_cannot_borrow_a_readers_last_stage(self):
-        from prepare.tests.test_split_targeted import bnsh
+        from prepare.tests.split_samples import bnsh
         a, b, p = self.A, self.B, self.P
         # The apparent two-stage record starts with the last code area owned by the BNSH.
         d = bnsh(a, p) + b[1] + g.nvn1('ps', 4)[0] + b[0]
@@ -251,8 +250,7 @@ class Apart(unittest.TestCase):
 
     def test_table_inside_raw_deflate_and_the_generation_filter(self):
         a, p = self.A, self.P
-        z = zlib.compressobj(wbits=-15)
-        data = z.compress(primitive(a, p)) + z.flush()
+        data = g.deflate(primitive(a, p))
         _, keys, pairs, extra = self.scan(data)
         self.assertEqual((set(keys), pairs, extra), (g.keys([a, p]), {(shader_program.skey(*a), shader_program.skey(*p))}, {}))
         with mock.patch.dict(os.environ, DM_SPLIT_NVN='2'):
@@ -271,8 +269,7 @@ class Apart(unittest.TestCase):
         progs, short = shader_generic.generic_programs(code + bytes(5) + ctl, '/aligned')
         self.assertEqual((progs, short), ([('/aligned#FOUND@0x105', 'vs', ctl, code)], None))
         # New trials cannot infer a separation by rounding the position.
-        z = zlib.compressobj(wbits=-15)
-        packed = z.compress(code + bytes(5) + ctl) + z.flush()
+        packed = g.deflate(code + bytes(5) + ctl)
         self.left_out(packed)
 
     def test_index_cannot_reuse_an_exact_match(self):

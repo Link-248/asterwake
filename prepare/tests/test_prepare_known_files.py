@@ -12,7 +12,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 with patch.dict(os.environ, DM_GAME='0400486024DEC000'):
-    from test_split_targeted import bnsh, ps, vs
+    from split_samples import bnsh, ps, vs
 import nup
 import profile_guess
 import romfs

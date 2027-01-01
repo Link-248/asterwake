@@ -4,7 +4,8 @@ import struct
 import unittest
 import zlib
 
-from test_split_pieces import g, scan, words
+import split_samples as g
+from split_samples import words
 
 
 def record(stage):
@@ -29,17 +30,9 @@ def pack(data, n, digest=True):
     return b'BLTE' + struct.pack('>II', 12 + len(table), 0x0f000000 + len(table) // 24) + table + payload
 
 
-class Blte(unittest.TestCase):
+class Blte(g.ScanCase):
     stages = (g.nvn1('vs', 90), g.nvn1('ps', 91))
     data = shader(stages)
-
-    def check(self, data, stages, error=False):
-        found, pairs, _, log = scan(data)
-        self.assertEqual(list(found.values()), list(stages))
-        self.assertEqual(list(found), [g.shader_program.skey(*s) for s in stages])
-        self.assertFalse(pairs)
-        self.assertEqual(log.count('[RED]'), int(error), log)
-        if error: self.assertIn('objects.bin', log)
 
     def test_pieces(self):
         for n in (4, 64, 80, 88, 97, 856):

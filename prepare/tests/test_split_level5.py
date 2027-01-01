@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from prepare.tests.test_split_targeted import vs
+from prepare.tests.split_samples import vs
 from prepare.tests.test_unity_text_glslc import glslc_output
 import decomp, scan_files, shader_blob, shader_program
 

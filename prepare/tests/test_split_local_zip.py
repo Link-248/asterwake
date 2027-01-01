@@ -5,13 +5,13 @@ import os
 from pathlib import Path
 import struct
 import tempfile
-import unittest
 from unittest.mock import patch
 import zipfile
 import zlib
 
-from test_split_apart import replace
-from test_split_pieces import deflate, g, scan, words
+from split_samples import replace
+import split_samples as g
+from split_samples import deflate, words
 import split_decoder
 
 
@@ -25,19 +25,15 @@ def entry(stage, kind=0, *, method=8, extra=b'', data=None):
     return header + name + extra + payload
 
 
-class Local(unittest.TestCase):
+class Local(g.ScanCase):
     a = g.nvn1('vs', 82)
     b = g.nvn1('ps', 15)
     c = g.nvn1('cs', 94, n=512)
-
-    def check(self, data, stages, issue=False, rel='00'):
-        found, pairs, extra, log = scan(data, rel=rel)
-        self.assertEqual(list(found.items()), [(g.shader_program.skey(*s), s) for s in stages], log)
-        self.assertFalse(pairs)
-        if issue:
-            self.assertEqual(log.count('[RED]'), 1, log)
-            self.assertIn(rel, log)
-        else: self.assertEqual((extra, log), ({}, ''))
+    path = '00'
+    def check(self, data, stages, issue=False, rel=None):
+        extra, log = super().check(data, stages, issue, rel)
+        if not issue:
+            self.assertEqual((extra, log), ({}, ''))
 
     def test_store_main_and_unrelated_bytes(self):
         body = bytes(58) + entry(self.a, extra=b'ignored') + bytes(391) + entry(self.b, 4) + entry(self.c, 5)

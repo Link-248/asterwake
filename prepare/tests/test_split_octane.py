@@ -9,7 +9,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from test_split_pieces import g, words
+import split_samples as g
+from split_samples import words
 
 
 def archive(records, count=None):

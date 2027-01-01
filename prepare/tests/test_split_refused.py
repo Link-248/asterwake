@@ -2,7 +2,8 @@
 import unittest
 
 from test_split_cache_blocks import cache, rec
-from test_split_pieces import chunks, g, program, scan, words
+import split_samples as g
+from split_samples import chunks, program, scan, words
 
 
 class Refused(unittest.TestCase):

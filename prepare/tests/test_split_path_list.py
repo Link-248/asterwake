@@ -1,10 +1,6 @@
-"""shader_split.py's list arguments (RomFS, main, DLC) with paths that hold a comma, brackets, spaces and letters outside ASCII.
-The lists were parted at every ',', so one game file named with a comma ("Yoru, Tomosu [0100C2901153C000].nup", or a folder above it) became two paths that do not
-exist and the split stopped with FileNotFoundError. path_list takes an argument that names something there whole, parts at its own separator when the argument has
-one, and only otherwise at ',' (the Mac script's lists). No game files needed: a synthetic RomFS and profile, as test_split_targeted.py's."""
+"""Path lists distinguish separators from commas in existing file names."""
 import os
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -14,31 +10,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO)); import prepare  # noqa: F401 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import shader_key, shader_program, shader_split   # noqa: E402
+import shader_split   # noqa: E402
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
 GAME = '0100F00DF00D0000'   # a profile only this test has (DM_GAMES_DIR)
 BUILD = bytes(range(0x10, 0x20))
 TABLES = ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')
-ODD = 'Yoru, Tomosu [0100C2901153C000] (夜、灯す), v0'   # a comma, brackets, spaces, letters outside ASCII
-
-
-def stage(sph_type, n):   # (control section, code area) of one stage (test_split_targeted.py's)
-    code = bytearray(shader_program.GFX_MAGIC + bytes(0x2c)); code += struct.pack('<I', sph_type) + bytes(0x4c); code += bytes.fromhex('0f00000000000000') * 7 + struct.pack('<Q', n)
-    ctl = bytearray(0x880); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code))
-    return bytes(ctl), bytes(code)
-
-
-def bnsh(n):   # a BNSH of one variation: vertex and pixel shader n (test_split_targeted.py's)
-    d = bytearray(0x300); d[:8] = b'BNSH\0\0\0\0'; d[0x60:0x64] = b'grsc'
-    struct.pack_into('<IQ', d, 0x7c, 1, 0x100); struct.pack_into('<Q', d, 0x110, 0x140)
-    for si, desc, (ctl, code) in ((0, 0x200, stage(0x0461, n)), (4, 0x240, stage(0x1462, n))):
-        struct.pack_into('<Q', d, 0x148 + 8 * si, desc)
-        at = len(d); d += ctl + code
-        struct.pack_into('<QQII', d, desc + 8, at, at + len(ctl), len(code), len(ctl))
-    struct.pack_into('<I', d, 0x1c, len(d))
-    return bytes(d)
+ODD = 'Sample, Name [0001] (夜、灯す), v0'
+from prepare.tests.split_samples import bnsh, vs, ps
 
 
 class PathList(unittest.TestCase):
@@ -49,7 +29,7 @@ class PathList(unittest.TestCase):
 
     def dump(self, name, n):   # <tmp>/<name>/romfs with one BNSH of shader n, and <tmp>/<name>/exefs/main
         d = self.tmp / name
-        (d / 'romfs' / 'Shader').mkdir(parents=True); (d / 'romfs' / 'Shader' / f's{n}.bnsh').write_bytes(bnsh(n))
+        (d / 'romfs' / 'Shader').mkdir(parents=True); (d / 'romfs' / 'Shader' / f's{n}.bnsh').write_bytes(bnsh(vs(n), ps(n)))
         (d / 'exefs').mkdir(); (d / 'exefs' / 'main').write_bytes(b'NSO0' + bytes(0x3c) + BUILD + bytes(0x100 - 0x50))
         return str(d / 'romfs'), str(d / 'exefs' / 'main')
 
@@ -91,7 +71,7 @@ class PathList(unittest.TestCase):
     def test_two_versions_and_dlc_named_with_commas(self):
         r0, m0 = self.dump(ODD, 1)
         r1, m1 = self.dump('v65536, update', 2)
-        dlc = self.tmp / 'dlc, [0001]' / '1'; (dlc / 'Shader').mkdir(parents=True); (dlc / 'Shader' / 's3.bnsh').write_bytes(bnsh(3))
+        dlc = self.tmp / 'dlc, [0001]' / '1'; (dlc / 'Shader').mkdir(parents=True); (dlc / 'Shader' / 's3.bnsh').write_bytes(bnsh(vs(3), ps(3)))
         sep = shader_split.LIST_SEP
         src = self.split('both', r0 + sep + r1, m0 + sep + m1, str(dlc))   # one DLC root that is there: whole
         self.assertEqual(len(src), 6)

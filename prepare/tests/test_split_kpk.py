@@ -6,7 +6,8 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from test_split_pieces import g, program, scan
+import split_samples as g
+from split_samples import program
 from shader_generic import gen_more
 
 
@@ -37,17 +38,11 @@ def archive(items, order='<', chunk=0x100):
     return bytes(data) + struct.pack(order + 'I', len(items)) + index
 
 
-class Kpk(unittest.TestCase):
+class Kpk(g.ScanCase):
     stages = [g.nvn1(st, i) for i, st in enumerate(('vs', 'ps', 'vs', 'ps'), 181)]
     first, second = program(stages[:2]), program(stages[2:])
-
-    def check(self, data, stages, issue=False, rel='objects.bin'):
-        actual, pairs, _, log = scan(data, rel=rel)
-        keys = [g.shader_program.skey(*s) for s in stages]
-        self.assertEqual(list(actual.items()), list(zip(keys, stages)), log)
-        self.assertEqual(pairs, set(zip(keys[::2], keys[1::2])))
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn(rel, log)
+    path = 'objects.bin'
+    paired = True
 
     def test_orders_and_storage(self):
         for order in '<>':

@@ -110,7 +110,7 @@ class Windows(unittest.TestCase):
                     self.assertEqual(scan_windows.find_magic(d, magic, start, end), self.data.find(magic, start, end))
 
     def test_accepted_sections_outlive_the_mapping(self):
-        from prepare.tests.test_split_generic import nvn1, nvn2
+        from prepare.tests.split_samples import nvn1, nvn2
         from prepare.tests.test_unity_text_glslc import GLSLC_MAGIC
         for stage, count in ((nvn1, 1), (nvn1, 2), (nvn2, 1), (nvn2, 2)):
             with self.subTest(stage=stage.__name__, count=count), tempfile.TemporaryFile() as f:
@@ -131,7 +131,7 @@ class Windows(unittest.TestCase):
                 self.assertEqual(shader_program.var_pairs(got), {tuple(shader_program.skey(*p) for p in pair)} if count == 2 else set())
 
     def test_partition_probes_do_not_copy_unrelated_data(self):
-        from prepare.tests.test_split_generic import nvn1, record, zstd
+        from prepare.tests.split_samples import nvn1, record, zstd
         from prepare.tests.test_unity_text_glslc import GLSLC_MAGIC
         class Partition(romfs._Map):
             longest = largest_copy = 0

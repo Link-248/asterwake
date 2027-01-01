@@ -5,7 +5,6 @@ import contextlib
 import gzip
 import io
 import os
-import random
 import struct
 import subprocess
 import sys
@@ -23,48 +22,8 @@ _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '010012101468C000'   #
 import decomp, game_archives, scan_cache, scan_errors, scan_files, scan_jobs, shader_blob, shader_generic, shader_glslc, shader_key, shader_program, shader_retro, shader_split, shader_zip, split_config
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
-zstd = decomp.zstd_mod()
-
-SPH1 = {'vs': 1 | 3 << 5 | 1 << 10, 'ps': 2 | 3 << 5 | 5 << 10, 'gs': 1 | 3 << 5 | 4 << 10}   # NVN SPH word 0: type, version 3, shader type
-SPH2 = {'vs': 1 | 4 << 5 | 1 << 10, 'ps': 2 | 4 << 5 | 5 << 10}   # NVN2's, version 4 (Metroid Prime 4: Beyond's)
-
-
-def nvn1(st, tag, n=0x100, own=0x880, extra=0):
-    """An NVN program stage: (control section, code area). extra: bytes GLSLC puts after the section (+0x7e8 / +0x7ec)"""
-    ctl = bytearray(own + extra); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 4, 1); struct.pack_into('<I', ctl, 0x20, own); struct.pack_into('<I', ctl, 0x704, n)
-    if extra: struct.pack_into('<II', ctl, 0x7e8, own, extra)
-    code = bytearray(n)
-    if st == 'cs': code[:4] = shader_program.CS_MAGIC; struct.pack_into('<3I', ctl, 0x748, 64, 1, 1)
-    else: code[:4] = shader_program.GFX_MAGIC; struct.pack_into('<I', code, 0x30, SPH1[st])
-    code[-4:] = struct.pack('<I', tag); ctl[0x7c0:0x7c4] = struct.pack('<I', tag)
-    return bytes(ctl), bytes(code)
-
-
-def nvn2(st, tag, n=0x200, own=0xd8):
-    """An NVN2 program stage: a control section (version 0xc9, its length at +0x30, the code area's at +0x44, the stage byte at +0x56) and a code area (an SPH, no header)"""
-    ctl = bytearray(own); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 4, 0xc9); struct.pack_into('<I', ctl, 0x30, own); struct.pack_into('<I', ctl, 0x44, n)
-    ctl[0x56] = {'vs': 0, 'ps': 1, 'cs': 5}[st]
-    code = bytearray(n)
-    if st == 'cs': struct.pack_into('<3I', ctl, 0x58, 32, 1, 1); code[:4] = b'\xc3\x79\x04\x00'
-    else: struct.pack_into('<I', code, 0, SPH2[st])
-    code[-4:] = struct.pack('<I', tag); ctl[0x40:0x44] = struct.pack('<I', tag)
-    return bytes(ctl), bytes(code)
-
-
-def record(stages, align=1):
-    """A record: the code areas back to back, then the control sections back to back (each starting at the next multiple of align)"""
-    out = b''.join(code for _, code in stages)
-    for ctl, _ in stages: out += bytes(-len(out) % align) + ctl
-    return out
-
-
-def keys(stages): return {shader_program.skey(ctl, code) for ctl, code in stages}
-
-
-def junk(n, seed=1): return random.Random(seed).randbytes(n)
-
-
-def found_keys(progs): return {shader_program.skey(c, k) for _, _, c, k in progs}
+from split_samples import (SPH2, nvn1, nvn2, record, keys, junk, found_keys, zstd,
+                           zip_nvn2, zip_bahs, rfrm, snvn_chunk, mtrl_pak, bnsh, sarc)
 
 
 class Streams(unittest.TestCase):
@@ -258,24 +217,6 @@ class Generation(unittest.TestCase):
             self.assertEqual((found_keys(shader_generic.generic_programs(d, '/u.arc')[0]), shader_generic.generic_programs(d, '/u.arc')[1]), (keys(two), None))
 
 
-def zip_nvn2(st, tag, **kwargs):
-    ctl, code = nvn2(st, tag, **kwargs)
-    ctl = bytearray(ctl)
-    struct.pack_into('<I', ctl, 0x38, len(code))
-    struct.pack_into('<I', ctl, 0x40, len(code))
-    return bytes(ctl), code
-
-
-def zip_bahs(ctl, code):
-    """One NVN2 program with its own control and 256-byte aligned code region."""
-    d = bytearray(0x400)
-    d[:4] = b'BAHS'
-    struct.pack_into('<II', d, 0x18, len(code), len(d))
-    struct.pack_into('<IIIi', d, 0x100, 0, 0, len(ctl), 0x68)
-    d[0x168:0x168 + len(ctl)] = ctl
-    return bytes(d) + code
-
-
 class ZipRecords(unittest.TestCase):
     def scan(self, members, gen, generic=True, prefix=b''):
         with tempfile.TemporaryDirectory() as tmp:
@@ -323,7 +264,6 @@ class ZipRecords(unittest.TestCase):
         self.assertEqual(self.scan([record([(ctl, code[:0x34] + b'x' + code[0x35:])]), record([nvn1('cs', 0)])], '1'), (set(), set()))
 
     def test_structured_reader_wins_in_either_member_order(self):
-        from prepare.tests.test_split_targeted import bnsh
         ctl, code = nvn1('vs', 73, own=0x900)
         pixel = nvn1('ps', 74)
         named = bnsh((ctl, code), pixel)
@@ -357,7 +297,6 @@ class ZipRecords(unittest.TestCase):
                             self.assertIn('#BNSH@', t['keys'][shader_program.skey(*s)][0])
 
     def test_rejected_copy_cannot_supply_either_end_of_a_pair(self):
-        from prepare.tests.test_split_targeted import bnsh
         v, p = nvn1('vs', 73, own=0x900), nvn1('ps', 74, own=0x900)
         named = ('named', bnsh(v, p))
         for i, other in enumerate((nvn1('ps', 75), nvn1('vs', 76))):
@@ -367,7 +306,6 @@ class ZipRecords(unittest.TestCase):
             self.check_partitions([named, ('raw', record(program))], [v, p, other], [(v, p)])
 
     def test_matching_raw_variations_survive_a_collision_across_jobs(self):
-        from prepare.tests.test_split_targeted import bnsh
         v = nvn1('vs', 73, own=0x900)
         p, q, r = (nvn1('ps', i) for i in (74, 75, 76))
         bad = (v[0][:-1] + b'\1', v[1])
@@ -375,7 +313,6 @@ class ZipRecords(unittest.TestCase):
         self.check_partitions(members, [v, p, q, r], [(v, p), (v, q)])
 
     def test_only_the_matching_geometry_program_survives_across_jobs(self):
-        from prepare.tests.test_split_targeted import bnsh
         v = nvn1('vs', 73, own=0x900)
         p, q, g = nvn1('ps', 74), nvn1('ps', 75), nvn1('gs', 76)
         bad = (v[0][:-1] + b'\1', v[1])
@@ -384,7 +321,6 @@ class ZipRecords(unittest.TestCase):
         self.check_partitions(members, [v, g, p, q], [(v, p), (v, q)], [program])
 
     def test_matching_loose_single_stage_keeps_its_original_source(self):
-        from prepare.tests.test_split_targeted import bnsh
         v, p = nvn1('vs', 73), nvn1('ps', 74)
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(split_config, 'GENERIC', True), mock.patch.dict(os.environ, DM_SPLIT_NVN='1'):
             files = []
@@ -399,7 +335,6 @@ class ZipRecords(unittest.TestCase):
             self.assertEqual(t['source_pairs'], {(shader_program.skey(*v), shader_program.skey(*p)): 1})
 
     def test_only_matching_sources_count_after_resume(self):
-        from prepare.tests.test_split_targeted import bnsh
         v = nvn1('vs', 73, own=0x900)
         p, q = nvn1('ps', 74), nvn1('ps', 75)
         bad = (v[0][:-1] + b'\1', v[1])
@@ -633,21 +568,6 @@ class PixelInputs(unittest.TestCase):
             with self.subTest(at=hex(at)): self.assertEqual(shader_program.ps_inputs(bytes(code)), {2, 5})
 
 
-def rfrm(kind, chunks):
-    """A little-endian RFRM form: header, then chunks (fourcc, u64 length, three u32: a version and two zeros, data from +0x18)"""
-    body = b''.join(cc + struct.pack('<QIII', len(data), 1, 0, 0) + data for cc, data in chunks)
-    return b'RFRM' + struct.pack('<Q', len(body)) + bytes(8) + kind + struct.pack('<II', 22, 22) + body
-
-
-def snvn_chunk(progs):
-    """An SNVN / NVN2 chunk of zstd records: a small table, then each record's lengths (u32 code, u32 control, a byte, u32 stream) and its frames"""
-    out = struct.pack('<4I', 1, 0, len(progs), 4)
-    for prog in progs:
-        rec = record(prog, 16); frames = zstd.compress(rec) + zstd.compress(b'')
-        out += struct.pack('<IIBI', sum(len(k) for _, k in prog), len(rec) - sum(len(k) for _, k in prog), 0, len(frames)) + frames
-    return out
-
-
 class Retro(unittest.TestCase):
     ONE, TWO = [nvn1('vs', 30), nvn1('ps', 31)], [nvn2('vs', 32), nvn2('ps', 33)]
     FORM = rfrm(b'MTRL', [(b'SDX ', zstd.compress(b'DXBC' + bytes(60))), (b'NVN2', snvn_chunk([TWO])), (b'SNVN', snvn_chunk([ONE]))])
@@ -668,13 +588,6 @@ class Retro(unittest.TestCase):
             self.assertEqual(found_keys(shader_retro.rfrm_shaders(mtrl_pak(res), '/Preload/DuplicateData.pak')), keys(self.ONE + self.TWO))
 
 
-def mtrl_pak(res):
-    """A little-endian PACK of one MTRL resource: a TOCC form, then the ADIR chunk of one 60-byte entry (Metroid Prime 4: Beyond's), then the resource"""
-    entry = b'MTRL' + bytes(range(16)) + struct.pack('<IIQQQQ', 219, 219, 0x20 + 0x20 + 0x1c + 60, len(res), len(res), 0)
-    adir = b'ADIR' + struct.pack('<QIII', 4 + 60, 1, 0, 0) + struct.pack('<I', 1) + entry
-    return b'RFRM' + bytes(16) + b'PACK' + struct.pack('<II', 1, 1) + b'RFRM' + bytes(16) + b'TOCC' + struct.pack('<II', 4, 4) + adir + res
-
-
 class ScanFile(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()); self.addCleanup(lambda: __import__('shutil').rmtree(self.tmp))
@@ -691,7 +604,6 @@ class ScanFile(unittest.TestCase):
         return rfrm(b'PACK', []) + adir + zstd.compress(record(self.prog))
 
     def test_archive_leftovers_keep_the_readers_result(self):
-        from prepare.tests.test_split_targeted import bnsh, sarc
         v, p = nvn1('vs', 1), nvn1('ps', 2)
         for count in (1, 89):
             # The second member has controls but no code. Leave its first control clear of the first member's code.

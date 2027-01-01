@@ -2,7 +2,8 @@
 import unittest
 import zlib
 
-from test_split_pieces import g, scan, words
+import split_samples as g
+from split_samples import words
 
 
 def rec(stage):
@@ -21,17 +22,10 @@ def cache(data, version=13, delta=0):
     return bytes(out)
 
 
-class CacheBlocks(unittest.TestCase):
+class CacheBlocks(g.ScanCase):
     stages = (g.nvn1('vs', 85), g.nvn1('ps', 86), g.nvn1('gs', 87))
     payload = b''.join(map(rec, stages))
-
-    def check(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data, rel='startupshadercache.nx')
-        keys = [g.shader_program.skey(*s) for s in stages]
-        self.assertEqual(list(found.items()), list(zip(keys, stages)))
-        self.assertEqual(pairs, set())
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('startupshadercache.nx', log)
+    path = 'startupshadercache.nx'
 
     def test_cut(self):
         for version in (13, 28):

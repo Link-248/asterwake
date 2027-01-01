@@ -17,7 +17,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'app/tests'), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import decomp, game_archives, romfs, scan_files, scan_jobs, shader_archives, shader_key, shader_program, shader_resources, time   # its magics and skey; the splits below run it as a program, on this test's own profile
+import decomp, game_archives, romfs, scan_files, scan_jobs, shader_archives, shader_program, shader_resources, time   # its magics and skey; the splits below run it as a program, on this test's own profile
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 
@@ -26,41 +26,7 @@ BUILD = bytes(range(0x10, 0x20))
 TABLES = ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')
 
 
-def sarc(members):   # a SARC of (name, bytes) members (tools/fuzz/fuzz_shader_split.py's)
-    names = b''.join(n + b'\0' + bytes(-(len(n) + 1) % 4) for n, _ in members)
-    sfat = b'SFAT' + struct.pack('<HHI', 0xc, len(members), 0x65)
-    data, at, offs = b'', 0, []
-    for n, m in members:
-        offs.append(at); data += m + bytes(-len(m) % 0x100); at = len(data)
-    noff = 0
-    for (n, m), o in zip(members, offs):
-        sfat += struct.pack('<IIII', 0, 0x01000000 | noff // 4, o, o + len(m)); noff += len(n) + 1 + (-(len(n) + 1) % 4)
-    head = 0x14 + len(sfat) + 8 + len(names); doff = (head + 0xff) & ~0xff
-    d = b'SARC' + struct.pack('<HHII', 0x14, 0xfeff, doff + len(data), doff) + bytes(4) + sfat + b'SFNT' + struct.pack('<HH', 8, 0) + names
-    return d + bytes(doff - len(d)) + data
-
-
-def stage(sph_type, n):
-    """(control section, code area) of one stage as tools/fuzz/fuzz_shader_split.py's stage makes it, with n in an instruction word so each n is another shader"""
-    code = bytearray(shader_program.GFX_MAGIC + bytes(0x2c)); code += struct.pack('<I', sph_type) + bytes(0x4c); code += bytes.fromhex('0f00000000000000') * 7 + struct.pack('<Q', n)
-    ctl = bytearray(0x880); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code))
-    return bytes(ctl), bytes(code)
-
-
-def vs(n): return stage(0x0461, n)
-def ps(n): return stage(0x1462, n)
-
-
-def bnsh(v, p):
-    """A BNSH of one variation: vertex v, pixel p (tools/fuzz/fuzz_shader_split.py's layout)"""
-    d = bytearray(0x300); d[:8] = b'BNSH\0\0\0\0'; d[0x60:0x64] = b'grsc'
-    struct.pack_into('<IQ', d, 0x7c, 1, 0x100); struct.pack_into('<Q', d, 0x110, 0x140)
-    for si, desc, (ctl, code) in ((0, 0x200, v), (4, 0x240, p)):
-        struct.pack_into('<Q', d, 0x148 + 8 * si, desc)
-        at = len(d); d += ctl + code
-        struct.pack_into('<QQII', d, desc + 8, at, at + len(ctl), len(code), len(ctl))
-    struct.pack_into('<I', d, 0x1c, len(d))
-    return bytes(d)
+from split_samples import bnsh, vs, ps, sarc
 
 
 class Dictionaries(unittest.TestCase):

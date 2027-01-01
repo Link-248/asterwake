@@ -3,7 +3,7 @@ import io
 import unittest
 from unittest.mock import patch
 
-import test_split_pieces as p
+import split_samples as p
 import raw_pieces
 import unmarked
 
@@ -11,9 +11,9 @@ import unmarked
 class Chains(unittest.TestCase):
     def empty(self, data):
         stream = io.BytesIO(data)
-        with patch.object(p.g.split_config, 'GENERIC', True), patch.object(p.g.split_config, 'COMMON', None), \
-                patch.object(p.g.scan_files.os.path, 'getsize', return_value=len(data)):
-            return p.g.scan_files.stream_empty(stream, stream.read(16), 'blob.pak')
+        with patch.object(p.split_config, 'GENERIC', True), patch.object(p.split_config, 'COMMON', None), \
+                patch.object(p.scan_files.os.path, 'getsize', return_value=len(data)):
+            return p.scan_files.stream_empty(stream, stream.read(16), 'blob.pak')
 
     def test_no_header_checks_before_a_chain_reaches_eof(self):
         data = p.words(20, 28) * 1000 + b'\xff' * 200

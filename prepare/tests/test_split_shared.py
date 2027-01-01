@@ -295,11 +295,10 @@ class PrepareShared(unittest.TestCase):
 
     @patch.object(split_config, 'GENERIC', True)
     def test_unmarked_limit_survives_publication_and_retries(self):
-        import test_split_generic as g
+        import split_samples as g
         a, b = g.nvn1('vs', 1), g.nvn1('ps', 2)
         (self.rom / 'a').write_bytes(g.record([a]))
-        z = zlib.compressobj(wbits=-15)
-        (self.rom / 'b').write_bytes(z.compress(g.record([b])) + z.flush())
+        (self.rom / 'b').write_bytes(g.deflate(g.record([b])))
         with patch.object(unmarked, 'FILE_BYTES', 128):   # no program before the limit: named, and no stop
             self.assertEqual({r[3] for r in self.publish()}, g.keys([a]))
         self.assertIn('1 file(s) not searched to the end for unmarked shaders, none found in them, first: /b: unmarked stream budget exhausted (', self.log.getvalue())
@@ -322,7 +321,7 @@ class PrepareShared(unittest.TestCase):
     @patch.object(split_config, 'GENERIC', True)
     def test_resume_inside_loose_batch_after_archive_scan(self):
         import prepare_split
-        import test_split_generic as g
+        import split_samples as g
         self.global_and_inline()
         z = zlib.compressobj(level=0, wbits=-15)
         plain = z.compress(b'x' * 128) + z.flush()
@@ -846,7 +845,7 @@ class PrepareShared(unittest.TestCase):
         self.assertEqual([p for p, _, _ in jobs], paths[:1])
 
     def test_mixed_shared_pak_preserves_bnsh_offsets_and_pair(self):
-        from test_split_targeted import bnsh, vs, ps
+        from split_samples import bnsh, vs, ps
         code = archive(pixel(1))
         name = 'ShaderArchive-Global.ushaderbytecode'
         pak_file(self.rom / 'Game.pak', [('Game/' + name, code), ('FX/PluginShaders.bnsh', bnsh(vs(1), ps(2)))])
@@ -859,7 +858,7 @@ class PrepareShared(unittest.TestCase):
         self.decode.assert_not_called()
 
     def test_mixed_shared_ucas_keeps_other_chunks(self):
-        from test_split_targeted import bnsh, vs, ps
+        from split_samples import bnsh, vs, ps
         raw = pixel(1)
         shader = bnsh(vs(1), ps(2))
         lib = library([(GROUP, raw, raw)])
@@ -949,9 +948,9 @@ class PrepareShared(unittest.TestCase):
         self.assertEqual(self.publish(), warm)
 
     def test_lz4_shared_group(self):
-        import lz4.block
+        from prepare.tests.split_samples import block
         raw = pixel(1)
-        stored = lz4.block.compress(raw, store_size=False)
+        stored = block(raw)
         self.assertEqual((len(stored), len(raw)), (52, 2450))
         container(self.rom, 'Game.utoc', [(LIB, library([(GROUP, raw, stored)])), (GROUP, stored)])
         self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48'])

@@ -3,7 +3,8 @@ import struct
 import unittest
 import zlib
 
-from test_split_pieces import block, g, program, scan, words
+import split_samples as g
+from split_samples import block, program, words
 
 
 def bshd(stages, compressed=True, delta=0):
@@ -28,31 +29,25 @@ def package(entries):
     return bytes(body) + packed + words(13, len(body), len(packed), 0x20001) + bytes(16) + words(40) + b'LSPK'
 
 
-class Package(unittest.TestCase):
+class Package(g.ScanCase):
     stages = [g.nvn1(st, i) for i, st in enumerate(('vs', 'ps', 'vs', 'ps'), 101)]
-
-    def verify(self, data, stages, issue=False):
-        found, pairs, _, log = scan(data, rel='archive.pak')
-        keys = [g.shader_program.skey(*v) for v in stages]
-        self.assertEqual(list(found.items()), list(zip(keys, stages)))
-        self.assertEqual(pairs, set(zip(keys[::2], keys[1::2])))
-        self.assertEqual(log.count('[RED]'), int(issue), log)
-        if issue: self.assertIn('archive.pak', log)
+    path = 'archive.pak'
+    paired = True
 
     def test_pairs_with_independent_codecs(self):
         for method in (0, 1, 2):
             entries = [(bshd(list(zip([1, 3], self.stages[i:i + 2])), not i), method) for i in (0, 2)]
-            with self.subTest(method=method): self.verify(package(entries), self.stages)
+            with self.subTest(method=method): self.check(package(entries), self.stages)
 
     def test_wrong_stage_and_bad_range_leave_neighbour(self):
         for tag, delta in [(3, 0), (1, 1), (1, -1)]:
             bad = bshd([(tag, self.stages[0])], delta=delta)
             good = bshd([(1, self.stages[2]), (3, self.stages[3])])
-            self.verify(package([(bad, 2), (good, 2)]), self.stages[2:], True)
+            self.check(package([(bad, 2), (good, 2)]), self.stages[2:], True)
 
     def test_bad_table_offset(self):
         data = package([(bshd([(1, self.stages[0])]), 2)])
-        self.verify(data[:-36] + words(len(data)) + data[-32:], self.stages[:1], True)   # the ordinary search finds it without the table
+        self.check(data[:-36] + words(len(data)) + data[-32:], self.stages[:1], True)   # the ordinary search finds it without the table
 
 
 if __name__ == '__main__':
