@@ -1,4 +1,6 @@
-package dev.nxnative.android;
+package dev.nxnative.android.library;
+
+import dev.nxnative.android.formats.CopyPlan;
 
 import java.io.File;
 import java.io.IOException;
@@ -8,11 +10,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * StorageScan on the JVM (app/tests/test_android_storage.py): the save guard (a save, inside it, holding it, its working siblings, through "..", through a link,
+ * StorageScan on the JVM (app/tests/test_launcher.py): the save guard (a save, inside it, holding it, its working siblings, through "..", through a link,
  * outside the app's folders), what the scan lists and what it keeps (the current shader library, a listed game's pack, the newest log, the game's cache storage,
  * a replaced pack still needed), "Remove game data", and a deletion that leaves every save and a link's target as they were. Prints "ok" or throws.
  */
-public final class StorageScanJvmTest {
+public final class StorageScanTest {
     private static void check(boolean c, String what) { if (!c) throw new AssertionError(what); }
 
     private static File put(File f, String text) throws IOException {
@@ -31,8 +33,22 @@ public final class StorageScanJvmTest {
         return null;
     }
 
+    static void originals(File root) throws IOException {
+        File ext = new File(root, "app");
+        File imported = put(new File(root, "Download/game.xci"), "keep"), used = put(new File(root, "Download/used.nsp"), "keep"), saved = put(new File(root, "dump/saves/x/save.bin"), "keep");
+        StorageScan.Roots r = new StorageScan.Roots(ext, null, null, null);
+        r.parts.add(used);
+        r.saves.add(saved.getParentFile());
+        assert !StorageScan.needed(r, imported) : "nothing uses it";
+        assert StorageScan.needed(r, used) : "a listed game is read from it";
+        assert StorageScan.needed(r, used.getParentFile()) : "a listed game lies in it";
+        assert StorageScan.needed(r, new File(root, "dump")) : "a save lies in it";
+        assert StorageScan.needed(r, put(new File(ext, "games/copied.xci"), "keep")) : "the app's own file";
+    }
+
     public static void main(String[] args) throws IOException {
-        File base = new File(args[0]).getCanonicalFile();
+        originals(new File("originals").getCanonicalFile());
+        File base = new File(".").getCanonicalFile();
         File ext = new File(base, "ext"), files = new File(base, "files"), cache = new File(base, "cache"), nb = new File(base, "nobackup"), outside = new File(base, "outside");
         for (File f : new File[] {ext, files, cache, nb, outside}) f.mkdirs();
         String A = "040074A01BF12000", B = "0400C3F00006E000", C = "0100000000001000", D = "0100000000002000", CUR = "c0ffee000001", OLD = "c0ffee000000";

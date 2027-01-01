@@ -32,7 +32,7 @@ import java.util.Set;
  * <li>The pack of a listed game and the shader library it plays are not offered; {@link #gameData} lists them for one game when the player asks for exactly that.</li>
  * </ul>
  * Deletion does not follow symbolic links (a link is removed, never what it names). The caller refuses the scan while a game or Prepare runs.
- * No Android classes: the JVM test (StorageScanJvmTest, app/tests/test_android_storage.py) runs it on the Mac.
+ * No Android classes: the JVM test (StorageScanTest, app/tests/test_launcher.py) runs it on the Mac.
  */
 public final class StorageScan {
     private StorageScan() {}
@@ -197,7 +197,7 @@ public final class StorageScan {
 
     public static final String TITLE = "[0-9A-Fa-f]{16}";
     // The names other classes give their files, repeated so this class compiles alone (no Android class): PACK_PARTIAL / REPLACED, DRIVER_INSTALLING / REPLACED,
-    // LogProvider.DIGEST; StorageScanJvmTest checks they still match
+    // LogProvider.DIGEST; keep them in sync
     static final String PACK_PARTIAL = ".partial", PACK_REPLACED = ".replaced", DRIVER_INSTALLING = ".installing", DRIVER_REPLACED = ".replaced-", DIGEST = ".digest.txt";
 
     private static File[] list(File d) {
