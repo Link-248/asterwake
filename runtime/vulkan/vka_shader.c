@@ -846,7 +846,7 @@ static VkShaderModule spv_module_(VkDevice dev, const vka_shlib *L, const dmsh_v
         if (u) { snprintf(err, errn, "a binding the build could not place (%u, descriptor type %u)", u->binding, u->desc); *why = err; free(w); return VK_NULL_HANDLE; }
     }
     if (inspect && vka_importing && e->stage == DMSH_VK_STAGE_FS && !VKA_ENV("DM_VK_CENTROID", 0)) inspect->part_centroid = part_centroid(w, nb);
-    if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp, &inspect->varyings)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw.c)
+    if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp, &inspect->varyings)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw_rules.h)
     if (vin) {
         vka_spv_vin_arrays(w, nb / 4, &vin->vin_mask, &vin->vin_types, &inspect->varyings);
         if (vin->vin_mask != e->vin_mask || vin->vin_types != e->vin_types)
@@ -871,7 +871,7 @@ VkShaderModule vka_hold_module(VkDevice dev, vka_shader *cs) {
     if (!mod) VRED_ONCE("hold compute module: %s", why);
     return mod;
 }
-// An instanced variant (vka_draw.c's instanced runs): the base module with the uniform block at `binding` read at data[i + d] (vka_spv_instance), made from the
+// An instanced variant (vka_drawrun.c's instanced runs): the base module with the uniform block at `binding` read at data[i + d] (vka_spv_instance), made from the
 // library's SPIR-V; the caller caches it. VK_NULL_HANDLE (the reason logged a few times) when the shader cannot take it
 VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc) {
     char err[256]; const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
@@ -914,7 +914,7 @@ void vka_shader_own_init(vka_shader *v, const vka_shader *s, VkShaderModule mod)
                       .c1 = s->c1, .c1_len = s->c1_len, .bad = s->bad, .gs_fx = s->gs_fx, .chash = s->chash};
     memcpy(v->fcomp, s->fcomp, sizeof v->fcomp);
 }
-// A pixel shader drawn behind another mesh module than its own (vka_draw.c mesh_cut's depth draw): its base module with the inputs moved or made constant by map
+// A pixel shader drawn behind another mesh module than its own (vka_drawstages.c mesh_cut's depth draw): its base module with the inputs moved or made constant by map
 // (vka_spv_input_remap), as a shader of its own (another key, so neither the pipeline table nor the prewarm list takes it for the library's shader). Made once per
 // (shader, map); NULL when the rewrite refuses it (logged)
 vka_shader *vka_shader_remap(vka_shader *s, uint64_t map) {

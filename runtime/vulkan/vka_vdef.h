@@ -1,4 +1,4 @@
-// What a vertex shader input reads when no NVN attribute feeds it (vka_draw.c vin_build; t_android_vdef): NVN / Maxwell's default attribute is the float vector
+// What a vertex shader input reads when no NVN attribute feeds it (vka_drawrun.c vin_build; t_android_vdef): NVN / Maxwell's default attribute is the float vector
 // (0, 0, 0, 1.0) as raw register words, W = 0x3f800000 whatever type the input is declared with, so an integer input reads 0x3f800000 in W, not 1 (upstream nxnative's
 // Metal replay, PR #3237: dmsh_pull.metal dm_fetch and nvn_mtl.m vertex_constants, its t_default_attrib). An attribute whose format the replay does not map keeps four zero
 // words, as upstream does for an unknown non-zero format. The replay binds this block at stride 0 (every vertex reads the same 16 bytes) and points each such input at

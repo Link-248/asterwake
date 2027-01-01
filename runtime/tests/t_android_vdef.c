@@ -1,4 +1,4 @@
-// What a vertex input reads when no NVN attribute feeds it (vka_vdef.h; vka_draw.c vin_build): an absent attribute (format 0, or past the bound count) reads NVN's default
+// What a vertex input reads when no NVN attribute feeds it (vka_vdef.h; vka_drawrun.c vin_build): an absent attribute (format 0, or past the bound count) reads NVN's default
 // (0, 0, 0, 1.0) as raw words for float, uint and sint inputs alike (W = 0x3f800000, upstream nxnative's t_default_attrib); a format the replay does not map reads zeros.
 // The fetch is a 4 x 32-bit format of the input's type from the block at stride 0, so every vertex reads the 16 bytes at the attribute's offset unchanged
 #include <stdio.h>

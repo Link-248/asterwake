@@ -467,8 +467,8 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         MB.bar[ei] = (uint16_t)(bars < 65535 ? bars : 65535); if (bars > 0) vka_memu_n_cross++; if (cond) vka_memu_n_cond++;
         uint32_t *r = (uint32_t *)(MB.rec.ptr + (size_t)E->rec * VKA_MEMU_REC_WORDS * 4); memset(r, 0, VKA_MEMU_REC_WORDS * 4);
         if (!res) return 1;
-        if (mesh_skip(ms->key)) return 1;   // DM_VK_MESH_SKIP (vka_draw.c mesh_skip): the draw site skips it, so as with the vegetation cut below no mesh work
-        // DM_VK_MESH_EMU_VCUT=1 (live, default 0 until verified in motion): a draw the vegetation cut will omit (vka_draw.c vegetation_cut, asked here with the shaders the
+        if (mesh_skip(ms->key)) return 1;   // DM_VK_MESH_SKIP (vka_drawstages.c mesh_skip): the draw site skips it, so as with the vegetation cut below no mesh work
+        // DM_VK_MESH_EMU_VCUT=1 (live, default 0 until verified in motion): a draw the vegetation cut will omit (vka_drawstages.c vegetation_cut, asked here with the shaders the
         // draw site resolves) keeps its entry, so no pass is split for it, and gets no mesh work: its record stays zero and its entry not ok, as for a draw whose shaders
         // did not resolve. The cut takes only draws whose shaders write no memory, so the work left out wrote the arena alone. 0: its task and mesh compute run and the
         // draw site drops what they wrote (as before: about a quarter of Ocarina of Time's mesh draws in the castle grounds with Full vegetation off)
@@ -520,7 +520,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
     }
     if (MB.live <= 0 || !MB.o.n) return 1;
     // DM_VK_MESH_EMU_HOLLOW=1 (diagnostic, live, default 0): the batches keep their setup and distribution passes, barriers and pass splits, but no task or mesh
-    // dispatch runs and the draw site draws nothing (vka_draw.c): what is left of the mesh draws' GPU time is the scaffolding, the difference the dispatches themselves
+    // dispatch runs and the draw site draws nothing (vka_drawstages.c): what is left of the mesh draws' GPU time is the scaffolding, the difference the dispatches themselves
     memu_ent *e = idx >= 0 && idx < MB.o.n && MB.e[idx].ok ? &MB.e[idx] : NULL;
     switch (phase) {
     case MEMU_SETUP:

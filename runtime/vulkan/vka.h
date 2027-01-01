@@ -139,7 +139,7 @@ typedef struct {
     int border_max;   // samplers with a border colour of their own (VK_EXT_custom_border_color, without a format); 0: none
     PFN_vkCmdSetPrimitiveRestartIndexEXT set_restart_index;
     int push_desc, sample_shading, vin_dyn, vin_raw, tex_raw, sample_mask_dyn, null_desc, idx8, divisor, logic_op, dual_src, geom, tess, depth_clamp, cs_deriv, fsr_ahb, fill_lines, wide_lines, depth_bias_clamp, multi_vp, a2c;
-    int depth_bounds;   // depthBounds: NVN's depth bounds test (nvnCommandBufferSetDepthBounds, vka_draw.c); without it the bounds are ignored, as before
+    int depth_bounds;   // depthBounds: NVN's depth bounds test (nvnCommandBufferSetDepthBounds, vka_drawstate.c); without it the bounds are ignored, as before
     int vstores, fstores;   // vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics: texture-use feedback of the pool (vka_tex.c "Texture pool reads") writes from those stages
     // NVN2 task and mesh programs (VK_EXT_mesh_shader: mesh = meshShader, task = taskShader too; DM_VK_MESH=0 leaves it off): their shaders are refused without it (vka_shader.c refusal)
     // and their draws skipped. mesh_inv / task_inv: the largest workgroup (maxMeshWorkGroupInvocations / maxTaskWorkGroupInvocations); mesh_out_v / mesh_out_p: the most vertices /
@@ -576,7 +576,7 @@ extern vka_img *vka_pso_kept_im; void vka_pso_kept_every(uint64_t ns);   // the 
 extern int vka_pso_defer;     // 1: this draw is kept and made up later when its pipeline is not ready, whatever its target; -1: it waits for it (vka_later.c)
 extern int vka_pso_redrawn;   // the open pass's targets were all drawn in the two frames before (vka_draw.c pass_redrawn): its draws may be skipped for a pipeline made in the background (vka_pso.c)
 #include "vka_lateblend.h"
-extern vklb_draw vka_pso_late;   // the next pipeline call's draw state the key does not hold (vka_draw.c, before vka_gfx_pipeline): DM_VK_PSO_ASYNC_BLEND (vka_pso.c late_draw)
+extern vklb_draw vka_pso_late;   // the next pipeline call's draw state the key does not hold (vka_drawstate.c, before vka_gfx_pipeline): DM_VK_PSO_ASYNC_BLEND (vka_pso.c late_draw)
 int vka_pso_late_on(void);       // DM_VK_PSO_ASYNC_BLEND is in effect (on, and no DM_VK_PSO_ASYNC threads): the draw fills vka_pso_late only then
 #define vka_img_written(im, kind) vka_img_written_at(im, __FILE_NAME__, __LINE__, kind)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
 // Before a write is recorded into im (an attachment, a clear, a copy destination, a storage image): a zero-shared image gets memory of its own, cleared (vka_tex.c img_own).
@@ -766,14 +766,14 @@ typedef struct vka_shader {
     uint32_t *gen; size_t gen_n;        // a generated shader's words, where the library has none (corner_gs)
     uint64_t chash;                     // its library entry's hash (vka_shlib_entry_hash), for the pipeline cache's stamp (vka_pso.c); of a mesh draw's generated vertex shader its words'; 0 = not in the library
 } vka_shader;
-// An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
+// An instanced variant's key (vka_drawrun.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
 // binding it was made for, which a pipeline key does not record: the prewarm list records the base key and the binding instead (pwrec.inst)
 #define VKA_CORNER_KEY_XOR 0x434f524e45525347ull   // the key of vka_shader_corner_gs: its pixel shader's XOR this
 vka_shader *vka_shader_corner_gs(vka_shader *fs); uint32_t vka_shader_corner_locs(vka_shader *fs);
 uint32_t *vka_memu_vs_words(const vka_shader *v, size_t *nb, char *err, size_t errn);
 #define VKA_INST_KEY_XOR 0x494e5354494e5354ull
 static inline int vka_shader_is_variant(const vka_shader *s) { return s && s->e && s->key != s->e->key; }
-vka_shader *vka_inst_variant(vka_shader *s, uint32_t binding);   // the instanced variant of s for that binding (vka_draw.c), for the prewarm threads; NULL with DM_VK_INSTANCE off
+vka_shader *vka_inst_variant(vka_shader *s, uint32_t binding);   // the instanced variant of s for that binding (vka_drawrun.c), for the prewarm threads; NULL with DM_VK_INSTANCE off
 int vka_shader_variant_key(uint64_t key);   // 1 when a key is no library key but an instanced variant's (an older prewarm list's record), without a red line
 typedef struct { vka_shader *sh[VKA_NSTAGE]; unsigned bad, layer_gen; uint32_t miss_s; } vka_progsh;   // by NVN stage; miss_s: when a shader of it was first missing (monotonic seconds, 0 = none); bad: stages whose shader is refused (bit = NVN stage) or VKA_BAD_MISSING (their draws are skipped)
 #define VKA_BAD_MISSING (1u << VKA_NSTAGE)   // vka_progsh.bad: a stage's shader is not in the library (its NVN stage unknown)
@@ -948,7 +948,7 @@ typedef struct {
     uint32_t patch_set;         // 1 outer, 2 inner, reset with queue state
     int32_t patch_size;   // zero until the queue replays SetPatchSize
     int inited;
-    uint32_t bind_gen;                 // raised by every state record but a uniform buffer bind (vka_draw.c's instanced runs: a draw that joins without its walk)
+    uint32_t bind_gen;                 // raised by every state record but a uniform buffer bind (vka_drawrun.c's instanced runs: a draw that joins without its walk)
     uint32_t ubo_dirty[VKA_NSTAGE];    // uniform buffer slots bound since the open run's last draw, a bit per slot
     // Stamps (vka_stamp: unique across every queue's state) of what a state record last changed, so a draw can tell an input it derived from is unchanged without comparing
     // it: the vertex attribute formats and streams, the vertex buffers, each stage's storage buffers, its texture / sampler / image handles, the pushed constants
@@ -1083,7 +1083,7 @@ void vka_draw_stats(uint64_t *draws, uint64_t *skipped, uint64_t *dispatches, ui
 void vka_draw_run_break(void);   // an instanced run (DM_VK_INSTANCE) is not extended past this point (an occlusion query boundary)
 void vka_oq_draw(void);          // vka_exec.c Occlusion queries: a draw about to be recorded in the open pass (begins a query while counting)
 int vka_oq_counting(void);       // a samples-passed reset came with occlusion queries on: every draw counts
-uint64_t vka_dead_draws(void);   // vka_draw.c: the draws so far that changed nothing and were not drawn (vka_deaddraw.h)
+uint64_t vka_dead_draws(void);   // vka_drawstages.c: the draws so far that changed nothing and were not drawn (vka_deaddraw.h)
 void vka_oq_pass_end(void);      // the open pass ends, or a clear is recorded inside it: its query ends
 vka_span vka_rcg_draw(int single, vka_span *args);  // predicate for one indirect draw, or begin conditional rendering
 void vka_visibility_setup(unsigned mode);   // register the crash snapshot when the device is selected

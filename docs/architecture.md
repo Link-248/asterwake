@@ -16,6 +16,21 @@ Each program consists of modules. A module is a folder, and [`tools/modules.toml
 8. **Experiments end.** A switch that decides between two ways is measured, then one way and the switch go.
 9. **Versions are numbers.** Output that changes raises its number in `versions.h`. `tools/prepared.py` says which.
 
+## Following a Vulkan draw
+
+Start at `draw_body` in [vka_draw.c](../runtime/vulkan/vka_draw.c). The steps share a stack `draw_ctx` from [vka_draw_ctx.h](../runtime/vulkan/vka_draw_ctx.h). Each step initializes the fields it produces. A stopped draw takes the same cleanup path as a completed one. The original draw records stay available to the later list even when primitive assembly adjusts the count.
+
+| Step | Where to look in `runtime/vulkan` |
+|---|---|
+| Records, mesh or vertex stages, transform feedback, primitive and indirect source | `vka_drawstages.c` |
+| Layout and index gathering, `walk_all`, both `make_images` calls, pass hazards and `rp_begin` | `vka_drawpass.c` |
+| Vertex inputs, instance runs, descriptor and vertex buffer binding | `vka_drawrun.c` |
+| Pipeline key and lookup, viewports, scissors and other dynamic state | `vka_drawstate.c` |
+| Texture probes, render-target and grid diagnostics | `vka_drawlog.c` |
+| Index data, commands for each scissor part and accounting for the whole draw | `vka_drawcmd.c` |
+
+The host tests include `vka_draw_rules.h`, `vka_draw_clip.h` and `vka_draw_samples.h` directly for the decisions that need no command buffer.
+
 ## The modules
 
 The arrows show what a module may use. Where a path already leads over another module, the direct arrow is left out.

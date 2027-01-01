@@ -818,7 +818,7 @@ $(B)/t_android_reskeep: t_android_reskeep.c $(VKA)/vka_reskeep.h $(VKA)/vka_fbco
 run: $(B)/t_android_lateblend
 $(B)/t_android_lateblend: t_android_lateblend.c $(VKA)/vka_lateblend.h $(VKA)/vka_gkey.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_lateblend.c
-# Draws that change nothing are not drawn (vka_deaddraw.h; vka_draw.c dead_draw, DM_VK_DEAD_DRAWS)
+# Draws that change nothing are not drawn (vka_deaddraw.h; vka_drawstages.c dead_draw, DM_VK_DEAD_DRAWS)
 run: $(B)/t_memload
 $(B)/t_memload: t_memload.c ../base/plat_load.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -o $@ t_memload.c
@@ -884,7 +884,7 @@ $(B)/t_android_ovl: t_android_ovl.c $(VKA)/vka_ovl.h | $(B)
 # Raw global memory's pool table: the lookup hints and the sink (vka_gmem.h; vka_draw.c gmem_map, vka_mem.c vka_mem_sink)
 $(B)/t_android_gmem: t_android_gmem.c $(VKA)/vka_gmem.h ../gpu/dmsh_abi.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_gmem.c
-# What a vertex input no NVN attribute feeds reads (vka_vdef.h; vka_draw.c vin_build)
+# What a vertex input no NVN attribute feeds reads (vka_vdef.h; vka_drawrun.c vin_build)
 $(B)/t_android_vdef: t_android_vdef.c $(VKA)/vka_vdef.h | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -o $@ t_android_vdef.c
 # The pace line's parts (vka_pace.h)

@@ -3,7 +3,7 @@
 // overwrite, ONE / ZERO or blending off, is opaque), writes no depth and no stencil, writes no memory, and is no mesh draw (compute dispatches never come here). Such
 // a draw (a particle effect, a glow) only adds itself to what the others drew: missing for a few frames, the effect appears late the first time, and no surface, depth
 // test or stencil mask of a later draw changes. Every other draw waits for its pipeline on the frame path. The blend comes from the pipeline's key (vka_gkey.att, which
-// gfx_obtain sees); depth write, stencil and memory writes are dynamic state, known only at the draw (vka_draw.c): it fills vklb_draw before asking for the pipeline.
+// gfx_obtain sees); depth write, stencil and memory writes are dynamic state, known only at the draw (vka_drawstate.c): it fills vklb_draw before asking for the pipeline.
 // Plain C, no Vulkan, so the unit test (runtime/tests/t_android_lateblend.c) feeds it states
 #pragma once
 #include <stdint.h>
@@ -13,11 +13,11 @@
 enum { VKLB_F_ZERO = 0, VKLB_F_DST_COLOR = 4, VKLB_F_ONE_MINUS_DST_COLOR = 5, VKLB_F_DST_ALPHA = 8, VKLB_F_ONE_MINUS_DST_ALPHA = 9, VKLB_F_SRC_ALPHA_SATURATE = 14,
        VKLB_OP_MIN = 3, VKLB_OP_MAX = 4, VKLB_STENCIL_KEEP = 0, VKLB_RGB = 7, VKLB_A = 8 };
 
-typedef struct {   // a draw's dynamic state that the pipeline key does not hold (vka_draw.c fills it at each draw)
+typedef struct {   // a draw's dynamic state that the pipeline key does not hold (vka_drawstate.c fills it at each draw)
     uint8_t depth_write;     // depth test and depth write on, with a depth attachment
     uint8_t stencil_write;   // vklb_stencil_writes
     uint8_t raster_discard;  // no fragment reaches the targets: what such a draw does is elsewhere (its vertex work)
-    uint8_t mem_writes;      // a stage writes storage buffers, images or global memory (vka_draw.c draw_writes)
+    uint8_t mem_writes;      // a stage writes storage buffers, images or global memory (vka_drawbind.c draw_writes)
     uint8_t mesh;            // a task / mesh pipeline (made on the frame path, as with DM_VK_PSO_ASYNC)
 } vklb_draw;
 

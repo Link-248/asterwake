@@ -8,6 +8,8 @@
 #include "vulkan/vka_drawpass.c"
 #include "vulkan/vka_drawrun.c"
 #include "vulkan/vka_drawstate.c"
+#include "vulkan/vka_drawlog.c"
+#include "vulkan/vka_drawcmd.c"
 #include "vulkan/vka_pass.c"
 #include "vulkan/vka_fixed.c"
 #include "vulkan/vka_drawbind.c"

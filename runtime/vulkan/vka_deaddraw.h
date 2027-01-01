@@ -1,4 +1,4 @@
-// A draw that changes nothing (DM_VK_DEAD_DRAWS, vka_draw.c dead_draw): it writes no colour, depth or stencil of the bound targets. Games draw such boxes only to count
+// A draw that changes nothing (DM_VK_DEAD_DRAWS, vka_drawstages.c dead_draw): it writes no colour, depth or stencil of the bound targets. Games draw such boxes only to count
 // the samples they would cover; with occlusion queries off (DM_VK_OCCLUSION=0: every report writes 1) nothing reads that count. The caller also asks that no query
 // counts, no shader writes memory and nothing is captured. Plain C, no Vulkan, so the unit test (runtime/tests/t_android_deaddraw.c) feeds it states
 #pragma once

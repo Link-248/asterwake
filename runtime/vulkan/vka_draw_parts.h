@@ -1,4 +1,4 @@
-// What the parts of drawing share: vka_draw.c, vka_drawstages.c, vka_drawpass.c, vka_drawrun.c, vka_drawstate.c, vka_pass.c, vka_fixed.c, vka_drawbind.c, vka_indirect.c, vka_dispatch.c, vka_ndsr.c, vka_drawmesh.c, vka_later.c. Only these include it
+// What the parts of drawing share: vka_draw.c, vka_drawstages.c, vka_drawpass.c, vka_drawrun.c, vka_drawstate.c, vka_drawlog.c, vka_drawcmd.c, vka_pass.c, vka_fixed.c, vka_drawbind.c, vka_indirect.c, vka_dispatch.c, vka_ndsr.c, vka_drawmesh.c, vka_later.c. Only these include it
 #pragma once
 #if defined(__ANDROID__)
 #include "vka_share.h"

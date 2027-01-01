@@ -1,4 +1,4 @@
-// The depth-image rule of the profile key mesh_prepass_cut (vka_draw.c mesh_cut; docs/reference/rendering.md "Depth-only mesh prepass drawn as spikes on Qualcomm's
+// The depth-image rule of the profile key mesh_prepass_cut (vka_drawstages.c mesh_cut; docs/reference/rendering.md "Depth-only mesh prepass drawn as spikes on Qualcomm's
 // driver"): a depth-only draw of a listed prepass mesh shader is cut only into a depth image of the kind its pair's colour draws tested EQUAL against in the last frames,
 // so a shadow draw of the same program is drawn as asked. Pure C, no Vulkan: the unit test runtime/tests/t_android_prepass.c checks it.
 //
@@ -42,7 +42,7 @@ static inline int vkpp_prepass(vkpp_pair *p, uint64_t dep, uint64_t f) {
 }
 
 // A shader's bindings write guest memory: a binding it writes or does atomics on, or one whose slot or kind the library could not tell. A cut prepass draw whose task or
-// mesh shader writes is still run with rasterizer discard (vka_draw.c prepass_side), so what it writes for the draws after it is there
+// mesh shader writes is still run with rasterizer discard (vka_drawstages.c prepass_side), so what it writes for the draws after it is there
 static inline int vkpp_binds_write(const dmsh_vk_bind *b, unsigned n) {
     for (unsigned j = 0; b && j < n; j++)
         if ((b[j].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC | DMSH_VK_BF_NOSLOT)) || b[j].kind == DMSH_VK_KIND_GMEM_LOG || b[j].kind == DMSH_VK_KIND_UNKNOWN) return 1;
