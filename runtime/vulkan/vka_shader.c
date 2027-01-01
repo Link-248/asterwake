@@ -1568,9 +1568,9 @@ static vka_shader *pw_layer_shader(uint64_t key) {
     vka_ly_put(&g_ly, LH);
     return s;
 }
+static const dmsh_vk_entry *main_find(uint64_t key);   // (a shader the dispatch takes from the layer is not warmed from the library: its pipeline would never be used)
 static vka_shader *pw_make_shader(const vka_shlib *L, uint64_t key) {
-    if (L == &g_lib && !vka_shlib_find(L, key)) return NULL;
-    if (L == &g_lib) { vka_shader *s = pw_layer_shader(key); if (s) return s; }
+    if (L == &g_lib) { if (!main_find(key)) return NULL; vka_shader *s = pw_layer_shader(key); if (s) return s; }
     return L == &g_lib ? vka_shader_make(L, key) : layer_make(L, key);
 }
 // Each generated stage has one of the key tags (vka_memu.h vka_memu_tag: three forms, each in two vertex orders). An ordinary key takes precedence.

@@ -26,7 +26,7 @@ int vka_ub_overlaps(uint64_t addr, uint64_t len) { return 0; }
 int vka_tex_id_is_buffer(int id) { return id > 0; }
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fmt) {
     *addr = 0x10000ull * id;
-    *elems = 16u * id;
+    *elems = id == 20 ? 16384 + 5 : id == 21 ? 2 * 16384 : 16u * id;
     *fmt = backing && id == 1 ? NVN_FORMAT_R32I : format;
     return id > 0;
 }
@@ -57,6 +57,8 @@ static void check_destroy_view(VkDevice d, VkImageView v, const VkAllocationCall
 static void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { assert(!gone[(uintptr_t)i]); gone[(uintptr_t)i] = 1; }
 static void barrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags t, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b,
                     uint32_t ni, const VkImageMemoryBarrier *i) { transitions += ni; }
+static int clears;
+static void clear(VkCommandBuffer cb, VkImage i, VkImageLayout l, const VkClearColorValue *v, uint32_t n, const VkImageSubresourceRange *r) { assert(!v->uint32[0]); clears++; }
 static uint32_t pending[32];
 static void copy(VkCommandBuffer cb, VkBuffer b, VkImage i, VkImageLayout l, uint32_t n, const VkBufferImageCopy *r) {
     if (b != (VkBuffer)page) return;
@@ -119,7 +121,7 @@ static void holds(const char *ids, uint64_t mib) {   // the list is these textur
 static void device(void) {
     V.props.limits.maxImageDimension1D = V.props.limits.maxImageDimension2D = 16384;
     vk = (vka_fns){.vkCreateImage=create_image, .vkGetImageMemoryRequirements=requirements, .vkCreateImageView=create_view,
-        .vkDestroyImageView=check_destroy_view, .vkDestroyImage=destroy_image, .vkCmdPipelineBarrier=barrier, .vkCmdCopyBufferToImage=copy};
+        .vkDestroyImageView=check_destroy_view, .vkDestroyImage=destroy_image, .vkCmdPipelineBarrier=barrier, .vkCmdClearColorImage=clear, .vkCmdCopyBufferToImage=copy};
 }
 static void pool_lifetime(void) {
     device();
@@ -296,6 +298,11 @@ static void limits(void) {
     gpu_done(); assert(held == 5 * MIB && binds == (int)made);
 }
 
+static void last_row(void) {   // it goes on past the end of a list of several rows: 0 there, cleared once
+    device(); frame = 1; read_tex(3); read_tex(21); assert(!clears);
+    read_tex(20); assert(clears == 1); frame++; read_tex(20); assert(clears == 1);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     if (!strcmp(argv[1], "numeric")) numeric();
@@ -304,5 +311,6 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "returning_copy")) returning_copy();
     else if (!strcmp(argv[1], "lost_backing")) lost_backing();
     else if (!strcmp(argv[1], "limits")) limits();
+    else if (!strcmp(argv[1], "last_row")) last_row();
     else abort();
 }
