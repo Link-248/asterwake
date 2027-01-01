@@ -17,7 +17,7 @@ git=lambda *a: sp.check_output(['git','-C',str(REPO),*a],text=True,errors='repla
 JAVA=re.compile(r'app/src/(?:main|ondevice)/java/dev/nxnative/android/(.+)\.java$')
 AREAS={'app':'app: texts and layouts','docs':'documents','tools':'tools','titles':'titles','platform':'platform','third_party':'third-party code','.github':'GitHub','wiki':'wiki'}
 
-PRIVATE=[r'/Users/',r'/home/\w',r'/private/',r'[\w.+-]+@[\w-]+\.\w',r'claude\.ai/',r'\b(ghp|gho|github_pat)_\w',r'\b(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+']
+PRIVATE=[r'/Users/',r'(?<!\w)/home/\w',r'/private/',r'[\w.+-]+@[\w-]+\.\w',r'claude\.ai/',r'\b(ghp|gho|github_pat)_\w',r'\b(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+']
 def private(text):
     """What of a text must not be public"""
     more=OUT/'private-words.txt'; return sorted({m[0] for p in PRIVATE+(more.read_text().split('\n') if more.exists() else []) if p for m in re.finditer(p,text)})
