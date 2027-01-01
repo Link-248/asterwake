@@ -1520,11 +1520,12 @@ Most service calls can be found before they crash, before the first boot or the 
 
 ### Online SDKs in NROs are never loaded
 
-- **Symptom:** `[EOS] Failed to create platform` (the game plays offline); `refused …: an online SDK (Epic Online Services), not loaded`; `refused an NRR that registers only online SDKs (1 hashes)`.
-- **Cause:** Epic Online Services in an NRO (`rom:/nro/EOSSDK-Switch-Shipping.nro`, loaded with `ro::LoadModule`; `main` imports the `EOS_*` functions). Before the host loaded NROs, the imports stayed `UNIMPL` stubs and `EOS_Platform_Create` handed back a garbage handle; the game checks it and plays offline.
-- **Fix:** the host now loads NROs ([Loading NROs with `ro::LoadModule`](#loading-nros-with-roloadmodule)), but never an online SDK, whatever the game: an NRO that exports `EOS_Platform_Create` is left out of the pack (`prepare/formats/nro_collect.py` `ONLINE_SDKS`, a `refused` row in `nro.tsv`) and `ro::LoadModule` refuses it with one log line (`refused …: an online SDK (Epic Online Services), not loaded`), also by the export when an older `nro.tsv` has it. An NRR that registers only such modules fails `RegisterModuleInfo`, as every registration did before the host loaded NROs, so the game takes the path it took then. So both games behave as before: offline, local saves.
-- **Found on:** [Absolum](../../titles/0100A83022A22000/README.md) (SDK 18.3.2, one boot each); [Hades](../../titles/0100535012974000/README.md): it never asks for the module (checked on 1.0.38233: `refused an NRR that registers only online SDKs (1 hashes)`, no `LoadModule`, its frames as before). Hades' `main` imports only EOS Auth, Connect and PlayerDataStorage, Epic-account cross-save the host cannot serve; the real SDK would at best fail its login and at worst wait on time-outs or contact Epic's servers, with an unknown risk to the player's account.
-- **Note:** open question for the maintainer: always load, refuse online SDKs (as now), or decide per profile.
+- **Symptom:** the game stops itself at its start with Result `0x216`, and `stubs=` in the log is not 0; or `[EOS] Failed to create platform` (the game plays offline).
+- **Cause:** Epic Online Services in an NRO (`rom:/nro/EOSSDK-Switch-Shipping.nro`, registered with `ro::RegisterModuleInfo` and loaded with `ro::LoadModule`; `main` imports the `EOS_*` functions). The host never loads it, whatever the game: it cannot serve it, and the real one would at best fail its login and at worst wait on time-outs or contact Epic's servers. Both calls used to fail with `0x216`. Some games take them for granted and stop.
+- **Fix:** both calls succeed, and the library is there but offline (`hle_ro.c` `offline_load`): `EOS_Initialize` answers `EOS_NotImplemented`, every other `EOS_*` function 0, so the platform is null. The pack still leaves the NRO out (`prepare/formats/nro_collect.py` `ONLINE_SDKS`, a `refused` row in `nro.tsv`); an older `nro.tsv` that has it is caught by its export `EOS_Platform_Create`.
+- **Check:** `t_nro`.
+- **Open:** before this, [Hades](../../titles/0100535012974000/README.md) saw its registration fail and never asked for the module, and [Absolum](../../titles/0100A83022A22000/README.md) saw the load fail; both played offline. Neither has been run with the new answers.
+- **Found on:** players' reports; not run here.
 
 ### The game's code packed into `main` by a boot stub
 

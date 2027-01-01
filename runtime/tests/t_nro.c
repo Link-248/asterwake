@@ -70,18 +70,19 @@ static void fixture(int i) {
 static void load(int i) { assert(h_ro_LoadModule(&handles[i - 1], raw[i - 1], NULL, 32, 1) == 0); }
 static void unload(int i) { h_ro_UnloadModule(&handles[i - 1]); assert(!g_mod[i].loaded); }
 
-static void failed_calls(uint8_t *nrr) {
+static void failed_calls(void) {
+    uint8_t other[sizeof raw[0]]; memcpy(other, raw[0], sizeof other); other[sizeof other - 1] ^= 1;   // in no manifest
     FILE *log = tmpfile();
     int saved = dup(STDERR_FILENO);
     assert(log && saved >= 0 && dup2(fileno(log), STDERR_FILENO) >= 0);
     uint32_t mask = dm_log_mask; dm_log_mask = 0;
-    Result a = h_ro_RegisterModuleInfoKind(NULL, nrr, 7);
-    Result b = h_ro_LoadModule2(&handles[0], raw[0], NULL, 32, 1, 1);
+    Result a = h_ro_RegisterModuleInfoKind(NULL, raw[0], 7);
+    Result b = h_ro_LoadModule2(&handles[0], other, NULL, 32, 1, 1);
     Result c = h_ro_RegisterModuleInfo(NULL, raw[0]);
     fflush(stderr);
     long first = ftell(log);
     assert(first > 0);
-    assert(h_ro_RegisterModuleInfoKind(NULL, nrr, 11) == a);
+    assert(h_ro_RegisterModuleInfoKind(NULL, raw[0], 11) == a);
     assert(h_ro_LookupSymbol(NULL, "other_miss") == RO_SYMBOL_NOT_FOUND);
     fflush(stderr);
     assert(ftell(log) == first);
@@ -92,7 +93,7 @@ static void failed_calls(uint8_t *nrr) {
     char msg[2048] = {0};
     rewind(log); fread(msg, 1, sizeof msg - 1, log); fclose(log);
     assert(a == 0x216 && b == a && c == a);
-    assert(strstr(msg, "ro::RegisterModuleInfo(") && strstr(msg, "kind=7") && strstr(msg, "hashes=1"));
+    assert(strstr(msg, "ro::RegisterModuleInfo(") && strstr(msg, "kind=7"));
     assert(strstr(msg, "ro::LoadModule(") && strstr(msg, "size=0x20") && strstr(msg, "flag=1"));
     assert(strstr(msg, "bad magic") && strstr(msg, "result=0x216"));
     assert((size_t)first < sizeof msg && strstr(msg + first, "kind=11") && !strstr(msg, "other_miss"));
@@ -190,17 +191,18 @@ int main(void) {
     h_ro_UnloadModule(&handles[1]); assert(!g_mod[last].loaded && !guest_sym("shared"));
     assert(!h_ro_ModuleRange(&base, &span, second) && h_ro_LookupNext(&at, "shared") == RO_SYMBOL_NOT_FOUND);
 
+    failed_calls();
+    // An online library is not loaded, and the game is told it was: registering and loading succeed, its functions are there and offline, and another name is not
     memcpy(g_refused[0], g_mod[1].sha256, 32); g_nrefused = 1;
-    uint8_t nrr[0x380] = {0}; memcpy(nrr, "NRR0", 4); *(uint32_t *)(nrr + 0x340) = 0x350; *(uint32_t *)(nrr + 0x344) = 1;
+    uint8_t nrr[0x500] = {0}; memcpy(nrr, "NRR0", 4); *(uint32_t *)(nrr + 0x340) = 0x350; *(uint32_t *)(nrr + 0x344) = 1;
     memcpy(nrr + 0x350, g_mod[1].sha256, 32);
-    failed_calls(nrr);
-    assert(h_ro_RegisterModuleInfo(NULL, nrr) != 0);
-    // Version 1 (the byte at +5; the Switch 2's: Mario Tennis Fever): a header 0x180 bytes longer, so the hash table's offset and count are at +0x4c0 and +0x4c4.
-    // Its +0x340 holds no table (zero here): read there, the NRR would register nothing, and one of only refused hashes would be taken
-    uint8_t nrr1[0x500] = {0}; memcpy(nrr1, "NRR0", 4); nrr1[5] = 1; *(uint32_t *)(nrr1 + 0x4c0) = 0x4d0; *(uint32_t *)(nrr1 + 0x4c4) = 1;
-    memcpy(nrr1 + 0x4d0, g_mod[1].sha256, 32);
-    assert(h_ro_RegisterModuleInfo(NULL, nrr1) != 0);
-    assert(h_ro_LoadModule(&handles[0], raw[0], NULL, 32, 1) != 0 && !g_mod[1].loaded);
+    assert(h_ro_RegisterModuleInfo(NULL, nrr) == 0);
+    nrr[5] = 1; assert(h_ro_RegisterModuleInfo(NULL, nrr) == 0);   // the Switch 2's longer header
+    assert(h_ro_LoadModule(&handles[0], raw[0], NULL, 32, 1) == 0 && handles[0].state == 1 && !g_mod[1].loaded);
+    assert(h_ro_LookupModuleSymbol(&p, &handles[0], "EOS_Initialize") == 0 && ((int32_t (*)(const void *))p)(NULL) == EOS_NOT_IMPLEMENTED);
+    assert(h_ro_LookupModuleSymbol(&p, &handles[0], "EOS_Platform_Create") == 0 && ((int64_t (*)(void))p)() == 0);
+    assert(h_ro_LookupModuleSymbol(&p, &handles[0], "shared") == RO_SYMBOL_NOT_FOUND);
+    h_ro_UnloadModule(&handles[0]); assert(!handles[0].state && h_ro_LookupModuleSymbol(&p, &handles[0], "EOS_Initialize") == RO_FAIL);
     for (int i = 0; i < g_nmod; i++) { free(g_mod[i].symh); free(g_mod[i].pristine); }
     free(g_mod); free(g_loaded);
     puts("NRO relocation, load order, lifecycle, weak symbols and refusal: OK");
