@@ -38,3 +38,7 @@ static inline __attribute__((always_inline)) int memu_can_add(const vka_shader *
     if (cond && (!res || *writes)) return -1;
     return 1;
 }
+
+static inline void indirect_mesh_writer(int writes) {
+    if (writes) vka_ind_writer();   // a later quad draw can read the result
+}

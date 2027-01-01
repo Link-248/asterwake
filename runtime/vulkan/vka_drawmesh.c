@@ -528,7 +528,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         break;
     case MEMU_END:
         memu_many(7); memu_bar(1);
-        if (MB.writes) vka_ind_writer();   // a later quad draw can read the result
+        indirect_mesh_writer(MB.writes);
         vka_memu_n_batches++; vka_memu_n_draws += (uint64_t)MB.o.n; break;
     }
     return 1;

@@ -181,6 +181,10 @@ void mdx_write(void);
 extern uint64_t g_qdx_ep, g_qdx_scan_ep, g_qdx_sub, g_qdx_copies, g_qdx_splits, g_qdx_scans;
 void qdx_write(void);
 extern uint64_t g_mdx_writer, g_qdx_writer;
+static inline void indirect_barrier(void) {
+    if (g_mdx_writer == g_mdx_ep) mdx_write();
+    if (g_qdx_writer == g_qdx_ep) qdx_write();
+}
 void mdx_before_draw(const uint8_t *p, const p_draw *d);
 void qdx_before_draw(const uint8_t *p, const p_draw *d);
 extern int g_memu_cover;
