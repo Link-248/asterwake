@@ -1532,8 +1532,15 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** `[RED] ro::LookupModuleSymbol BuiltDebug: not defined in that module` once at boot; nothing goes wrong after it.
 - **Cause:** the Source engine asks each module it loads for `BuiltDebug`, which only its debug builds define. `ldr:ro` fails such a lookup on Horizon too, and the game takes the failure as "release build".
-- **Fix:** the host's answer was already Horizon's (a failure result). The line is no longer red when the module is a loaded one; a lookup in a module the host does not know stays red (`hle_ro.c`).
+- **Fix:** a normal probe in a loaded module does not warrant a red line. A lookup in a module the host does not know stays red (`hle_ro.c`).
 - **Found on:** [Portal](../../titles/01007BB017812000/README.md).
+
+### The result of an unsuccessful symbol lookup
+
+- **Symptom:** asking for the same absent symbol by name or module handle gives `0x216`, while looking it up by module base or after the caller gives `0xa16`.
+- **Cause:** the first two entry points returned a generic failure under module 22. A client that tests for the SDK's symbol-not-found result can tell the difference.
+- **Fix:** use the same result for a missing definition in all four lookups. Leave the output address alone on a miss. A bad module handle is a separate case.
+- **Check:** `t_nro` compares the four results and the destination. `t_arm32_load` checks the result when a loaded module lacks a symbol defined elsewhere.
 
 ### IL2CPP common string table intact
 

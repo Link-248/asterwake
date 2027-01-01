@@ -5,12 +5,17 @@
 // variables). The host replaces rtld, so it takes over the whole call: the NROs were rewritten offline and mapped at start (loader.c "NRO modules"); LoadModule finds the one whose
 // SHA-256 is the image's (what the NRR registers), relocates it against the modules loaded now and calls its DT_INIT, as the SDK does. The image and buffer the game passes stay unused
 // (on Horizon they become the module's memory; the game keeps them until UnloadModule).
-// Only success matters for the failures: the game checks IsSuccess only, so a failure code is a non-zero value under the ro module number 22.
 #include "hle.h"
 #include "arm32_hooks.h"
 
-#define RO_FAIL ((Result)(22 | (1 << 9)))   // a failure under ro module 22
+#define RO_FAIL ((Result)(22 | (1 << 9)))   // fallback for failures without a more specific result here
 #define RO_NOT_NRO ((Result)0x816)           // the SDK's result for an image without NRO0 (sdk+0x3471e8)
+#define RO_SYMBOL_NOT_FOUND ((Result)0xa16)  // the SDK's result for an absent definition
+static Result ro_symbol(uintptr_t *out, void *p) {
+    if (!p) return RO_SYMBOL_NOT_FOUND;
+    if (out) *out = (uintptr_t)p;
+    return 0;
+}
 static pthread_mutex_t g_ro_mu = PTHREAD_MUTEX_INITIALIZER;   // the SDK holds g_RoLock over a load as well
 
 HLE_FORCE("_ZN2nn2ro10InitializeEv", "connect to the ldr:ro service; the host has none, symbol lookups search the loaded modules directly", Result, h_ro_Initialize, void) { LOGQ(hle, "init takeover: ro::Initialize (no-op)"); dm_thread_service_connect(); return 0; }
@@ -22,13 +27,10 @@ HLE_FORCE("_ZN2nn2ro12LookupSymbolEPmPKc", "look up a definition by name in the 
     void *p = !name ? NULL : g_is_arm32 ? arm32_lookup(name) : guest_lookup_symbol(name);
     if (!p && name && !g_is_arm32 && !strncmp(name, "vk", 2) && hle_implements(name)) p = (void *)resolve_import(NULL, name);
     static int n; if (n++ < 40) LOGQ(hle, "ro::LookupSymbol %s → %p", name ? name : "(null)", p);
-    if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupSymbol cannot find %s (first case)", name ? name : "(null)"); return RO_FAIL; }
-    if (out) *out = (uintptr_t)p;
-    return 0;
+    if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupSymbol cannot find %s (first case)", name ? name : "(null)"); }
+    return ro_symbol(out, p);
 }
 
-#define RO_SYMBOL_NOT_FOUND ((Result)0xa16)  // the SDK's result when the module or the symbol is not there
-static Result ro_symbol(uintptr_t *out, void *p) { if (!p) return RO_SYMBOL_NOT_FOUND; *out = (uintptr_t)p; return 0; }
 // The SDK walks rtld's module lists for these three, which are empty under the host's loader: they answer from the module table
 HLE_FORCE("_ZN2nn2ro21GetModuleAddressRangeEPmS1_m", "the loaded module holding an address", bool, h_ro_ModuleRange, uintptr_t *base, size_t *size, uintptr_t addr) {
     module_t *m = module_of((const void *)addr);
@@ -66,10 +68,9 @@ HLE_FORCE("_ZN2nn2ro18LookupModuleSymbolEPmPKNS0_6ModuleEPKc", "look up a defini
     module_t *m = module_from(mod); void *p = m && name ? module_sym(m, name) : NULL;
     // A name the loaded module does not define fails on Horizon too (ldr:ro's not-found result), and games probe for one: Portal's Source engine asks each module for BuiltDebug, which
     // only its debug builds define. Only a module the host does not know is wrong
-    if (!p && m) { static int n; if (n++ < 8) LOGQ(hle, "ro::LookupModuleSymbol %s: not defined in that module (failure, as on Horizon)", name ? name : "(null)"); return RO_FAIL; }
-    if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupModuleSymbol %s: not a loaded module", name ? name : "(null)"); return RO_FAIL; }
-    if (out) *out = (uintptr_t)p;
-    return 0;
+    if (!m) { static int red; if (!red++) LOG("[RED] ro::LookupModuleSymbol %s: not a loaded module", name ? name : "(null)"); return RO_FAIL; }
+    if (!p) { static int n; if (n++ < 8) LOGQ(hle, "ro::LookupModuleSymbol %s: not defined in that module (failure, as on Horizon)", name ? name : "(null)"); }
+    return ro_symbol(out, p);
 }
 
 // As the SDK computes it (sdk+0x3471c0, no service): the bss size from the NRO header

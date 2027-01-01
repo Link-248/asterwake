@@ -228,7 +228,8 @@ static void later_module(const char *dir) {
         assert(!h_ro_LoadModule(module, image, image, buffer, 1) && module[1] == 1 && module[2] == arm32_out(GUEST_P(image)) && module[4] == 0xABCD);
         assert(h_ro_LoadModule(module, image, image, buffer, 1));   // twice is a failure
         assert(arm32_call(use, 1, 0, 0, 0) == 1102630 && arm32_call(use, 1, 0, 0, 0) == 1103130);
-        assert(!h_ro_LookupModuleSymbol(&at, module, "plugin_add") && at == (uintptr_t)guest_sym("plugin_add") && h_ro_LookupModuleSymbol(&at, module, "sdk_add"));
+        assert(!h_ro_LookupModuleSymbol(&at, module, "plugin_add") && at == (uintptr_t)guest_sym("plugin_add"));
+        assert(h_ro_LookupModuleSymbol(&at, module, "sdk_add") == 0xa16 && at == (uintptr_t)guest_sym("plugin_add"));
         int before; memcpy(&before, guest_sym("sdk_counter"), 4);
         h_ro_UnloadModule(module);
         int after; memcpy(&after, guest_sym("sdk_counter"), 4);

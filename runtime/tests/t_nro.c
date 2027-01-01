@@ -1,6 +1,10 @@
 // Synthetic modules exercise real relocation and nn::ro calls; no game files or executable guest code required.
 #include "guest/loader.c"
+#include "guest/arm32_hooks.h"
+static void synthetic_call(void *addr);
+#define guest_call(fn, ...) synthetic_call(fn)
 #include "guest/hle_ro.c"
+#undef guest_call
 void dm_thread_service_connect(void) {}   // threads started so far have nothing to wait for here
 #include <assert.h>
 #include <stddef.h>
@@ -17,6 +21,7 @@ int svc_nro_deactivate(module_t *m) { m->loaded = 0; return 1; }   // no memory 
 
 typedef struct {
     uint64_t header;
+    uint8_t init, fini;
     Elf64_Sym sym[4];
     char names[32];
     Elf64_Dyn dyn[3];
@@ -27,8 +32,16 @@ static image images[3];
 static uint8_t raw[2][128];
 static ro_module handles[2];
 static int inits, finis;
-static void init(void) { assert(guest_sym("shared")); inits++; }
-static void fini(void) { assert(guest_sym("shared")); finis++; }
+// Keep entry points inside each synthetic image. A host function can be
+// below the image, so its distance from the base need not fit an RVA.
+static void synthetic_call(void *addr) {
+    assert(guest_sym("shared"));
+    for (int i = 1; i <= 2; i++) {
+        if (addr == &images[i].init) { inits++; return; }
+        if (addr == &images[i].fini) { finis++; return; }
+    }
+    assert(0);
+}
 
 static void fixture(int i) {
     image *im = &images[i]; module_t *m = &g_mod[i];
@@ -51,7 +64,7 @@ static void fixture(int i) {
     im->value = 123;
     uint8_t *h = raw[i - 1]; memcpy(h + 0x10, "NRO0", 4); *(uint32_t *)(h + 0x18) = sizeof raw[0]; h[0x40] = (uint8_t)i;
     *(uint32_t *)(h + 0x38) = 32; m->nro_size = sizeof raw[0]; CC_SHA256(h, sizeof raw[0], m->sha256);
-    m->init = (uintptr_t)init - (uintptr_t)m->base; m->fini = (uintptr_t)fini - (uintptr_t)m->base;
+    m->init = offsetof(image, init); m->fini = offsetof(image, fini);
 }
 static void load(int i) { assert(h_ro_LoadModule(&handles[i - 1], raw[i - 1], NULL, 32, 1) == 0); }
 static void unload(int i) { h_ro_UnloadModule(&handles[i - 1]); assert(!g_mod[i].loaded); }
@@ -107,7 +120,15 @@ int main(void) {
       g_force = &ent; g_nforce = 1; g_force_hits = &hits; g_fidx = idx; g_fmask = 1; idx[(sym_hash("shared") + 1) & 1] = 0;
       assert(h_ro_LookupSymbol(&p, "shared") == 0 && p == (uintptr_t)&ours && hits == 1);
       g_force = NULL; g_nforce = 0; g_fmask = 0; g_fidx = NULL; }
-    assert(h_ro_LookupSymbol(&p, "vkGetInstanceProcAddr") == 0 && p == (uintptr_t)&missing && h_ro_LookupSymbol(&p, "absent") == RO_FAIL);
+    assert(h_ro_LookupSymbol(&p, "vkGetInstanceProcAddr") == 0 && p == (uintptr_t)&missing);
+    // Looking up the same absent definition through any entry point must
+    // report SymbolNotFound and leave the destination alone.
+    uintptr_t sentinel = p;
+    assert(h_ro_LookupAtBase(&p, (uintptr_t)g_mod[1].base, "absent") == 0xa16 && p == sentinel);
+    assert(h_ro_LookupNext(&p, "absent") == 0xa16 && p == sentinel);
+    Result global = h_ro_LookupSymbol(&p, "absent");
+    Result local = h_ro_LookupModuleSymbol(&p, &handles[0], "absent");
+    assert(global == 0xa16 && local == 0xa16 && p == sentinel);
 
     unload(2);
     assert((uint64_t)guest_sym("shared") == first && images[0].slots[0] == first + 8);
