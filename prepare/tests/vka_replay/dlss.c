@@ -7,7 +7,7 @@ static int gettid(void) { return 1; }
 #include "vulkan/vka_exec.c"
 
 static vka_img images[DLSS_TEXTURES];
-static int temporal, reset_seen, fail4, spatial;
+static int temporal, reset_seen, fail4, spatial, shown_w, shown_h;
 vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) { return &images[t->serial]; }
 void vka_tex_own(vka_img *im, VkCommandBuffer cb) {}
 void vka_img_read(vka_img *im) { assert(im); }
@@ -18,7 +18,11 @@ int vka_fmt_of(int nvn_format, vka_fmt *f) { *f = images[DLSS_COLOR].f; return 1
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level,
                      uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz) { return (VkImageView)1; }
 int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th,
-                   vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc) { return 1; }
+                   vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc) {
+    assert(sx == 5 && sy == 6);
+    shown_w = iw; shown_h = ih;
+    return 1;
+}
 int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst, int enc, vka_img *depth,
                   vka_img *motion, const p_dlss_t2t *o, const p_dlss *g) {
     if (fail4) return 0;
@@ -78,5 +82,20 @@ int main(void) {
     o.reset = 0;
     fail4 = 0;
     frame(&o, 4, 4, 1);
+    // The three inputs and output can start at independent offsets in their images.
+    o.iw = o.ih = 12;
+    o.ow = o.oh = 20;
+    o.base[DLSS_COLOR][0] = 1; o.base[DLSS_COLOR][1] = 2;
+    o.base[DLSS_DEPTH][0] = 3; o.base[DLSS_DEPTH][1] = 4;
+    o.base[DLSS_MOTION][0] = 5; o.base[DLSS_MOTION][1] = 6;
+    o.base[DLSS_OUTPUT][0] = 7; o.base[DLSS_OUTPUT][1] = 8;
+    frame(&o, 3, 3, 1);
+    // The motion map is large enough for either grid. Only MVLowRes selects which to read.
+    set_number("DM_VK_DLSS_SHOW", 1);
+    frame(&o, 3, 0, 0);
+    assert(shown_w == 12 && shown_h == 12);
+    o.flags &= ~2u;
+    frame(&o, 3, 0, 0);
+    assert(shown_w == 20 && shown_h == 20);
     return 0;
 }

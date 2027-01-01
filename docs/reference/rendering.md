@@ -2012,6 +2012,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Cause:** motion vectors refer to the preceding evaluation. GSR2 retained its last mode across a bilinear or disabled evaluation. Two networks of the same size could also reuse the same history, even when one had just replaced the other at the same address.
 - **Fix:** give each network initialization a fresh identity. `vka_exec.c` starts a new history unless the same temporal backend completed the preceding evaluation of the same network and the game kept its history. A failed choice counts only the fallback that actually finished.
 
+### Motion at the output resolution in GSR2
+
+- **Symptom:** moving edges can trail another part of the scene. During upscaling, the motion field shown with `DM_VK_DLSS_SHOW` is enlarged from its upper left.
+- **Cause:** with `MVLowRes` (2) clear the network takes motion at the output resolution. The conversion pass read the render pixel's coordinates from the motion map. At twice the width and height those cover only a quarter of the field. The size of the backing image alone cannot tell the two cases apart.
+- **Fix:** `vka_dlss.c` checks the motion rectangle against its own sampled level and selects the conversion for that grid. For output motion, `gsr2_convert.comp` maps the centre of each render texel to the output grid before adding the motion base. Only the location changes. The vector scale is independent. Render-size motion keeps the same shader and a second conversion pipeline is only made if needed.
+- **Check:** the GSR2 depth line with `DM_LOG=present` gives the motion image and grid dimensions. The motion display uses the same grid. `test_vka_gsr2_motion.py` checks the texels fetched by both compiled shaders, with distinct origins and unequal scale factors. `test_vka_dlss.py` switches grids on one image.
+
 ### The DLSS network resized
 
 - **Symptom:** `[RED] NVN unimplemented function called: nvnDlssNetworkResize (x0=… x1=0x300 x2=0x1b0)` at the title.
