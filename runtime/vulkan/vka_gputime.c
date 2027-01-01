@@ -50,12 +50,17 @@ __attribute__((weak)) int dm_auto_hold(void) { return 0; }   // hle_oe.c; the we
 // ponytail: a game that compares one frame's end with the clock can find it a little ahead. A frame over a second starts again, so the clock goes on in a load
 enum { HOLD_LEAD_MS = 100 };   // the most a start moves: after a load the next frame's would lie far ahead
 uint64_t report_ns(uint32_t frame, uint64_t t) {
-    static struct { uint64_t t, lead, span; uint32_t frame; } first[8]; static uint64_t latest; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static struct { uint64_t t, lead, span; uint32_t frame; } first[8]; static _Atomic uint64_t latest; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     int pct = VKA_ENV("DM_VK_TS_PCT", 100), held = pct == 100 ? dm_auto_hold() : 0; uint64_t most = UINT64_MAX;
     if (held == 3 || (held && !vka_scene_plain())) { pct = HOLD_PCT; most = HOLD_MS * 1000000ull; }
-    if (pct < 0 || pct >= 100) return t;
-    pthread_mutex_lock(&mu);
     unsigned k = frame % 8, p = (frame - 1) % 8;
+    if (pct < 0 || pct >= 100) {
+        uint64_t l = latest; if (l + 1000000000ull < t) return t;   // (not held lately)
+        pthread_mutex_lock(&mu); int began = first[k].frame == frame && first[k].t; pthread_mutex_unlock(&mu);
+        if (!began) return l > t && l - t <= (HOLD_LEAD_MS + HOLD_MS) * 1000000ull ? l : t;
+        pct = HOLD_PCT; most = HOLD_MS * 1000000ull;   // let go inside a frame, whose start was shown late: it ends as it began
+    }
+    pthread_mutex_lock(&mu);
     if (first[k].frame != frame || !first[k].t || t > first[k].t + 1000000000ull) {
         uint64_t s = first[p].frame == frame - 1 ? first[p].span : 0, shown = s * (uint64_t)pct / 100, lead = s - (shown < most ? shown : most);
         first[k].frame = frame; first[k].t = t; first[k].span = 0; first[k].lead = lead < HOLD_LEAD_MS * 1000000ull ? lead : HOLD_LEAD_MS * 1000000ull;
