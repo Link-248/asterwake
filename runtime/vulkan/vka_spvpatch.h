@@ -30,7 +30,8 @@ int vka_spv_first_group(const uint32_t *w, size_t nw);
 // The float textures and images (bindings base + n) whose texels a module treats as whole numbers: all, and the buffer textures among them (vka_spv_int.c)
 void vka_spv_int_uses(const uint32_t *w, size_t nw, uint32_t base, uint64_t *all, uint64_t *buf);
 // Keep the form without texels that may also feed float operations through a reassigned variable.
-typedef struct { uint64_t all, buf, unmixed; } vka_int_masks;
+// optional: one pixel binding with weaker evidence. Try all and all | optional.
+typedef struct { uint64_t all, buf, unmixed, optional; } vka_int_masks;
 vka_int_masks vka_spv_int_forms(const uint32_t *w, size_t nw, uint32_t base);
 // Float vec4 inputs used only as whole numbers, by location and sign. Disjoint masks for vka_spv_vin_retype.
 void vka_spv_vin_uses(const uint32_t *w, size_t nw, uint32_t *u, uint32_t *s);

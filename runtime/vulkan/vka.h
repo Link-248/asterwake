@@ -735,10 +735,10 @@ typedef struct vka_shader {
     uint8_t multi_vp;                  // a stage before the rasterizer: 1 its module picks a viewport, 2 it does not, 0 not read yet (vka_shader_multi_vp)
     uint8_t srgb_opaque;                // a compute shader: 1 its module decodes sRGB into opaque texels, 2 it does not, 0 not read yet (vka_shader_srgb_opaque)
     uint16_t pixel_cuts;                // a pixel shader: vka_spv_pixel_cuts of its module + 1, 0 not read yet (vka_shader_pixel_cuts)
-    _Atomic uint8_t int_known;          // vka_shader_int_uses: 1 read
-    _Atomic uint8_t first_group;        // a compute shader: 1 its first workgroup sets up memory for the others, 2 it does not, 0 not read yet (vka_shader_first_group)
-    uint8_t part_centroid;              // during import: 1 a centroid mark in the pixel module, 2 none, 0 not read yet
-    uint64_t int_all, int_buf, int_unmixed; uint8_t fcomp[8];                   // a pixel shader: the components of each colour output its module can write (vka_spv_fout_comps), for the write mask; all 0xf when not read
+    _Atomic uint8_t int_known, first_group;   // integer masks read, first workgroup sets up the rest (1 yes, 2 no, 0 unread)
+    uint8_t part_centroid, int_optional;      // centroid mark at import (1 yes, 2 no), optional pixel binding plus one (0 none)
+    uint64_t int_all, int_buf, int_unmixed;   // vka_shader_int_uses
+    uint8_t fcomp[8];                   // a pixel shader: the components of each colour output its module can write (vka_spv_fout_comps), for the write mask; all 0xf when not read
     struct vka_memu_sh *memu_d;         // a task / mesh shader drawn through compute: its layout and compute / vertex forms (vka_memu.c), made at its first draw
     uint8_t memu;                       // such a form itself: 1 a mesh shader as compute (the arena, records and push constant in its layout), 3 a task shader as compute (those
                                         // and the occlusion test's buffer, VKA_MEMU_OCC_BINDING), 2 a generated vertex shader (the arena)

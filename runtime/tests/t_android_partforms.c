@@ -9,7 +9,7 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "forms line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 enum { VKA_NSTAGE = 8, TYPED_ASK, VK_POLYGON_MODE_FILL = 0, VKA_PAD_UNITS = 16, PT_STARTS = 32 };
 typedef struct { uint64_t id; } vka_layout;
-typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed; dmsh_vk_entry *e; int lib, twins; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
+typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed; dmsh_vk_entry *e; int lib, twins, int_optional; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
 static struct { int dev, cache_ctl, ssbo_units, memu, clip_ctl, vin_raw, vin_dyn, tex_raw, sample_shading, dual_src, raw_pages, paired_fs, twin_fs;
                 struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t framebufferColorSampleCounts, framebufferDepthSampleCounts; } limits; } props; } V;
 enum { FIRST = 100, MANY = 720, OVER = 4097 };
@@ -357,6 +357,20 @@ static void reassigned_texels(void) {
     plan(&pair, 1, 10, 0);
     reset(); typed = 1; V.twin_fs = 1; shs[3].tex = 7; shs[3].buf = 1; shs[3].joined = 4;
     plan(&pair, 1, 5, 5); CHECK(twins == 2); twins = 0;   // the third mask has its own job
+}
+static void optional_texel(void) {
+    const ptpair pair = {.vs = 1, .fs = 3};
+    reset(); typed = 1; V.twin_fs = 1; shs[3].tex = 1;
+    plan(&pair, 1, 3, 3);
+    shs[3].tex = 5; shs[3].joined = 4; shs[3].int_optional = 64;
+    plan(&pair, 1, 5, 2);   // one mask without the optional binding and one with it
+    CHECK(has(1, 3, (vka_gkey){.tex_u = {[4] = 5}}));
+    CHECK(has(1, 3, (vka_gkey){.tex_u = {[4] = (1ull << 63) | 5}}));
+    plan(&pair, 1, 5, 0);
+    reset(); typed = 1; V.twin_fs = 1; shs[3].tex = 5; shs[3].joined = 4; shs[3].int_optional = 2;
+    plan(&pair, 1, 5, 5);   // all the forms on a fresh store
+    CHECK(has(1, 3, (vka_gkey){.tex_u = {[4] = 7}}));
+    twins = 0;
 }
 static void cases(void) {
     CHECK(sizeof(ptpair) == 24 && sizeof(ptjob) == 64);   // the large ordinary lists and their queue must not grow
@@ -1122,7 +1136,7 @@ static void twin_forms(void) {
     vka_free_parts = 1; CHECK(!fchdir(cwd) && !close(cwd) && !rmdir(dir));
 }
 int main(void) {
-    borrowed_stages(); reassigned_texels(); cases(); inputs(); files(); twin_forms(); free(g_pt); free(g_pt_slot); free(g_pw_load);
+    borrowed_stages(); reassigned_texels(); optional_texel(); cases(); inputs(); files(); twin_forms(); free(g_pt); free(g_pt_slot); free(g_pw_load);
     puts("android part forms: ok");
     return 0;
 }

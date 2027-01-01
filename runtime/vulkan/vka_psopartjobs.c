@@ -30,10 +30,15 @@ static uint8_t pt_samples(void) {
 }
 // The first two forms can share the plain part's compile (pt_twins). Keep the earlier mask as well
 // when a texel with an integer use can also reach float arithmetic through a reassigned variable.
-enum { PT_ALL, PT_BUFFERS, PT_UNMIXED, PT_MASKS };
+enum { PT_ALL, PT_BUFFERS, PT_UNMIXED, PT_OPTIONAL, PT_MASKS };
 static void pt_masks(vka_shader *s, uint64_t m[PT_MASKS]) {
     vka_shader_int_uses(s, &m[PT_ALL], &m[PT_BUFFERS]);
     m[PT_UNMIXED] = s->int_unmixed;
+    m[PT_OPTIONAL] = m[PT_ALL];
+    if (s->int_optional) {
+        uint64_t full = m[PT_ALL] | (1ull << (s->int_optional - 1));
+        if (full != m[PT_UNMIXED]) m[PT_OPTIONAL] = full;
+    }
 }
 // The key for both planning and making a job. A recipe contributes only the state of the shader parts on this device.
 void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {

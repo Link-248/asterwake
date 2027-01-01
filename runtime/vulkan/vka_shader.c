@@ -1274,7 +1274,7 @@ int vka_shader_int_uses(vka_shader *s, uint64_t *all, uint64_t *buf) {
             if (w) m = vka_spv_int_forms(w, nb / 4, vka_shader_bind_base(s));
             free(w);
         }
-        s->int_all = m.all & only; s->int_buf = m.buf & only; s->int_unmixed = m.unmixed & only; s->int_known = 1;
+        s->int_all = m.all & only; s->int_buf = m.buf & only; s->int_unmixed = m.unmixed & only; s->int_optional = __builtin_ffsll(m.optional & only); s->int_known = 1;
     }
     *all = s->int_all; *buf = s->int_buf;
     return *all != 0;

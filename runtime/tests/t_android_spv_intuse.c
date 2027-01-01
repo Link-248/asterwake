@@ -4,8 +4,9 @@
 #include <string.h>
 #include <unistd.h>
 #include "vulkan/vka_spvpatch.h"
-#define HEAD "#version 450\n#extension GL_EXT_shader_image_load_formatted : require\nlayout(local_size_x=4) in; layout(binding=0) uniform sampler2D t; layout(binding=1) uniform samplerBuffer b; layout(binding=2) uniform image2D m; layout(binding=3) uniform samplerBuffer c; layout(binding=9) buffer O { uint u[16]; float f[16]; };\n"
-static const struct { const char *name, *body; uint64_t all, buf, unmixed; } C[] = {
+#define HEAD "#version 450\n#extension GL_EXT_shader_image_load_formatted : require\nlayout(binding=0) uniform sampler2D t; layout(binding=1) uniform samplerBuffer b; layout(binding=2) uniform image2D m; layout(binding=3) uniform samplerBuffer c; layout(binding=4) uniform sampler2D r; layout(binding=5) uniform sampler2D q; layout(binding=9) buffer O { uint u[16]; float f[16]; };\n"
+typedef struct { const char *name, *body; uint64_t all, buf, unmixed; } use_case;
+static const use_case C[] = {
     {"integer arithmetic", "u[0] = floatBitsToUint(texelFetch(t, ivec2(0), 0).x) + 3u;", 1, 0, 1},
     {"float arithmetic", "f[0] = texelFetch(t, ivec2(0), 0).x * 2.0;", 0, 0, 0},
     {"both", "vec4 v = texelFetch(t, ivec2(0), 0); u[0] = floatBitsToUint(v.x) >> 3; f[0] = v.y + 1.0;", 0, 0, 0},
@@ -26,18 +27,35 @@ static const struct { const char *name, *body; uint64_t all, buf, unmixed; } C[]
     {"floats packed into a word", "u[0] = packHalf2x16(texelFetch(t, ivec2(0), 0).xy);", 0, 0, 0},
     {"a word unpacked into floats", "f[0] = unpackHalf2x16(floatBitsToUint(texelFetch(t, ivec2(0), 0).x)).x; imageStore(m, ivec2(0), unpackUnorm4x8(u[1]));", 1, 0, 1},
 };
+// A pixel shader can see either class at a binding. Keep the larger mask with a smaller one
+// only if the other fetches give stronger evidence.
+#define TERMS "uint a = floatBitsToUint(texelFetch(t, ivec2(0), 0).x); uint b0 = floatBitsToUint(texelFetch(r, ivec2(1), 0).y); "
+#define PAIR "vec4 t0 = texelFetch(t, ivec2(0), 0); f[0] = float(floatBitsToUint(t0.x)) + float(floatBitsToUint(t0.z)); "
+static const struct { use_case test; uint64_t optional; int optimize; } F[] = {
+    {{"test one word for equality", TERMS "u[0] = b0 == 7u ? a + 1u : 0u;", 1, 0, 17}, 16, 0},
+    {{"convert only one component", PAIR "f[1] = float(floatBitsToUint(texelFetch(r, ivec2(1), 0).x));", 1, 0, 17}, 16, 1},
+    {{"separate conversions of the second texture", PAIR "f[1] = float(floatBitsToUint(texelFetch(r, ivec2(1), 0).x)) + float(floatBitsToUint(texelFetch(r, ivec2(0), 0).z));", 17, 0, 17}, 0, 1},
+    {{"two equality tests", TERMS "u[0] = a != b0 ? 1u : 0u;", 17, 0, 17}, 0, 0},
+    {{"two isolated components", TERMS "f[0] = float(a) + float(b0);", 17, 0, 17}, 0, 0},
+    {{"also used in arithmetic", TERMS "u[0] = b0 == 1u ? a + b0 : 0u;", 17, 0, 17}, 0, 0},
+    {{"two uncertain bindings", TERMS "u[0] = b0 == 0u || floatBitsToUint(texelFetch(q, ivec2(0), 0).x) != 1u ? a << 2 : 0u;", 49, 0, 49}, 0, 0},
+    {{"equality through a reused variable", "float x = texelFetch(r, ivec2(0), 0).x; uint y = floatBitsToUint(texelFetch(t, ivec2(0), 0).x); u[0] = floatBitsToUint(x) != 2u ? y << 1 : 0u; if (u[1] != 0u) x = f[1]; if (u[1] != 0u) f[2] = x + 1.0;", 1, 0, 1}, 16, 0},
+};
 int main(void) {
     if (system("glslangValidator --version >/dev/null 2>&1")) { puts("no glslangValidator: skipped"); return 0; }
     int fails = 0; char dir[] = "/tmp/intuseXXXXXX", src[64], out[64], cmd[256]; if (!mkdtemp(dir)) return 1;
-    snprintf(src, sizeof src, "%s/a.comp", dir); snprintf(out, sizeof out, "%s/a.spv", dir); snprintf(cmd, sizeof cmd, "glslangValidator -V --target-env vulkan1.1 -o %s %s >/dev/null", out, src);
-    for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
-        FILE *f = fopen(src, "w"); fprintf(f, HEAD "void main() { %s }\n", C[i].body); fclose(f);
-        if (system(cmd)) { printf("FAIL %s: does not compile\n", C[i].name); fails++; continue; }
+    snprintf(src, sizeof src, "%s/a.comp", dir); snprintf(out, sizeof out, "%s/a.spv", dir);
+    const size_t nc = sizeof C / sizeof *C, n = nc + sizeof F / sizeof *F;
+    for (size_t i = 0; i < n; i++) {
+        const use_case *cse = i < nc ? C + i : &F[i - nc].test;
+        snprintf(cmd, sizeof cmd, "glslangValidator -V --target-env vulkan1.1 -S %s -o %s %s >/dev/null", i < nc ? "comp" : F[i - nc].optimize ? "frag -Os" : "frag", out, src);
+        FILE *f = fopen(src, "w"); fprintf(f, HEAD "%s void main() { %s }\n", i < nc ? "layout(local_size_x=4) in;" : "", cse->body); fclose(f);
+        if (system(cmd)) { printf("FAIL %s: does not compile\n", cse->name); fails++; continue; }
         f = fopen(out, "rb"); fseek(f, 0, SEEK_END); size_t nw = (size_t)ftell(f) / 4; rewind(f); uint32_t *w = malloc(nw * 4); if (fread(w, 4, nw, f) != nw) return 1; fclose(f);
         uint64_t a, b; vka_spv_int_uses(w, nw, 0, &a, &b);
         vka_int_masks m = vka_spv_int_forms(w, nw, 0);
-        if (a != C[i].all || b != C[i].buf || m.all != a || m.buf != b || m.unmixed != C[i].unmixed) {
-            printf("FAIL %s: all %#llx, buffers %#llx, unmixed %#llx\n", C[i].name, (unsigned long long)a, (unsigned long long)b, (unsigned long long)m.unmixed);
+        if (a != cse->all || b != cse->buf || m.all != a || m.buf != b || m.unmixed != cse->unmixed || m.optional != (i < nc ? 0 : F[i - nc].optional)) {
+            printf("FAIL %s: all %#llx, buffers %#llx, unmixed %#llx, optional %#llx\n", cse->name, (unsigned long long)a, (unsigned long long)b, (unsigned long long)m.unmixed, (unsigned long long)m.optional);
             fails++;
         }
         for (size_t cut = 0; cut < nw; cut++) { uint32_t *c = malloc(cut * 4 + 1); memcpy(c, w, cut * 4); vka_spv_int_uses(c, cut, 0, &a, &b); free(c); }
@@ -45,5 +63,5 @@ int main(void) {
         free(w);
     }
     remove(src); remove(out); remove(dir);
-    printf("spv_intuse: %zu cases, %d failed\n", sizeof C / sizeof *C, fails); return fails != 0;
+    printf("spv_intuse: %zu cases, %d failed\n", n, fails); return fails != 0;
 }

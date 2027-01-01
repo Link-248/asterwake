@@ -1852,6 +1852,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Fix:** `vka_spv_int.c` follows copies in both directions. For an unfiltered read, it keeps an integer use independent of the reassignment when only the route through the shared float suggests float arithmetic. A direct float use, a separate float read or a filtered sample still rules out that inference. `pt_textures` in `vka_psopartjobs.c` keeps the previous mask too. The next pass finds its stored name and adds only missing parts.
 - **Check:** `t_android_spv_intuse` covers a fetched index, a storage image and counterexamples with float uses. `t_android_partforms` checks updates, both vertex depth modes and a driver that can make two pixel forms with the plain one.
 
+### A pixel shader needs two different whole-number texture masks (Android)
+
+- **Symptom:** A pixel shader has a whole-number texture part but its first draw still waits for another part with one more or one fewer texture retyped.
+- **Cause:** The bound view decides the numeric class. A comparison for equality can test a bit pattern. A conversion of one extracted component alone also leaves uncertainty when another fetch converts several. Requiring all these bindings to be integers left out the part for a draw where only the other bindings were integers.
+- **Fix:** For unfiltered pixel fetches, `iu_optional` in `vka_spv_int.c` singles out one equality-only binding beside integer arithmetic, or one isolated conversion beside multiple converted components. The plan keeps both masks. With two such candidates it makes no combinations. A mask already requested by another form adds no job.
+- **Check:** `t_android_spv_intuse` covers the two cases, equal evidence on both fetches and two weak candidates. `t_android_partforms` checks a new store and an update with an optional binding at the top of the range.
+
 ### Shader parts are made before the first play (Android)
 
 - **Symptom:** (Android) a first visit to a place leaves draws out, or holds the frame, while its shaders compile: nothing before play compiles graphics shaders of a game without recorded recipes.

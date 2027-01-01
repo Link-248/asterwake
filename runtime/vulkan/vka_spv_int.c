@@ -15,20 +15,22 @@ static int iu_ext(uint32_t n, int result) {   // a GLSL.std.450 instruction, the
 }
 // A float register can be reused for something else. Keep the evidence that reaches the texel without crossing a
 // second assignment to a scalar float separate from the evidence that could belong to another value.
-enum { IU_LOCAL_INT = 16, IU_LOCAL_FLOAT = 32, IU_OWN = 1, IU_SCALAR, IU_STORED, IU_SHARED };
+enum { IU_LOCAL_INT = 16, IU_LOCAL_FLOAT = 32, IU_MATH = 64, IU_CONVERT = 128 };
+enum { IU_OWN = 1, IU_SCALAR, IU_STORED, IU_SHARED };
 typedef struct {
     uint32_t root;
-    uint8_t use, made, type, own, exp, set, slot;   // slot: relative binding or input location plus one
+    uint8_t use, made, type, own, exp, set, slot, lanes;   // slot: relative binding or input location plus one
 } iu_id;
 typedef struct { uint32_t src, dst; } iu_copy;
 #define IU_MERGE (1u << 31)   // on dst, outside the id bound
 #define ID(x) ((x) < bound ? (x) : 0)
-static size_t iu_declarations(const uint32_t *w, size_t nw, uint32_t base, int vin, iu_id *v, uint64_t cand[2], size_t *slots) {
+static size_t iu_declarations(const uint32_t *w, size_t nw, uint32_t base, int vin, iu_id *v, uint64_t cand[2], size_t *slots, int *pixel) {
     uint32_t bound = w[3], t_f32 = 0;
     size_t fn = nw;
     for (size_t i = 5; i < nw; i += w[i] >> 16) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *a = w + i + 1;
         if (!len || len > nw - i) return nw;
+        if (op == OpEntryPoint && len >= 4 && a[0] == PF_Fragment) *pixel = 1;
         if (op == OpFunction && fn == nw) fn = i;
         if (i >= fn && op != OpVariable) {
             // At most one copy per instruction except shuffles, inserts, selects and variable-length lists.
@@ -85,7 +87,10 @@ static size_t iu_edges(const uint32_t *w, size_t nw, size_t fn, int vin, iu_id *
         case OpBitcast:
             if (vin) v[dst].type = v[ID(a[0])].type & (IU_UINT | IU_SINT);
             to = 3; break;
-        case 81: case OpCopyObject: to = 3; break;         // composite extract, copy
+        case 81:   // which components are converted from integers?
+            if (len >= 5 && a[3] < 4) v[dst].lanes = 1u << a[3];
+            to = 3; break;
+        case OpCopyObject: to = 3; break;
         case 79: case 82: to = 4; break;                   // vector shuffle, composite insert
         case OpCompositeConstruct: to = len - 1; break;
         case OpSelect: from = 3; to = 5; break;
@@ -105,7 +110,9 @@ static size_t iu_edges(const uint32_t *w, size_t nw, size_t fn, int vin, iu_id *
         if (!k) continue;
         if (op != OpExtInst) v[dst].made |= op == 111 || op == 112 ? IU_FLOAT : op == 109 || op == 110 ? IU_INT : k;
         if (op == 199 && len >= 5 && (v[src].exp || v[ID(a[3])].exp)) continue;   // exponent mask: a test for NaN
-        for (uint32_t j = from; j < len - 1 && (op < 201 || op > 203 || j < 6); j++) v[ID(a[j])].use |= k | (k << 4);
+        int use = k | (k << 4);
+        if (k == IU_INT && op != OpIEqual && op != 171) use |= op == 111 || op == 112 ? IU_CONVERT : IU_MATH;
+        for (uint32_t j = from; j < len - 1 && (op < 201 || op > 203 || j < 6); j++) v[ID(a[j])].use |= use;
     }
     v[0].use = v[0].made = 0;
     return n;
@@ -121,15 +128,33 @@ static void iu_follow(iu_id *v, const iu_copy *copy, size_t n, int vin) {
                 again = 1;
             }
             if (copy[i].dst & IU_MERGE) use &= ~(IU_LOCAL_INT | IU_LOCAL_FLOAT);
+            if ((use & IU_CONVERT) && (dst->lanes & ~src->lanes)) { src->lanes |= dst->lanes; again = 1; }
             if (use & ~src->use) { src->use |= use; again = 1; }
             if (src->made & ~dst->made) { dst->made |= src->made; again = 1; }
         }
     }
 }
+// Equality can test a bit pattern. A single converted component is weaker evidence than several
+// converted together. Only split a pixel mask with one such fetch beside a stronger one.
+typedef struct { uint64_t math, equal, scalar, several, other; } iu_pixel;
+static void iu_fetch(iu_pixel *p, uint64_t bit, const iu_id *x) {
+    if (x->use & IU_MATH) p->math |= bit;
+    else if (!(x->use & IU_CONVERT)) p->equal |= bit;
+    else if (x->lanes & (x->lanes - 1)) p->several |= bit;
+    else if (!x->lanes || (p->scalar & bit)) p->other |= bit;   // unknown component or another conversion
+    else p->scalar |= bit;
+}
+static uint64_t iu_optional(iu_pixel p, uint64_t mask) {
+    mask &= ~p.other;
+    uint64_t weak = (mask & p.math ? p.equal & ~p.scalar : 0) | (mask & p.several ? p.scalar & ~p.equal : 0);
+    weak &= mask & ~(p.math | p.several);
+    return weak && !(weak & (weak - 1)) ? weak : 0;
+}
 // For vertex inputs follow loads of an Input vec4. The bitcast to an integer gives its sign. A numerical
 // conversion from float is not evidence of an integer fetch. Two signs for the same location are ambiguous.
-static vka_int_masks iu_result(const uint32_t *w, size_t nw, size_t fn, int vin, iu_id *v, const uint64_t cand[2]) {
+static vka_int_masks iu_result(const uint32_t *w, size_t nw, size_t fn, int vin, iu_id *v, const uint64_t cand[2], int pixel) {
     const uint32_t bound = w[3];
+    iu_pixel votes = {0};
     uint64_t seen = 0, integer = 0, fp = 0, direct = 0, veto = 0;
     for (size_t i = fn; i < nw; i += w[i] >> 16) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *a = w + i + 1;
@@ -155,12 +180,18 @@ static vka_int_masks iu_result(const uint32_t *w, size_t nw, size_t fn, int vin,
         // Filtered samples can test float bits. Only unfiltered reads with independent integer evidence
         // can outweigh a float use after reassignment. A separate float read or write still rules it out.
         if (k & IU_LOCAL_INT) direct |= bit;
+        if (pixel) {
+            if (op == OpImageFetch && (k & IU_LOCAL_INT)) iu_fetch(&votes, bit, v + ID(a[1]));
+            else votes.other |= bit;
+        }
         if ((k & IU_LOCAL_FLOAT) || ((k & IU_FLOAT) && !(k & IU_INT)) || (op != OpImageFetch && op != OpImageRead && op != OpImageGather)) veto |= bit;
     }
     if (vin) return (vka_int_masks){.all = integer & ~(seen | fp), .buf = fp & ~(seen | integer)};
     uint64_t buf = cand[1] & ~cand[0] & seen & ~fp;   // a mere copy of a buffer texel also moves whole words
     uint64_t unmixed = buf | (integer & ~fp & ~cand[1]);
-    return (vka_int_masks){.all = unmixed | (direct & ~veto & ~cand[1]), .buf = buf, .unmixed = unmixed};
+    uint64_t all = unmixed | (direct & ~veto & ~cand[1]);
+    uint64_t optional = pixel ? iu_optional(votes, all & ~(veto | buf)) : 0;
+    return (vka_int_masks){.all = all & ~optional, .buf = buf, .unmixed = unmixed, .optional = optional};
 }
 #undef ID
 static vka_int_masks iu_uses(const uint32_t *w, size_t nw, uint32_t base, int vin) {
@@ -168,13 +199,13 @@ static vka_int_masks iu_uses(const uint32_t *w, size_t nw, uint32_t base, int vi
     if (nw < 5 || w[0] != 0x07230203 || !w[3] || w[3] > 1u << 22 || nw > SIZE_MAX / sizeof(iu_copy)) return masks;
     iu_id *v = calloc(w[3], sizeof *v);
     if (!v) return masks;
-    size_t slots = 0, fn = iu_declarations(w, nw, base, vin, v, cand, &slots);
+    int pixel = 0; size_t slots = 0, fn = iu_declarations(w, nw, base, vin, v, cand, &slots, &pixel);
     if (fn < nw && (cand[0] | cand[1])) {
         iu_copy *copy = malloc(slots * sizeof *copy);
         if (copy) {
             size_t n = iu_edges(w, nw, fn, vin, v, copy);
             iu_follow(v, copy, n, vin);
-            masks = iu_result(w, nw, fn, vin, v, cand);
+            masks = iu_result(w, nw, fn, vin, v, cand, pixel);
             free(copy);
         }
     }
