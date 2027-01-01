@@ -749,6 +749,7 @@ DM_VK_PLACED	developer	Diagnostics			text			both
 DM_VK_PLACED_PROBE	developer	Graphics			text			both							
 DM_VK_PLACE_GRANULE_MB	developer	Diagnostics			text			both							
 DM_VK_PLACE_JOIN_MB	developer	Diagnostics			text			both							
+DM_VK_PLACE_LATE	developer	Graphics			text			both							
 DM_VK_PLACE_LAZY	developer	Graphics			text			both							
 DM_VK_PLACE_PART_MB	developer	Diagnostics			text			both							
 DM_VK_PLACE_SHADER_POOLS	developer	Memory			text			both							

@@ -8,6 +8,11 @@
 #include "nvn/hle_nvnstate.c"
 #include "nvn/hle_nvndlss.c"
 #include "gpu/nvn_deswizzle.h"
+// Placement, counted (test 10)
+static int late_on, need_n, soon_n; static uint64_t need_a, need_len;
+int vka_pool_late(uint64_t size) { return late_on && size >= 65536; }
+void mtl_pool_need(const void *a, uint64_t n, const char *why) { (void)why; need_n++; need_a = (uintptr_t)a; need_len = n; }
+void vka_pool_need_soon(const void *a, uint64_t n, const char *why) { (void)a; (void)n; (void)why; soon_n++; }
 #include <time.h>
 void crash_install(void);
 void nvn_present_config(int hz, int display_mode);
@@ -2339,6 +2344,39 @@ int main(void) {
         P(nvnMemoryPoolFinalize)(&sp[1]); P(nvnMemoryPoolFinalize)(&sp[2]);
         EXPECT("shader pools: none left", 0, atomic_load(&g_shp_n));
         g_shp_place = 1;
+    }
+
+    // 10. Pools only textures use (hle_nvnpool.c late_use): a large pool is not placed for its address alone, and whole at its first use by a buffer or a command
+    {
+        static uint8_t lm[3][128 * 1024] __attribute__((aligned(4096)));
+        NVNmemoryPoolBuilder lb; NVNmemoryPool lp[3];
+        late_on = 1;
+        for (int i = 0; i < 3; i++) {
+            P(nvnMemoryPoolBuilderSetDevice)(&lb, &dev); P(nvnMemoryPoolBuilderSetDefaults)(&lb);
+            P(nvnMemoryPoolBuilderSetStorage)(&lb, lm[i], i == 2 ? 4096 : sizeof lm[i]); P(nvnMemoryPoolBuilderSetFlags)(&lb, 0x24);
+            P(nvnMemoryPoolInitialize)(&lp[i], &lb);
+        }
+        EXPECT("late pools: the two large ones", 2, atomic_load(&g_late_n));
+        need_n = soon_n = 0;
+        EXPECT("late pools: the address is answered", (long long)(uintptr_t)lm[0], P(nvnMemoryPoolGetBufferAddress)(&lp[0]));
+        EXPECT("late pools: and nothing placed for it", 0, need_n + soon_n);
+        P(nvnMemoryPoolGetBufferAddress)(&lp[2]);
+        EXPECT("late pools: a small one is placed at once", 1, soon_n);
+        shp_bind(SHK_UBO, (uint64_t)(uintptr_t)lm[1] + 64, 64);
+        EXPECT("late pools: a use of a pool never asked for its address takes it out only", 1, need_n == 0 && atomic_load(&g_late_n) == 1);
+        P(nvnMemoryPoolGetBufferAddress)(&lp[1]);
+        EXPECT("late pools: its address then places it as before", 2, soon_n);
+        shp_bind(SHK_COPY, (uint64_t)(uintptr_t)lm[0] + sizeof lm[0] - 4, 0);
+        EXPECT("late pools: a command places the whole pool", 1, need_n == 1 && need_a == (uint64_t)(uintptr_t)lm[0] && need_len == sizeof lm[0] && !atomic_load(&g_late_n));
+        P(nvnMemoryPoolFinalize)(&lp[0]);
+        P(nvnMemoryPoolBuilderSetStorage)(&lb, lm[0], sizeof lm[0]); P(nvnMemoryPoolInitialize)(&lp[0], &lb); P(nvnMemoryPoolGetBufferAddress)(&lp[0]);
+        NVNbufferBuilder bb2; NVNbuffer bu; P(nvnBufferBuilderSetDevice)(&bb2, &dev); P(nvnBufferBuilderSetDefaults)(&bb2); P(nvnBufferBuilderSetStorage)(&bb2, &lp[0], 256, 256);
+        P(nvnBufferInitialize)(&bu, &bb2);
+        EXPECT("late pools: a buffer places the whole pool", 1, need_n == 2 && need_len == sizeof lm[0] && !atomic_load(&g_late_n));
+        P(nvnMemoryPoolFinalize)(&lp[0]); P(nvnMemoryPoolInitialize)(&lp[0], &lb); P(nvnMemoryPoolFinalize)(&lp[0]);
+        EXPECT("late pools: Finalize takes it out", 0, atomic_load(&g_late_n));
+        P(nvnMemoryPoolFinalize)(&lp[1]); P(nvnMemoryPoolFinalize)(&lp[2]);
+        late_on = 0;
     }
 
     printf("== %d checks, %d failed ==\n", g_n, g_fail);

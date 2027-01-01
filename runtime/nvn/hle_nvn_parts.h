@@ -75,8 +75,11 @@ void shp_bind_slow(int k, uint64_t a, uint64_t n);
 static __attribute__((noinline)) void sparse_buffer_need(uint64_t, uint64_t);
 extern void vka_pool_need_soon(const void *addr, uint64_t len, const char *why);
 void sparse_buffer_address(uint64_t, uint64_t);
+extern _Atomic int g_late_n;   // "Pools only textures use", hle_nvnpool.c
+void late_use(uint64_t a, uint64_t n);
 static inline void shp_bind(int k, uint64_t a, uint64_t n) {
     if (!a) return;
+    if (__builtin_expect(atomic_load_explicit(&g_late_n, memory_order_relaxed) != 0, 0)) late_use(a, n);
     if (__builtin_expect(atomic_load_explicit(&g_shp_n, memory_order_relaxed) != 0, 0)) shp_bind_slow(k, a, n);
     if ((k == SHK_SSBO || k == SHK_IND || ((k == SHK_COPY || k == SHK_CLEAR || k == SHK_UPDATE || k == SHK_IBUF || k == SHK_UBO) && n)) &&
         a >= atomic_load_explicit(&g_vp_lo, memory_order_relaxed) && a < atomic_load_explicit(&g_vp_hi, memory_order_relaxed))
@@ -91,6 +94,7 @@ void hostseg_release(uintptr_t lo, uintptr_t hi);   // host-lent command segment
 // The game takes an address in a pool: the guest's own, so on Android it need not wait for the placement (vka_mem.c "Pools placed beside the game"). Virtual pools wait: their
 // pages are matched to placed segments right after
 static inline void pool_need_soon(const pool_t *p, const void *addr, uint64_t len, const char *why) {
+    if (atomic_load_explicit(&g_late_n, memory_order_relaxed)) late_use((uintptr_t)addr, len);
     if (!(p->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL)) { vka_pool_need_soon(addr, len, why); return; }
     (void)p; mtl_pool_need(addr, len, why);
 }
