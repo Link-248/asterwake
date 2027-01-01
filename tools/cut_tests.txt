@@ -30,8 +30,6 @@ runtime/tests/test_android_motion_async.py
 runtime/tests/test_android_pack_starters.py
 runtime/tests/test_android_source_progress.py
 runtime/tests/test_auto_defaults.py
-runtime/tests/test_avc_config.py
-runtime/tests/test_avc_init.py
 runtime/tests/test_dmsh_value_stores.py
 runtime/tests/test_guest_alloc.py
 runtime/tests/test_vk_compute_layout.py
