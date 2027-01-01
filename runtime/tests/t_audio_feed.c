@@ -23,6 +23,8 @@ int dm_sdk_ounce(void) { return 0; }
 void *objmap_get(const void *k) { (void)k; return NULL; }
 void objmap_put(const void *k, void *v) { (void)k; (void)v; }
 void *objmap_del(const void *k) { (void)k; return NULL; }
+uint64_t hle_system_event_binding(void *ev) { return (uintptr_t)ev; }
+int hle_signal_system_event_binding(uint64_t id) { hle_signal_system_event((void *)(uintptr_t)id); return 1; }
 void hle_signal_system_event(void *g) { (void)g; }
 void hle_bind_system_event(void *g, int ac) { (void)g; (void)ac; }
 module_t *module_of(const void *p) { (void)p; return NULL; }

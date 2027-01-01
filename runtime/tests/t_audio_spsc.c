@@ -15,9 +15,17 @@ void *objmap_del(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) 
 
 static _Atomic int g_sig, g_after_last;
 static _Atomic int g_last_pull;
+static plat_sem_t *observed;
+static _Atomic uint64_t current_binding = 1;
+uint64_t hle_system_event_binding(void *ev) { (void)ev; return current_binding; }
+int hle_signal_system_event_binding(uint64_t id) {
+    if (id != current_binding) { if (observed) plat_sem_signal(observed); return 0; }
+    hle_signal_system_event(NULL); return 1;
+}
 void hle_signal_system_event(void *g) {
     (void)g;
     atomic_fetch_add_explicit(&g_sig, 1, memory_order_seq_cst);
+    if (observed) plat_sem_signal(observed);
     if (atomic_load_explicit(&g_last_pull, memory_order_seq_cst)) atomic_store(&g_after_last, 1);
 }
 void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; }
@@ -128,8 +136,24 @@ static int never_taken(void) {
     h_au_Close(out); atomic_store(&g_sig, 0);
     printf("Buffers never taken back: %s\n", failed ? "FAIL" : "PASS"); return failed;
 }
+static int replaced_event(void) {
+    char out[64], ev[64]; uint8_t prm[16], bytes[8] = {0}, played[8];
+    gbuf buffer = { .ptr = bytes, .size = sizeof bytes, .cap = sizeof bytes };
+    observed = plat_sem_create(0);
+    h_au_InitParam(prm); if (h_au_Open(out, ev, NULL, prm)) return 1;
+    aout *a = ao(out); atomic_store(&a->state, STATE_STARTED);
+    int failed = !h_au_Append(out, &buffer);
+    current_binding++;   // the game replaced the release event before playback completed
+    pull(a, played, sizeof played);
+    failed |= plat_sem_wait_ns(observed, 1000000000) != 0;
+    failed |= atomic_load(&g_sig) != 0 || h_au_Released(out) != &buffer;
+    h_au_Close(out);
+    plat_sem_destroy(observed); observed = NULL;
+    printf("A played buffer cannot signal a replacement event: %s\n", failed ? "FAIL" : "PASS");
+    return failed;
+}
 int main(void) {
-    if (stop_pending() || never_taken()) return 1;
+    if (replaced_event() || stop_pending() || never_taken()) return 1;
     char out[64], ev[64]; uint8_t prm[16];
     test_ctx t = {0};
     t.bufs = calloc(NBUF, sizeof *t.bufs); t.data = calloc(NBUF, sizeof *t.data); t.sizes = calloc(NBUF, sizeof *t.sizes); t.scratch = malloc(512);

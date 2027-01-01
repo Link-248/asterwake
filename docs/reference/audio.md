@@ -229,6 +229,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Found on:** the [synthetic real-time audio audit in issue #313](https://github.com/seedds/nxnative/issues/313#issuecomment-6523656102). No particular game's audible failure is attributed to this finding.
 - **Check:** `t_audio_stats` calls the real callback with synthetic PCM and traps callback-thread stdio, including its stream lock. With the watchdog's writer deliberately blocked, each PCM buffer still triggers its guest release event and is refilled correctly; queued and merged reports preserve their fields. Close drains a second pending snapshot while the watchdog holds only a local copy, which it logs after the output was freed. Statistics alone cause no guest event. The fixture needs no sound device or game files.
 
+### A played buffer signals the wrong event
+
+- **Symptom:** another wait succeeds after the game has destroyed the release event of an AudioOut or OutputStream.
+- **Cause:** the notifier sent each buffer completion to the current event at the address given to Open. A replacement could receive a queued signal.
+- **Fix:** record the release event binding at Open and pass that ID to the notifier. Destruction invalidates the ID. The buffer is still returned normally.
+- **Check:** `t_audio_spsc` replaces the binding between append and playback. It waits for the notifier to finish dispatching, then checks the signal count and reclaims the buffer.
+
 ### AudioOut release notification can sleep with pending work
 
 - **Symptom:** PCM is consumed correctly and its buffer reaches the released queue, but the guest release event never arrives. The notifier is asleep with `notify_pending=1` and `notify_armed=0`.
