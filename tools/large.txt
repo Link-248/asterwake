@@ -67,7 +67,7 @@ platform/android/tools/thor-turnip/universal/patches/android/aimapper/u_gralloc_
 prepare/formats/cpk_crilayla.c cpk_crilayla 85
 prepare/formats/decomp.py decompress 111
 prepare/formats/game_archives.py vfs3_members 65
-prepare/formats/nro_collect.py main 68
+prepare/formats/nro_collect.py main 65
 prepare/formats/nsp.py _packages 61
 prepare/formats/nup.py 1025
 prepare/formats/nup_pack.py main 112

@@ -16,7 +16,7 @@ nxnative's prepare/formats/nro_collect.py, Copyright (c) 2026 seedds, MIT Licens
 RomFS packs into its own data segment (prepare/formats/boot_nro.py: Mario Tennis Fever's main), kept like any other only when an NRR registers its SHA-256. --exefs names that
 ExeFS when it is not the one beside the RomFS (an update without its own RomFS: pack_android.py). DM_NRO_COLLECT_J=1 scans in this process, without a pool (the phone's
 packer must not fork)."""
-import contextlib, hashlib, struct, sys, zlib
+import contextlib, hashlib, struct, sys, time, zlib
 from multiprocessing import Pool
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
@@ -136,6 +136,22 @@ def scan(job):
     return out
 
 
+_SHOWN = [0.0]
+
+
+def show(what):   # a stage line for Prepare's card, at most one a second
+    if time.monotonic() > _SHOWN[0] + 1: _SHOWN[0] = time.monotonic(); print(f'stage: {what}', flush=True)
+
+
+def search(jobs):   # scan()'s answer for each job, with how far the search is
+    done, total = 0, sum(b - a for _, a, b, _, _ in jobs)
+    with contextlib.ExitStack() as stack:
+        serial = os.environ.get('DM_NRO_COLLECT_J') == '1'
+        for job, r in zip(jobs, map(scan, jobs) if serial else stack.enter_context(Pool(min(10, os.cpu_count() or 4))).imap_unordered(scan, jobs)):   # (a pool's order is its own: roughly right)
+            yield r
+            done += job[2] - job[1]; show(f'searching the game files for its modules {done * 100 // total} %')
+
+
 # Online SDKs the host never loads, by what the module exports, whatever the game: Epic Online Services (Hades and Hades II load rom:/nro/EOSSDK-Switch-Shipping.nro; Hades' main
 # imports only EOS Auth, Connect and PlayerDataStorage, Epic-account cross-save the host cannot serve). Running it would at best fail its login, at worst wait on time-outs or contact
 # Epic's servers with a console identity the host makes up; refused, the game plays offline with local saves, as before the host loaded NROs
@@ -199,7 +215,7 @@ def main():
                         body = smash_arc.read(m, e); h = hashlib.sha256(body).digest()
                         if h in want: found[h] = (f'{os.path.relpath(p, romfs)}#{e[0]:010x}', 'index', body)
                         else: print(f'[RED] {os.path.relpath(p, romfs)}#{e[0]:010x}: an NRO that no NRR registers')
-            else: big.append((p, sz))
+            else: big.append((p, sz)); show(f'looking through the game files for its modules ({len(big):,})')
     for label, body in boot_stub_nros(romfs, exe):
         h = hashlib.sha256(body).digest()
         if h in want: found.setdefault(h, (label, 'boot-stub', body))
@@ -214,13 +230,10 @@ def main():
             step = max(64 << 20, (sz + 47) // 48)
             jobs += [(p, a, min(sz, a + step + 0x40), left, romfs) for a in range(0, sz, step)]
         print(f'{len(want)} registered NROs, {len(found)} loose; scanning {len(big)} files ({sum(s for _, s in big) / 2**30:.1f} GB) for the other {len(left)}', flush=True)
-        serial = os.environ.get('DM_NRO_COLLECT_J') == '1'
-        with contextlib.ExitStack() as stack:
-            results = map(scan, jobs) if serial else stack.enter_context(Pool(min(10, os.cpu_count() or 4))).imap_unordered(scan, jobs)
-            for r in results:
-                for h, path, off, how, body in r:
-                    if how == 'unread': unread.add(os.path.relpath(path, romfs)); continue
-                    found.setdefault(h, (f'{os.path.relpath(path, romfs)}+{off:#x}', how, body))
+        for r in search(jobs):
+            for h, path, off, how, body in r:
+                if how == 'unread': unread.add(os.path.relpath(path, romfs)); continue
+                found.setdefault(h, (f'{os.path.relpath(path, romfs)}+{off:#x}', how, body))
     rows, i, refused = [], 0, 0
     for h in sorted(found):
         where, how, body = found[h]

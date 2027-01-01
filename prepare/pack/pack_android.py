@@ -296,7 +296,7 @@ def collect_nros(exe, romfs, work, in_process=False):
         coll.mkdir()
         stage(f'finding the NROs {len(nrrs)} NRR file{"s" if len(nrrs) != 1 else ""} register{"" if len(nrrs) != 1 else "s"}')
         args, log = [str(romfs), str(coll), '--exefs', str(exe), '--missing-ok'], work / 'nro_collect.log'
-        if in_process: rc = run_in_process(REPO / 'prepare/formats/nro_collect.py', args, {'DM_NRO_COLLECT_J': '1'}, log)
+        if in_process: rc = run_in_process(REPO / 'prepare/formats/nro_collect.py', args, {'DM_NRO_COLLECT_J': '1'}, log, (0, 0))
         else:
             with open(log, 'w') as f: rc = subprocess.run([sys.executable, str(REPO / 'prepare/formats/nro_collect.py'), *args], env=child_env(), stdout=f, stderr=subprocess.STDOUT).returncode
         if rc:
@@ -452,14 +452,14 @@ def nso_zbic(path):   # whether the module's segments are ZBIC (NSO flag bit 7, 
 
 class ProgressTee:
     """A tool's output stream in run_in_process: everything to the file f; its "progress <done> <total> ..." lines also to out (this script's own output, the
-    step log Prepare reads), as "progress <n> 1000 code" with the tool's fraction placed in [base, base + width) of the step's 1000"""
+    step log Prepare reads), as "progress <n> 1000 code" with the tool's fraction placed in [base, base + width) of the step's 1000, its "stage: " lines as they are"""
     def __init__(self, f, out, base, width): self.f, self.out, self.base, self.width, self.part = f, out, base, width, ''
     def write(self, s):
-        self.f.write(s)
-        self.part += s
+        self.f.write(s); self.part += s
         while '\n' in self.part:
             line, self.part = self.part.split('\n', 1)
             w = line.split()
+            if line.startswith('stage: '): print(line, file=self.out, flush=True)
             if len(w) >= 3 and w[0] == 'progress' and w[1].isdigit() and w[2].isdigit() and int(w[2]):
                 print(f'progress {self.base + self.width * min(int(w[1]), int(w[2])) // int(w[2])} 1000 code', file=self.out, flush=True)
         return len(s)

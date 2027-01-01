@@ -167,6 +167,13 @@ class Collect(unittest.TestCase):
         (self.rom / 'Pack').mkdir(); (self.rom / 'Pack/ZsDic.pack.zs').write_bytes(zstd.compress(sarc))
         self.assertIn('zstd c.nro.zs', self.packed('c.nro.zs', zstd.compress(self.body, zstd_dict=zd)))
 
+    def test_the_search_shows_how_far_it_is(self):   # Tears of the Kingdom has 296,917 files: minutes without a word looked stuck
+        import contextlib, io
+        for k in range(3): (self.rom / f'a{k}').write_bytes(bytes(0x80))
+        (self.rom / 'z').write_bytes(bytes(0x40) + self.body); (self.rom / 'mod.nro').unlink(); said = io.StringIO(); clock = iter(range(0, 1000, 2))
+        with contextlib.redirect_stdout(said), mock.patch('time.monotonic', side_effect=lambda: next(clock)): self.assertEqual(self.collect()['nro0'].read_bytes(), self.body)
+        self.assertIn('stage: looking through the game files for its modules (1)', said.getvalue()); self.assertIn('stage: searching the game files for its modules 100 %', said.getvalue())
+
     def test_chance_matches_do_no_harm(self):
         for name, data in (('a', b'Yaz0' + bytes(0x80)), ('b', b'\x78\x9c' + b'\xff' * 0x80), ('c', b'\0\0\1\0\xf0NRO0' + bytes(0x80))): (self.rom / name).write_bytes(data)
         (self.rom / 'mod.nro').unlink()
