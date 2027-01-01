@@ -134,8 +134,10 @@ class TestProcess {
     static int kills;
     static void killProcess(int pid) { kills++; if (confirmKill) workers.get(pid).die(); }
 }
+class SystemClock { static volatile long step; static long now; static synchronized long elapsedRealtime() { return now += step; } }
 class Job {
     static int disconnects;
+    long gpuSeen() { return 5; }
     static int error;
     void gpuError(int code) { error = code; }
     void gpuDisconnected(long from, long to) {
@@ -199,6 +201,21 @@ METHOD
         check(r.message.contains(new File("job/logs/gpu.log").getPath()), "missing GPU log path");
         check(Job.disconnects == 1, "missing interval for an unexpected compiler exit");
         await(c.unbound);
+        StallWatch w = new StallWatch(); long at = 0;
+        for (int i = 0; i < 2; i++) {   // each limit once, anew after progress
+            List<Integer> steps = new ArrayList<>();
+            for (int s = 0; s <= 9; s++) { int step = w.poll(i, at += 1000); if (step != 0) { steps.add(s); steps.add(step); } }
+            check(steps.equals(List.of(2, StallWatch.LOOK_MS, 4, StallWatch.END_MS)), "stall watch: " + steps);
+        }
+        w = new StallWatch(); w.poll(1, 0); check(w.poll(1, 7200_000) == 0, "a frozen phone is no stall");
+        File thread = new File(args[0], "7"); thread.mkdirs();
+        Files.write(new File(thread, "stat").toPath(), "7 (nx) gpu) R 1 1 0 0 -1 0 0 0 0 0 4100 100 0 0".getBytes());
+        check(threads(new File(args[0])).equals("nx) gpu R 42") && threads(new File(args[0], "none")).equals("not readable"), threads(new File(args[0])));
+        int kills = TestProcess.kills; SystemClock.step = 1000;
+        c = new Context(); f = start(c, new AtomicBoolean()); r = f.get(5, TimeUnit.SECONDS); SystemClock.step = 0;
+        check(TestProcess.kills == kills + 1 && r.again && r.disconnected, "a stuck compiler is ended and the pass goes on");
+        check(r.message.contains("no progress for") && Job.disconnects == 2, "stall not told: " + r.message);
+        Job.disconnects = 1;
         for (String mode : new String[]{"null", "refused"}) {
             c = new Context(); c.mode = mode; f = start(c, new AtomicBoolean());
             r = f.get(3, TimeUnit.SECONDS); await(c.unbound);
@@ -265,9 +282,9 @@ class GpuPrepareClient(unittest.TestCase):
         method = service[service.index('    static void reapCaptureTemps'):service.index('    @Override public IBinder')] + client_source(service)
         with tempfile.TemporaryDirectory() as d:
             java = Path(d) / 'GpuPrepareService.java'
-            java.write_text(HARNESS.replace('METHOD', method))
+            java.write_text(HARNESS.replace('METHOD', method.replace('5 * 60_000', '2000').replace('20 * 60_000', '4000')))
             subprocess.run(['javac', '-d', d, str(java)], check=True, capture_output=True, text=True)
-            r = subprocess.run(['java', '-cp', d, 'GpuPrepareService'], capture_output=True, text=True, timeout=15)
+            r = subprocess.run(['java', '-cp', d, 'GpuPrepareService', d + '/task'], capture_output=True, text=True, timeout=15)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('ok:', r.stdout)
 

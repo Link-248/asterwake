@@ -1024,6 +1024,8 @@ public final class Job {
         for (String key : new String[]{"percent", "gpu_from", "gpu_at", "gpu_done", "gpu_total", "gpu_skipped", "gpu_counting", "gpu_starts", "gpu_attempt_at"}) o.remove(key);
     }
 
+    public synchronized long gpuSeen() { return o.optLong("gpu_seen"); }
+
     private long lastProgressAt() {
         if (!gpuPhase()) return step(STEPS[current()]).optLong("seen");
         long seen = o.optLong("gpu_seen");

@@ -1152,6 +1152,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Open:** the shader's work is missing in the picture. A driver that returns an error, or runs such a workgroup, would be better.
 - **Check:** `test_android_psocrash.py`. In a log: `the driver ended the process while it compiled shaders`.
 
+### The graphics step stands still for an hour (Android)
+
+- **Symptom:** the preparation stays at the same percentage without an error. Nothing ends it, and the compiler process is still there.
+- **Cause:** not known for the report it comes from: a compile without an end, or a process that Android no longer lets run. Either way the app waited for as long as the process lived.
+- **Fix:** `GpuPrepareService.StallWatch` ends the process after 20 minutes in which no shader was finished, and a new one goes on with the saved work. It makes the shaders that were in work one at a time, and leaves out the one it gets stuck on again. Time in which the phone let neither process run does not count.
+- **Check:** `test_android_gpu_prepare.py`. In the job's log: `no progress for 5 min, threads` and `20 min`, with each thread's state and processor seconds: a thread that gained about 900 s between the two is in an endless compile, and no gain at all means the process did not run.
+
 ### A crash during a pipeline cache request hangs the process (Android)
 
 - **Symptom:** near the memory map limit, a crash leaves a shader record on disk but the process hangs before it can finish reporting the fault.

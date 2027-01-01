@@ -252,6 +252,38 @@ public final class GpuPrepareService extends Service {
         }
     }
 
+    /** A pass that saves nothing for END_MS is ended, and a new process goes on (Resident Evil Requiem stood at 66 % for over an hour) */
+    public static final class StallWatch {
+        public static final int LOOK_MS = 5 * 60_000, END_MS = 20 * 60_000;   // (a big game's work list alone took 7 minutes on one phone)
+        String note = "";
+        private long seen = -1, quiet, last;
+
+        /** seen: when progress was last made, now: a clock. LOOK_MS or END_MS once, as that much time has passed without any, else 0 */
+        public int poll(long seen, long now) {
+            long before = seen == this.seen ? quiet : 0;
+            quiet = seen == this.seen ? quiet + Math.min(now - last, 1000) : 0;   // (at most a second a look: time in which Android let neither process run does not count)
+            this.seen = seen;
+            last = now;
+            return before < END_MS && quiet >= END_MS ? END_MS : before < LOOK_MS && quiet >= LOOK_MS ? LOOK_MS : 0;
+        }
+    }
+
+    /** "name R 12, ..." for each thread of a /proc/PID/task directory that used a second of processor time or more */
+    public static String threads(File task) {
+        StringBuilder out = new StringBuilder();
+        File[] all = task.listFiles();
+        if (all != null) for (File t : all) {
+            try {
+                String s = new String(Files.readAllBytes(new File(t, "stat").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+                int end = s.lastIndexOf(')');
+                String[] f = s.substring(end + 2).split(" ");
+                long seconds = (Long.parseLong(f[11]) + Long.parseLong(f[12])) / 100;
+                if (seconds > 0) out.append(out.length() == 0 ? "" : ", ").append(s, s.indexOf('(') + 1, end).append(' ').append(f[0]).append(' ').append(seconds);
+            } catch (IOException | RuntimeException e) { /* the thread ended */ }
+        }
+        return out.length() == 0 ? "not readable" : out.toString();
+    }
+
     @Override public IBinder onBind(Intent intent) { return endpoint.getBinder(); }
     @Override public boolean onUnbind(Intent intent) {
         // Keep the cache lease until every native worker has stopped with this process.
@@ -311,7 +343,19 @@ public final class GpuPrepareService extends Service {
         File log = new File(new File(job.dir(), "logs"), "gpu.log");
         data.putString("log", log.getPath());
         long started = System.currentTimeMillis();
-        Result result = run(context, data, cancelled, null);
+        StallWatch stall = new StallWatch();
+        Result result = run(context, data, () -> {
+            if (cancelled.getAsBoolean()) return true;
+            int step = stall.poll(job.gpuSeen(), SystemClock.elapsedRealtime());
+            if (step != 0) {
+                int pid = compilerPid(context);
+                stall.note += "; no progress for " + step / 60_000 + " min, threads (state, processor seconds): " + threads(new File("/proc/" + pid + "/task"));
+                // Not STOP, which clears the notes of what was being made: the next process makes those shaders one at a time and leaves out the one it gets stuck on again
+                if (step == StallWatch.END_MS && pid > 0) android.os.Process.killProcess(pid);
+            }
+            return false;
+        }, null);
+        if (!stall.note.isEmpty()) result = new Result(result.message + stall.note, result.outcome, result.nativeError);
         // Query Android's exit history only when building a report, after it has had time to arrive.
         if (result.disconnected) job.gpuDisconnected(started, System.currentTimeMillis());
         // On a full volume the step log itself can fail. Keep the native result in the next job checkpoint.
