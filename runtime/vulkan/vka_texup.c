@@ -518,6 +518,21 @@ void up_settle(vka_img *im, int keep) {
 static int reup_rows(const tex_t *t, uint32_t lv, uint32_t ly, uint8_t *dst, size_t pitch, uint32_t y0, uint32_t y1, uint32_t rows) {   // 1 = the helpers' (up_rows_end after the last)
     return nvn_deswizzle_block_rows(&t->d, lv) == (int)rows && up_rows_add(&t->d, t->mem, t->L.size, lv, ly, dst, pitch, y0, y1);
 }
+// One level of one layer again, for an image whose other levels stay (vka_texdrawn.c). *cb: where the upload goes on, NULL once none can; upload_levels_end after the last
+int upload_level(vka_img *im, const tex_t *t, VkCommandBuffer *cb, uint32_t lv, uint32_t ly) {
+    const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f; uint32_t w = vka_img_mip_dim(im->w, lv), h = vka_img_mip_dim(im->h, lv), z = d->target == NVN_TEXTURE_TARGET_3D ? vka_img_mip_dim(im->depth, lv) : 1;
+    uint32_t bx = (w + f->bw - 1) / f->bw, by = (h + f->bh - 1) / f->bh; size_t pitch = (size_t)bx * f->bpb; vka_span s;
+    if (!vka_scratch(pitch * by * z, 16, &s)) return 0;
+    if (!(z == 1 && g_reup_beside && reup_rows(t, lv + im->base, ly, s.ptr, pitch, 0, by, by)) && nvn_deswizzle(d, lv + im->base, ly, t->mem, s.ptr, pitch)) {
+        VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle of one level", (unsigned long long)t->serial, d->format, d->target); return 0; }
+    block_changed(im);
+    VkBufferImageCopy c = {s.off, bx * f->bw, by * f->bh, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
+    vk.vkCmdCopyBufferToImage(*cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    atomic_fetch_add_explicit(&g_up_bytes, pitch * by * z, memory_order_relaxed);
+    *cb = vka_up_point(*cb);
+    return 1;
+}
+void upload_levels_end(vka_img *im, const tex_t *t) { up_rows_end((size_t)VKA_ENV("DM_VK_UPLOAD_MT_MIN", 256 << 10)); vka_late_host_tex(t->serial, t->mem, t->L.size); }
 void vka_tex_uploads_wait(void) { up_batch_wait(); }   // vka_dev.c vka_up_flush, before the batch goes to the queue
 void vka_tex_uploads_done(void) { up_jobs_wait(NULL, 0); }   // hle_nvn.c nvnMemoryPoolFinalize, on the game's thread: helpers read pool storage without nvn_pool_use, which the replay thread held when it queued them
 int upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (callers hold g_tmu)
@@ -901,11 +916,11 @@ void vka_tex_prepare(VkCommandBuffer cb) {
     static uint64_t seen, vseen, vw_seen, ve_seen; uint64_t now = nvn_dirty_now(), vnow = nvn_sparse_gen(), vw = dm_codec_video_writes(), ve = dm_codec_video_epoch();
     int vid_new = vw != vw_seen || ve != ve_seen;
     static int g_wbf_wait; int g_wbf_on = VKA_ENV("DM_VK_WB_FOLLOW", 1) != 0; uint64_t done = vka_done();   // g_wbf_wait: a GPU-written linear texture waited for its copy-back in the last scan
-    int full_scan = now != seen || vnow != vseen || vid_new;   // (else visit only pending sparse updates and copy-backs: vka_wbfollow.h wbf_visit)
+    int full_scan = now != seen || vnow != vseen || vid_new || g_drawn_due;   // (else visit only pending sparse updates and copy-backs: vka_wbfollow.h wbf_visit)
     uint64_t space = sparse_returned(); int va_scan = space != 0;
     if (full_scan || g_wbf_wait || g_sparse_wait || space) {
         int retry = g_sparse_wait; g_sparse_wait = 0;
-        seen = now; vseen = vnow; vw_seen = vw; ve_seen = ve; g_wbf_wait = 0;
+        g_drawn_due = 0; seen = now; vseen = vnow; vw_seen = vw; ve_seen = ve; g_wbf_wait = 0;
         static prune_ent unused[REUP_UNUSED_MAX]; int nunused = 0;
         enum { SCAN_AHEAD = 8, SCAN_BYTES = offsetof(vka_img, vpool) + sizeof(void *) };   // (each image is an allocation of its own: read ahead, or every one waits for memory)
         for (int i = 0; i < g_nlive; i++) {

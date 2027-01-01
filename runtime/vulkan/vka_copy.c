@@ -775,7 +775,7 @@ void copy_bt(const p_copy_b2t *c, int to_tex) {
         first += n;
     }
     if (to_tex) {
-        vka_img_written(im, VKA_SUP_COPY);
+        vka_img_copied(im, lv, is3d ? 0 : start, is3d ? 1 : (uint32_t)nz);
         im->block_wrote = 1; if (im->block_writer) vka_block_store(g_cb, im, lv, is3d ? 0 : start, is3d ? 1 : (uint32_t)(whole ? nz : regions),
                                               (VkRect2D){{c->r.xoffset, c->r.yoffset}, {c->r.width, c->r.height}});
     } else {
@@ -1240,7 +1240,7 @@ bit_copy:
     }
 written:
     vka_img_read(s);
-    vka_img_written(d, VKA_SUP_COPY);
+    vka_img_copied(d, dl, ds.baseArrayLayer, ds.layerCount);
     g_stat_ops++;
     d->block_wrote = 1; if (d->block_writer) vka_block_store(g_cb, d, dl, ds.baseArrayLayer, ds.layerCount, stored);
     vka_barrier(g_cb);

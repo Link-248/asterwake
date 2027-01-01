@@ -329,16 +329,16 @@ static void bound_alias(void) {
     uint8_t data[512];
     vka_img old = {.mem=data+64, .L={.size=128}, .last_frame=40, .wr_frame=39};
     vka_img next = {.mem=data, .L={.size=512}, .sup_again=1, .wr_frame=35, .gpu_first=135};
-    vka_img_written_at(&next, __FILE__, __LINE__, VKA_SUP_BIND);
+    vka_img_written_at(&next, __FILE__, __LINE__, VKA_SUP_BIND, NULL);
     assert(!overwritten(&old, &next));
     assert(next.gpu_owned && next.sup_again);
     gpu_written(&next);
-    vka_img_written_at(&next, __FILE__, __LINE__, VKA_SUP_BIND);
+    vka_img_written_at(&next, __FILE__, __LINE__, VKA_SUP_BIND, NULL);
     assert(!next.sup_again && overwritten(&old, &next));
     old.last_frame = frame++;
     fence++;
     next.sup_again = 1;
-    vka_img_written_at(&next, __FILE__, __LINE__, VKA_SUP_CLEAR);
+    vka_img_written_at(&next, __FILE__, __LINE__, VKA_SUP_CLEAR, NULL);
     assert(!next.sup_again && overwritten(&old, &next));
 
     // A lower depth level is read again after draws to overlapping targets.
@@ -367,7 +367,7 @@ static void bound_alias(void) {
     assert(!displaced(&old, aliases, 1, 3063));
     large.gpu_last = 1;
     frame = 3060;
-    vka_img_written_at(&large, __FILE__, __LINE__, VKA_SUP_BIND);
+    vka_img_written_at(&large, __FILE__, __LINE__, VKA_SUP_BIND, NULL);
     assert(!large.gpu_first && !displaced(&old, aliases, 2, 3060));
     old.d.width = 480; old.d.height = 270;
     assert(!displaced(&old, aliases, 1, 3063));

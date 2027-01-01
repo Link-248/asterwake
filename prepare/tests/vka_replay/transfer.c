@@ -166,6 +166,8 @@ int vka_scratch(VkDeviceSize size, VkDeviceSize al, vka_span *out) {
 #define vka_img_read(s) do { if (layered) { assert((s)==&images[0]); reads++; } } while (0)
 #undef vka_img_written
 #define vka_img_written(...) written()
+#undef vka_img_copied
+#define vka_img_copied(...) written()
 #undef vka_barrier
 #define vka_barrier(...) (++barriers)
 #undef VRED

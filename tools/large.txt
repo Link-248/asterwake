@@ -187,7 +187,7 @@ runtime/services/hle_sf.c sf_send_locked 65
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1111  # lists read in place at any address
+runtime/vulkan/vka.h 1114  # levels the GPU copied in keep their content
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -302,7 +302,7 @@ runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 64
 runtime/vulkan/vka_texpool.c write_tex 75  # lists read in place at any address
 runtime/vulkan/vka_texsparse.c upload_sparse_parts 104
-runtime/vulkan/vka_texup.c 1022  # buffer textures straight from guest memory, off by default
+runtime/vulkan/vka_texup.c 1037  # levels the GPU copied in keep their content
 runtime/vulkan/vka_texup.c upload_mt 86
 runtime/vulkan/vka_texup.c vka_tex_prepare 314  # buffer textures straight from guest memory, off by default
 runtime/vulkan/vka_tf.c variant 62

@@ -152,14 +152,14 @@ void img_destroy(void *arg) {
     free(im->vmins);
     if (im->par) {   // a level child: its views only (the image and its memory are its parent's)
         for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
-        free(im->snap); free(im->draw_h); free(im); return; }
+        free(im->snap); free(im->drawn); free(im); return; }
     if (im->zold) { img_destroy(im->zold); im->zold = NULL; }   // (the zero-shared image it left: no holder is left either)
     for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
     if (im->rs) { vks_free(im->rs); vks_va_give(im->va); }   // (its binds dropped or run first)
     if (im->m.zb) { vks_free(im->m.zb); vks_va_give(im->m.size); im->m.zb = NULL; }
     if (im->img) vk.vkDestroyImage(V.dev, im->img, NULL);
     vka_imem_free(&im->m);   // after the image: its run or allocation (vka_after: the GPU is done with it)
-    free(im->snap); free(im->draw_h); free(im);
+    free(im->snap); free(im->drawn); free(im);
 }
 // Only fence retirements can wake a waiting image. A failed attempt can itself
 // make and immediately destroy a temporary image and must not schedule another.
@@ -1168,7 +1168,7 @@ static int block_pair(vka_img *rt, vka_img *bc) {
            nvn_tex_block_alias(rt->mem, &rt->d, &rt->L, bc->mem, &bc->d, &bc->L) && !img_pool_dead(rt) && !img_pool_dead(bc);
 }
 
-static void img_written_locked(vka_img *im, const char *file, int line, int kind);
+static void img_written_locked(vka_img *im, const char *file, int line, int kind, const vka_sub *w);
 // Outside rendering, in the replay command buffer (the upload batch runs ahead of earlier draws). rect is in RT texels.
 static void block_copy(VkCommandBuffer cb, vka_img *rt, vka_img *bc, uint32_t lv, uint32_t l0, uint32_t nl, VkRect2D rect, int store) {
     if (lv >= rt->levels) return;
@@ -1206,9 +1206,9 @@ static void block_copy(VkCommandBuffer cb, vka_img *rt, vka_img *bc, uint32_t lv
     vka_img_read(store ? rt : bc);
     int log = store && (!bc->gpu_owned || (vka_texstats_on() && bc->wr_frame != vka_frame()));
     if (store) {
-        img_written_locked(bc, __FILE_NAME__, __LINE__, VKA_SUP_COPY);
+        img_written_locked(bc, __FILE_NAME__, __LINE__, VKA_SUP_COPY, NULL);
         bc->block_source = rt->serial;
-    } else if (bc->gpu_owned) img_written_locked(rt, __FILE_NAME__, __LINE__, VKA_SUP_COPY);
+    } else if (bc->gpu_owned) img_written_locked(rt, __FILE_NAME__, __LINE__, VKA_SUP_COPY, NULL);
     else { rt->sup_again = 0; if (rt->gpu_again) gpu_written(rt); }   // restored from storage, still the CPU's
     uint64_t fence = vka_rp_fence();
     if (rt->last_fence < fence) rt->last_fence = fence;
@@ -2175,7 +2175,7 @@ static void frame_drawn(vka_img *im) {   // the game draws this image in this fr
 void vka_tex_frame_drawn(uint64_t serial) {   // a draw into it is kept for later (vka_later.c): the game drew it in this frame all the same, so a picture drawn every frame is soon known as one
     pthread_mutex_lock(&g_tmu); smap_ent *e = map_get(serial); if (e && e->im) frame_drawn(e->im); pthread_mutex_unlock(&g_tmu);
 }
-static void img_written_locked(vka_img *im, const char *file, int line, int kind) {
+static void img_written_locked(vka_img *im, const char *file, int line, int kind, const vka_sub *w) {
     // A zero-shared image must have memory of its own before any write (vka_tex_own at the write's site): this one did not, so every image sharing its memory sees the write
     if (im->m.z) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("zero-shared image serial %llu %ux%u format %#x written at %s:%d without memory of its own (a write path without vka_tex_own): the images that share its memory see the write",
                                                                             (unsigned long long)im->serial, im->w, im->h, im->d.format, file, line); }
@@ -2192,7 +2192,7 @@ static void img_written_locked(vka_img *im, const char *file, int line, int kind
       if (im->kept_ns && im->wr_run >= 8) { vka_pso_kept_every(im->kept_ns); im->kept_ns = 0; } }
     if (kind != VKA_SUP_BIND) gpu_written(im);
     im->drawn_seq = g_gwseq; im->drawn_n++;
-    drawn_watch(im);
+    drawn_watch(im, w);
     if (kind && vka_sup_diag()) sup_mark(im, kind);
     img_used(im);
     if (img_wb_kind(im)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // which GPU writes a copied-back linear texture takes (the copy-back covers the whole image)
@@ -2207,12 +2207,12 @@ static void img_written_locked(vka_img *im, const char *file, int line, int kind
         im->wb_pending = 1; im->refs++; g_wb[g_nwb++] = im;
     }
 }
-void vka_img_written_at(vka_img *im, const char *file, int line, int kind) {
+void vka_img_written_at(vka_img *im, const char *file, int line, int kind, const vka_sub *w) {
     if (!im) return;
-    if (im->par) vka_img_written_at(im->par, file, line, kind == VKA_SUP_CLEAR ? VKA_SUP_PART : kind);   // a level child's write is its parent's
+    if (im->par) vka_img_written_at(im->par, file, line, kind == VKA_SUP_CLEAR ? VKA_SUP_PART : kind, w);   // a level child's write is its parent's
     if (im->is_video) return;
     pthread_mutex_lock(&g_tmu);
-    img_written_locked(im, file, line, kind);
+    img_written_locked(im, file, line, kind, w);
     pthread_mutex_unlock(&g_tmu);
 }
 // A new texture can take over a still-live image after the CPU reused its

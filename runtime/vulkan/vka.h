@@ -432,6 +432,8 @@ void vka_imem_spare_tick(int drop, uint64_t room);   // pressure or age, and roo
 uint64_t vka_imem_cache_bytes(uint64_t *slack, uint64_t *spares);   // allocated image memory. Slack includes spare allocations and free block space
 void vka_imem_avoid(const void *const *blks, int n);   // blocks no image is placed in until the next call (n 0: none; at most 16): the ones a move pass empties
 uint64_t vka_imem_allocations(void);   // VkDeviceMemory objects the images hold (blocks + dedicated)
+typedef struct vka_drawn vka_drawn;
+typedef struct { uint32_t level, layer, layers; } vka_sub;   // one level (the image's) of some layers
 typedef struct vka_img {
     uint64_t serial; const uint8_t *mem; nvn_texdesc d; nvn_texlayout L;
     // What every prepare after a CPU write reads of every live image, thousands of them (vka_tex_prepare): side by side, with mem and L before them, in 3 cache lines
@@ -484,7 +486,7 @@ typedef struct vka_img {
     struct up_job *up_job;   // its first upload, handed to a helper (vka_tex.c upload_beside), until its edge hashes are asked for
     uint64_t drawn_n;        // GPU writes so far (vka_later.c)
     uint64_t drawn_seq;      // the buffer writes recorded before its last draw (gw_t.seq)
-    uint32_t *draw_h;   // the storage of a GPU-drawn image, sampled at its last draw; watch: 1 = the CPU's writes to it are followed, 2 = part of it was written, -1 = never (vka_tex.c drawn_watch)
+    vka_drawn *drawn;   // the storage of a GPU-drawn image, sampled at its last draw (vka_texdrawn.c); watch: 1 = the CPU's writes to it are followed, 2 = part of it was written, -1 = never (vka_tex.c drawn_watch)
     uint8_t edge_skipped, rc_reason, rc_repeat, rc_named;   // texture experiments only (vka_tex.c)
     uint16_t rc_pair;
     uint64_t rc_ns;
@@ -561,7 +563,7 @@ static inline int vka_sup_diag(void) { return VKA_ENV("DM_VK_SUP_DIAG", 0); }
 void vka_sup_drawn(const p_set_rt *rt, unsigned mask);
 void vka_sup_report(void);
 void vka_mip_target(vka_img *im, const tex_t *t, VkCommandBuffer cb);
-void vka_img_written_at(vka_img *im, const char *file, int line, int kind);
+void vka_img_written_at(vka_img *im, const char *file, int line, int kind, const vka_sub *w);
 void vka_img_drawn(vka_img *im);   // a write recorded after a bind
 extern int vka_grid_enabled;
 int vka_grid_paint_context(char *buf, size_t size, int skip);
@@ -578,7 +580,8 @@ extern int vka_pso_redrawn;   // the open pass's targets were all drawn in the t
 #include "vka_lateblend.h"
 extern vklb_draw vka_pso_late;   // the next pipeline call's draw state the key does not hold (vka_drawstate.c, before vka_gfx_pipeline): DM_VK_PSO_ASYNC_BLEND (vka_pso.c late_draw)
 int vka_pso_late_on(void);       // DM_VK_PSO_ASYNC_BLEND is in effect (on, and no DM_VK_PSO_ASYNC threads): the draw fills vka_pso_late only then
-#define vka_img_written(im, kind) vka_img_written_at(im, __FILE_NAME__, __LINE__, kind)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
+#define vka_img_copied(im, lv, ly, n) vka_img_written_at(im, __FILE_NAME__, __LINE__, VKA_SUP_COPY, &(vka_sub){lv, ly, n})   // a copy into one level: the others keep what they hold
+#define vka_img_written(im, kind) vka_img_written_at(im, __FILE_NAME__, __LINE__, kind, NULL)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
 // Before a write is recorded into im (an attachment, a clear, a copy destination, a storage image): a zero-shared image gets memory of its own, cleared (vka_tex.c img_own).
 // Call it before taking a view of im for the write. Any thread that records (takes the table lock); no render pass may be open in cb unless upload batches are on
 void vka_tex_own(vka_img *im, VkCommandBuffer cb);

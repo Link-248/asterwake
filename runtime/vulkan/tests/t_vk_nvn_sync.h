@@ -111,6 +111,46 @@ static void g_rewrite(void) {
     t = sy_tex(&pool, off, NVN_FORMAT_RGBA8, 0); g = sy_look(handle(t, NULL, nearest())); T(g == sy_word(0x44), "a texture made again on a drawn target's storage after a CPU write beside it: sampled %#x, expected %#x", g, sy_word(0x44)); P(nvnTextureFinalize)(t); free(t); P(nvnTextureFinalize)(by);
 }
 
+// A streamed texture made bigger, as Unreal does it: the GPU copies the small levels in, the CPU writes the big ones over old bytes, in either order. Each level shows its last writer
+static NVNtexture *lv_tex(NVNformat f, int layers, uint8_t **m) {
+    NVNtexture *t = calloc(1, sizeof *t); NVNtextureBuilder b = {0}; P(nvnTextureBuilderSetDevice)(&b, &dev); P(nvnTextureBuilderSetDefaults)(&b); P(nvnTextureBuilderSetTarget)(&b, layers > 1 ? NVN_TEXTURE_TARGET_2D_ARRAY : NVN_TEXTURE_TARGET_2D);
+    P(nvnTextureBuilderSetSize3D)(&b, 128, 128, layers); P(nvnTextureBuilderSetFormat)(&b, f); P(nvnTextureBuilderSetLevels)(&b, 8); size_t n = P(nvnTextureBuilderGetStorageSize)(&b), off = sy_room(); CHECK(n <= 512 * K);
+    if (off + 512 * K > SIZE) arena = O_TEX, off = sy_room(); arena = off + 512 * K; *m = base + off; memset(*m, 0x99, n); P(nvnTextureBuilderSetStorage)(&b, &pool, (ptrdiff_t)off); CHECK(P(nvnTextureInitialize)(t, &b)); return t;
+}
+void sub_range(const nvn_texdesc *d, const nvn_texlayout *L, uint32_t lv, uint32_t ly, uint64_t *off, uint64_t *len);   // vka_tex.c
+static void lv_cpu(const NVNtexture *t, uint8_t *m, int l, int l1, int layer, int v) {
+    const tex_t *x = (const tex_t *)t; for (; l < l1; l++) { uint64_t o, n; sub_range(&x->d, &x->L, (uint32_t)l, (uint32_t)layer, &o, &n); memset(m + o, v, n); }
+}
+static void lv_gpu(const NVNtexture *t, int l, int l1, int layer, int v) {
+    memset(base + O_BUF, v, 64 * K); begin();
+    for (; l < l1; l++) { NVNtextureView w; P(nvnTextureViewSetDefaults)(&w); P(nvnTextureViewSetLevels)(&w, l, 1); from_buf(t, &w, 0, 0, layer, 128 >> l, 128 >> l, 1, 0); }
+    barrier(); submit();
+}
+static void lv_look(const NVNtexture *t, int layer, int split, int big, int small, const char *n) {   // levels below split hold big, the others small
+    memset(out(0), 0xEE, 4 * K); begin(); sy_fresh(); int ok = 1;
+    for (int l = 0; l < 8; l++) { NVNtextureView w; P(nvnTextureViewSetDefaults)(&w); P(nvnTextureViewSetLevels)(&w, l, 1); int s = 128 >> l, e = s < 4 ? s : 4; to_buf(t, &w, s - e, s - e, layer, e, e, 1, (size_t)l * 256); }
+    submit(); for (int l = 0; l < 8; l++) ok &= *out((size_t)l * 256) == sy_word(l < split ? big : small);
+    T(ok, "%s, layer %d: levels %#x %#x %#x %#x %#x %#x %#x %#x, expected %d of %#x, then %#x", n, layer, *out(0), *out(256), *out(512), *out(768), *out(1024), *out(1280), *out(1536), *out(1792), split, sy_word(big), sy_word(small));
+}
+static void g_levels(void) {
+    for (int c = 0; c < 2; c++) {
+        NVNformat f = c ? NVN_FORMAT_BPTC_UNORM : NVN_FORMAT_RGBA8; uint8_t *m; NVNtexture *t = lv_tex(f, 1, &m);
+        lv_gpu(t, 3, 8, 0, 0x22); lv_cpu(t, m, 0, 3, 0, 0x33); lv_look(t, 0, 3, 0x33, 0x22, "the GPU copied the small levels, then the CPU wrote the big ones");
+        uint64_t o, n; const tex_t *x = (const tex_t *)t; sub_range(&x->d, &x->L, 0, 0, &o, &n);
+        memset(m + o + 256, 0x77, 256); memset(out(0), 0xEE, K); begin(); sy_fresh(); to_buf(t, NULL, 8, 0, 0, 4, 4, 1, 0); submit();   // (between the samples; texels 8 to 15 of the first rows)
+        T(*out(0) == sy_word(0x77), "the CPU wrote a later piece of a level, 256 bytes: %#x, expected %#x", *out(0), sy_word(0x77));
+        memset(m + o + n * 3 / 4, 0x44, n / 4);
+        memset(out(0), 0xEE, K); begin(); sy_fresh(); to_buf(t, NULL, 124, 124, 0, 4, 4, 1, 0); submit(); T(*out(0) == sy_word(0x44), "the CPU wrote a quarter of a level it had written before: %#x, expected %#x", *out(0), sy_word(0x44));
+        P(nvnTextureFinalize)(t); free(t);
+        t = lv_tex(f, 1, &m); lv_cpu(t, m, 0, 3, 0, 0x33); lv_gpu(t, 3, 8, 0, 0x22); lv_look(t, 0, 3, 0x33, 0x22, "the CPU wrote the big levels, then the GPU copied the small ones");
+        lv_cpu(t, m, 5, 6, 0, 0x99); uint64_t o5, n5; const tex_t *y = (const tex_t *)t; sub_range(&y->d, &y->L, 5, 0, &o5, &n5); memset(m + o5 + 16, 0x77, 48); memset(out(0), 0xEE, K); begin(); sy_fresh();
+        { NVNtextureView w; P(nvnTextureViewSetDefaults)(&w); P(nvnTextureViewSetLevels)(&w, 5, 1); to_buf(t, &w, 0, 0, 0, 4, 4, 1, 0); } submit(); T(*out(0) == sy_word(0x99), "the CPU wrote part of a small level past its first 16 bytes: its start reads %#x, expected %#x", *out(0), sy_word(0x99));
+        lv_gpu(t, 1, 2, 0, 0x55); lv_cpu(t, m, 0, 8, 0, 0x66); lv_look(t, 0, 8, 0x66, 0, "the CPU wrote every level after the GPU's copies"); P(nvnTextureFinalize)(t); free(t);
+        t = lv_tex(f, 2, &m); lv_gpu(t, 0, 8, 1, 0x22); lv_cpu(t, m, 0, 8, 0, 0x33); lv_look(t, 0, 8, 0x33, 0, "the GPU copied one layer, the CPU wrote the other"); lv_look(t, 1, 0, 0, 0x22, "the GPU copied one layer, the CPU wrote the other");
+        P(nvnTextureFinalize)(t); free(t);
+    }
+}
+
 static void g_alias(void) {
     static const struct { const char *n; int f, flags; } B[] = {{"the same format", NVN_FORMAT_RGBA8, 0}, {"another format of the same size", NVN_FORMAT_R32UI, 0}, {"a compressible texture", NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE}};
     for (int i = 0; i < 3; i++) for (int order = 0; order < 2; order++) {   // order: the second object is made and sampled before the draw

@@ -285,6 +285,8 @@ extern edge_stats g_edge;
 int upload_tracked_sync(vka_img *im, const tex_t *t, VkCommandBuffer cb, int first);
 void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, int first);
 int upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb);
+int upload_level(vka_img *im, const tex_t *t, VkCommandBuffer *cb, uint32_t lv, uint32_t ly);
+void upload_levels_end(vka_img *im, const tex_t *t);
 // A zero texel block: zeros, except ASTC, whose all-zero block is a reserved mode (the error colour): a void-extent block of colour (0, 0, 0, 0) there
 static inline int is_astc(VkFormat v) { return v >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && v <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; }
 extern const uint8_t k_astc_zero[16];
@@ -461,7 +463,8 @@ static inline int img_wb_kind(const vka_img *im) { return (im->d.flags & (NVN_TE
 // the GPU may write the storage as a buffer, nor for images whose content is copied back into the storage (linear ones, small mip chains: they follow by themselves)
 enum { REUP_UNUSED_FRAMES = 120 };   // (reup_unused)
 void drawn_follow(vka_img *im, VkCommandBuffer cb);
-void drawn_watch(vka_img *im);   // at a GPU write, g_tmu held
+void drawn_watch(vka_img *im, const vka_sub *w);   // at a GPU write, g_tmu held
+extern int g_drawn_due;
 int drawn_changed(const vka_img *im, const tex_t *t);   // how many samples differ; g_tmu held
 // The CPU wrote the texture's storage: uploaded at its first use, or again at the next submission unless the GPU has written it since (then the GPU's content wins)
 // cpu_dirty is authoritative. The serials save a live-image scan for ordinary submissions.
