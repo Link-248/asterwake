@@ -113,6 +113,61 @@ static void hid_resources(void) {
     CHECK(a && a->size == 0x40000, "client keeps its page after service close");
     dm_object_release(a);
 }
+static _Alignas(4096) uint8_t hid_ring[0x4000];
+static unsigned prepared, released;
+static uint32_t during_write;
+void dm_guest_write_prepare(void *addr, size_t n) {
+    CHECK(addr == hid_ring && n == sizeof hid_ring, "prepare the service's transfer only");
+    prepared++;
+    if (during_write) {
+        dm_object_release(dm_handle_take(during_write, DM_TRANSFER_MEMORY));
+        during_write = 0;
+        CHECK(!released, "service keeps the loan through the write");
+    }
+}
+static void return_loan(void *p) {
+    released++;
+}
+static uint32_t publish_ring(dm_transfer_memory *t) {
+    dm_object_init(&t->object, DM_TRANSFER_MEMORY, return_loan);
+    t->addr = (uintptr_t)hid_ring;
+    t->size = sizeof hid_ring;
+    return dm_handle_publish(&t->object);
+}
+static Result init_mouse(uint32_t h, uint32_t loan, int domain) {
+    uint32_t *m = hid_msg;
+    memset(m, 0, sizeof hid_msg);
+    m[0] = 4; m[1] = 12 | (domain ? 4 : 0) | 1u << 31;
+    m[2] = 1 | 1u << 1; m[3] = 0x1234; m[5] = loan;  // PID, then one copied handle
+    unsigned cm = 8;
+    if (domain) { m[cm] = 1 | (24u << 16); m[cm+1] = 1; cm += 4; }
+    m[cm] = 0x49434653; m[cm+2] = 0xc26;
+    return h_sf_Send(h, m, sizeof hid_msg);
+}
+static void hid_mouse(void) {
+    uint32_t h = 0, obj = 0;
+    CHECK(!h_sf_Connect(&h, "hid"), "direct mouse client");
+    dm_transfer_memory t;
+    uint32_t first = publish_ring(&t);
+    memset(hid_ring, 0xa5, sizeof hid_ring);
+    during_write = first;
+    CHECK(!init_mouse(h, first, 0) && !hid_msg[6] && prepared && !hid_ring[0] && !hid_ring[sizeof hid_ring-1], "no samples in the new ring");
+    CHECK(!during_write, "client closed its handle during the operation");
+    CHECK(released == 1, "inactive ring needs no writer after initialization");
+    uint32_t second = publish_ring(&t);
+    CHECK(h_index(first) == h_index(second) && first != second, "loan handle slot reused");
+    memset(hid_ring, 0xa5, sizeof hid_ring);
+    CHECK(init_mouse(h, first, 0) == 0xe401 && hid_msg[8] == 0x49434653 && hid_ring[0] == 0xa5, "stale transfer rejected before CMIF");
+    CHECK(init_mouse(h, h, 0) == 0xe401 && hid_ring[0] == 0xa5, "session is not transfer memory");
+    CHECK(!h_sf_ToDomain(&obj, h) && !init_mouse(h, second, 1) && !hid_msg[10] && prepared == 2 && !hid_ring[0], "domain ring uses the current object");
+    dm_object_release(dm_handle_take(second, DM_TRANSFER_MEMORY));
+    uint32_t other = publish_ring(&t);
+    t.size = 0x1000;
+    memset(hid_ring, 0x96, sizeof hid_ring);
+    CHECK(!init_mouse(h, other, 1) && hid_ring[0] == 0x96 && prepared == 2, "unknown ring layout left alone");
+    dm_object_release(dm_handle_take(other, DM_TRANSFER_MEMORY));
+    h_sf_Close(h);
+}
 int main(void) {
     uint32_t m[0x40], h = 0;
     CHECK(h_sf_Connect(&h, "olsc:u") == RES_OK && h, "olsc:u is served");
@@ -209,6 +264,7 @@ int main(void) {
     h_sf_Close(notif);
     session_lifetime();
     hid_resources();
+    hid_mouse();
     for (unsigned i = 1; i < MAX_H; i++) if (g_h[i].type) CHECK(0, "session left open");
     printf("t_sf: %d checks, %d failed\n", checks, fails);
     return fails != 0;

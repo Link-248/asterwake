@@ -1767,7 +1767,15 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** the mouse calls are linked into `main` instead of the SDK, so the host's take-overs never see them. The client opens an applet resource, maps its shared page and lends the service a ring for its samples. The host's answer held no handle, and `MapSharedMemory` and `CreateTransferMemory` were answered with nothing done.
 - **Fix:** `hle_sf.c` and `sf_hid.h` answer `CreateAppletResource` with a moved session or a child of the domain. The child's `GetSharedMemoryHandle` gives a copy of its shared memory handle. The page starts with all sample counts zero. Each handle and [mapped view](memory.md#a-mapped-service-page-has-no-backing) keeps the same object alive after the session closes. Undelivered replies release their handles and child objects.
 - **Check:** `t_sf` covers both kinds of session, duplicate and stale handles, domain closes and failed delivery. The ARM and Thumb programs take the page through the kernel calls from the client's message buffer to a read-only mapping, then unmap and close it.
-- **Open:** the direct client's mouse ring and live samples on the shared page. The SDK hooks for controllers and mouse input have their own state.
+- **Open:** live samples on the shared page. The SDK hooks for controllers and mouse input have their own state.
+
+### A direct HID client reads old data as new mouse samples
+
+- **Symptom:** a linked HID client can see a nonempty mouse ring immediately after `InitializeJcms`, even with no mouse connected.
+- **Cause:** command 0xc26 got empty reply data but the server never took its copy of the transfer handle. The lent pages still held the previous contents of the client's work area.
+- **Fix:** decode the copy after the PID, take a reference to the transfer and initialize the 16 KiB ring with no samples. Return a kernel handle error before replying if the copy is stale or the wrong kind. The service owns the write even when the client's view is read-only.
+- **Check:** `t_sf` covers a close during the write and reuse of the same slot. The ARM and Thumb clients lend a read-only buffer, read both ends and close it.
+- **Open:** the direct path has no live mouse writer. It releases its reference after initialization. Other work sizes keep the previous answer and log their size.
 
 ### Run-time symbol lookups, a shown keyboard, touch history and the version field
 

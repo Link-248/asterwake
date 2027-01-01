@@ -228,6 +228,7 @@ static Result sf_object_request(sf_channel *a, unsigned obj, unsigned dtype, uns
     sf_object opened = {0};
     Result r;
     if (target->hid.kind) {
+        if (target->hid.kind == HID_MANAGER && cmd == 0xc26 && req->copies == 1) return hid_initialize_jcms(req->work_handle);
         if (cmd != 0) { *handled = 0; return RES_OK; }   // retain the existing answer for unserved commands
         r = hid_resource(&target->hid, &reply->copy, &opened.hid);
     } else {
@@ -299,9 +300,9 @@ static Result sf_send_locked(sf_session *s, uint32_t h, uint32_t *m, uint64_t si
         }
         aud_request req = {.copies = sh >> 1 & 15};
         if (dtype == 1) { req.raw = base + hin + 16; req.size = raw_end - hin - 16; }
-        if (req.copies == 2) {
+        if (req.copies) {
             const uint32_t *handles = m + 3 + 2 * (sh & 1);
-            req.work_handle = handles[0] == 0xffff8001u ? handles[1] : handles[0];  // the other handle is the current process
+            req.work_handle = req.copies == 2 && handles[0] == 0xffff8001u ? handles[1] : handles[0];  // the other handle is the current process
         }
         if (!sf_request_buffers(&req, m, x, ab, na, nb, end_data, size)) return 0xe401u;
         res = sf_object_request(s->channel, dom ? obj : 1, dtype, cmd, dom, &handled, &req, &reply, &move, &child);

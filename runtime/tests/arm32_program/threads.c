@@ -97,6 +97,21 @@ u32 hid_request(u32 h, u32 addr) {
     return SVC(0x16, shared, 0, 0, 0, 0).r0;
 }
 
+u32 hid_loan(u32 h) {
+    volatile u32 *m = (u32 *)read_tls();
+    volatile u32 *ring = (u32 *)(heap + 0x100000);
+    ring[0] = ring[0xfff] = 0x55;
+    regs r = SVC(0x15, 0, ring, 0x4000, 1, 0);
+    if (r.r0) return r.r0;
+    static const u32 init[] = {4, 1u << 31 | 10, 3, 0, 0, 0, 0, 0, 0x49434653, 0, 0xc26, 0, 1, 0, 0x4000, 0};
+    for (unsigned i = 0; i < sizeof init / sizeof *init; i++) m[i] = init[i];
+    m[5] = r.r1;
+    if (SVC(0x21, h, 0, 0, 0, 0).r0 || m[4] != 0x4f434653 || m[6]) return 1;
+    if (ring[0] || ring[0xfff] || query((u32)ring).perm != 1) return 2;
+    if (SVC(0x16, r.r1, 0, 0, 0, 0).r0 || query((u32)ring).perm != 3) return 3;
+    return 0;
+}
+
 u32 threads(void) {
     u32 bad = 0, here;
 #define CHECK(bit, ok) do { if (!(ok)) bad |= 1u << (bit); } while (0)

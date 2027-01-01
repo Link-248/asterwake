@@ -276,6 +276,11 @@ int main(int argc, char **argv) {
     alarm(60);
     bad = arm32_call(address("threads"), 0, 0, 0, 0);
     if (bad) { fprintf(stderr, "t_arm32_load: failed kernel checks, one bit each (threads.c): %#x\n", bad); return 1; }
+    assert(!h_sf_Connect(&hid, "hid"));
+    result = arm32_call(address("hid_loan"), hid, 0, 0, 0);
+    if (result) fprintf(stderr, "arm32 HID loan failed at step %#x\n", result);
+    assert(!result);
+    h_sf_Close(hid);
     assert(arm32_thread_ctx()->r[13] == ARM32_STACK_START + expected);
     int kind = (int)arm32_call(address("kinds"), 0, 0, 0, 0);
     if (kind || g_kind_wrong || g_kind_calls != KINDS) { fprintf(stderr, "t_arm32_load: calls into the host: %d of %d made, %d wrong arguments, wrong result of %s\n", g_kind_calls, KINDS, g_kind_wrong, kind ? g_kind_name[kind - 1] : "none"); return 1; }
