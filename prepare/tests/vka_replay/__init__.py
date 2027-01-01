@@ -48,13 +48,24 @@ def _compile(name, sources, tsan=False):
     return None if built.returncode else exe   # (remembered too: a broken build is not tried again by every test)
 
 
+def build_replay(name, *sources, tsan=False):
+    exe = _compile(name, tuple(sources), tsan)
+    assert exe, f"{name}.c does not build: the compiler's message is above, once"
+    return exe
+
+
 def run_replay(name, *args, sources=(), capture=False, cwd=None, tsan=False):
     # A developer's live renderer switches must not select another test path.
     env = {k: v for k, v in os.environ.items() if not k.startswith("DM_")}
     output = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if capture else {}
-    exe = _compile(name, tuple(sources), tsan)
-    assert exe, f"{name}.c does not build: the compiler's message is above, once"
+    exe = build_replay(name, *sources, tsan=tsan)
     return subprocess.run([exe, *args], check=True, env=env, cwd=cwd, timeout=120, **output).stdout
+
+
+shader_sources = (
+    *(VKA / f'vka_memu_{x}.c' for x in ('spv', 'pair', 'lanes', 'many')),
+    VKA / 'vka_compute_lanes.c', *sorted(VKA.glob('vka_spv*.c')),
+)
 
 
 texture_sources = (

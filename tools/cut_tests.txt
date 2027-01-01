@@ -34,7 +34,6 @@ runtime/tests/test_avc_config.py
 runtime/tests/test_avc_init.py
 runtime/tests/test_dmsh_value_stores.py
 runtime/tests/test_guest_alloc.py
-runtime/tests/test_vk_compute_lanes.py
 runtime/tests/test_vk_compute_layout.py
 runtime/tests/test_vk_compute_wait.py
 runtime/tests/test_vk_encoder_wait.py
@@ -46,7 +45,6 @@ runtime/tests/test_vka_capture.py
 runtime/tests/test_vka_compute_layout.py
 runtime/tests/test_vka_fileback.py
 runtime/tests/test_vka_gmem_kept.py
-runtime/tests/test_vka_gs_input.py
 runtime/tests/test_vka_joins.py
 runtime/tests/test_vka_kept_pipeline.py
 runtime/tests/test_vka_memu.py

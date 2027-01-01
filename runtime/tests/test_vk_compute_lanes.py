@@ -5,7 +5,6 @@ import functools
 import hashlib
 import math
 import operator
-from tools.parts import take
 import os
 from pathlib import Path
 import random
@@ -17,28 +16,15 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
+sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 import spv_mesh_run as spv  # noqa: E402
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 
-def section(s, start, end):
-    i = s.index(start)
-    return s[i:s.index(end, i)]
-
-
-def build(d):
-    shader, pso = ((VK / f'vka_{name}.c').read_text() for name in ('shader', 'pso'))
-    (d / 'plan.inc').write_text(section(shader, 'static uint32_t g_sg_pin', 'static uint32_t cs_bytes') +
-                                section(shader, 'static uint64_t g_one_env', '// ---------- Modules only') +
-                                section(shader, 'static void prep_words(', '// Profile fs_nan_zero'))
-    (d / 'compile.inc').write_text(take('runtime/vulkan/vka_pso.c', 'cs_result cs_compile'))
-    (d / 'module.inc').write_text(section(shader, 'static VkShaderModule spv_module_(', '// An instanced variant'))
-    exe = d / 'compute'
-    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function', '-pthread', *INCLUDES, '-I', VK, '-I', d,
-                    Path(__file__).resolve().parents[2] / 'runtime/vulkan/tests/vk_compute_lanes.c', *(VK / f'vka_memu_{x}.c' for x in ('spv', 'pair', 'lanes', 'many')), VK / 'vka_compute_lanes.c', *VK.glob('vka_spv*.c'), '-o', exe], check=True)
-    return exe
+def build():
+    from prepare.tests.vka_replay import build_replay, HERE as replay, shader_sources
+    return build_replay('lanes', replay / 'lane_plan.c', *shader_sources)
 
 
 def build_device(d):
@@ -685,7 +671,7 @@ class ComputeLanes(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        cls.exe = build(Path(cls.tmp.name))
+        cls.exe = build()
         cls.device = build_device(Path(cls.tmp.name)) if os.environ.get('SWIFTSHADER') else None
 
     def plan(self, data, size=16, width=64, *, limits=None, pin=0, variant=0, shared=32768, warning='', flags=1, **settings):
