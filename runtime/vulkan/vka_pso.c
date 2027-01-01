@@ -75,7 +75,7 @@ uint32_t vs_units(vka_shader *const sh[VKA_NSTAGE]) {   // the start in the layo
     if (!vka_free_parts || !sh[0] || !sh[1] || vka_tf_shader(sh[0])) return 0;
     uint32_t n = binding_units(sh[0]);
     for (int i = 2; i < VKA_NSTAGE; i++) if (sh[i]) {   // geometry and tessellation: their bindings lie before the pixel shader's too, so its part fits behind them as well
-        if (i > 4 || vka_tf_shader(sh[i]) || sh[i]->gs_fx > 0) return 0;   // (gs_fx: VKA_GS_CLAIM_BINDING has the place)
+        if (i > 4 || vka_tf_shader(sh[i]) || sh[i]->gs_fx > 0) return 0;   // (gs_fx: either the claim or the shader occupies the padding slot)
         for (unsigned j = 0; j < sh[i]->e->bind_count; j++) if (sh[i]->b[j].binding == VKA_PAD_BINDING) return 0;   // (its place is taken)
         n += binding_units(sh[i]);
     }
@@ -112,7 +112,7 @@ int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka
             if (s->memu == 3) { k.b[k.n].binding = VKA_MEMU_OCC_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++; }
         }
         if (s->gs_fx > 0 && k.n < MAXB) {   // the claim words of a geometry shader that writes memory (vka_spv_gs_claim)
-            k.b[k.n].binding = VKA_GS_CLAIM_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++;
+            k.b[k.n].binding = s->gs_binding; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++;
         }
     }
     if (!compute && sh[4] && !sh[3]) {

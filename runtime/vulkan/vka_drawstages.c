@@ -607,7 +607,7 @@ static int draw_source(draw_ctx *x) {
         return 0;
     }
     uint64_t ind = x->ind = memu_e ? 0 : dw ? dw->ind : di->ind;
-    // A geometry shader that writes memory makes those writes in the run that claims its primitive (vka_spv_gs_claim): a zeroed word per primitive at VKA_GS_CLAIM_BINDING.
+    // A geometry shader that writes memory makes those writes in the run that claims its primitive (vka_spv_gs_claim): a zeroed word per primitive at gs_binding.
     // Primitive IDs restart with each instance and an indirect draw's count is the GPU's, so those draws take the shader as it is (each run writing)
     g_claim_words = 0;
     if (sh[2] && sh[2]->gs_fx > 0) {

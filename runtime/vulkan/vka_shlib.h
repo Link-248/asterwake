@@ -62,6 +62,14 @@ enum { VKA_VS_LAST = 5 * DMSH_VK_STAGE_BINDINGS };   // (compute has the vertex 
 extern uint32_t vka_vs_base;
 // The place of the pixel shader's bindings behind the vertex shader's (DM_VK_FREE_PARTS, vka_pso.c pad_units), in units of one descriptor (64 bytes with Turnip)
 enum { VKA_PAD_UNITS = 16, VKA_PAD_BINDING = DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS - 1 };   // (the geometry stage's last binding: a geometry shader that uses it gets no padding)
+// A geometry writer normally uses the padding slot for its per-primitive claim. When the
+// shader itself uses that slot, put the claim after the transform feedback buffers (384..388).
+enum { VKA_GS_CLAIM_BINDING = VKA_PAD_BINDING, VKA_GS_CLAIM_EXTRA = 389 };
+static inline uint16_t vka_gs_claim_binding(const dmsh_vk_entry *e, const dmsh_vk_bind *b) {
+    for (unsigned i = 0; i < e->bind_count; i++)
+        if (b[i].set == DMSH_VK_SET_DRAW && b[i].binding == VKA_GS_CLAIM_BINDING) return VKA_GS_CLAIM_EXTRA;
+    return VKA_GS_CLAIM_BINDING;
+}
 extern int vka_free_parts;
 static inline uint32_t vka_pad_size(uint32_t desc, uint32_t ssbo) { return desc == 7 ? ssbo : desc == 1 ? 2 : 1; }   // VkDescriptorType: a storage buffer, a combined image sampler
 static inline uint32_t vka_pad_start(uint32_t units) { return units <= VKA_PAD_UNITS ? VKA_PAD_UNITS : (units + VKA_PAD_UNITS - 1) / VKA_PAD_UNITS * VKA_PAD_UNITS; }

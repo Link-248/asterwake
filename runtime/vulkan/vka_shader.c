@@ -910,7 +910,7 @@ vka_shader *vka_shader_point_size(vka_shader *s, float size) {
 // A variant owns its module and its rewrite slots. Copy the source's immutable data, leaving its live modules and pins with the source.
 void vka_shader_own_init(vka_shader *v, const vka_shader *s, VkShaderModule mod) {
     *v = (vka_shader){.key = s->key, .e = s->e, .b = s->b, .lib = s->lib, .mods = {[DMSH_VK_MOD_BASE] = mod}, .own_mod = 1,
-                      .c1 = s->c1, .c1_len = s->c1_len, .bad = s->bad, .gs_fx = s->gs_fx, .chash = s->chash};
+                      .c1 = s->c1, .c1_len = s->c1_len, .bad = s->bad, .gs_fx = s->gs_fx, .gs_binding = s->gs_binding, .chash = s->chash};
     memcpy(v->fcomp, s->fcomp, sizeof v->fcomp);
 }
 // A pixel shader drawn behind another mesh module than its own (vka_drawstages.c mesh_cut's depth draw): its base module with the inputs moved or made constant by map
@@ -987,7 +987,7 @@ static int gs_words(vka_shader *s, uint32_t **out, size_t *on, char *err, size_t
     size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, errn) : NULL;
     if (!gs_in_words(s, &w, &nb, err, errn)) return -1;
     prep_words(s->e, s->key, &w, &nb);
-    int r = vka_spv_gs_claim(w, nb / 4, VKA_GS_CLAIM_BINDING, out, on, err, errn);
+    int r = vka_spv_gs_claim(w, nb / 4, s->gs_binding, out, on, err, errn);
     free(w); return r;
 }
 VkShaderModule vka_shader_gs_module(vka_shader *s) {
@@ -1435,10 +1435,10 @@ static vka_shader *make_new(const vka_shlib *L, uint64_t key, int private_parent
             e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, mixed ? legacy : NULL, vin, s, deferred);
         if (legacy) vka_texel_bindings(legacy, e->bind_count, legacy);  // after mixed-handle recovery, which uses the sampler metadata
         if (!why && e->stage == DMSH_VK_STAGE_GS && (vka_importing || VKA_ENV("DM_VK_GS_CLAIM", 1))) {   // the parts pass always excludes writers
-            char e2[256] = ""; s->gs_fx = gs_words(s, NULL, NULL, e2, sizeof e2);
+            char e2[256] = ""; s->gs_binding = vka_gs_claim_binding(e, s->b); s->gs_fx = gs_words(s, NULL, NULL, e2, sizeof e2);
             if (vka_importing && !VKA_ENV("DM_VK_GS_CLAIM", 1)) s->gs_fx = s->gs_fx ? -1 : 0;   // keep the unclaimed layout
             else if (s->gs_fx < 0) VRED("geometry shader %016llx: memory writes not put under a claim (%s): drawn as it is, its writes repeated by the device's runs of each primitive", (unsigned long long)key, e2);
-            else if (s->gs_fx) VLOGQ(shader, "geometry shader %016llx: %d memory writes, made by one run per primitive (a claim word per primitive at set 0 binding %d)", (unsigned long long)key, s->gs_fx, VKA_GS_CLAIM_BINDING);
+            else if (s->gs_fx) VLOGQ(shader, "geometry shader %016llx: %d memory writes, made by one run per primitive (a claim word per primitive at set 0 binding %d)", (unsigned long long)key, s->gs_fx, s->gs_binding);
         }
     }
     if (why) shader_failed(s, why);

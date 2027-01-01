@@ -732,7 +732,8 @@ typedef struct vka_shader {
     vka_span c1; VkDeviceSize c1_len;   // the c1 bytes in static memory (none when c1_len is 0)
     int bad;                            // refused: no module, an unknown binding, an NV-only capability (logged once with its key)
     int8_t stores;                      // vka_drawmesh.c memu_stores: 1 it can write memory, -1 not, 0 not looked at yet (replay thread)
-    int gs_fx;                          // a geometry shader's memory writes (vka_spv_gs_claim): above 0, its draws bind a claim buffer at VKA_GS_CLAIM_BINDING
+    uint16_t gs_binding;                // set 0 binding of the claim buffer, chosen once with the shader
+    int gs_fx;                          // a geometry shader's memory writes (vka_spv_gs_claim): above 0, its draws bind the claim buffer
     VkShaderModule gs_claim;            // its module with those writes under the per-primitive claim, made when a pipeline first asks
     VkShaderModule frz[2]; int frz_none;   // a task / mesh module with its specialization constants folded, by GL depth (vka_shader_spec_module); frz_none: it needs none
     uint32_t varyings;                  // VS outputs or FS inputs by location, taken once from the base module
@@ -852,7 +853,6 @@ VkShaderModule vka_shader_gs_module(vka_shader *s);   // a geometry shader's mod
 void vka_shader_gs_fill(uint64_t key, int stage, uint32_t **words, size_t *bytes);
 int vka_shader_gs_passthrough(const prog_t *p, uint64_t key);   // 1: that stage is a passthrough geometry shader (SPH word 0 bit 24), 0: not, -1: unreadable
 VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim);   // with the pixel inputs it does not write added (VK_NULL_HANDLE: none to add)
-#define VKA_GS_CLAIM_BINDING (DMSH_VK_STAGE_GS * DMSH_VK_STAGE_BINDINGS + DMSH_VK_STAGE_BINDINGS - 1)   // set 0: the claim words of such a shader (the stage's last binding)
 VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask);
 typedef struct { uint16_t variant, id_slot; uint32_t vin_u, vin_s, fout_u, fout_s; int frz; uint64_t tex_u, tex_s; } vka_texmod_key;   // variant: DMSH_VK_MOD_*; id_slot: flat mesh PrimitiveId location + 1 or 0; frz: -1 or the folded GL depth
 int vka_shader_tex_ok(vka_shader *s, const vka_texmod_key *k);   // 1 = vka_shader_tex_module has a module for the key (asked without holding one)

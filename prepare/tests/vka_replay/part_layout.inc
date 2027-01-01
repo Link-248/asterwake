@@ -8,6 +8,40 @@ static uint64_t alone(int fs, vka_shader *s, uint32_t pad) {
     return layout.id;
 }
 
+static unsigned geometry_count;
+static VkResult geometry_set(VkDevice d, const VkDescriptorSetLayoutCreateInfo *info,
+                             const VkAllocationCallbacks *alloc, VkDescriptorSetLayout *out) {
+    assert(info->bindingCount == geometry_count + 1);
+    for (unsigned i = 0; i < geometry_count; i++) {
+        const VkDescriptorSetLayoutBinding *b = &info->pBindings[i];
+        assert(b->binding == DMSH_VK_STAGE_GS * DMSH_VK_STAGE_BINDINGS + i);
+        assert(b->descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && b->stageFlags == VK_SHADER_STAGE_GEOMETRY_BIT);
+    }
+    const VkDescriptorSetLayoutBinding *claim = &info->pBindings[geometry_count];
+    assert(claim->binding > info->pBindings[geometry_count - 1].binding);
+    assert(claim->binding == (geometry_count < DMSH_VK_STAGE_BINDINGS ? 255 : 389));
+    assert(claim->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && claim->stageFlags == VK_SHADER_STAGE_GEOMETRY_BIT);
+    *out = (VkDescriptorSetLayout)1;
+    return VK_SUCCESS;
+}
+
+static void geometry_claim(void) {
+    dmsh_vk_bind b[DMSH_VK_STAGE_BINDINGS];
+    for (unsigned i = 0; i < DMSH_VK_STAGE_BINDINGS; i++)
+        b[i] = (dmsh_vk_bind){.binding = 192 + i, .count = 1, .desc = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
+    dmsh_vk_entry e = {.stage = DMSH_VK_STAGE_GS, .bind_count = DMSH_VK_STAGE_BINDINGS};
+    vka_shader gs = {.e = &e, .b = b, .gs_fx = 1}, *sh[VKA_NSTAGE] = {[2] = &gs};
+    vk.vkCreateDescriptorSetLayout = geometry_set;
+    for (geometry_count = 63; geometry_count <= 64; geometry_count++) {
+        b[63] = geometry_count == 63 ? (dmsh_vk_bind){.set = DMSH_VK_SET_POOL, .kind = DMSH_VK_KIND_TEX_POOL} :
+                                      (dmsh_vk_bind){.binding = 255, .count = 1, .desc = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE};
+        gs.gs_binding = vka_gs_claim_binding(&e, b);
+        vka_layout lay = {0};
+        assert(layout_slow(sh, 0, 0, &lay, 1));
+        assert(lay.ndesc == geometry_count + 1);
+    }
+}
+
 static void part_layouts(void) {
     const vka_layout both = {.id = 3};
     dmsh_vk_entry v = {.stage=DMSH_VK_STAGE_VS, .bind_count=1}, f = {.stage=DMSH_VK_STAGE_FS, .bind_count=1};
@@ -66,4 +100,5 @@ static void part_layouts(void) {
     assert(part_layout_of(sh, &both, 0).id == both.id && part_layout_of(sh, &both, 1).id == alone(1, &fs, 16));
     c.binding = VKA_PAD_BINDING; assert(part_layout_of(sh, &both, 0).id == both.id);
     vka_free_parts = 0; assert(part_layout_of(sh, &both, 0).id == both.id);
+    geometry_claim();
 }
