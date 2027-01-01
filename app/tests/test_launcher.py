@@ -49,12 +49,14 @@ def resources(out):
 def compile_launcher(out):
     resources(out)
     sources = [p for tree in ('main', 'ondevice') for p in (SRC / tree / 'java').rglob('*.java')]
-    javac = ['javac', '-J-XX:ActiveProcessorCount=2', '-encoding', 'UTF-8', '-d', out]
-    subprocess.run([*javac, '-cp', SDK, out / 'R.java', JAVA / 'BuildConfig.java', *sources], check=True)
-    classpath = os.pathsep.join(map(str, (out, SDK)))
+    product, desktop = out / 'product', out / 'desktop'
+    javac = ['javac', '-J-XX:ActiveProcessorCount=2', '-encoding', 'UTF-8']
+    subprocess.run([*javac, '-d', product, '-cp', SDK, out / 'R.java', JAVA / 'BuildConfig.java', *sources], check=True)
+    # Keep the real JNI and Activity classes in the product output. Doubles take precedence only on the desktop.
+    classpath = os.pathsep.join(map(str, (product, SDK)))
     tests = sorted(JAVA.rglob('*Test.java'))
-    subprocess.run([*javac, '-cp', classpath, *JAVA.rglob('*.java')], check=True)
-    return classpath, tests
+    subprocess.run([*javac, '-d', desktop, '-cp', classpath, *(p for p in JAVA.rglob('*.java') if p.name != 'BuildConfig.java')], check=True)
+    return str(desktop) + os.pathsep + classpath, tests
 
 
 class Launcher(unittest.TestCase):

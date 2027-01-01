@@ -1,7 +1,7 @@
 """The launcher's shader states (platform/android/SHADERS.md "Launcher states for shaders"): why the shader layer does not let a game with no library play now (ShaderState.layerOff),
 the "Shaders needed" words with the player's way forward for each cause (ShaderState.neededText), the layer's folder check (ShaderLibs.layerWritable: no folder, no layer, so the
 game is not treated as one that builds its shaders as it plays), and Import a library's check of a picked dmsh_vk.lib (ShaderLibs.importProblem), on the JVM with
-app/src/jvmtest's ShaderStateJvmTest; and LibraryUpdateTest for unfinished updates. No game files; the JVM part is skipped without a JDK."""
+app/src/jvmtest's ShaderStateJvmTest; and JobFilesTest for unfinished updates. No game files; the JVM part is skipped without a JDK."""
 import os
 import shutil
 import subprocess

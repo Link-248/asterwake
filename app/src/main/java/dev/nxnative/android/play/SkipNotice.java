@@ -1,7 +1,7 @@
 package dev.nxnative.android.play;
 
 /**
- * The in-game notice for skipped work (platform/android/README.md, In-game notices; pure Java: app/tests/test_android_skipnotice.py runs it on the JVM). The host counts the draws
+ * The in-game notice for skipped work (platform/android/README.md, In-game notices; pure Java: app/tests/java/play/SkipNoticeTest.java runs it on the JVM). The host counts the draws
  * and dispatches the Vulkan replay cannot run for causes of the GPU or its driver (refused pipelines and shaders, a missing mesh shader or other feature) or because the
  * pack's shader library lacks their shaders (vka_skipwarn.h VKS_MISSING), and, once a run,
  * when they are a large share two windows in a row, answers Native.skipStatus() with "&lt;percent&gt; &lt;causes&gt;" (vka_exec.c nxhost_skip_status; DM_VK_SKIP_WARN is the
