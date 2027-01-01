@@ -2,7 +2,7 @@
 #if defined(__ANDROID__)
 #include "vka_pso_parts.h"
 typedef struct { uint8_t topo; uint32_t vin_static; uint8_t va[sizeof(((vka_gkey *)0)->va)], vb[sizeof(((vka_gkey *)0)->vb)]; } vikey;
-typedef struct { uint32_t cfmt[8], dfmt, sfmt; uint8_t ncolor, samples, a2c, logic_en, logic_op, vin_static, att[8][8]; uint16_t disabled_samples; } fokey;
+#include "vka_output_key.h"
 static kmap g_lib[NLIB] = {{.klen = sizeof(vikey)}, {.klen = sizeof(prekey)}, {.klen = sizeof(fskey)}, {.klen = sizeof(fokey)}, {.klen = sizeof(prefskey)}};
 static uint64_t g_nlib[NLIB], g_nlinked;
 static double g_lib_ms, g_link_ms;
@@ -360,10 +360,7 @@ static VkPipeline gpl_link_held(pstate *P, const vka_gkey *k, int *ready) {
     if (parts_on() && !gpl_ready(&G)) { parts_load(P, k, &G, 0); parts_absent(P, k, &G); }
     if (!gpl_shader_parts(P, &G, part, &nparts, 0)) return VK_NULL_HANDLE;
     parts_note(P, k, &G);
-    {   fokey key; memset(&key, 0, sizeof key);
-        memcpy(key.cfmt, k->cfmt, sizeof key.cfmt); key.dfmt = k->dfmt; key.sfmt = k->sfmt; key.ncolor = k->ncolor; key.samples = (uint8_t)P->ms.rasterizationSamples; key.a2c = k->a2c;
-        key.disabled_samples = k->disabled_samples;
-        key.logic_en = k->logic_en; key.logic_op = k->logic_op; key.vin_static = (uint8_t)k->vin_static; memcpy(key.att, k->att, sizeof key.att);
+    {   fokey key; output_key(&key, P, k);
         VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &P->ri, .pMultisampleState = &P->ms, .pColorBlendState = &P->bs, .pDynamicState = &G.dy[L_FO],
                                            .renderPass = rp};   // (with a render pass the formats come from it; P->ri is then ignored)
         if (!(part[nparts++] = lib_make(L_FO, &key, sizeof key, &ci, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT, NULL, 0, 0, NULL, 0))) return VK_NULL_HANDLE; }

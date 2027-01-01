@@ -824,7 +824,7 @@ run: $(B)/t_memload
 $(B)/t_memload: t_memload.c ../base/plat_load.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -o $@ t_memload.c
 run: $(B)/t_android_draw_rules
-$(B)/t_android_draw_rules: t_android_draw_rules.c $(VKA)/vka_draw_rules.h $(VKA)/vka_mesh_rules.h $(VKA)/vka_draw_parts.h $(VKA)/vka.h $(GAME_H) | $(B)
+$(B)/t_android_draw_rules: t_android_draw_rules.c $(VKA)/vka_draw_rules.h $(VKA)/vka_mesh_rules.h $(VKA)/vka_output_key.h $(VKA)/vka_pso_parts.h $(VKA)/vka_draw_parts.h $(VKA)/vka.h $(GAME_H) | $(B)
 	$(CLANG) $(GINC) -I../base -I../gpu -I../../prepare/tests/vka_replay -I../../third_party/vulkan-headers/include -O1 -g -fsanitize=address,undefined -o $@ $<
 
 run: $(B)/t_android_submission

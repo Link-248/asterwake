@@ -4,6 +4,7 @@
 #include "vulkan/vka_draw_parts.h"
 #include "vulkan/vka_draw_rules.h"
 #include "vulkan/vka_mesh_rules.h"
+#include "vulkan/vka_output_key.h"
 
 static int prior;
 static int add(vka_shader *ts, vka_shader *ms, int bars, int cond, int ok) {
@@ -13,6 +14,11 @@ static int add(vka_shader *ts, vka_shader *ms, int bars, int cond, int ok) {
     return result;
 }
 int main(void) {
+    pstate pipeline = {0};
+    pipeline.ms.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
+    fokey output;
+    output_key(&output, &pipeline, &(vka_gkey){.disabled_samples=5});
+    assert(output.samples == 4 && output.disabled_samples == 5);
     assert(draw_empty_extent(0) == 1 && draw_empty_extent(80) == 80 && draw_empty_extent(-40) == 40);
     dmsh_vk_entry e = {.bind_count=1};
     dmsh_vk_bind src = {.kind = DMSH_VK_KIND_SBUF, .flags = DMSH_VK_BF_RW}, dst = {.kind = DMSH_VK_KIND_SBUF};
