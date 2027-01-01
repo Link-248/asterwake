@@ -1,26 +1,17 @@
-"""make.py --repo CHECKOUT --out FOLDER [--publish] [--force]: makes the live map of the code and its health from the newest main, and with --publish puts it on the branch gh-pages,
-which GitHub shows at https://link-248.github.io/asterwake/. Everything on it comes from the commit itself: modules, what each may use and its description (tools/modules.toml), links, files and
-sizes (tools/arch.py, tools/sizes.py), the lists of accepted exceptions, the rules (docs/architecture.md) and the latest changes. The page itself asks GitHub whether main has moved on and how
-the checks of its commit ended. By hand are only the names and layers of the drawing (layers.json; a module missing there is placed by its links), the numbers from before the restructure
-(start.json) and the path of a game in page.html, and every name of code in it is looked up. For agents it writes map.md (modules, what they are for and may use) and map-files.txt (one line for
-each file) into the same folder; these two are not published. Takes about 15 seconds, one at a time, and nothing when the page shows this commit already. Needs the history of main, the Android
-NDK, Python 3.11 and Chrome. FOLDER/private-words.txt, one pattern a line, names what must never be published besides the patterns below."""
-import argparse,collections,datetime,fcntl,hashlib,html,json,os,re,subprocess as sp,sys,tempfile,time,tomllib
+"""make.py --out FOLDER [--history FILE]: makes the live map of the code and its health from the commit of this checkout. .github/workflows/map.yml runs it for every push to main and puts
+FOLDER on https://link-248.github.io/asterwake/. Everything on the page comes from the commit itself: modules, what each may use and its description (tools/modules.toml), links, files and sizes
+(tools/arch.py, tools/sizes.py), the lists of accepted exceptions, the rules (docs/architecture.md) and the latest changes. The page itself asks GitHub whether main has moved on and how the
+checks of its commit ended. By hand are only the names and layers of the drawing (layers.json; a module missing there is placed by its links), the numbers from before the restructure (start.json)
+and the path of a game in page.html, and every name of code in it is looked up. For agents it writes map.md (modules, what they are for and may use) and map-files.txt (one line for each file).
+Needs the last five weeks of Git history, the Android NDK, Python 3.11 and Chrome. FILE keeps the days already counted, without it they are counted again (two minutes instead of a half)."""
+import argparse,collections,datetime,html,json,re,subprocess as sp,sys,tempfile,tomllib
 from pathlib import Path
-ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('--repo',type=Path,required=True); ap.add_argument('--out',type=Path,required=True)
-ap.add_argument('--publish',action='store_true'); ap.add_argument('--force',action='store_true'); ARGS=ap.parse_args()
-HERE=Path(__file__).resolve().parent; REPO=ARGS.repo.resolve(); OUT=ARGS.out.resolve(); PAGE=OUT/'asterwake-map.html'; STATE=OUT/'live.json'; URL='https://github.com/Link-248/asterwake'; START=json.loads((HERE/'start.json').read_text())
-sys.path.insert(0,str(HERE)); import health
-os.environ['PATH']+=':/opt/homebrew/bin:/usr/local/bin'
-for k in [k for k in os.environ if k.startswith('GIT_')]: del os.environ[k]   # set inside a hook; they would point every git call at the caller's checkout
+ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('--out',type=Path,required=True); ap.add_argument('--history',type=Path)
+ARGS=ap.parse_args(); HERE=Path(__file__).resolve().parent; REPO=HERE.parents[1]; OUT=ARGS.out.resolve(); URL='https://github.com/Link-248/asterwake'; START=json.loads((HERE/'start.json').read_text())
+sys.path.insert(0,str(HERE)); import health; from private import found
 git=lambda *a: sp.check_output(['git','-C',str(REPO),*a],text=True,errors='replace')
 JAVA=re.compile(r'app/src/(?:main|ondevice)/java/dev/nxnative/android/(.+)\.java$')
 AREAS={'app':'app: texts and layouts','docs':'documents','tools':'tools','titles':'titles','platform':'platform','third_party':'third-party code','.github':'GitHub','wiki':'wiki'}
-
-PRIVATE=[r'/Users/',r'(?<!\w)/home/\w',r'/private/',r'[\w.+-]+@[\w-]+\.\w',r'claude\.ai/',r'\b(ghp|gho|github_pat)_\w',r'\b(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+']
-def private(text):
-    """What of a text must not be public"""
-    more=OUT/'private-words.txt'; return sorted({m[0] for p in PRIVATE+(more.read_text().split('\n') if more.exists() else []) if p for m in re.finditer(p,text)})
 
 LAYERS=json.loads((HERE/'layers.json').read_text())
 def layers(program,rules):
@@ -57,7 +48,7 @@ def changes(rev,progs,tree):
         head,*rest=c.strip().split('\n'); h,when,title=head.split('\x02'); add=cut=0; where=collections.Counter()
         for l in filter(None,rest):
             a,d,f=l.split('\t'); f=re.sub(r'\{.*? => (.*?)\}',r'\1',f).replace('//','/').split(' => ')[-1]; a,d=(int(x) if x.isdigit() else 0 for x in (a,d)); add+=a; cut+=d; where[module(f,named)]+=a+d
-        out.append([h,when,'(title only on GitHub)' if private(title) else title,add,cut,[m for m,_ in where.most_common()]])
+        out.append([h,when,'(title only on GitHub)' if found(title) else title,add,cut,[m for m,_ in where.most_common()]])
     return out
 
 def rules(tree):
@@ -89,10 +80,14 @@ def first_sentence(text):
     t=' '.join(re.sub(r'(?m)^\s*(?://+|\*+|#+) ?','',m[1] or m[2] or m[3]).split()); t=re.split(r'(?<=[a-z0-9)])[.;] ',t+' ')[0].strip().rstrip('.')
     return t if len(t)<=170 else t[:167].rsplit(' ',1)[0]+' ...'
 
+def says(path):
+    text=first_sentence(path.read_text(errors='replace')) if path.exists() else ''
+    return '' if found(text) else text
+
 TITLES={'runtime':('Game process','runtime/{m}, C'),'launcher':('Launcher','app/src/main/java/dev/nxnative/android/{m}, Java (part of prepare: app/src/ondevice)'),'prepare':('Preparation','prepare/{m}, Python')}
 def for_agents(tree,progs,rev,when,rules_text,well):
     out=['# Asterwake code map for agents',f'main {rev[:9]}, {when}. Made from the code by tools/map whenever main changes: do not edit. Paths are in the checkout; read them there or with `git show {rev[:9]}:<path>`.','',
-         '**To place a change:** find the module by its task below, work in it, use only what it may use. **To find a file:** `grep -i <word> map-files.txt` beside this file (module, path, lines, longest function, what it says it is for). **Before the commit:** `./check quick`.','']
+         '**To place a change:** find the module by its task below, work in it, use only what it may use. **To find a file:** `grep -i <word> map-files.txt` (https://link-248.github.io/asterwake/map-files.txt: module, path, lines, longest function, what it says it is for). **Before the commit:** `./check quick`.','']
     lines=[]
     for p in ('launcher','prepare','runtime'):
         d=progs[p]; out+=[f'## {TITLES[p][0]} ({TITLES[p][1].replace("{m}","<module>")})',f'Top may use what is below. Wrong links now: {d["wrong"]}.','']
@@ -101,7 +96,7 @@ def for_agents(tree,progs,rev,when,rules_text,well):
             out.append(f'- **{m}**: {d["about"][m]}. {len(d["files"][m])} files, {d["lines"][m]} lines. May use: {", ".join(d["uses"][m]) or "nothing"}. Used by: {", ".join(by) or "nothing"}.')
             known={f[0]:f for f in d['files'][m]}
             if p=='runtime': known|={q:[q,x.read_text(errors='replace').count('\n'),0] for x in (tree/'runtime'/m).glob('*') if x.suffix in ('.h','.inc','.S') for q in [x.relative_to(tree).as_posix()]}
-            lines+=[f'{p} {m}\t{q}\t{n}\t{f or "-"}\t{first_sentence((tree/q).read_text(errors="replace")) if (tree/q).exists() else ""}' for q,n,f in sorted(known.values())]
+            lines+=[f'{p} {m}\t{q}\t{n}\t{f or "-"}\t{says(tree/q)}' for q,n,f in sorted(known.values())]
         out.append('')
     out+=['## Rules for every change (docs/architecture.md)','',*(f'{i}. '+html.unescape(re.sub(r'</?code>','`',re.sub(r'</?b>','**',r))) for i,r in enumerate(rules_text,1)),'']
     at=lambda x: f'{x[0]} ({x[1]})'
@@ -121,45 +116,16 @@ def make(rev):
             return compiled
         android_objects.compile_host=once
         template=path_of_a_game(template,tree,f'{URL}/blob/{rev}')
-        progs=programs(tree,arch,sizes); now={}; well=health.health(REPO,rev,OUT/'history.json',tree,sizes,compiled,android_objects.tool,arch.launcher_links(tree)[0],arch.prepare_links(tree)[0],{f[0]:m for p in progs.values() for m,v in p['files'].items() for f in v}); now.update(ship=well['now']['lines'],big=well['now']['files'],**{k:well['now'][k] for k in ('largest','functions','tests','repeated','profiles','lint')},single=len(arch.single_games(tree))); now['switches']=(tree/'docs/env_switches.tsv').read_text().count('\nDM_')
+        progs=programs(tree,arch,sizes); now={}; well=health.health(REPO,rev,ARGS.history or OUT.parent/'map-history.json',tree,sizes,compiled,android_objects.tool,arch.launcher_links(tree)[0],arch.prepare_links(tree)[0],{f[0]:m for p in progs.values() for m,v in p['files'].items() for f in v}); now.update(ship=well['now']['lines'],big=well['now']['files'],**{k:well['now'][k] for k in ('largest','functions','tests','repeated','profiles','lint')},single=len(arch.single_games(tree))); now['switches']=(tree/'docs/env_switches.tsv').read_text().count('\nDM_')
         same=collections.defaultdict(list)
         for p in progs.values():
             for f in (f for v in p['files'].values() for f in v): same[f[0].split('/')[-1]].append(f[1])
         text=rules(tree); log=changes(rev,progs,tree); data=dict(programs=progs,now=now,start=START,rules=text,changes=log,health=well,big=[[q.split('/')[-1],n,max(same.get(q.split('/')[-1],[0]))] for q,n in START['big']],commit=rev,made=datetime.datetime.now(datetime.timezone.utc).isoformat())
         for_agents(tree,progs,rev,log[0][1],text,well)
-    new=OUT/'map_new.html'; new.write_text(template.replace('/*DATA*/null',json.dumps(data,ensure_ascii=False).replace('</','<\\/')))
+    page=OUT/'index.html'; page.write_text(template.replace('/*DATA*/null',json.dumps(data,ensure_ascii=False).replace('</','<\\/')))
     import check_page
-    if not check_page.check(new): raise SystemExit('the new page did not pass check_page.py; it is in map_new.html beside the old one')
-    new.replace(PAGE); (OUT/'map-now.js').write_text(f'window.MAP_NOW={json.dumps(data["made"])}')   # an open page looks at this once a minute
+    if not check_page.check(page): raise SystemExit('the page did not pass check_page.py')
+    (OUT/'map-now.js').write_text(f'window.MAP_NOW={json.dumps(data["made"])}')   # an open page looks at this once a minute
     return {p:f"{v['wrong']} wrong of {v['total']}" for p,v in progs.items()}
 
-def publish(rev):
-    """The page as the only commit of gh-pages: it is made again each time, so its history would only fill the repository"""
-    if found:=private(PAGE.read_text()): raise SystemExit('not published, private text on the page: '+', '.join(found))
-    with tempfile.TemporaryDirectory() as t:
-        run=lambda *a,**how: sp.run(['git','-C',t,*a],check=True,timeout=120,env=dict(os.environ,GIT_TERMINAL_PROMPT='0'),**how)
-        run('init','-q','-b','gh-pages'); (Path(t)/'.nojekyll').touch()
-        for name,file in (('index.html',PAGE),('map-now.js',OUT/'map-now.js')): (Path(t)/name).write_bytes(file.read_bytes())
-        for k in ('user.name','user.email'): run('config',k,git('config',k).strip())
-        run('add','-A'); run('commit','-q','-m',f'docs: code map of main {rev[:9]}')
-        for wait in (5,20,60,0):
-            try: return run('push','-q','-f',URL+'.git','gh-pages')
-            except (sp.CalledProcessError,sp.TimeoutExpired):
-                if not wait: raise
-                time.sleep(wait)
-
-def main():
-    lock=open(OUT/'.live.lock','w'); fcntl.flock(lock,fcntl.LOCK_EX); say=lambda *a: print(datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),*a,flush=True)
-    sp.run(['git','-C',str(REPO),'fetch','-q','origin','main'],env=dict(os.environ,GIT_TERMINAL_PROMPT='0'),timeout=120)
-    rev=git('rev-parse','origin/main').strip(); key=[rev,*(hashlib.sha256((HERE/f).read_bytes()).hexdigest()[:12] for f in ('make.py','health.py','page.html','layers.json')),ARGS.publish]
-    if not ARGS.force and STATE.exists() and json.loads(STATE.read_text())==key and PAGE.exists(): return
-    try:
-        say(rev[:9],make(rev))
-        if ARGS.publish: publish(rev); say(rev[:9],'published')
-        STATE.write_text(json.dumps(key))
-    except BaseException as e:   # the old page stays and says that it is old
-        say(rev[:9],'FAILED',e)
-        if PAGE.exists():
-            old=re.sub(r'<p id="old".*?</p>','',PAGE.read_text()); PAGE.write_text(old.replace('<main>',f'<main><p id="old" class="old"><b>This map is not up to date.</b> Main is at {rev[:9]}, and making the map again failed: {html.escape(str(e))[:300]}</p>',1))
-        raise
-if __name__=='__main__': main()
+if __name__=='__main__': OUT.mkdir(parents=True,exist_ok=True); print(make(git('rev-parse','HEAD').strip()))

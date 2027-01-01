@@ -1,9 +1,9 @@
 """check_page.py [page]: opens the map page in Chrome without a window, at phone, tablet and desktop width, compares the drawn modules and links with the data and selects every module.
-Ends with an error if the page's script stops, a map or a table is empty, or a number is missing. make.py runs it, and only a page that passes takes the place of the old one."""
-import os,re,subprocess as sp,sys,tempfile
+Ends with an error if the page's script stops, a map or a table is empty, or a number is missing. make.py runs it, and only a page that passes is published."""
+import re,shutil,subprocess as sp,sys,tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-CHROME=os.environ.get('CHROME','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+CHROME=shutil.which('google-chrome') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 WALK='''<script>
 window.onerror=(m,s,l,c)=>{document.documentElement.dataset.error=m+' ('+l+':'+c+')'};
 addEventListener('load',()=>{const bad=[];let seen=0;
@@ -41,4 +41,4 @@ def look(t,w):
 def check(page):
     with tempfile.TemporaryDirectory() as t, ThreadPoolExecutor() as pool:
         (Path(t)/'page.html').write_text(Path(page).read_text().replace('<body>','<body>'+WALK,1)); return all(list(pool.map(lambda w: look(t,w),(360,390,720,1280))))
-if __name__=='__main__': sys.exit(not check((sys.argv+['asterwake-map.html'])[1]))
+if __name__=='__main__': sys.exit(not check((sys.argv+['index.html'])[1]))

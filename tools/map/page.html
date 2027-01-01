@@ -43,7 +43,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td:fi
 <h1>Asterwake: live code map and health</h1>
 <p id="asof"></p>
 <p id="live" role="status" hidden></p>
-<nav><a href="#maps">Before and now</a><a href="#health">Code health</a><a href="#large">Largest files</a><a href="#changes">Latest changes</a><a href="#rules">Rules</a><a href="#flow">From file to picture</a><a href="#state">All numbers</a><a href="#how">How it is made</a></nav>
+<nav><a href="#maps">Before and now</a><a href="#health">Code health</a><a href="#large">Largest files</a><a href="#changes">Latest changes</a><a href="#rules">Rules</a><a href="#flow">From file to picture</a><a href="#state">All numbers</a><a href="#how">How it is made</a><a href="map.md">For agents</a></nav>
 <div class="tiles" id="tiles"></div>
 <h2 id="maps">Before and now</h2>
 <p>Each program in layers. A module may use those below it and beside it, never one above. Red links go the wrong way. Tap a module to see what it does, all its links, and its files on GitHub.</p>
@@ -97,7 +97,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td:fi
 <h2 id="state">All numbers</h2>
 <div class="wrap"><table id="nums"></table></div>
 <h2 id="how">How this page is made</h2>
-<p><b>Measured, from the commit named at the top:</b> modules, links, files, sizes, repeated code, shared variables, accepted exceptions, trends and changes. A script makes the page again after every push to main. The C links come from the compiled game process, the others from the source.</p>
+<p><b>Measured, from the commit named at the top:</b> modules, links, files, sizes, repeated code, shared variables, accepted exceptions, trends and changes. A GitHub Action makes the page again after every push to main. The C links come from the compiled game process, the others from the source.</p>
 <p><b>Asked from GitHub when you open the page:</b> whether main has moved on, and how the automatic checks and tests of this commit ended. "Could not run" means that the job got no machine before GitHub ended it, so it says nothing about the code. GitHub's tests run without games or a phone, so they say nothing about speed or pictures in a game.</p>
 <p><b>Judged by hand:</b> which modules exist, what each is for and what it may use (<code id="modsrc"></code>), the limits of 800 and 60 lines, the names and layers in the drawing, the picture from before the refactoring, and the description of a game's way from file to picture.</p>
 </main>
