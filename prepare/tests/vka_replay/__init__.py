@@ -33,6 +33,8 @@ def _build_dir():
 def _compile(name, sources, tsan=False):
     out = _build_dir()
     exe = out / (name + ("-tsan" if tsan else ""))
+    # The skip report uses the private history ring in vka_ctl.c directly.
+    ctl = [VKA / "vka_ctl.c"] if name != "skips" else []
     built = subprocess.run([
         "clang", "-std=gnu11", "-O1", "-Werror", "-fsanitize=thread" if tsan else "-fsanitize=address,undefined",
         "-fno-sanitize-recover=all", "-ffunction-sections", "-fdata-sections", "-pthread",
@@ -41,7 +43,7 @@ def _compile(name, sources, tsan=False):
         "-I", REPO / 'runtime/base', "-I", HERE, "-I", out,
         "-I", VKA, "-I", REPO / 'runtime/nvn', "-I", REPO / 'runtime/gpu',
         "-I", REPO / "third_party/vulkan-headers/include", "-I", REPO / 'runtime', "-I", REPO,
-        HERE / (name + ".c"), VKA / "vka_ctl.c", *sources, "-lm", "-o", exe,
+        HERE / (name + ".c"), *ctl, *sources, "-lm", "-o", exe,
     ])
     return None if built.returncode else exe   # (remembered too: a broken build is not tried again by every test)
 

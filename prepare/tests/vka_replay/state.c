@@ -1,5 +1,11 @@
 #include "fixture.h"
+static int errors, refused;
+#undef VRED_ONCE
+#define VRED_ONCE(...) ((void)++errors)
 #include "vulkan/vka_draw.c"
+#include "hle_nvn_parts.h"
+#undef ONCE_LOG
+#define ONCE_LOG(...) ((void)++refused)
 #include "hle_nvncmd.c"
 #include "state_host.inc"
 
@@ -34,12 +40,20 @@ static void replay(int base, int texture, int sampler) {
 }
 
 #include "programs.inc"
+#include "gates.inc"
 
 int main(int argc, char **argv) {
     if (argc > 1) {
         if (!strcmp(argv[1], "vertex")) return vertex();
         if (!strcmp(argv[1], "programs")) programs();
         else if (!strcmp(argv[1], "invalid")) invalid_stage();
+        else if (!strcmp(argv[1], "scissor")) scissor();
+        else if (!strcmp(argv[1], "widths")) widths();
+        else if (!strcmp(argv[1], "rates")) rates();
+        else if (!strcmp(argv[1], "ranges")) ranges();
+        else if (!strcmp(argv[1], "handles")) handles();
+        else if (!strcmp(argv[1], "sampler")) sampler();
+        else if (!strcmp(argv[1], "uniform")) uniform();
         else abort();
         return 0;
     }

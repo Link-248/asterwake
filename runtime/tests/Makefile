@@ -152,6 +152,7 @@ run: $(B)/t_android_share $(B)/t_android_used $(B)/t_oodle_stream $(B)/t_languag
 	$(B)/t_android_pckeep
 	$(B)/t_android_reskeep
 	$(B)/t_android_deaddraw
+	$(B)/t_android_draw_rules
 	$(B)/t_memload
 	$(B)/t_android_lateblend
 	$(B)/t_android_buildset
@@ -822,6 +823,10 @@ $(B)/t_android_lateblend: t_android_lateblend.c $(VKA)/vka_lateblend.h $(VKA)/vk
 run: $(B)/t_memload
 $(B)/t_memload: t_memload.c ../base/plat_load.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -o $@ t_memload.c
+run: $(B)/t_android_draw_rules
+$(B)/t_android_draw_rules: t_android_draw_rules.c $(VKA)/vka_draw_rules.h $(VKA)/vka_mesh_rules.h $(VKA)/vka_draw_parts.h $(VKA)/vka.h $(GAME_H) | $(B)
+	$(CLANG) $(GINC) -I../base -I../gpu -I../../prepare/tests/vka_replay -I../../third_party/vulkan-headers/include -O1 -g -fsanitize=address,undefined -o $@ $<
+
 run: $(B)/t_android_deaddraw
 $(B)/t_android_deaddraw: t_android_deaddraw.c $(VKA)/vka_deaddraw.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_deaddraw.c

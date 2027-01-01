@@ -58,7 +58,6 @@ ruff	prepare/tests/test_pack_android_nro.py	PLW0108	2	Lambda may be unnecessary;
 ruff	prepare/tests/test_split_targeted.py	PIE808	1	Unnecessary `start` argument in `range`
 ruff	prepare/tests/test_uepak_lslg_nvn2.py	PLW0127	1	Self-assignment of variable `uepak`
 ruff	prepare/tests/test_vk_gmem_direct.py	F811	1	Redefinition of unused `prepare` from line 23: `prepare` redefined here
-ruff	prepare/tests/test_vka_render_gates.py	F841	1	Local variable `draw` is assigned to but never used
 ruff	tools/advanced_fix.py	B023	1	Function definition does not bind loop variable `k`
 ruff	tools/advanced_fix.py	B023	1	Function definition does not bind loop variable `n`
 ruff	tools/advanced_switches.py	B023	1	Function definition does not bind loop variable `n`

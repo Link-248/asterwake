@@ -23,7 +23,6 @@ app/tests/test_android_touch_hidden.py
 app/tests/test_android_update_install.py
 app/tests/test_console_defaults.py
 app/tests/test_shader_library.py
-prepare/tests/test_vka_render_gates.py
 runtime/tests/test_android_cache_loss.py
 runtime/tests/test_android_join.py
 runtime/tests/test_android_mlfg.py

@@ -206,7 +206,7 @@ runtime/vulkan/vka_draw.c vka_state_op 162  # one switch dispatches recorded sta
 runtime/vulkan/vka_drawbind.c 1741  # an unplaced pool is placed at the first draw that misses it
 runtime/vulkan/vka_drawbind.c __attribute__ 159
 runtime/vulkan/vka_drawbind.c geometry_gather 75
-runtime/vulkan/vka_drawmesh.c vka_memu_batch 134
+runtime/vulkan/vka_drawmesh.c vka_memu_batch 131
 runtime/vulkan/vka_enc.c run 70
 runtime/vulkan/vka_exec.c 1449
 runtime/vulkan/vka_exec.c dlss_eval 138
