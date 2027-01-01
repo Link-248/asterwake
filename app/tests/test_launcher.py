@@ -68,3 +68,15 @@ class Launcher(unittest.TestCase):
             if 'boot_hold_title' in names:
                 for key in ('step_recorded', 'step_compute', 'finishing', 'start_now'):
                     self.assertIn('boot_hold_' + key, names, file)
+
+    def test_option_descriptions_for_players(self):   # game.tsv option rows: plain sentences for the player, no developer wording
+        rows = [l.split('\t') for p in sorted((HERE.parents[1] / 'titles').glob('*/game.tsv')) for l in p.read_text(encoding='utf-8').splitlines() if l.startswith('option\t')]
+        self.assertGreater(len(rows), 2)
+        for r in rows:
+            d = r[3]
+            self.assertGreater(len(d), 40, r[2]); self.assertLess(len(d), 260, r[2])
+            for word in ('guest memory', 'allocation', 'update step', 'capped at', ';', '|'): self.assertNotIn(word, d, f'{r[2]}: {word}')
+
+    def test_texture_default(self):
+        for game in (HERE.parents[1] / 'titles').glob('*/game.tsv'):
+            self.assertNotRegex(game.read_text(encoding='utf-8'), r'(?m)^tex_soft\s+on', game)

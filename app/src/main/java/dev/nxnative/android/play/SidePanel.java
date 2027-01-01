@@ -19,6 +19,7 @@ import dev.nxnative.android.settings.Lsfg;
 import dev.nxnative.android.settings.PadPanel;
 import dev.nxnative.android.settings.PanelLook;
 import dev.nxnative.android.settings.PictureFit;
+import dev.nxnative.android.settings.FrameLimit;
 import dev.nxnative.android.settings.Prefs;
 import dev.nxnative.android.settings.Setting;
 import dev.nxnative.android.settings.Recommend;
@@ -733,28 +734,18 @@ public final class SidePanel extends FrameLayout {
 
         head(Tx.s(R.string.common_frame_rate_cap));   // the game's own frame rate; frame generation (below, its own heading) adds frames on top
         caps = new RadioGroup(act);
-        if (GameEnv.measuredRun || Prefs.limited(game()) || Prefs.ownRateCaps(act, game())) {   // a frame limit, no locking (Prefs.PACE_CAPS); for a game the host found no limiter for, experimental
-            int cur = Prefs.paceCap(act, game());
-            int[] list = GameEnv.measuredRun ? Prefs.PACE_CAPS : Prefs.paceCaps(act, game());
+        String limitGame = game();
+        if (FrameLimit.usesLimit(act, limitGame, GameEnv.measuredRun)) {   // a frame limit, no locking (Prefs.PACE_CAPS); for a game the host found no limiter for, experimental
+            int cur = Prefs.paceCap(act, limitGame);
+            int[] list = FrameLimit.rates(act, limitGame, GameEnv.measuredRun);
             for (int i = 0; i < list.length; i++) {
                 RadioButton b = new RadioButton(act);
-                b.setId(3000 + i); b.setText(Prefs.paceLabel(game(), list[i]));
+                b.setId(3000 + i); b.setText(Prefs.paceLabel(limitGame, list[i]));
                 if (list[i] == cur) b.setChecked(true);
                 caps.addView(b);
             }
             caps.setOnCheckedChangeListener((g, id) -> {
-                int v = list[id - 3000];
-                if (GameEnv.measuredRun && v == 0) v = 60;   // PACE_CAPS labels 0 as 60. Saving 0 here would restore the game's own rate on restart.
-                if (Prefs.fpsProfile(game())) {
-                    Prefs.fpsCap(act, game(), v);
-                    // A choice saved since launch may be waiting for a restart. Only an installed plan holds a limit.
-                    String[] status = Native.fpsCapStatus().split(" ");
-                    if (status.length > 3 && Integer.parseInt(status[3]) > 0) Native.fpsLimitSet(v);
-                    refresh();
-                    return;
-                }
-                Prefs.fpsCap(act, game(), v == 0 && Prefs.ownRateCaps(act, game()) ? null : v);   // 60 on a game that picks its own rate: back to its own (Game settings' 60 fps raises a game's own 30)
-                Native.fpsLimitSet(v > 0 ? v : Prefs.paced(game()) || GameEnv.hostPacedRun ? 60 : 0);   // 60 fps: a paced game's fastest rate; for another, no limit (the game's own interval). Raising a game's own 30 takes a restart (Prefs.hostCapped)
+                FrameLimit.select(act, game(), list[id - 3000], GameEnv.measuredRun, GameEnv.hostPacedRun);
                 refresh();
             });
         } else {
@@ -1323,12 +1314,13 @@ public final class SidePanel extends FrameLayout {
         }
         String[] f = Native.fpsCapStatus().split(" ");
         int cap = Integer.parseInt(f[0]), rates = Integer.parseInt(f[1]), now = Integer.parseInt(f[2]);
-        if (GameEnv.measuredRun || Prefs.limited(game()) || Prefs.ownRateCaps(act, game())) {   // the frame limiter's caps are always available
+        String limitGame = game();
+        if (FrameLimit.usesLimit(act, limitGame, GameEnv.measuredRun)) {   // the frame limiter's caps are always available
             // The overlay shows the frame rate, the cap is checked above; one line only when the limit holds another rate: a game whose frame step moves in whole
             // vsyncs (hle_fpslock.c dm_fps_limit_step) runs 45 and 40 at 30, at full speed
-            int chosen = Prefs.paceCap(act, game()), held = f.length > 3 ? Integer.parseInt(f[3]) : 0;
+            int chosen = Prefs.paceCap(act, limitGame), held = f.length > 3 ? Integer.parseInt(f[3]) : 0;
             boolean other = now > 0 && chosen > 0 && held > 0 && 60 % chosen != 0 && held < chosen;
-            boolean pending = chosen > 0 && held == 0 && Prefs.fpsProfile(game()) && Setting.FPS_CAP.own(act, game());
+            boolean pending = FrameLimit.pending(act, limitGame, chosen, held);
             fpsNow.setVisibility(pending || other ? VISIBLE : GONE);
             if (pending) fpsNow.setText(Tx.s(R.string.game_applies_at_the_next_start_3));
             else if (other) fpsNow.setText(Tx.s(R.string.game_whole_frames, chosen, held));

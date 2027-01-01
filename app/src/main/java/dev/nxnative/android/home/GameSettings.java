@@ -35,6 +35,7 @@ import dev.nxnative.android.settings.GameLanguage;
 import dev.nxnative.android.settings.GameUpscaler;
 import dev.nxnative.android.settings.GpuDriver;
 import dev.nxnative.android.settings.Languages;
+import dev.nxnative.android.settings.FrameLimit;
 import dev.nxnative.android.settings.Prefs;
 import dev.nxnative.android.settings.Setting;
 import dev.nxnative.android.settings.Readiness;
@@ -1266,7 +1267,7 @@ public final class GameSettings {
 
     private static void cap(MainActivity a, Game g, Runnable done) {
         boolean own60 = Prefs.has60(g.titleId) && Prefs.fpsCap(a) < 0;   // its default is 60 fps (VersionExtras.fps60)
-        if (Prefs.limited(g.titleId) || Prefs.ownRateCaps(a, g.titleId)) {   // a frame limit, no locking (Prefs.PACE_CAPS); default: the game's own rate for a game the host found no limiter for
+        if (FrameLimit.usesLimit(a, g.titleId, false)) {   // a frame limit, no locking (Prefs.PACE_CAPS); default: the game's own rate for a game the host found no limiter for
             int[] list = Prefs.paceCaps(a, g.titleId);
             boolean timing = Prefs.fpsProfile(g.titleId);
             String[] labels = new String[list.length + (timing ? 2 : 1)];
@@ -1279,13 +1280,12 @@ public final class GameSettings {
             if (timing) labels[labels.length - 1] = Tx.s(R.string.game_the_game_s_own);
             for (int k = 0; k < list.length; k++) { labels[k + 1] = Prefs.paceLabel(g.titleId, list[k]); if (Setting.FPS_CAP.own(a, g.titleId) && list[k] == cur) checked = k + 1; }
             new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.common_frame_rate_cap), g.name)).setSingleChoiceItems(labels, checked, (x, w) -> {
-                Prefs.fpsCap(a, g.titleId, w == 0 ? null : timing && w == labels.length - 1 ? -1 : list[w - 1]);
+                Prefs.fpsCap(a, g.titleId, FrameLimit.choice(w, timing, list));
                 x.dismiss(); done.run();
             }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
             return;
         }
-        int[] caps = Prefs.fpsCaps(g.titleId);
-        int n = caps.length;
+        int[] caps = Prefs.fpsCaps(g.titleId); int n = caps.length;
         String[] labels = new String[n + 2];
         Integer rc = Prefs.recCap(a, g.titleId);
         labels[0] = firstLabel(rc != null ? SettingsPage.capLabel(rc) : null, SettingsPage.capLabel(own60 ? 60 : Prefs.fpsCap(a)));

@@ -38,9 +38,9 @@ app/src/main/java/dev/nxnative/android/library/StorageScan.java scan 84
 app/src/main/java/dev/nxnative/android/play/GameEnv.java settingsEnv 109  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/LowerStats.java LowerStats 76
 app/src/main/java/dev/nxnative/android/play/Overlay.java tick 64
-app/src/main/java/dev/nxnative/android/play/SidePanel.java 1356  # its size on 2026-12-30, when the limits became exact
+app/src/main/java/dev/nxnative/android/play/SidePanel.java 1348  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/SidePanel.java SidePanel 61
-app/src/main/java/dev/nxnative/android/play/SidePanel.java build 113  # its size on 2026-12-30, when the limits became exact
+app/src/main/java/dev/nxnative/android/play/SidePanel.java build 103  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/SidePanel.java resolutionRow 85
 app/src/main/java/dev/nxnative/android/play/TextInput.java show 81
 app/src/main/java/dev/nxnative/android/play/TouchControls.java layout 71
