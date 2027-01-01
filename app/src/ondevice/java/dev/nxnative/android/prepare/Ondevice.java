@@ -1499,7 +1499,7 @@ public final class Ondevice {
             detail.setVisibility(notIncluded != null || outdated ? View.GONE : View.VISIBLE);
             why.set(failed || notIncluded != null ? job.errorDetail() : "");
             report.setVisibility(Reports.enabled() && !"done".equals(st) ? View.VISIBLE : View.GONE);
-            boolean running = pausable(job, alive);
+            boolean running = PreparationActions.pausable(job, alive);
             boolean noFix = notIncluded != null || failed && PrepareText.FIX_NONE.equals(job.fix());   // nothing in this app can make it work: no Retry that cannot succeed
             boolean broken = failed && !alive && job.brokenApk(Job.installed(a));   // this app build cannot do it: no Retry until another install; an older pack may still play
             go.setText(running ? Tx.s(R.string.prepare_pause) : outdated ? Tx.s(R.string.settings_update) : "done".equals(st) && !job.apkChanged() ? Tx.s(R.string.common_prepare_again) : failed ? Tx.s(R.string.prepare_retry) : "pending".equals(st) ? Tx.s(R.string.prepare_start) : Tx.s(R.string.prepare_resume));
@@ -1569,7 +1569,7 @@ public final class Ondevice {
 
         /** Finish without the shader set: the job goes on with its pack step, packing with no library (Job.codeOnly); the game then builds its shaders as it plays */
         void skipShaders(Job j) {
-            if (!current(j) || !canSkip(j) || !idle(j)) return;
+            if (!current(j) || !canSkip(j) || !PreparationActions.idle(a, j)) return;
             if (a.needAccess(j.dump())) return;
             try {
                 j.codeOnly(true);
@@ -1695,7 +1695,7 @@ public final class Ondevice {
             wantShaders = false;
             if (a.backToOriginal(dump, !card)) return;
             if (a.needAccess(dump)) return;
-            if (resume != null && !acceptTap(resume)) return;
+            if (resume != null && !actions.accept(resume, SystemClock.elapsedRealtime())) return;
             userAsked = !card && resume == null;
             if (card) lining.add(dump.getPath());
             else android.widget.Toast.makeText(a, Tx.s(R.string.home_checking_name, dump.getName()), android.widget.Toast.LENGTH_SHORT).show();
@@ -2072,25 +2072,11 @@ public final class Ondevice {
                     .setIdentifier(PackService.identifier(job)).putExtra(PackService.EXTRA_JOB, job.file.getPath()));
         }
 
-        private Job tapped;
-        private long tappedAt;
-
-        /** A second tap can arrive before the service replies or just as Resume changes to Pause. */
-        private boolean acceptTap(Job j) {
-            long now = SystemClock.elapsedRealtime();
-            if (tapped != null && j.sameRequest(tapped) && now - tappedAt < 500) return false;
-            tapped = j;
-            tappedAt = now;
-            return true;
-        }
-
-        private static boolean pausable(Job j, boolean alive) {
-            return alive && ("running".equals(j.state()) || "paused".equals(j.state()) && !"user".equals(j.reason()) && !"timeout".equals(j.reason()) && !"storage".equals(j.reason()));
-        }
+        private final PreparationActions actions = new PreparationActions();
 
         void goOrPause() {
-            if (job == null || !acceptTap(job)) return;
-            if (pausable(job, alive())) { pauseJob("launcher"); return; }
+            if (job == null || !actions.accept(job, SystemClock.elapsedRealtime())) return;
+            if (PreparationActions.pausable(job, alive())) { pauseJob("launcher"); return; }
             String missing = Profile.missing(job.titleId(), job.name());
             if (missing != null) { a.error(missing); return; }   // the button is hidden then; a click queued before it was is answered the same way
             if (a.needAccess(job.dump())) return;
@@ -2153,15 +2139,6 @@ public final class Ondevice {
             d[0] = Ui.sheet(a, Tx.s(R.string.prepare_preparing_name, j.name()), box).setPositiveButton(Tx.s(R.string.common_done), null).show();
         }
 
-        private boolean idle(Job j) {
-            String path = j.file.getPath();
-            if (path.equals(PrepareLine.active(a)) || PrepareLine.queued(a).contains(path)) return false;
-            try {
-                Job saved = Job.read(j.file);
-                return j.sameRequest(saved) && j.updated() == saved.updated() && j.state().equals(saved.state()) && j.reason().equals(saved.reason());
-            } catch (IOException | SecurityException e) { return false; }
-        }
-
         private void clearCard(Job j) {
             if (job != null && job.file.equals(j.file) && !job.sameRequest(j)) return;
             if (j.file.equals(Job.remembered(a))) Job.remember(a, null);
@@ -2170,7 +2147,7 @@ public final class Ondevice {
 
         void forget(Job j) {
             Ui.confirmDanger(a, Tx.s(R.string.prepare_forget_this_job_2), Tx.s(R.string.prepare_forget_message, j.dir().toString()), Tx.s(R.string.prepare_forget), () -> {
-                if (current(j) && !alive() && idle(j)) clearCard(j);
+                if (current(j) && !alive() && PreparationActions.idle(a, j)) clearCard(j);
                 else a.error(Tx.s(R.string.prepare_pause_first_to_forget_or));
             });
         }
@@ -2209,13 +2186,13 @@ public final class Ondevice {
                     .append(pk == null ? Tx.s(R.string.prepare_and_the_pack) + j.pack() + ")" : "").append(Tx.s(R.string.prepare_saves_are_never_deleted_here));
             m.append(pk != null ? Tx.s(R.string.prepare_n_nthe_game_will_not) : Tx.s(R.string.prepare_n_na_new_prepare_starts));
             Ui.confirmDanger(a, pk != null ? Tx.s(R.string.prepare_delete_the_prepared_pack) : Tx.s(R.string.prepare_delete_working_files_2), m, Tx.s(R.string.prepare_delete), () -> {
-                if (!current(j) || alive() || !idle(j) || pk != null && !pk.equals(ownPack(j))) {
+                if (!current(j) || alive() || !PreparationActions.idle(a, j) || pk != null && !pk.equals(ownPack(j))) {
                     a.error(Tx.s(R.string.prepare_pause_first_to_forget_or));
                     return;
                 }
                 android.app.AlertDialog wait = new android.app.AlertDialog.Builder(a).setMessage(Tx.s(R.string.prepare_deleting)).setCancelable(false).show();
                 new Thread(() -> {
-                    if (!idle(j)) {
+                    if (!PreparationActions.idle(a, j)) {
                         h.post(() -> { wait.dismiss(); a.error(Tx.s(R.string.prepare_pause_first_to_forget_or)); });
                         return;
                     }

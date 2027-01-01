@@ -60,7 +60,7 @@ app/src/ondevice/java/dev/nxnative/android/PackService.java step 400  # its size
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 177  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
 app/src/ondevice/java/dev/nxnative/android/library/Job.java 1394  # large pools stay unplaced until they are used, and a graphics step that stands still is ended
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
-app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2235  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
+app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2212  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
 platform/android/ondevice/spv_words.c drop 61
 platform/android/ondevice/spv_words.c promote 145
 platform/android/tools/thor-turnip/universal/patches/android/aimapper/u_gralloc_aimapper.c aimapper_get_buffer_basic_info 212

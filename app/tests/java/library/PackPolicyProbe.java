@@ -1,11 +1,11 @@
-package dev.nxnative.android;
+package dev.nxnative.android.library;
 
 /**
  * PackPolicy on the JVM: each argument line "<battery %> <charging 0|1> <thermal status> [<game running 0|1> <only while charging 0|1>]" prints the reason
  * (or "-"), then the readings for headroom 0.5, then whether
  * Android ending the job's process then counts toward the step's failure. Run by app/tests/test_android_packpolicy.py.
  */
-public final class PackPolicyJvmTest {
+public final class PackPolicyProbe {
     public static void main(String[] a) {
         for (String line : a) {
             String[] f = line.split(" ");

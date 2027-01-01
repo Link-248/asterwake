@@ -1,10 +1,10 @@
-package dev.nxnative.android;
+package dev.nxnative.android.library;
 
 import java.io.File;
 import java.util.List;
 
 /** PrepareQueue on the JVM. Run by app/tests/test_android_packpolicy.py */
-public final class PrepareQueueJvmTest {
+public final class PrepareQueueProbe {
     public static void main(String[] a) throws Exception {
         File f = new File(a[0], "queue");
         PrepareQueue.write(f, List.of("/b/job.json", "/ü/job.json"), "/a/job.json");

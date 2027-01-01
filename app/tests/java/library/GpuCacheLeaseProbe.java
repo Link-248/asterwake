@@ -1,11 +1,11 @@
-package dev.nxnative.android;
+package dev.nxnative.android.library;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
 
 /** A real process with its own OS lock owner. The test controls process death and the next acquisition attempt. */
-public final class GpuCacheLeaseJvmTest {
+public final class GpuCacheLeaseProbe {
     public static void main(String[] args) throws Exception {
         String build = args[1].isEmpty() ? null : args[1];
         File base = new File(args[0]), cache = GpuCacheLease.cacheDirectory(base, "0400000000000000", build);

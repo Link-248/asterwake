@@ -5,17 +5,28 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class Context {
-    private final Map<String,SharedPreferences> files = new HashMap<>();
+    private static final Map<File,SharedPreferences> files = new HashMap<>();
+    public final android.os.PowerManager power = new android.os.PowerManager();
+    public final android.app.ActivityManager processes = new android.app.ActivityManager();
+    public android.content.pm.PackageManager getPackageManager() { return new android.content.pm.PackageManager(); }
+    public Context getApplicationContext() { return this; }
+    public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter, int flags) { return null; }
+    public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) { return null; }
+    public void unregisterReceiver(BroadcastReceiver receiver) {}
     public File getExternalFilesDir(String type) { return new File("external"); }
     public File getNoBackupFilesDir() { return getFilesDir(); }
-    public Object getSystemService(String name) { throw new AssertionError(name); }
+    public Object getSystemService(String name) { if ("activity".equals(name)) return processes; throw new AssertionError(name); }
     public String getPackageName() { return "test"; }
-    public <T> T getSystemService(Class<T> type) { throw new AssertionError(type); }
+    public <T> T getSystemService(Class<T> type) {
+        if (type == android.os.PowerManager.class) return type.cast(power);
+        if (type == android.app.NotificationManager.class) return type.cast(new android.app.NotificationManager());
+        if (type == android.app.ActivityManager.class) return type.cast(processes);
+        throw new AssertionError(type); }
     public boolean bindService(Intent i, ServiceConnection connection, int flags) { throw new AssertionError(); }
     public void unbindService(ServiceConnection connection) { throw new AssertionError(); }
     public File getFilesDir() { return new File(".").getAbsoluteFile(); }
     public SharedPreferences getSharedPreferences(String name, int mode) {
-        return files.computeIfAbsent(name, key -> new Preferences());
+        return files.computeIfAbsent(new File(getFilesDir(), "prefs/" + name), Preferences::new);
     }
     public void afterCommit(String name, Runnable listener) {
         ((Preferences) getSharedPreferences(name, 0)).afterCommit = listener;

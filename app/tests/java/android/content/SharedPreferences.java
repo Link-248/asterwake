@@ -1,6 +1,7 @@
 package android.content;
 
 import java.util.*;
+import java.io.*;
 
 public interface SharedPreferences {
     Map<String,?> getAll();
@@ -24,6 +25,13 @@ public interface SharedPreferences {
 class Preferences implements SharedPreferences {
     final Map<String,Object> values = new HashMap<>();
 
+    private final File file;
+    Preferences(File file) {
+        this.file = file;
+        if (file.exists()) try (ObjectInputStream in = new ObjectInputStream(new FileInputStream(file))) {
+            ((Map<?,?>) in.readObject()).forEach((key, v) -> values.put((String) key, v));
+        } catch (Exception e) { throw new AssertionError(e); }
+    }
     public Map<String,?> getAll() { return Map.copyOf(values); }
     public boolean contains(String key) { return values.containsKey(key); }
     public String getString(String key, String fallback) { return (String) values.getOrDefault(key, fallback); }
@@ -41,6 +49,10 @@ class Preferences implements SharedPreferences {
             public Editor remove(String k) { pending.put(k, null); return this; }
             public void apply() {
                 pending.forEach((k, v) -> { if (v == null) values.remove(k); else values.put(k, v); });
+                file.getParentFile().mkdirs();
+                try (ObjectOutputStream out = new ObjectOutputStream(new FileOutputStream(file))) {
+                    out.writeObject(values);
+                } catch (IOException e) { throw new UncheckedIOException(e); }
                 pending.clear();
                 afterCommit.run();
             }
