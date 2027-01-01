@@ -138,8 +138,7 @@ static void pfb_hit(int id, uint64_t frame, uint64_t fence, uint64_t read_frame,
     if (id <= 0 || id >= g_ntreg || (uint32_t)id >= g_ntex_slots) return;
     const treg_ent *e = &g_treg[id];
     if (!e->t.serial || e->img || (e->t.pool && e->pgen && nvn_pool_live(e->t.pool, NULL, NULL) != e->pgen)) return;   // (a storage image's ID is another table; a finalized pool's: null)
-    g_pfb_hits++;
-    if (vka_tex_id_is_buffer(id)) { if (!(g_pfb_st[id] & PFB_NULL) && vka_tbuf_is_direct(id)) return; vka_tbuf_pool_read(id); }   // (its slot names its memory)
+    g_pfb_hits++; if (vka_tex_id_is_buffer(id)) vka_tbuf_pool_read(id);
     smap_ent *se = map_get(e->t.serial); vka_img *im = se ? se->im : NULL;
     if (im && im->ahead_frame && !im->pfb_frame) g_ahead_read++;   // (tex_ahead: one that paid off)
     if (im) { if (im->last_frame < frame) im->last_frame = frame; if (im->last_fence < fence) im->last_fence = fence; if (im->pfb_frame < read_frame) im->pfb_frame = read_frame; }

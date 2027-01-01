@@ -12,7 +12,6 @@ static void *try_alloc(size_t n) { return no_mem ? NULL : malloc(n); }
 #define VRED(...) do { assert(placement != PLACED); reds++; } while (0)
 #include "vulkan/vka_tbuf.c"
 #undef malloc
-VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) { return VK_NULL_HANDLE; }   // (every one a copy here)
 
 enum { MAXH = 64 };
 #define MIB (1ull << 20)

@@ -29,7 +29,7 @@
     X(vkGetDeviceQueue) X(vkDeviceWaitIdle) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkQueueBindSparse) X(vkGetImageSparseMemoryRequirements) \
     X(vkAllocateMemory) X(vkFreeMemory) X(vkMapMemory) X(vkUnmapMemory) X(vkMapMemory2KHR) X(vkUnmapMemory2KHR) X(vkGetMemoryFdKHR) \
     X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) X(vkGetBufferDeviceAddress) \
-    X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements) X(vkGetImageMemoryRequirements2) X(vkGetImageSubresourceLayout) X(vkBindImageMemory) X(vkCreateImageView) X(vkDestroyImageView) \
+    X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements) X(vkGetImageMemoryRequirements2) X(vkBindImageMemory) X(vkCreateImageView) X(vkDestroyImageView) \
     X(vkCreateSampler) X(vkDestroySampler) \
     X(vkCreateCommandPool) X(vkAllocateCommandBuffers) X(vkResetCommandBuffer) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) \
     X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkWaitSemaphores) X(vkGetSemaphoreCounterValue) X(vkSignalSemaphore) \
@@ -690,7 +690,6 @@ void vka_tbuf_wrote(uint64_t addr, uint64_t n);     // GPU work that writes gues
 void vka_tbuf_frame(uint64_t f);                    // frame f begins (vka_exec.c mtl_set_frame): every 60 frames the images of buffer textures unread for 300 go, and the longest unread over a limit
 int vka_tex_id_pending(int id);                     // texture ID id is registered and its image is not made yet (its first use records commands)
 void vka_tbuf_pool_read(int id); int vka_tbuf_pool_id(int k); VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64_t last_read); int vka_tbuf_pool_stale(void); void vka_tbuf_pool_refresh(VkCommandBuffer cb);   // buffer textures shaders read through the texture pool
-int vka_tbuf_is_direct(int id); int vka_tbuf_direct_moved(int *ids, int max);   // buffer textures read as images over guest memory (vka_tbuf_direct.c)
 int vka_tbuf_recopy(void); void vka_tbuf_refresh_force(int id, uint8_t dim, VkCommandBuffer cb);   // DM_VK_TBUF_RECOPY: each dispatch copies again (diagnostic)
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkImageLayout *layout);   // the same on the recording thread, through a memo (DM_VK_TEX_MEMO)
 VkImageView vka_tex_output_view(int id, VkCommandBuffer cb, uint8_t dim, vka_img **out);   // storage image for an emitted draw or dispatch

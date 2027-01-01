@@ -9,10 +9,9 @@
 //     written it since the one before) and again after a GPU write into its memory was recorded since its last copy (vka_tbuf_wrote, from the texture code's write
 //     tracking, vka_tex.c gw_add), so it reads what the work before it wrote
 // Unreal Engine 5 reads its per-object data in vertex shaders this way (Orbitals: the title screen's one plane read zeros and was never drawn, the background stayed black).
-// Most need no copy: vka_tbuf_direct.c makes the image over the guest memory itself, and the copies here are for the ones it cannot take.
 // Through the pool, by a handle the shader has: "Buffer textures read through the pool" below.
 // Not done: a buffer texture bound as a storage image (its writes would have to go back to the memory); it reads and writes nothing (logged)
-#include "vka_tbuf_parts.h"
+#include "vka.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -21,10 +20,11 @@
 uint64_t vka_frame(void); uint64_t vka_rp_fence(void);
 void vka_mem_describe(uint64_t addr, char *out, size_t n);   // (vka_mem.c, diagnostics)
 VkResult vka_imem_bind_kind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, int kind, vka_imem *m);   // (vka_imgmem.c)
-enum { ROW = TBUF_ROW, NVIEW = 4096, NIMG = 4096, NBUCKET = 4096, IDLE = 300 };
+enum { ROW = 16384, NVIEW = 4096, NIMG = 4096, NBUCKET = 4096, IDLE = 300 };
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 
+typedef struct { int id, format; uint64_t addr, bytes; uint32_t elems; vka_fmt f; } tb_t;
 static int tb_of(int id, tb_t *t) {
     if (!vka_tex_id_buffer(id, &t->addr, &t->elems, &t->format) || !t->elems) return 0;
     if (!vka_fmt_of(t->format, &t->f)) return 0;   // (logged by vka_fmt_of)
@@ -246,7 +246,7 @@ int vka_tbuf_pending(int id, uint8_t dim) {
     if (!vka_tex_id_is_buffer(id) || !tbuf_mode() || !tb_of(id, &t)) return 0;
     VkBuffer b; VkDeviceSize o; uint64_t at; vka_buffer_run(t.addr, t.bytes, &b, &o, &at);   // (deferred updates hold the pages' own addresses)
     if (vka_ub_overlaps(at, t.bytes)) return 1;  // make_images checks again after the deferred copies reach the command buffer
-    if (!shape(dim, &is2d) || (is2d && vka_tbuf_direct(&t, NULL))) return 0;
+    if (!shape(dim, &is2d)) return 0;
     pthread_mutex_lock(&g_mu);
     const timg *x = img_find(&t, is2d);
     int p = !x || x->copied_sub != vka_rp_sub() || x->dirty;
@@ -257,7 +257,6 @@ void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) {
     tb_t t; int is2d;
     if (!cb || !tb_of(id, &t)) return;
     if (!shape(dim, &is2d)) { VRED_ONCE("buffer texture ID %d read as an image of shape %#x (not 1D or 2D): not bound", id, dim); return; }
-    if (is2d && vka_tbuf_direct(&t, cb)) return;
     pthread_mutex_lock(&g_mu);
     img_fit(0, 0, vka_frame());   // (a limit lowered live)
     timg *x = img_find(&t, is2d); if (!x) x = img_make(&t, is2d);
@@ -303,10 +302,8 @@ VkImageView vka_tbuf_image_view_format(int id, uint8_t dim, VkFormat *fmt) {
     tb_t t; int is2d;
     if (fmt) *fmt = VK_FORMAT_UNDEFINED;
     if (!shape(dim, &is2d) || !tb_of(id, &t)) return VK_NULL_HANDLE;
-    VkImageView v = is2d ? vka_tbuf_direct(&t, NULL) : VK_NULL_HANDLE;
-    if (v) { if (fmt) *fmt = t.f.view; return v; }
     pthread_mutex_lock(&g_mu);
-    timg *x = img_find(&t, is2d);
+    timg *x = img_find(&t, is2d); VkImageView v = VK_NULL_HANDLE;
     if (x && x->copied_sub) { x->last = vka_frame(); v = x->v; if (fmt) *fmt = t.f.view; }
     pthread_mutex_unlock(&g_mu);
     return v;
@@ -315,8 +312,7 @@ VkImageView vka_tbuf_image_view(int id, uint8_t dim) { return vka_tbuf_image_vie
 
 // ---------- Buffer textures read through the pool ----------
 // A shader that takes a handle from a buffer of the game's (Unreal Engine 5) reads the texture out of the pool's table, which holds images: a buffer texture's slot held the
-// null view and the shader read zeros. Each registered one gets its image over the guest memory now (vka_tbuf_direct.c); the rest of this is for those it cannot take.
-// The shaders report the IDs they read (vka_texpool.c pfb_hit); a buffer texture reported gets its image in the slot, copied from the
+// null view and the shader read zeros. The shaders report the IDs they read (vka_texpool.c pfb_hit); a buffer texture reported gets its image in the slot, copied from the
 // memory again at the start of each submission while it is reported, and before a dispatch or a render pass that reads the pool after a GPU write into the memory was recorded
 // (vka_tbuf_pool_refresh). What a shader reads there is often how many rounds a loop runs (Unreal Engine 5: a list's length, written by the dispatch before in memory another
 // list held last): an old or unfilled copy hangs the GPU, a zero does not. So the slot stays null until every part recorded before the image's first copy is done.
@@ -340,10 +336,9 @@ int vka_tbuf_pool_id(int k) {   // the k-th of them, 0 at the end; an ID registe
 static uint8_t pool_dim(const tb_t *t) { return 1 | (t->f.kind == 1 ? DMSH_VK_DIM_UINT : t->f.kind == 2 ? DMSH_VK_DIM_SINT : 0); }
 // The view for its slot, its content copied in cb; none when no shader read it lately (the slot goes back to the null view before the image goes, IDLE)
 VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64_t last_read) {
-    tb_t t; int live = vka_tex_id_is_buffer(id) && tbuf_mode() && tb_of(id, &t);
-    VkImageView direct = live ? vka_tbuf_direct(&t, cb) : VK_NULL_HANDLE; if (direct) return direct;
     int i = 0; while (i < g_npool_id && g_pool_id[i].id != id) i++;
     if (i == g_npool_id) return VK_NULL_HANDLE;
+    tb_t t; int live = vka_tex_id_is_buffer(id) && tbuf_mode() && tb_of(id, &t);
     if (!live || g_pool_id[i].frame + POOL_IDLE < vka_frame()) { g_pool_id[i] = g_pool_id[--g_npool_id]; return VK_NULL_HANDLE; }
     if (g_pool_sub != vka_rp_sub()) { g_pool_sub = vka_rp_sub(); g_pool_bytes = 0; }
     if (g_pool_bytes + t.bytes > POOL_BYTES) { VRED_ONCE("buffer textures read through the pool: over %llu MiB a submission, ID %d (%llu bytes) reads as zeros", POOL_BYTES >> 20, id, (unsigned long long)t.bytes); return VK_NULL_HANDLE; }

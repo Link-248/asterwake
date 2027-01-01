@@ -718,7 +718,6 @@ void vka_tex_prepare(VkCommandBuffer cb) {
         if (again) af = vka_frame();
         if (again || sc != g_scoped || ve != vep) { g_scoped = sc; vep = ve; memo_flush(); }
     }
-    for (int ids[64], n; (n = vka_tbuf_direct_moved(ids, 64));) while (n--) if (ids[n] < g_ntreg) dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, ids[n]);
     pfb_consume_locked();   // completed pool reads protect their images before either eviction pass
     if (vka_atlas_on() && now_ns() >= g_ao.end) atlas_finish();
     img_drain_blocks(vka_frame(), cb);   // first: its moves' copies come before every upload below, which then write the moved images' new memory

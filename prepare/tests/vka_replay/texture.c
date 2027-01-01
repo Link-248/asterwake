@@ -143,8 +143,6 @@ uint64_t dm_guest_unmapped(uintptr_t addr, size_t len) { return unmapped; }
 static const void *published_range;
 static VkImageView buffer_view;
 VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64_t last_read) { (void)id; (void)cb; (void)prep; (void)last_read; return buffer_view; }
-int vka_tbuf_is_direct(int id) { return 0; }
-int vka_tbuf_direct_moved(int *ids, int max) { return 0; }
 int nvn_flushed(const void *p, uint64_t size) { return flushed || (published_range && p == published_range); }
 static uint64_t finalized, placed = UINT64_MAX, guest_base;
 static int pool_checks, reads;

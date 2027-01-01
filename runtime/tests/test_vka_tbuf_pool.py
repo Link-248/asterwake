@@ -1,5 +1,4 @@
-"""Buffer textures read as images: straight from guest memory (runtime/vulkan/vka_tbuf_direct.c), and as copies through the texture pool (vka_tbuf.c): which get one in their
-slot, for how long, and how much is copied a submission."""
+"""Buffer textures read through the texture pool (runtime/vulkan/vka_tbuf.c): which get an image in their slot, for how long, and how much is copied a submission."""
 import subprocess
 import tempfile
 import unittest
@@ -13,8 +12,6 @@ STUBS = r'''
 #include <stdint.h>
 #include <stdio.h>
 typedef void *VkImageView; typedef void *VkCommandBuffer; typedef struct { int kind; } vka_fmt; typedef struct { int id; uint64_t bytes; vka_fmt f; } tb_t;
-static int direct;
-static VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) { (void)cb; return direct == t->id ? (VkImageView)(uintptr_t)(t->id + 1000) : 0; }
 #define VK_NULL_HANDLE 0
 #define DMSH_VK_DIM_UINT 128
 #define DMSH_VK_DIM_SINT 64
@@ -41,7 +38,6 @@ static void refreshed(int id) { image[id].laid = 1; image[id].dirty = 0; image[i
 int main(void) {
     for (int i = 1; i < 600; i++) { buffer[i] = 1; size[i] = 1 << 10; }
     assert(!vka_tbuf_pool_view(5, 0, sub, 0) && !vka_tbuf_pool_id(0));            // nobody read it: the null view stays
-    direct = 5; assert(vka_tbuf_pool_view(5, 0, sub, 0) == (VkImageView)1005 && !copies); direct = 0;   // over the memory itself: at once, no copy
     vka_tbuf_pool_read(5); vka_tbuf_pool_read(6); vka_tbuf_pool_read(5);
     assert(vka_tbuf_pool_id(0) == 5 && vka_tbuf_pool_id(1) == 6 && !vka_tbuf_pool_id(2));
     assert(vka_tbuf_pool_view(5, 0, sub, 0) == (VkImageView)5 && copies == 1);
@@ -61,95 +57,8 @@ int main(void) {
 }
 '''
 
-DIRECT_STUBS = r'''
-#include <assert.h>
-#include <pthread.h>
-#include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <vulkan/vulkan_core.h>
-#define VKA_ENV(name, value) (value)
-#define VLOGQ(...) ((void)0)
-enum { TBUF_ROW = 16384 };
-typedef struct { VkFormat vk, view; uint32_t bpb; } vka_fmt;
-typedef struct { int id, format; uint64_t addr, bytes; uint32_t elems; vka_fmt f; } tb_t;
-typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; int fd_alias; uint32_t head; VkDeviceSize allocation; uint64_t serial; } seg_t;
-static struct { VkDevice dev; VkPhysicalDevice pd; int driver_id; uint32_t guest_type; } V = {.driver_id = VK_DRIVER_ID_MESA_TURNIP};
-static struct {
-    PFN_vkGetPhysicalDeviceImageFormatProperties vkGetPhysicalDeviceImageFormatProperties; PFN_vkCreateImage vkCreateImage; PFN_vkDestroyImage vkDestroyImage;
-    PFN_vkGetImageMemoryRequirements vkGetImageMemoryRequirements; PFN_vkGetImageSubresourceLayout vkGetImageSubresourceLayout; PFN_vkBindImageMemory vkBindImageMemory;
-    PFN_vkCreateImageView vkCreateImageView; PFN_vkDestroyImageView vkDestroyImageView; PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier; } vk;
-// One pool of 1 MiB at 0x100000, and a virtual pool at 0x9000000 whose pages are at `mapped`
-static seg_t g_sg[1] = {{0x100000, 0x200000, (VkDeviceMemory)7, 0, 0, 0x100000, 1}};
-static pthread_rwlock_t g_rw = PTHREAD_RWLOCK_INITIALIZER; static _Atomic uint32_t vka_seg_gen; static uint64_t pages, mapped = 0x140000;
-static int sg_find(uintptr_t a) { return a >= g_sg[0].lo ? 0 : -1; }
-static uint64_t nvn_sparse_gen(void) { return pages; }
-static uint64_t vka_buffer_run(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o, uint64_t *at) {
-    (void)b; (void)o; if (a >= 0x9000000) a = a - 0x9000000 + mapped;
-    *at = a; return a >= g_sg[0].hi ? 0 : a + n > g_sg[0].hi ? g_sg[0].hi - a : n;
-}
-static uint64_t vka_fence_last(void) { return 7; }
-static uintptr_t made; static int changes, live, nafter, tries; static VkDeviceSize bound; static VkImageCreateInfo info; static VkFormat viewed;
-static struct { void (*fn)(void *); void *arg; } after[64];
-static void vka_after(uint64_t f, void (*fn)(void *), void *arg) { assert(f == 8 && nafter < 64); after[nafter].fn = fn; after[nafter++].arg = arg; }
-static void gpu_done(void) { for (int i = 0; i < nafter; i++) after[i].fn(after[i].arg); nafter = 0; }
-static void barrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb,
-                    const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {
-    assert(cb && ni == 1 && i->image && i->oldLayout == VK_IMAGE_LAYOUT_PREINITIALIZED && i->newLayout == VK_IMAGE_LAYOUT_GENERAL); changes++; }
-static VkResult props(VkPhysicalDevice d, VkFormat f, VkImageType t, VkImageTiling l, VkImageUsageFlags u, VkImageCreateFlags c, VkImageFormatProperties *p) {
-    assert(l == VK_IMAGE_TILING_LINEAR); *p = (VkImageFormatProperties){.maxExtent = {16384, 16384, 1}}; return VK_SUCCESS; }
-static VkResult create(VkDevice d, const VkImageCreateInfo *c, const VkAllocationCallbacks *a, VkImage *o) { info = *c; live++; tries++; *o = (VkImage)++made; return VK_SUCCESS; }
-static void destroy(VkDevice d, VkImage i, const VkAllocationCallbacks *a) { live--; }
-static void needs(VkDevice d, VkImage i, VkMemoryRequirements *r) { *r = (VkMemoryRequirements){info.extent.width * 16ull, 64, 1}; }
-static void layout(VkDevice d, VkImage i, const VkImageSubresource *s, VkSubresourceLayout *l) { *l = (VkSubresourceLayout){.rowPitch = info.extent.width * 4ull}; }
-static VkResult bind(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize o) { assert(m == (VkDeviceMemory)7); bound = o; return VK_SUCCESS; }
-static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *c, const VkAllocationCallbacks *a, VkImageView *o) { viewed = c->format; *o = (VkImageView)c->image; return VK_SUCCESS; }
-static void destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks *a) {}
-'''
-DIRECT_MAIN = r'''
-static tb_t list(int id, uint64_t addr, uint32_t elems) { return (tb_t){id, 11, addr, 4ull * elems, elems, {VK_FORMAT_R32_UINT, VK_FORMAT_R32_UINT, 4}}; }
-int main(void) {
-    vk.vkGetPhysicalDeviceImageFormatProperties = props; vk.vkCreateImage = create; vk.vkDestroyImage = destroy; vk.vkGetImageMemoryRequirements = needs;
-    vk.vkGetImageSubresourceLayout = layout; vk.vkBindImageMemory = bind; vk.vkCreateImageView = create_view; vk.vkDestroyImageView = destroy_view; vk.vkCmdPipelineBarrier = barrier;
-    VkCommandBuffer cb = (VkCommandBuffer)&V; int ids[2];
-    // Any number of lists, each over its own memory, made once
-    for (int i = 1; i <= 2000; i++) { tb_t t = list(i, 0x100000 + 256ull * i, 60); assert(!vka_tbuf_direct(&t, NULL)); assert(vka_tbuf_direct(&t, cb) && bound == 256ull * i && vka_tbuf_direct(&t, NULL)); }
-    assert(changes == 2000 && live == 2000 && !vka_tbuf_direct_moved(ids, 2));
-    assert(info.extent.width == 60 && info.extent.height == 1 && info.initialLayout == VK_IMAGE_LAYOUT_PREINITIALIZED && viewed == VK_FORMAT_R32_UINT);
-    tb_t rows = list(2001, 0x110000, 40000); assert(vka_tbuf_direct(&rows, cb) && info.extent.width == 16384 && info.extent.height == 3);
-    // The ID given to another list: the old image stays until the GPU is past it
-    tb_t t = list(3, 0x120000, 60); assert(!vka_tbuf_direct(&t, NULL)); VkImageView v = vka_tbuf_direct(&t, cb);
-    assert(v && bound == 0x20000 && live == 2002); gpu_done(); assert(live == 2001);
-    // A page mapped elsewhere moves only the lists of the virtual pool that lie in it
-    tb_t far = list(4000, 0x9000100, 60); assert(vka_tbuf_direct(&far, cb) && bound == 0x40100);
-    pages++; assert(!vka_tbuf_direct_moved(ids, 2) && vka_tbuf_direct(&far, NULL));
-    pages++; mapped = 0x150000; assert(!vka_tbuf_direct(&far, NULL)); assert(vka_tbuf_direct_moved(ids, 2) == 1 && ids[0] == 4000 && !vka_tbuf_is_direct(4000) && !vka_tbuf_direct_moved(ids, 2));
-    assert(vka_tbuf_direct(&far, cb) && bound == 0x50100 && vka_tbuf_is_direct(4000)); gpu_done();
-    // The pool's memory destroyed and placed again at the same address: every image is made again
-    g_sg[0].serial = 2; vka_seg_gen++; int n = 0, k; assert(!vka_tbuf_direct(&t, NULL));
-    while ((k = vka_tbuf_direct_moved(ids, 2))) { n += k; gpu_done(); }
-    assert(n == 2002 && !live && vka_tbuf_direct(&t, cb));
-    // The device's alignment: refused, and not tried again while it lies there
-    tb_t odd = list(5000, 0x130010, 60); tries = 0; assert(!vka_tbuf_direct(&odd, cb) && !vka_tbuf_direct(&odd, cb) && tries == 1 && live == 1);
-    // The end of the memory: Turnip's texel reads take only the list, other drivers get the room they ask for
-    tb_t end = list(5001, 0x1fff00, 64); assert(vka_tbuf_direct(&end, cb)); V.driver_id = 0; end.id = 5002; assert(!vka_tbuf_direct(&end, cb));
-    end = list(5003, 0x1fff00, 80); assert(!vka_tbuf_direct(&end, cb));   // past it
-    puts("ok"); return 0;
-}
-'''
-
 
 class BufferTexturesThroughThePool(unittest.TestCase):
-    def test_direct(self):
-        text = (ROOT / 'runtime/vulkan/vka_tbuf_direct.c').read_text()
-        part = '\n'.join(line for line in text.splitlines() if not line.startswith(('#include', '#if defined(__ANDROID__)', '#endif')))
-        with tempfile.TemporaryDirectory() as tmp:
-            src, exe = Path(tmp) / 't.c', Path(tmp) / 't'
-            src.write_text(DIRECT_STUBS + part + DIRECT_MAIN)
-            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', ROOT / 'third_party/vulkan-headers/include', '-o', exe, src], check=True)
-            self.assertEqual(subprocess.run([exe], capture_output=True, text=True, check=True).stdout, 'ok\n')
-
     def test_slots(self):
         text = (ROOT / 'runtime/vulkan/vka_tbuf.c').read_text()
         part = text[text.index('// ---------- Buffer textures read through the pool'):]
