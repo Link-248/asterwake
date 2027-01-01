@@ -26,7 +26,6 @@ app/tests/test_shader_library.py
 runtime/tests/test_android_mlfg.py
 runtime/tests/test_android_motion_async.py
 runtime/tests/test_auto_defaults.py
-runtime/tests/test_guest_alloc.py
 runtime/tests/test_vk_encoder_wait.py
 runtime/tests/test_vk_kgsl_fault.py
 runtime/tests/test_vk_loss_retirement.py
