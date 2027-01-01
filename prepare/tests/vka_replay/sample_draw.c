@@ -226,3 +226,5 @@ void later_space(int full) {
 }
 
 #include "draw_host.inc"
+
+void flush_uniforms(void) { ub_flush(); }

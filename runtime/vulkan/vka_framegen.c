@@ -351,23 +351,8 @@ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
     if (mem) vk.vkFreeMemory(V.dev, mem, NULL);
 }
 
-static int lsfg_frame(vka_img *window, uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period, double game_t, vka_img **snapshot) {
-    settings_init();
-    *hold = 0; *out_period = 0;
-    // After a GPU hang (vka_dev.c) nothing more goes to the queue, as in the present: the fence of a submission behind the hang is never signalled, and the wait for it
-    // below had no end (the present thread never came back, and the host's exit after the hang ran into its time limit)
-    if (vka_hung()) return 0;
-    int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow);
-    if (!on) {
-        if (F.chain && F.state >= 0 && teardown()) VLOGQ(present, "frame generation off");
-        if (F.state >= 0) { atomic_store(&g_state, 0); reason("%s", "off"); }
-        vka_fps_fg(F.state < 0 ? -1 : 0, 1);
-        return 0;
-    }
-    if (!load()) { vka_fps_fg(-1, 1); return 0; }
-    int quality = atomic_load(&g_quality) && F.mods.quality;
-    double sample_t = game_t > 0 && VKA_ENV("DM_LSFG_PACE_GAME", 1) ? game_t : mono_s();
 #ifdef NX_HEXAGON
+static inline int flow_can_start(int quality, int mult, int target, double sample_t, double *out_period) {
     if (!flow_reap()) {
         // A late worker still owns the staging buffer and its input fence.
         // Keep showing real images without rotating that slot or touching history.
@@ -385,6 +370,28 @@ static int lsfg_frame(vka_img *window, uint64_t serial, const int *crop, double 
         vka_fps_fg(2, 1);
         return 0;
     }
+    return 1;
+}
+#endif
+
+static int lsfg_frame(vka_img *window, uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period, double game_t, vka_img **snapshot) {
+    settings_init();
+    *hold = 0; *out_period = 0;
+    // After a GPU hang (vka_dev.c) nothing more goes to the queue, as in the present: the fence of a submission behind the hang is never signalled, and the wait for it
+    // below had no end (the present thread never came back, and the host's exit after the hang ran into its time limit)
+    if (vka_hung()) return 0;
+    int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow);
+    if (!on) {
+        if (F.chain && F.state >= 0 && teardown()) VLOGQ(present, "frame generation off");
+        if (F.state >= 0) { atomic_store(&g_state, 0); reason("%s", "off"); }
+        vka_fps_fg(F.state < 0 ? -1 : 0, 1);
+        return 0;
+    }
+    if (!load()) { vka_fps_fg(-1, 1); return 0; }
+    int quality = atomic_load(&g_quality) && F.mods.quality;
+    double sample_t = game_t > 0 && VKA_ENV("DM_LSFG_PACE_GAME", 1) ? game_t : mono_s();
+#ifdef NX_HEXAGON
+    if (!flow_can_start(quality, mult, target, sample_t, out_period)) return 0;
 #else
     (void)snapshot;
 #endif

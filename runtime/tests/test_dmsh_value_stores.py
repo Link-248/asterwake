@@ -1,13 +1,11 @@
 """Buffer loads, exact stored bytes and attribute conversions in the Vulkan rewrites."""
 from pathlib import Path
-import re
 import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import unittest
-from tools.parts import take, whole
+from prepare.tests.vka_replay import VKA, build_replay
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prepare/tests'))
 from dmsh_values import Fragment, bits, fixture, output, run
@@ -17,21 +15,6 @@ from test_dmsh_maxwell_rules import signed
 from test_dmsh_value_memory import INITIAL, read
 from test_dmsh_value_vulkan import available, validated
 from test_vk_spv_module import assemble
-INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
-
-VKA = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
-
-# Compile just the reachable rewrite and helpers with both sanitizers. The
-# other entry points in this translation unit can take longer than the suite.
-PATCH = '''#include <stdlib.h>
-#include <string.h>
-#include <stdio.h>
-#include <stdint.h>
-#include <stddef.h>
-#pragma clang attribute push (__attribute__((internal_linkage)), apply_to = function)
-#include "vulkan/vka_spv_types.c"
-#pragma clang attribute pop
-'''
 
 
 class Bytes(run.Lane):
@@ -76,56 +59,6 @@ native = unittest.skipUnless(shutil.which('clang') and shutil.which('spirv-as') 
                              'requires clang and SPIR-V Tools')
 
 
-def compile_tool(work, text):
-    (work / 'test.c').write_text(text)
-    subprocess.run(['clang', '-O0', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
-                    *INCLUDES, f'-I{VKA}', '-o', work / 'check', work / 'test.c'], check=True)
-    return work / 'check'
-
-
-def vertex_tool():
-    # Compile the production format selection, mask update and SPIR-V rewrite
-    # together. Only symbolic format equality is needed on the host.
-    draw = whole(VKA / 'vka_draw.c')
-    table = take('runtime/vulkan/vka_draw.c', 'VF VROW VSCALED VIN_CONVERT vin_format')
-    names = set(re.findall(r'\bVK_FORMAT_\w+', table))
-    names.update('VK_FORMAT_' + n + '_' + s for n, s in re.findall(r'VF\((R\w+), (\w+)\)', table))
-    masks, = [s for s in draw.splitlines() if 'if (retype == DMSH_VK_TYPE_UINT)' in s]
-    pipeline = whole(VKA / 'vka_pso.c')
-    args, = re.findall(r'vka_shader_vin_module\(s, (.*?), swz\)', pipeline)
-    formats = ', '.join(['VK_FORMAT_UNDEFINED', *sorted(names - {'VK_FORMAT_UNDEFINED'})])
-    return PATCH + f'''
-#include "vulkan/vka_gkey.h"
-#include "gpu/nvn.h"
-#include "gpu/dmsh_abi_vk.h"
-typedef enum {{ {formats} }} VkFormat;
-{table}
-int main(void) {{
-    const int fmt[] = {{NVN_FORMAT_RGBA32UI, NVN_FORMAT_RGBA32I, NVN_FORMAT_RGBA32_I2F,
-                       NVN_FORMAT_R32_UI2F, NVN_FORMAT_RG32_UI2F, NVN_FORMAT_RGB32_UI2F, NVN_FORMAT_RGBA32_UI2F}};
-    const int location[] = {{0, 1, 2, 3, 4, 5, 31}};
-    vka_gkey key = {{0}}, *k = &key;
-    for (int j = 0; j < 7; ++j) {{
-        int changed, retype, loc = location[j];
-        VkFormat type = vin_format(fmt[j], DMSH_VK_TYPE_FLOAT, &changed, &retype);
-        int row = j < 3 ? 3 : j - 3;
-        if (changed || (type != VROW[row][10] && type != VROW[row][11])) return 2;
-        fputc(type == VROW[row][11], stdout);
-        {masks}
-    }}
-    uint32_t w[4096];
-    int order[] = {{0}}, i = 0;
-    size_t nw = fread(w, 4, 4096, stdin), n = 0;
-    char err[256] = "";
-    uint32_t *out = vka_spv_vin_retype(w, nw, {args}, &n, err, sizeof err);
-    if (!out) {{ fputs(err, stderr); return 3; }}
-    int ok = fwrite(out, 4, n, stdout) == n;
-    free(out);
-    return !ok;
-}}
-'''
-
-
 def vertex_input():
     # Load a vector and an individual component. The final location also
     # exercises the high bit of the per-attribute mask.
@@ -166,9 +99,8 @@ class VertexInputs(unittest.TestCase):
     def setUpClass(cls):
         data = vertex_input()
         validated(Module(data))
-        with tempfile.TemporaryDirectory() as d:
-            check = compile_tool(Path(d), vertex_tool())
-            rewritten = subprocess.check_output([check], input=data)
+        check = build_replay("vertex", VKA / "vka_spv_types.c")
+        rewritten = subprocess.check_output([check], input=data)
         cls.signed = tuple(rewritten[:7])
         cls.mod = validated(Module(rewritten[7:]))
         cls.high = cls.read((0x80000000, 0xffff0000, 0x80000100, 0xffffff00))

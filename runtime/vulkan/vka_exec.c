@@ -5,6 +5,7 @@
 // until the shader side lands. Every transfer op is followed by a full memory barrier: correct, not fast
 #if defined(__ANDROID__)
 #include "vka_exec_parts.h"
+#include "vka_counter_rules.h"
 #include "vka_dlss_input.h"
 qstate S;
 vka_tf_queue *vka_tf_current(void) { return &S.tf; }
@@ -53,7 +54,6 @@ static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
 // read 0 (an earlier submission's still on the GPU read old memory) and every address a non-timestamp report had ever written read unknown for good; before that a pair of
 // samples-passed reports both read the constant 1 and a RENDER_IF_NOT_EQUAL block on an occlusion query was skipped, and a table of 64 timestamp reports dropped the rest
 // (Splatoon Raiders' 285 ink queries came before its conditional clears, and the clears wiped the lit scene)
-enum { RCK_TS = 1, RCK_CONST = 2, RCK_OQ = 3, RCK_OQC = 4, RCK_MEASURED = 5 };   // OQC continues an occlusion count. MEASURED uses the completed record only.
 typedef struct { uint64_t addr, sub, q0; uint32_t kind; uint16_t nq, lost;
 #ifdef DM_GENERIC_HOST
     uint64_t since;   // first write after this report, including occlusion reports (q0 is their query)
@@ -1014,7 +1014,6 @@ static void seg_write(const void *a) { struct { VkCommandBuffer cb; VkPipelineSt
 // NVN queue waits (vka_qsched.h): the replay worker answers whether a wait holds (vka_wait_pass); one that does not ends the replay of this submission here, and its continuation
 // (the record after the wait and the return points of the lists that called it) is written to g_pk for vka_rp_resume. Replays outside the worker pass every wait
 int vka_wait_pass(uint32_t op, const void *a, const uint8_t *rec);   // vka_worker.c
-void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v);
 static qs_cont *g_pk;
 // A later record of an indirect-count multi-draw that its first record makes whole (vka_draw.c vka_mdi_gpu): nothing of its own to record
 static int mdi_rest(uint32_t op, const void *a, uint32_t size) {   // (a multi-draw's record is always whole: hle_nvn.c rec_draw; a plain draw's stops before ind)
@@ -1224,8 +1223,8 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_RESOLVE_DEPTH: if (g_cb && S.has_rt && S.rt.depth) vka_rp_end(); break;
         case OP_SET_RT: if (g_cb && !vka_pass_keep()) vka_rp_end(); else if (g_cb) vka_rp_set_rt((const p_set_rt *)a); break;
         case OP_BARRIER: if (g_cb) { int32_t bits; memcpy(&bits, a, 4); bar_open = vka_rp_on(); bar_kept = vka_rp_game_barrier((uint32_t)bits); if (!bar_kept) vka_rp_end(); }
-                         if (g_mdx_writer == g_mdx_ep) mdx_write();
-                         if (g_qdx_writer == g_qdx_ep) qdx_write();
+                         // Retire arguments written since the last scan, even across pass boundaries.
+                         indirect_barrier();
                          if (vka_memu_on() && !vka_memu_bar_met(bar_kept, bar_open, g_memu_short || g_memu_sub != g_n_sub)) g_memu_cover = 0;   // (the batch's entries past a barrier not taken in the pass go: vka_drawmesh.c)
                          break;
         case OP_CLEAR_COLOR: case OP_CLEAR_COLOR_I: case OP_CLEAR_COLOR_UI: case OP_CLEAR_DS: break;   // the pass is ended by the next draw over other targets, or the clear (vka_rp_clear)
@@ -1274,12 +1273,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_CALL: { uint64_t t; memcpy(&t, a, 8);
             if (depth < 16) { g_xret[g_nxret++] = p + h.size; int pk = exec((const uint8_t *)(uintptr_t)t, depth + 1); g_nxret--; if (pk) return 1; } else VRED_ONCE("command lists nested deeper than 16");
             break; }
-        case OP_SIGNAL_EVENT: {
-            p_wait_event e; memcpy(&e, a, sizeof e);   // SignalEvent and ReportValue carry the same word, mode and value
-            volatile uint32_t *w = vka_event_word(e.val);
-            if (!w) { VRED_ONCE("event signal at %p has no backing, skipped", (const void *)e.val); break; }
-            post((pop){1, e.mode, e.value, 0, (uintptr_t)w});
-            vka_event_replayed(w, e.mode, e.value); break; }
+        case OP_SIGNAL_EVENT: replay_event(a); break;
         case OP_WAIT_EVENT: case OP_WAIT_SYNC:
             if (h.op == OP_WAIT_EVENT) vka_staging_wait();
             if (g_pk && !vka_hung() && !vka_wait_pass(h.op, a, p)) {
@@ -1312,13 +1306,13 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                 unsigned id = DM_GAME_RENDER_COND == 2 && ts ? rc_reserve(ad) : 0;
                 post((pop){2, (uint32_t)vka_rp_frame(), q, (uint32_t)t, ad, q ? atomic_load(&g_slot_use[g_sq_base / SEGQ]) : 0, id});
             }
-            if (DM_GAME_RENDER_COND) rc_note(ad, ts ? RCK_TS : counted ? (sg.fresh ? RCK_OQ : RCK_OQC) : (stats || (feedback && g_cb) ? RCK_MEASURED : RCK_CONST), sg.q0, sg.q1 - sg.q0, sg.lost);
+            if (DM_GAME_RENDER_COND) rc_note(ad, vka_counter_kind(ts, counted, sg.fresh, stats, feedback, g_cb != VK_NULL_HANDLE), sg.q0, sg.q1 - sg.q0, sg.lost);
             if (atomic_load_explicit(&g_synclog, memory_order_relaxed) > 0) VLOG("sync report: frame %llu type %llu at draw %llu of the submission, part %d, recording at %.2f ms", (unsigned long long)g_frame,
                                                                            (unsigned long long)t, (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, ms_now());
             break; }
-        case OP_FENCE_SYNC:   // inline: the fence this submission commits with. The replay worker's were given at the submit (vka_worker.c fence_syncs), and by now the game may have
-            // fenced the sync again or freed it: written once more, an older fence came back and the wait for the newer one ended too early
-            if (!g_cur_fence) { sync_t *s; memcpy(&s, a, 8); s->fence = vka_fence_last() + 1; s->fenced = 1; }
+        case OP_FENCE_SYNC:
+            // Inline submissions have no reserved fence yet.
+            replay_inline_sync(g_cur_fence, a);
             break;
         case OP_RENDER_COND: { const p_render_cond *rc = a;
             rcg_block_end();   // a block on the GPU ends at the next condition (Render conditions on the GPU)

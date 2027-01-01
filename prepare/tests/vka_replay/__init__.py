@@ -33,6 +33,8 @@ def _build_dir():
 def _compile(name, sources, tsan=False):
     out = _build_dir()
     exe = out / (name + ("-tsan" if tsan else ""))
+    # The skip report uses the private history ring in vka_ctl.c directly.
+    ctl = [VKA / "vka_ctl.c"] if name != "skips" else []
     built = subprocess.run([
         "clang", "-std=gnu11", "-O1", "-Werror", "-fsanitize=thread" if tsan else "-fsanitize=address,undefined",
         "-fno-sanitize-recover=all", "-ffunction-sections", "-fdata-sections", "-pthread",
@@ -41,22 +43,36 @@ def _compile(name, sources, tsan=False):
         "-I", REPO / 'runtime/base', "-I", HERE, "-I", out,
         "-I", VKA, "-I", REPO / 'runtime/nvn', "-I", REPO / 'runtime/gpu',
         "-I", REPO / "third_party/vulkan-headers/include", "-I", REPO / 'runtime', "-I", REPO,
-        HERE / (name + ".c"), VKA / "vka_ctl.c", *sources, "-lm", "-o", exe,
+        HERE / (name + ".c"), *ctl, *sources, "-lm", "-o", exe,
     ])
     return None if built.returncode else exe   # (remembered too: a broken build is not tried again by every test)
+
+
+def build_replay(name, *sources, tsan=False):
+    exe = _compile(name, tuple(sources), tsan)
+    assert exe, f"{name}.c does not build: the compiler's message is above, once"
+    return exe
 
 
 def run_replay(name, *args, sources=(), capture=False, cwd=None, tsan=False):
     # A developer's live renderer switches must not select another test path.
     env = {k: v for k, v in os.environ.items() if not k.startswith("DM_")}
     output = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if capture else {}
-    exe = _compile(name, tuple(sources), tsan)
-    assert exe, f"{name}.c does not build: the compiler's message is above, once"
+    exe = build_replay(name, *sources, tsan=tsan)
     return subprocess.run([exe, *args], check=True, env=env, cwd=cwd, timeout=120, **output).stdout
 
 
+shader_sources = (
+    *(VKA / f'vka_memu_{x}.c' for x in ('spv', 'pair', 'lanes', 'many')),
+    VKA / 'vka_compute_lanes.c', *sorted(VKA.glob('vka_spv*.c')),
+)
+
+
+texture_sources = (
+    HERE / 'sample_draw.c', VKA / 'vka_bind.c', VKA / "vka_imgmem.c", VKA / "vka_hostmem.c",
+    REPO / 'runtime/gpu/nvn_tex.c', REPO / 'runtime/gpu/nvn_deswizzle.c',
+)
+
+
 def run_texture(*args, capture=False):
-    return run_replay("texture", *args, capture=capture, sources=(
-        HERE / 'sample_draw.c', VKA / "vka_imgmem.c", VKA / "vka_hostmem.c",
-        REPO / 'runtime/gpu/nvn_tex.c', REPO / 'runtime/gpu/nvn_deswizzle.c',
-    ))
+    return run_replay("texture", *args, capture=capture, sources=texture_sources)

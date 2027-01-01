@@ -38,3 +38,9 @@ static inline enum draw_depth_action draw_depth(int sample, int write, int read,
     if (write && read) return keep ? DRAW_KEPT : DRAW_WRITE;
     return DRAW_CONTINUE;
 }
+
+// A pass without attachments still needs an area for shader side effects.
+static inline uint32_t draw_empty_extent(float size) {
+    uint32_t n = (uint32_t)__builtin_fabsf(size);
+    return n ? n : 1;
+}

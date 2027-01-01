@@ -535,6 +535,13 @@ static void qs_stats(uint64_t ticket) {
     p0 = g_qs.n_park; w0 = g_qs.n_whole; r0 = g_qs.n_release; memcpy(f0, g_qs.n_force, sizeof f0);
     pq0 = g_qs.n_pass_queued; po0 = g_qs.n_pass_old; pm0 = g_qs.n_pass_mem;
 }
+static inline qs_sub *queued_submission(const job_t *j) {
+    qs_sub *q = calloc(1, sizeof *q);
+    q->serial = j->serial; q->fence = j->fence; q->place = j->place; q->frame = j->frame; q->origin_ll = j->origin_ll; q->h = j->h; q->nh = j->nh; q->ws = j->ws; q->nws = j->nws; q->stg = j->stg;
+    q->w0kind = j->w0kind; q->w0word = j->w0word; q->w0mode = j->w0mode; q->w0value = j->w0value; q->w0fence = j->w0fence;
+    if (q->w0kind == 1) q->w0resolve = wait_word;
+    return q;
+}
 static void *worker_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-replay"); vka_fp_host("vk-replay");
     t_worker = 1; int qon = qs_on();
@@ -560,10 +567,7 @@ static void *worker_main(void *arg) {
         aff_check();
         if (j.kind == J_SUB) atomic_store(&vka_taken_fence, j.fence);
         if (j.kind == J_SUB && qon) {
-            qs_sub *q = calloc(1, sizeof *q);
-            q->serial = j.serial; q->fence = j.fence; q->place = j.place; q->frame = j.frame; q->origin_ll = j.origin_ll; q->h = j.h; q->nh = j.nh; q->ws = j.ws; q->nws = j.nws; q->stg = j.stg;
-            q->w0kind = j.w0kind; q->w0word = j.w0word; q->w0mode = j.w0mode; q->w0value = j.w0value; q->w0fence = j.w0fence;
-            if (q->w0kind == 1) q->w0resolve = wait_word;
+            qs_sub *q = queued_submission(&j);
             vka_qtrace(QT_SUB, j.serial, j.fence, j.frame, (uint32_t)j.w0kind, j.w0mode, j.w0value, 0, j.w0word);
             qs_submit(&g_qs, q); qs_poll(&g_qs);
         } else if (j.kind == J_SUB) {

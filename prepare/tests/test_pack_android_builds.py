@@ -3,6 +3,7 @@ prepare/pack/pack_android.py dump_modules takes the modules of the build row a d
 import importlib.util
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -175,9 +176,9 @@ class SplitAbsent(unittest.TestCase):
         (g.dir / 'shader_map.tsv').write_text('# map\npackage\tindex\tstage\tdm_ctl_sha16\tsource\n')
         with self.assertRaises(pa.Error) as e: pa.require_shaders(g)
         self.assertIn('has no shader in its shader_map.tsv', str(e.exception))
-        src = (REPO / 'prepare/pack/pack_android.py').read_text(encoding='utf-8')
-        body = src[src.index('def pack_shaders('):]
-        self.assertLess(body.index('require_shaders(g)'), body.index('library_current(lib, g)'), 'before a cached library is taken')
+        with mock.patch.object(pa, 'library_current') as cached, self.assertRaises(pa.Error):
+            pa.pack_shaders(mock.Mock(shader_cache=None, shader_pkg=None, split_zip=None), g, g.dir, g.dir, g.dir)
+        cached.assert_not_called()
 
     def test_absent_optional(self):
         """pack_shaders builds the library without the keys of _absent.tsv only when the profile's shader_optional.tsv names every one"""

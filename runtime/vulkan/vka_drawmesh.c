@@ -1,6 +1,7 @@
 // Drawing, one part: mesh and task shaders run as compute, their output drawn as a vertex draw
 #if defined(__ANDROID__)
 #include "vka_draw_parts.h"
+#include "vka_mesh_rules.h"
 void vka_drv_fill_stage(const vka_bstate *, int, int, int, uint8_t *, int);
 // SPDX-FileCopyrightText: Copyright 2026 Hokkaido contributors (the compute mesh emulation: pavelgajdo/Hokkaido #569)
 // SPDX-FileCopyrightText: Copyright 2026 Banana Native (this port)
@@ -67,31 +68,6 @@ static inline int memu_copy_args(uint64_t addr, VkBuffer dst, VkDeviceSize off) 
     return 1;
 }
 
-// A task or mesh shader whose compute may run before draws that came before a game barrier in the pass: it writes no memory (those draws may read what it overwrites)
-// and samples no texture or image (one may be what they draw into). Earlier mesh writes stop look-ahead at the barrier. A graphics write drops entries past the
-// next barrier at the draw site, even if the pass ends early. 378 of OoT's 495 mesh shaders bind neither
-static int memu_hoistable(const vka_shader *s) {
-    if (!s || !s->e || !s->b) return 1;
-    for (unsigned i = 0; i < s->e->bind_count; i++) switch (s->b[i].kind) {
-        case DMSH_VK_KIND_SBUF: case DMSH_VK_KIND_SBUF_UBO: if (s->b[i].flags & DMSH_VK_BF_RW) return 0; break;
-        case DMSH_VK_KIND_TEX: case DMSH_VK_KIND_TBUF: case DMSH_VK_KIND_IMG: case DMSH_VK_KIND_IMG_UBO:
-        case DMSH_VK_KIND_TEX_UBO: case DMSH_VK_KIND_TEX_C2A: case DMSH_VK_KIND_TEX_POOL:
-        case DMSH_VK_KIND_GMEM_LOG: case DMSH_VK_KIND_UNKNOWN: return 0;
-        default: break;
-    }
-    return 1;
-}
-// A task or mesh shader whose compute may run for a draw a render condition may skip: it writes no memory (storage buffers bound read-write, images, the guest memory
-// log, bindings of unknown kind count as writes). Sampling is fine: the draw's compute reads what the draw would have read at the same point of the replay
-static int memu_writeless(const vka_shader *s) {
-    if (!s || !s->e || !s->b) return 1;
-    for (unsigned i = 0; i < s->e->bind_count; i++) switch (s->b[i].kind) {
-        case DMSH_VK_KIND_SBUF: case DMSH_VK_KIND_SBUF_UBO: if (s->b[i].flags & DMSH_VK_BF_RW) return 0; break;
-        case DMSH_VK_KIND_IMG: case DMSH_VK_KIND_IMG_UBO: case DMSH_VK_KIND_GMEM_LOG: case DMSH_VK_KIND_UNKNOWN: return 0;
-        default: break;
-    }
-    return 1;
-}
 // A game barrier the replay must honor, or a graphics writer before it, invalidates work
 // prepared past that barrier. Keep entries up to it, including repeated calls of the same record.
 void memu_drop_after_barrier(void) {
@@ -440,12 +416,9 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         const prog_t *mp = d->bst[7];   // (as draw_body: the fragment stage's program when it has a mesh shader)
         { vka_shader *m = NULL; unsigned b2 = 0; if (d->bst[1] && d->bst[1] != mp && resolve(d->bst[1], 7, &m, &b2) && (m || (b2 & 1u << 7))) mp = d->bst[1]; }
         int res = resolve(mp, 6, &ts, &bad) && resolve(mp, 7, &ms, &bad) && !bad && ms;
-        // Indirect counts are copied before any task or mesh dispatch in the batch. A consumer after a game barrier
-        // must wait for earlier shader writes, even if its own shaders only read. The draw site sees a replacement VS.
-        if (bars > 0 && (MB.writes || !res || !memu_hoistable(ts) || !memu_hoistable(ms))) return 0;
-        // Hoistable shaders are already known to be read-only. Only a prepared entry can affect later draws.
-        int writes = !bars && res && (cond || !MB.writes) && (!memu_writeless(ts) || !memu_writeless(ms));
-        if (cond && (!res || writes)) return -1;
+        int writes;
+        int add = memu_can_add(ts, ms, res, bars, cond, MB.writes, &writes);
+        if (add != 1) return add;
         if (!MB.live) {
             MB.live = -1;
             int sa = V.sb_align > 64 ? (int)V.sb_align : 64;
@@ -555,7 +528,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         break;
     case MEMU_END:
         memu_many(7); memu_bar(1);
-        if (MB.writes) vka_ind_writer();   // a later quad draw can read the result
+        indirect_mesh_writer(MB.writes);
         vka_memu_n_batches++; vka_memu_n_draws += (uint64_t)MB.o.n; break;
     }
     return 1;

@@ -8,6 +8,10 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 int main(void) {
+    int pair = 1;
+    CHECK(vkpace_request(1./60, 1./120, 16666667, &pair) == 1./120 && !pair, "request survives a capped pair");
+    pair = 1;
+    CHECK(vkpace_request(0, 1./60, 16666667, &pair) == 1./60 && pair, "uncapped fallback");
     // intervals: 16.7 ms is 1, 33.3 ms 2, 50 ms 3; a period off the 60 Hz grid by a little rounds; none, too short or too long is 0
     CHECK(vkpace_interval(1 / 60.0) == 1 && vkpace_interval(2 / 60.0) == 2 && vkpace_interval(0.05) == 3, "1/2/3");
     CHECK(vkpace_interval(0.0172) == 1 && vkpace_interval(0.0345) == 2, "rounds to the nearest vsync");

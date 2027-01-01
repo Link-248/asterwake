@@ -4,7 +4,13 @@
 #undef HLE_FORCE
 #define HLE_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)
 #include "media/hle_movie.c"
+// The initializer reports the guest's input and output formats in this log.
+static char init_log[256];
+#pragma push_macro("LOGQ")
+#undef LOGQ
+#define LOGQ(group, ...) ((void)snprintf(init_log, sizeof init_log, __VA_ARGS__))
 #include "media/hle_codec_video.c"
+#pragma pop_macro("LOGQ")
 #define drain avc_drain   // hle_codec_video.c has its own drain
 #include "media/movie_avc_android.c"
 #undef drain
@@ -167,10 +173,106 @@ static void test_slow_hardware(void) {   // 30 fps stream: 45 ms a packet is too
     for (int i = 0; i < 200; i++) assert(!cv_too_slow(&d, 45000000, 0));   // no usable times
 }
 
+
+static int match(const mavc *a) {
+    return a->nsps == 4 && !memcmp(a->sps,"\x67\x42\x00\x1e",4)
+        && a->npps == 2 && !memcmp(a->pps,"\x68\xc0",2);
+}
+static void packet(mavc *a, const uint8_t *data, size_t n) {
+    au_ctx c = {a,0,0,0};
+    each_nal(data, n, au_add, &c, a->nal_width);
+    assert(c.picture && c.key && c.len == 6 && !memcmp(a->au,"\x00\x00\x00\x01\x65\x88",6));
+}
+static void test_avc_config(void) {
+    const uint8_t annex[]={0,0,0,1,0x67,0x42,0,0x1e,0,0,1,0x68,0xc0,0,0};
+    const uint8_t lengths[]={0,0,0,4,0x67,0x42,0,0x1e,0,0,0,2,0x68,0xc0};
+    const uint8_t pic[]={0,0,0,1,0x65,0x88};
+    const uint8_t idr[]={0,0,0,2,0x65,0x88};
+    uint8_t record[]={1,0x42,0,0x1e,0xff,0xe1,0,4,0x67,0x42,0,0x1e,1,0,2,0x68,0xc0};
+    mavc a={0};
+    mavc_param_sets(&a,annex,sizeof annex); assert(match(&a)); packet(&a,pic,sizeof pic);
+    a.dirty=0; mavc_param_sets(&a,lengths,sizeof lengths); assert(match(&a) && !a.dirty);
+    packet(&a,idr,sizeof idr);
+    free(a.au); a=(mavc){0};
+    mavc_avcc(&a,record,sizeof record); assert(match(&a)); packet(&a,idr,sizeof idr); free(a.au);
+    a=(mavc){0};
+    mavc_param_sets(&a,annex+4,4); mavc_param_sets(&a,annex+11,2); assert(match(&a));
+    for (unsigned width=1; width<=4; width*=2) {
+        record[4]=(uint8_t)(0xfc+width-1);
+        for (int direct=0;direct<2;direct++) {
+            a=(mavc){0};
+            (direct ? mavc_avcc : mavc_param_sets)(&a,record,sizeof record);
+            assert(match(&a) && a.dirty);
+            packet(&a,idr+4-width,2+width);
+            packet(&a,pic,sizeof pic);
+            a.dirty=0; mavc_param_sets(&a,record,sizeof record); assert(match(&a) && !a.dirty);
+            free(a.au);
+        }
+    }
+    a=(mavc){0};
+    mavc_param_sets(&a,annex,sizeof annex); a.dirty=0;
+    record[9]=0x64;
+    for (size_t n=0;n<sizeof record;n++) {
+        mavc_avcc(&a,record,n); assert(match(&a) && !a.dirty);
+        mavc_param_sets(&a,record,n); assert(match(&a) && !a.dirty);
+    }
+    record[4]=0xfe; mavc_param_sets(&a,record,sizeof record); assert(match(&a) && !a.dirty);
+    record[4]=0xff; record[15]=0x65; mavc_avcc(&a,record,sizeof record); assert(match(&a) && !a.dirty);
+    record[15]=0x68; record[13]=0x7f; mavc_avcc(&a,record,sizeof record); assert(match(&a) && !a.dirty);
+    record[13]=0; mavc_avcc(&a,record,sizeof record); assert(a.dirty && a.sps[1]==0x64);
+    // A four-byte size of 0x00000102 must not become a three-byte start code.
+    uint8_t long_nal[262]={0,0,1,2,0x65,0x88}; long_nal[261]=0x81;
+    au_ctx c={&a,0,0,0}; const uint8_t *data=long_nal; size_t n=sizeof long_nal;
+    each_nal(data, n, au_add, &c, a.nal_width);
+    assert(c.picture && c.len==262 && a.au[4]==0x65 && a.au[261]==0x81);
+    // Only an IDR picture is a point a new decoder can start from.
+    const uint8_t slice[]={0,0,0,1,0x41,0x88};
+    c=(au_ctx){&a,0,0,0}; data=slice; n=sizeof slice;
+    each_nal(data, n, au_add, &c, a.nal_width);
+    assert(c.picture && !c.key && c.len==6); free(a.au);
+}
+
+// All transfer, remote and original initializers use the same host decoder.
+static void test_decoder_initializers(void) {
+    _Alignas(16) uint8_t target[0x400] = {0};
+    const uint8_t record[] = {1,0x42,0,0x1e,0xff,0xe1,0,4,0x67,0x42,0,0x1e,1,0,2,0x68,0xc0};
+    size_t size = 0;
+#define INIT(tag, kind, call) do { \
+        init_log[0] = 0; \
+        assert(!(call)); \
+        assert(strstr(init_log, "1280x720, input format 3, output format 4")); \
+        cv_dec *d = cv_of(target); \
+        assert(d && d->codec == kind && d->w == 1280 && d->h == 720 && d->csd_n == size); \
+        if (size) assert(!memcmp(d->csd, record, size) && d->avc && match(d->avc) && d->avc->nal_width == 4); \
+        assert(!h_cv_##tag##fin(target) && !cv_of(target)); \
+    } while (0)
+#define FAMILY(tag, kind, ...) do { \
+        INIT(tag, kind, h_cv_##tag##init(target,target,4096,512,1280,720,2,3,4, ##__VA_ARGS__)); \
+        INIT(tag, kind, h_cv_##tag##init2(target,512,1280,720,2,3,4, ##__VA_ARGS__)); \
+        INIT(tag, kind, h_cv_##tag##tm(target,target,4096,512,1280,720,2,3,4,5, ##__VA_ARGS__)); \
+        INIT(tag, kind, h_cv_##tag##rm(target,512,1280,720,2,3,4,5, ##__VA_ARGS__)); \
+        INIT(tag, kind, h_cv_##tag##rm19(target,512,4096,1280,720,2,3,4, ##__VA_ARGS__)); \
+    } while (0)
+    FAMILY(av1, CV_AV1);
+    FAMILY(vp8, CV_VP8);
+    FAMILY(vp9, CV_VP9);
+    for (int config = 0; config < 2; config++) {
+        const void *p = config ? record : NULL;
+        size = config ? sizeof record : 0;
+        FAMILY(h264, CV_H264, p, size);
+        INIT(h264, CV_H264, h_cv_h264init3(target,target,4096,512,1280,720,2,3,4,5,p,size));
+    }
+#undef FAMILY
+#undef INIT
+}
+
 int main(void) {
     _Alignas(16) static uint8_t dec[0x400], pool[3][0x40], spt[0x80], mem[16 * 16 * 4];
     uint64_t size, align, id; uint32_t idx; cv_sync sync; uint16_t w, h, cw, ch; int64_t ts; bool eos;
     setenv("DM_CODEC_THREAD", "0", 1);   // the protocol below on the submitting thread, where a picture is in its buffer when Submit returns; the decode thread at the end
+
+    test_avc_config();
+    test_decoder_initializers();
 
     // Pools: one picture each, NV12 (format 3, as Bananza asks)
     cv_pref pref = h_cv_pref(16, 16, 3, 0);

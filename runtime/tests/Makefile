@@ -152,6 +152,7 @@ run: $(B)/t_android_share $(B)/t_android_used $(B)/t_oodle_stream $(B)/t_languag
 	$(B)/t_android_pckeep
 	$(B)/t_android_reskeep
 	$(B)/t_android_deaddraw
+	$(B)/t_android_draw_rules
 	$(B)/t_memload
 	$(B)/t_android_lateblend
 	$(B)/t_android_buildset
@@ -697,8 +698,8 @@ $(B)/t_android_zshare: t_android_zshare.c $(VKA)/vka_zshare.h | $(B)
 $(B)/t_android_texlimit: t_android_texlimit.c $(VKA)/vka_texlimit.h $(VKA)/vka_texprobe.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_texlimit.c
 # The GPU timestamp tick measured against the host clock (vka_tstick.h; vka_exec.c tick_sample)
-$(B)/t_android_present_handoff: t_android_present_handoff.c $(VKA)/vka_present_handoff.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_android_present_handoff.c
+$(B)/t_android_present_handoff: t_android_present_handoff.c $(VKA)/vka_present_handoff.h $(VKA)/vka_present_gate.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -pthread -o $@ t_android_present_handoff.c
 $(B)/t_android_tstick: t_android_tstick.c $(VKA)/vka_tstick.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_tstick.c
 # A profile's low-RAM keys: the predicate (profile keys, MemTotal at most 12 GiB, DM_VK_LOW_RAM) and the image cache's ceiling (vka_lowram.h; vka_tex.c vka_low_ram, img_limit_update)
@@ -822,6 +823,14 @@ $(B)/t_android_lateblend: t_android_lateblend.c $(VKA)/vka_lateblend.h $(VKA)/vk
 run: $(B)/t_memload
 $(B)/t_memload: t_memload.c ../base/plat_load.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -o $@ t_memload.c
+run: $(B)/t_android_draw_rules
+$(B)/t_android_draw_rules: t_android_draw_rules.c $(VKA)/vka_draw_rules.h $(VKA)/vka_mesh_rules.h $(VKA)/vka_output_key.h $(VKA)/vka_pso_parts.h $(VKA)/vka_draw_parts.h $(VKA)/vka.h $(GAME_H) | $(B)
+	$(CLANG) $(GINC) -I../base -I../gpu -I../../prepare/tests/vka_replay -I../../third_party/vulkan-headers/include -O1 -g -fsanitize=address,undefined -o $@ $<
+
+run: $(B)/t_android_submission
+$(B)/t_android_submission: t_android_submission.c $(VKA)/vka_submission.h ../gpu/nvn_obj.h $(VKA)/vka.h $(GAME_H) | $(B)
+	$(CLANG) $(GINC) -I../base -I../gpu -I../../prepare/tests/vka_replay -I../../third_party/vulkan-headers/include -O1 -g -fsanitize=address,undefined -o $@ $<
+
 run: $(B)/t_android_deaddraw
 $(B)/t_android_deaddraw: t_android_deaddraw.c $(VKA)/vka_deaddraw.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_deaddraw.c

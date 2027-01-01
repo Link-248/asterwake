@@ -8,7 +8,7 @@
 // 120 Hz one); the window also gets the game's frame rate (ANativeWindow_setFrameRate), so the system may run the panel at it. The same extension gives the presented times
 // hle_nvn.c's frame statistics read (mtl_presented_time)
 #if defined(__ANDROID__)
-#include "vka.h"
+#include "vka_submission.h"
 #include "vka_mlfg.h"
 #include <stdio.h>
 #include "vk_android.h"
@@ -32,7 +32,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-
+#include "vka_present_gate.h"
 __attribute__((weak)) void dm_guest_frame_tick(void) {}
 __attribute__((weak)) void companion_frame_tick(uint64_t ticket) { (void)ticket; }   // extras/companion.c: the second screen starts with the first frame
 
@@ -914,7 +914,7 @@ uint64_t nxhost_game_present(void) { return atomic_load_explicit(&g_last_game_pr
 // (Not with the test switch DM_VK_TEST_HANG set: its copy must wait for a timeline value)
 static int present_order(uint64_t fence) { return VKA_ENV("DM_VK_PRESENT_ORDER", 1) && !getenv("DM_VK_TEST_HANG") && fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE); }
 static int present_one(const pq_item *it, int generated) {
-    if (!g_surf || vka_hung()) return 0;
+    if (replay_skip_present(g_surf)) return 0;
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_recreate = 1; } rw = w; }
     if (!g_swap || g_recreate) { if (g_swap) { swap_destroy(0); } if (!swap_create()) return 0; }
     vka_img *im = vka_tex_ref(it->src ? it->src : it->window);
@@ -1047,13 +1047,7 @@ static int present_one(const pq_item *it, int generated) {
     // 4 frames back, which RC on made more frequent (Ocarina of Time, Castle Town, 2026-11-25)
     uint64_t gw_wait;
     uint64_t gw_ns = (uint64_t)(present_gate_wait_ms() * 1e6), gw_t0 = now_ns(); int gw_had = 0, gw_left = 0;
-    for (;;) {
-        pthread_mutex_lock(&V.qmu);
-        gw_left = vka_hung() ? 0 : vka_gate_pending();
-        if (!gw_left || !gw_ns || now_ns() - gw_t0 >= gw_ns) break;
-        pthread_mutex_unlock(&V.qmu);   // (the replay's gated submission and its opening need no lock of ours, but its other submissions take this one)
-        gw_had = 1; vka_gate_drain(gw_t0, gw_ns);
-    }
+    gw_left = vkap_gate_lock(gw_t0, gw_ns, &gw_had);
     { static uint64_t n, nw, nl, sum, mx; gw_wait = gw_had ? now_ns() - gw_t0 : 0;   // (under the queue lock)
       n++; nw += gw_had; nl += gw_left > 0; sum += gw_wait; if (gw_wait > mx) mx = gw_wait;
       if (n == 600) { if (nw || nl) VLOGQ(present, "present: %llu of %llu frames waited for a gate to open (%.2f ms on average, %.1f at most), %llu went on with one still pending%s", (unsigned long long)nw, (unsigned long long)n,
@@ -1120,15 +1114,7 @@ static int present_one(const pq_item *it, int generated) {
         atomic_store_explicit(&g_last_game_present, it->ticket, memory_order_relaxed);
     vka_qhold_add(0, th1 - th0);
     if (!handoff) { vka_qhold_add(1, now_ns() - th1); pthread_mutex_unlock(&V.qmu); }
-    if (gw_left && LOG_ON(present)) {   // short captures can end before the 600-frame summary
-        static _Atomic unsigned shown[3];
-        unsigned kind = !accepted ? 2 : generated ? 1 : 0;
-        if (atomic_fetch_add_explicit(&shown[kind], 1, memory_order_relaxed) < (accepted ? 4u : 1u))
-            VLOG("present: gate %s ticket=%llu pending=%d wait_us=%llu frame_fence=%llu submit_wait=%llu restored=%d",
-                 !accepted ? "rejected" : generated ? "generated" : "game",
-                 (unsigned long long)it->ticket, gw_left, (unsigned long long)(gw_wait / 1000),
-                 (unsigned long long)it->fence, (unsigned long long)wv[1], gw_restore);
-    }
+    vkap_gate_log(gw_left, gw_restore, generated, accepted, it->ticket, it->fence, gw_wait, wv[1]);
     g_fr[k].held = im; g_fr[k].submitted = !r; if (im) im->presented++;   // no further CPU reads through this hold
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");

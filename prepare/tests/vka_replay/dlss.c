@@ -6,17 +6,10 @@ static int gettid(void) { return 1; }
 #endif
 #include "vulkan/vka_exec.c"
 
-static vka_img images[DLSS_TEXTURES];
+#include "dlss_host.h"
 static int temporal, reset_seen, fail4, spatial, shown_w, shown_h;
-vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) { return &images[t->serial]; }
-void vka_tex_own(vka_img *im, VkCommandBuffer cb) {}
-void vka_img_read(vka_img *im) { assert(im); }
-void vka_img_written_at(vka_img *im, const char *file, int line, int kind) { assert(im == &images[DLSS_OUTPUT]); }
-void vka_barrier_at(VkCommandBuffer cb, const char *file, int line) {}
 void vka_dlss_ran(void) {}
 int vka_fmt_of(int nvn_format, vka_fmt *f) { *f = images[DLSS_COLOR].f; return 1; }
-VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level,
-                     uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz) { return (VkImageView)1; }
 int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th,
                    vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc) {
     assert(sx == 5 && sy == 6);

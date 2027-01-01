@@ -1,6 +1,7 @@
 // Drawing, one part: render passes, their targets, and the barriers around them
 #if defined(__ANDROID__)
 #include "vka_draw_parts.h"
+#include "vka_draw_rules.h"
 _Atomic long vka_scene_px;   // pixels of the largest pass with colour and depth since the last shown frame (vka_present.c, hle_oe.c dm_auto_frame)
 struct r_state R;
 // Most draws of a tile have the same scissor. Keep distinct scissor rectangles so distant tiles do not turn into a whole-cache copy.
@@ -353,7 +354,6 @@ int vka_rp_on(void) { return R.on; }
 uint32_t crash_draws;
 uint64_t crash_shader, crash_pixel;
 const char *crash_kind;
-
 struct iw_batch *g_iw;
 // ponytail: 128 is as far as it is measured (Adreno 740, 3072x3072: 0.3 ms less at 60 to 119 draws alike); raise it when a heavier pass is measured
 void vka_rp_end(void) {
@@ -644,7 +644,7 @@ int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, co
             static int told; if (!told++) VLOG("a draw with no target and no other effect: left out (DM_VK_IDLE_SKIP), %gx%g", fabsf(d->vp[0][2]), fabsf(d->vp[0][3]));
             return -1;
         }
-        w = (uint32_t)fabsf(d->vp[0][2]); h = (uint32_t)fabsf(d->vp[0][3]); if (!w) w = 1; if (!h) h = 1; layers = 1;
+        w = draw_empty_extent(d->vp[0][2]); h = draw_empty_extent(d->vp[0][3]); layers = 1;
     }
     R.full_w = w; R.full_h = h; R.area_cut = 0;
     uint32_t aw = w, ah = h;

@@ -1,10 +1,9 @@
-"""The on-device packer's tool runner (platform/android/ondevice/dm_pack.c RUNNER, android/ONDEVICE.md): the Python it runs each tool with is taken from the C source and run
+"""The on-device packer's tool runner (platform/android/ondevice/dm_pack.c RUNNER, android/ONDEVICE.md): the Python it runs each tool with comes from the compiled packer and run
 here, in a Python of its own. A run that ends with an uncaught exception or a sys.exit(<text>) leaves a [RED] line in the step's log, the reason Prepare's card
 shows (PackService's Tail reads only [RED] lines; before, an exception left only its traceback, and the card said "exit code 1" with no reason); an exit code
 or red() is passed on as it was."""
-import codecs
 import json
-import re
+import sysconfig
 import subprocess
 import sys
 import tempfile
@@ -63,12 +62,14 @@ print(json.dumps([out, peaks]))
 '''
 
 
-def runner_source():
-    """RUNNER's Python: the C string literals between `RUNNER[] =` and its `;`, joined and unescaped"""
-    src = DM_PACK.read_text(encoding='utf-8')
-    body = src[src.index('static const char RUNNER[] ='):]
-    body = body[:body.index('";\n') + 2]
-    return ''.join(codecs.decode(s, 'unicode_escape') for s in re.findall(r'"((?:[^"\\\n]|\\.)*)"', body))
+def runner_source(directory):
+    exe = Path(directory, 'runner')
+    strip = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
+    subprocess.run(['cc', '-std=gnu11', '-ffunction-sections', '-fdata-sections', strip, '-pthread',
+                    '-I', sysconfig.get_path('include'), '-I', DM_PACK.parent, '-x', 'c', '-', '-o', exe],
+                   input='#include "dm_pack.c"\nint main(void) { return fputs(RUNNER, stdout) < 0; }',
+                   text=True, check=True)
+    return subprocess.check_output([exe], text=True)
 
 
 class Runner(unittest.TestCase):
@@ -76,7 +77,7 @@ class Runner(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory(prefix='packrunner_') as d:
             for name, text in TOOLS.items(): Path(d, name).write_text(text)
-            r = subprocess.run([sys.executable, '-c', DRIVER, runner_source(), d], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, '-c', DRIVER, runner_source(d), d], capture_output=True, text=True)
             assert r.returncode == 0, r.stderr
             cls.runs, cls.peaks = json.loads(r.stdout)
 
