@@ -243,7 +243,7 @@ runtime/vulkan/vka_memu_spv.c vka_memu_cs2 402
 runtime/vulkan/vka_memu_spv.c vka_memu_vs 88
 runtime/vulkan/vka_ndsr.c ndsr_fsr4 84
 runtime/vulkan/vka_ndsr.c vka_dlss_fsr4 63
-runtime/vulkan/vka_pass.c 849
+runtime/vulkan/vka_pass.c 848
 runtime/vulkan/vka_pass.c rp_begin 246
 runtime/vulkan/vka_present.c 1317
 runtime/vulkan/vka_present.c fsr_copy 76
@@ -301,7 +301,7 @@ runtime/vulkan/vka_texmem.c 1255  # large arrays made softer with RAM nearly gon
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1307  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
+runtime/vulkan/vka_texpool.c 1289  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 64
 runtime/vulkan/vka_texpool.c write_tex 74
