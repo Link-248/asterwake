@@ -30,11 +30,11 @@ def _build_dir():
 
 
 @lru_cache(None)
-def _compile(name, sources):
+def _compile(name, sources, tsan=False):
     out = _build_dir()
-    exe = out / name
+    exe = out / (name + ("-tsan" if tsan else ""))
     built = subprocess.run([
-        "clang", "-std=gnu11", "-O1", "-Werror", "-fsanitize=address,undefined",
+        "clang", "-std=gnu11", "-O1", "-Werror", "-fsanitize=thread" if tsan else "-fsanitize=address,undefined",
         "-fno-sanitize-recover=all", "-ffunction-sections", "-fdata-sections", "-pthread",
         "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
         "-D__ANDROID__=1", "-D_GNU_SOURCE", "-ivfsoverlay", out / "platform.json",
@@ -46,13 +46,13 @@ def _compile(name, sources):
     return None if built.returncode else exe   # (remembered too: a broken build is not tried again by every test)
 
 
-def run_replay(name, *args, sources=(), capture=False):
+def run_replay(name, *args, sources=(), capture=False, cwd=None, tsan=False):
     # A developer's live renderer switches must not select another test path.
     env = {k: v for k, v in os.environ.items() if not k.startswith("DM_")}
     output = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if capture else {}
-    exe = _compile(name, tuple(sources))
+    exe = _compile(name, tuple(sources), tsan)
     assert exe, f"{name}.c does not build: the compiler's message is above, once"
-    return subprocess.run([exe, *args], check=True, env=env, **output).stdout
+    return subprocess.run([exe, *args], check=True, env=env, cwd=cwd, timeout=120, **output).stdout
 
 
 def run_texture(*args, capture=False):
