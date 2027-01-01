@@ -17,7 +17,7 @@ import java.util.Locale;
  * for, so an update folder that holds the base's data (or an unpatched update RomFS) is found before the game boots into the wrong bundle and crashes.
  * A row's line may instead be key:&lt;name&gt;: the file is a MessagePack map (decompressed first when it is a zstd frame), and the string under that top-level key is
  * compared. Fire Emblem Fortune's Weave: Fs.bin.zst, the game's own index of its files, names its release (ReleaseName "002" in 131072's RomFS).
- * Read by Prepare (DumpLayout.find) and by the card and Play (BuildCheck.build), for folders and .nup files in any layout. No Android classes: GameListJvmTest runs it.
+ * Read by Prepare (DumpLayout.find) and by the card and Play (BuildCheck.build), for folders and .nup files in any layout. No Android classes: GameListProbe runs it.
  */
 public final class RomfsCheck {
     private RomfsCheck() {}

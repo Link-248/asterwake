@@ -16,14 +16,14 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Symptom:** The screen stops responding at Play, including on a start after a previous save or a game opened from a document picker.
 - **Cause:** The main thread opened the pack, checked the compiler lease, opened a provider descriptor, recovered the save and could copy and verify every file of an older save. The same call opened the log and installed the native environment. Even the nonblocking lease attempt had to visit storage and query other processes.
 - **Fix:** `GameStart` keeps the checked pack across driver and shader checks. The file worker acquires the cache, then opens the selected image and save only after those checks. It prepares the environment and log. The resumed screen alone calls `Native.start` to hand over the current window and launch the host thread. If the screen went away, cleanup on the same worker releases the unused descriptors. The periodic CPU placement scan also runs there.
-- **Check:** `test_android_startwork` holds the document provider across Home, a destroyed screen and a save-lock error. Only the resumed activity starts the game. `test_android_gametask` also checks returning before the shader check finishes.
+- **Check:** `GameStartupTest` holds the document provider across Home, a destroyed screen and a save-lock error. It checks the resume decision on both sides of the shader callback.
 
 ### Back or a helper result during game library loading
 
 - **Symptom:** A game or the graphics test can stop answering while its first screen opens. Returning to a stopped game can also stall the screen.
 - **Cause:** Activity creation wrote the exit record, read the game profile and loaded two shared libraries on the main thread. Restoring a stopped game read its previous log and asked Android for the exit history there too. None has a deadline.
 - **Fix:** `GameWork` serializes these operations. Only a live screen registers a surface after the host loads. A running host attaches immediately. A helper result that arrives first is saved and consumed once. The worker writing a deliberate stop orders the write after any run record already in progress.
-- **Check:** `test_android_startwork` holds up the worker while the screen closes, checks an error return and delivers a helper result before and after loading.
+- **Check:** `GameWorkTest` and `GameStartupTest` hold up the worker while the screen closes, check an error return and deliver a helper result before and after loading.
 
 ### Pause waits for phone or controller sensors to disconnect
 
@@ -44,7 +44,7 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Symptom:** leaving a game keeps the last window unresponsive, especially with a large cache.
 - **Cause:** the final main-handler callback joined the background step for up to three seconds. Recording a deliberate stop also took the unfinished-shader lock and wrote to storage on the caller's thread. These waits added to the window and lifecycle waits.
 - **Fix:** `ExitWatch.stopped` records the exit once on its own thread. After the cover leaves and the record is complete, `RunGuard.saveBeforeEnd` runs the graphics drain and save on a worker. Completion or the existing three-second cache deadline ends the process once. The deadline only covers the optional pipeline snapshot. The game's exit request remains separate.
-- **Check:** `test_android_gametask.py` holds the record open, blocks the save and delivers completion and the deadline in both orders. The caller can continue while the save runs.
+- **Check:** `RunGuardTest` holds the record open, blocks the save and delivers completion and the deadline in both orders. The caller can continue while the save runs.
 
 ## Thread creation and cores
 
@@ -250,7 +250,7 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 - **Symptom:** players see "two instances" of Asterwake: Recents shows two cards (Home and the game, or an old game card that starts the game again); crashes when a game is started after the app's icon was used during play, which go away once the extra card is closed. `dumpsys activity` shows a `:game` process alive (gigabytes, holding the save's lock) with no game screen, or a recent task with `Activities=[]`.
 - **Cause:** `GameActivity` (singleTask, process `:game`) had the package's default task affinity. Home started it into Home's own task, a frontend (`FrontendLaunch`, `FLAG_ACTIVITY_NEW_TASK`) into Home's task when Home was alive, else into a new one; so the cards depended on what ran before. The launcher's icon brings singleTask Home forward and Android finishes the game's screen above it in that task, but the host (a native thread) ran on, suspended, in `:game`. `onDestroy` only let go of the screen's listeners. Play on another game then created a new `GameActivity` in that process: `hostRunning` was true, so it attached to the old title's host (the "stop it first" check was only in `onNewIntent`). Stop killed the process without finishing the activity, which left its task in Recents with no activity; tapping it started the game from the stored intent.
-- **Fix:** `GameActivity` has `taskAffinity="${applicationId}.game"` and `autoRemoveFromRecents="true"`: always its own task, never torn down by the icon (`GameReturn` brings it back), and the card goes when the screen finishes. A screen that goes for good (`RunGuard.endsProcess`: finishing, not a configuration change) ends the process as Stop does (`GameActivity.endProcess`, `state=stopped` in the exit record); Stop and `end()` finish the screen and its task (`finishAndRemoveTask`) first. A screen created for another title while a host runs shows the running game and the "stop it first" dialog (`RunGuard.otherRunning`). Home's task is left out of Recents while the game's screen shows (`GameReturn.homeInRecents`), so one card shows. Tests: `app/tests/test_android_gametask.py`.
+- **Fix:** `GameActivity` has `taskAffinity="${applicationId}.game"` and `autoRemoveFromRecents="true"`: always its own task, never torn down by the icon (`GameReturn` brings it back), and the card goes when the screen finishes. A screen that goes for good (`RunGuard.endsProcess`: finishing, not a configuration change) ends the process as Stop does (`GameActivity.endProcess`, `state=stopped` in the exit record); Stop and `end()` finish the screen and its task (`finishAndRemoveTask`) first. A screen created for another title while a host runs shows the running game and the "stop it first" dialog (`RunGuard.otherRunning`). Home's task is left out of Recents while the game's screen shows (`GameReturn.homeInRecents`), so one card shows. Tests: `app/tests/java/play/GameReturnTest.java`.
 - **Found on:** every game (player reports; seen on the test phone with `dumpsys activity`).
 
 ## Synchronization and address arbitration

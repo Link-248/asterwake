@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 /**
  * The one-time copy of a game's save from its old default folder on shared storage (&lt;Switch2 root&gt;/saves/&lt;id&gt; for the play app, saves-test/&lt;id&gt; for
  * the test app, the root being the folder that holds the game folder or the .nup: Prefs.oldSaveDefault) into the app's own storage (AppStorage.save:
- * Android/data/&lt;package&gt;/files/saves/&lt;id&gt;), or from the first versions' private save, with the device save and other users. No Android classes: the JVM test (LauncherJvmTest, run by
+ * Android/data/&lt;package&gt;/files/saves/&lt;id&gt;), or from the first versions' private save, with the device save and other users. No Android classes: the JVM test (LauncherProbe, run by
  * app/tests/test_android_saves.py) runs it on the Mac.
  * <ul>
  * <li>The old folder is only read: never written, moved or deleted (a lock file &lt;old&gt;.lock beside it, as every game start and backup of it took before, is all

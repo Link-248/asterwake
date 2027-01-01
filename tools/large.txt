@@ -1,8 +1,8 @@
-app/src/main/cpp/nxlaunch.c 873
-app/src/main/java/dev/nxnative/android/GameActivity.java 942  # four lines call the new screen recording and focus log; the work is in ScreenRecording.java
-app/src/main/java/dev/nxnative/android/MainActivity.java 833
+app/src/main/cpp/nxlaunch.c 860
+app/src/main/java/dev/nxnative/android/GameActivity.java 905  # four lines call the new screen recording and focus log; the work is in ScreenRecording.java
+app/src/main/java/dev/nxnative/android/MainActivity.java 831
 app/src/main/java/dev/nxnative/android/MainActivity.java manage 88
-app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 64
+app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 63
 app/src/main/java/dev/nxnative/android/NxPlayback.java publish 71
 app/src/main/java/dev/nxnative/android/base/LogDigest.java render 66
 app/src/main/java/dev/nxnative/android/devices/NpuSetup.java refresh 87
@@ -22,9 +22,8 @@ app/src/main/java/dev/nxnative/android/home/GameChecks.java problem 75
 app/src/main/java/dev/nxnative/android/home/GameFilesPage.java gameTab 75
 app/src/main/java/dev/nxnative/android/home/GameSettings.java 1494  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/home/GameSettings.java build 321
-app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1060
+app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1027
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java buildInfo 63
-app/src/main/java/dev/nxnative/android/home/GroupsHome.java sorted 63
 app/src/main/java/dev/nxnative/android/home/HomeDock.java dock 63
 app/src/main/java/dev/nxnative/android/home/SettingsPage.java buildSettingsInto 251
 app/src/main/java/dev/nxnative/android/home/StartGame.java launch 115
@@ -60,7 +59,7 @@ app/src/ondevice/java/dev/nxnative/android/PackService.java step 400  # its size
 app/src/ondevice/java/dev/nxnative/android/PackService.java work 177  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
 app/src/ondevice/java/dev/nxnative/android/library/Job.java 1394  # large pools stay unplaced until they are used, and a graphics step that stands still is ended
 app/src/ondevice/java/dev/nxnative/android/prepare/GpuPrepareService.java run 96
-app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2235  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
+app/src/ondevice/java/dev/nxnative/android/prepare/Ondevice.java 2188  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
 platform/android/ondevice/spv_words.c drop 61
 platform/android/ondevice/spv_words.c promote 145
 platform/android/tools/thor-turnip/universal/patches/android/aimapper/u_gralloc_aimapper.c aimapper_get_buffer_basic_info 212
@@ -146,7 +145,7 @@ runtime/extras/pkp_aspect.c pane_rules 89
 runtime/extras/pkp_aspect.c proj_done 66
 runtime/extras/pkp_ui43.c 830
 runtime/extras/pkp_ui43.c ext2 226
-runtime/files/hle_fs.c 2434  # its size on 2026-12-30, when the limits became exact
+runtime/files/hle_fs.c 2383  # its size on 2026-12-30, when the limits became exact
 runtime/files/hle_fs.c HLE_FORCE 72
 runtime/files/hle_fs.c mount_ex 101
 runtime/files/nsp_toc.h nsp_toc_build 75
@@ -208,7 +207,7 @@ runtime/vulkan/vka_drawbind.c __attribute__ 159
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 131
 runtime/vulkan/vka_enc.c run 70
-runtime/vulkan/vka_exec.c 1443
+runtime/vulkan/vka_exec.c 1438
 runtime/vulkan/vka_exec.c dlss_eval 138
 runtime/vulkan/vka_exec.c exec 211
 runtime/vulkan/vka_exec.c sub_commit 101  # its size on 2026-12-30, when the limits became exact
@@ -242,10 +241,10 @@ runtime/vulkan/vka_ndsr.c ndsr_fsr4 84
 runtime/vulkan/vka_ndsr.c vka_dlss_fsr4 63
 runtime/vulkan/vka_pass.c 848
 runtime/vulkan/vka_pass.c rp_begin 246
-runtime/vulkan/vka_present.c 1303
+runtime/vulkan/vka_present.c 1298
 runtime/vulkan/vka_present.c fsr_copy 76
 runtime/vulkan/vka_present.c ovl_draw 70
-runtime/vulkan/vka_present.c present_one 215
+runtime/vulkan/vka_present.c present_one 213
 runtime/vulkan/vka_present.c swap_create 67
 runtime/vulkan/vka_pso.c 984
 runtime/vulkan/vka_pso.c gfx_build 64
@@ -261,8 +260,8 @@ runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
-runtime/vulkan/vka_shader.c 2698  # tells a shader the device can never take from a failure worth another try, beside refusal()
-runtime/vulkan/vka_shader.c lib_load 76
+runtime/vulkan/vka_shader.c 2686  # tells a shader the device can never take from a failure worth another try, beside refusal()
+runtime/vulkan/vka_shader.c lib_load 66
 runtime/vulkan/vka_shader.c vka_prog_shaders 90
 runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66
 runtime/vulkan/vka_spv_demote.c vka_spv_kill_demote 143

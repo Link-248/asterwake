@@ -19,6 +19,16 @@ public abstract class HomeScreen extends Activity {
     public Bundle pendingSave, pendingMod;
     public Ui.Setting modsRow;
 
+    public void restorePicks(Bundle saved) {
+        pendingSave = saved.getBundle("save_pick");
+        pendingMod = saved.getBundle("mod_pick");
+    }
+
+    public void savePicks(Bundle out) {
+        if (pendingSave != null) out.putBundle("save_pick", pendingSave);
+        if (pendingMod != null) out.putBundle("mod_pick", pendingMod);
+    }
+
     private final Map<Class<?>, Object> parts = new HashMap<>();
     /** One object of a feature for as long as this screen lives */
     public <T> T part(Class<T> type, Supplier<T> make) { return type.cast(parts.computeIfAbsent(type, t -> make.get())); }

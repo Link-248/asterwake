@@ -91,20 +91,7 @@ void nxhost_program_callback(int (*fn)(void *ctx, int index, const void *param, 
 #pragma weak nxhost_ctrl_state
 #pragma weak nxhost_ctrl_button
 
-static const char *env_shown(const char *key, const char *value) {   // players share logs: no room, address or player name in them
-    return !strncmp(key, "DM_COOP", 7) || !strncmp(key, "DM_USER", 7) ? "(not logged)" : value;
-}
-// Log group "launch" (runtime/base/dm.h "Log groups"; this file does not include dm.h, so the check is its own, with dm.h's rule on Android): the start-up notes below print
-// only while DM_LOG names launch or all. Failures and "[nxlaunch] build " (ExitWatch.java) always print
-static int launch_log_on(void) {
-    const char *s = getenv("DM_LOG");
-    for (const char *p = s ? s : ""; *p;) {
-        size_t n = strcspn(p, ", ");
-        if ((n == 6 && !strncmp(p, "launch", 6)) || (n == 3 && !strncmp(p, "all", 3))) return 1;
-        p += n; while (*p == ',' || *p == ' ') p++;
-    }
-    return 0;
-}
+#include "launch_env.h"
 
 // ---- The run's exit record (ExitWatch.java): the launcher wrote "state=running" before the start; how the process ends is appended here, so the launcher can tell
 // the player what happened. A native crash or an abort appends "state=native" from a signal handler installed before the host's own (crash.c on_crash prints the
@@ -456,7 +443,7 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_prepareStart(JNIEnv *env
     }
     for (jsize i = 0, n = (*env)->GetArrayLength(env, envs); i < n; i++) {
         char *kv = jstr(env, (jstring)(*env)->GetObjectArrayElement(env, envs, i)); char *eq = strchr(kv, '=');
-        if (eq) { *eq = 0; setenv(kv, eq + 1, 1); if (launch_log_on()) fprintf(stderr, "[nxlaunch] env %s=%s\n", kv, env_shown(kv, eq + 1)); }
+        if (eq) launch_env(kv, eq, 1);
         free(kv);
     }
     // After all overrides, even when the launch group's environment listing is off.
@@ -621,7 +608,7 @@ static void driver_environment(JNIEnv *env, jobjectArray envs, int log) {
     for (jsize i = 0, n = envs ? (*env)->GetArrayLength(env, envs) : 0; i < n; i++) {
         jstring s = (jstring)(*env)->GetObjectArrayElement(env, envs, i);
         char *kv = jstr(env, s); char *eq = strchr(kv, '=');
-        if (eq && eq > kv) { *eq = 0; setenv(kv, eq + 1, 1); if (log && launch_log_on()) fprintf(stderr, "[nxlaunch] env %s=%s\n", kv, env_shown(kv, eq + 1)); }
+        if (eq && eq > kv) launch_env(kv, eq, log);
         free(kv); (*env)->DeleteLocalRef(env, s);
     }
 }

@@ -908,11 +908,8 @@ void vka_present_picture_size(int cw, int ch, int *pw, int *ph) {
 }
 // The longest a present waits until no gate is pending (present_one; 30 on Turnip, 150 there with render conditions on the GPU, else 0: below)
 static double present_gate_wait_ms(void) { double ms = VKA_ENVF("DM_VK_PRESENT_GATE_WAIT", NAN); return !isnan(ms) ? ms : V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? (vka_rcg_enabled() ? 150.0 : 30.0) : 0.0; }
-static _Atomic uint64_t g_last_game_present;
-uint64_t nxhost_game_present(void) { return atomic_load_explicit(&g_last_game_present, memory_order_relaxed); }
-// A frame whose submissions are all on the queue already, with DM_VK_PRESENT_ORDER on (the default): its copy (and frame generation's work) need no wait for it (see present_one)
-// (Not with the test switch DM_VK_TEST_HANG set: its copy must wait for a timeline value)
-static int present_order(uint64_t fence) { return VKA_ENV("DM_VK_PRESENT_ORDER", 1) && !getenv("DM_VK_TEST_HANG") && fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE); }
+#include "vka_present_ticket.h"
+
 static int present_one(const pq_item *it, int generated) {
     if (replay_skip_present(g_surf)) return 0;
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_recreate = 1; } rw = w; }
@@ -1109,9 +1106,7 @@ static int present_one(const pq_item *it, int generated) {
         handoff = handoff && !t_handoff; t_handoff = 0;   // (still set: Android did not come to queueBuffer, the lock is still held)
 #endif
     }
-    int accepted = pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR;
-    if (it->ticket && accepted)
-        atomic_store_explicit(&g_last_game_present, it->ticket, memory_order_relaxed);
+    int accepted = present_ticket(it->ticket, pr);
     vka_qhold_add(0, th1 - th0);
     if (!handoff) { vka_qhold_add(1, now_ns() - th1); pthread_mutex_unlock(&V.qmu); }
     vkap_gate_log(gw_left, gw_restore, generated, accepted, it->ticket, it->fence, gw_wait, wv[1]);

@@ -47,7 +47,6 @@ public final class GameChecks {
 
     public void pause() {
         updateUi.removeCallbacks(modRun);
-        updateUi.removeCallbacks(updateRun);
         updateUi.removeCallbacks(sampleRun);
         updateUi.removeCallbacks(verifyRun);
     }
@@ -69,13 +68,12 @@ public final class GameChecks {
 
     // ---- A game card whose shaders are updated in the background while it stays playable: its state line carries the update's count and time left,
     // every 2 s while Home shows ("Ready · updating shaders 1,234 / 22,852 · about 12 min left"); when the job is done the cards are checked again ----
-    private final java.util.Map<TextView, Game> updating = new java.util.HashMap<>();
     private final android.os.Handler updateUi = new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable updateRun = this::updateTick;
+    private final CardUpdates<TextView> updating = new CardUpdates<>(updateUi, this::updateCards);
     private String updateDone;
 
     /** Whether this tile's game still needs an update, or has its shaders checked for one */
-    boolean updating(TextView st) { return updating.containsKey(st) || (GameGrid.kindOf(st) & GameGrid.ST_UPDATE) != 0; }
+    boolean updating(TextView st) { return updating.contains(st) || (GameGrid.kindOf(st) & GameGrid.ST_UPDATE) != 0; }
 
     // ---- The quick shader check (Ondevice.sampledKeep, SampleQueue): on Home its pack's tile shows the corner ring with the check's progress (updateTick; its words are the ring's
     // description), on the game's page a card with the bar and Skip (GameSettings.shaderCheckCard). Home is rebuilt when the line changes, a check starts, ends or is skipped ----
@@ -108,18 +106,16 @@ public final class GameChecks {
     }
 
     public void updateTick() {
-        updateUi.removeCallbacks(updateRun);
-        updateCards(updating);
+        updating.tick();
     }
 
     /** A check just finished for one tile. Show its progress now without rereading earlier jobs or delaying their next poll. */
     private void watchUpdate(TextView st, Game g) {
-        updating.put(st, g);
-        updateCards(java.util.Map.of(st, g));
+        updating.watch(st, g);
     }
 
-    private void updateCards(java.util.Map<TextView, Game> cards) {
-        if (!a.resumed() || cards.isEmpty()) return;
+    private boolean updateCards(java.util.Map<TextView, Game> cards) {
+        if (!a.resumed() || cards.isEmpty()) return false;
         boolean done = false;
         for (java.util.Map.Entry<TextView, Game> e : cards.entrySet()) {
             if (e.getKey().getParent() == null) continue;   // a card of an older list
@@ -167,8 +163,8 @@ public final class GameChecks {
             }
             GameGrid.state(e.getKey(), GroupsHome.playNow(line), R.color.bn_leaf, s.equals("running") ? GameGrid.ST_SOFT | GameGrid.ST_WORKING : GameGrid.ST_SOFT);
         }
-        if (done) { a.refresh(); return; }   // the new library is in: the cards' states are checked again ("Ready")
-        if (!updateUi.hasCallbacks(updateRun)) updateUi.postDelayed(updateRun, 2000);
+        if (done) { a.refresh(); return false; }   // the new library is in: the cards' states are checked again ("Ready")
+        return true;
     }
 
     /** Why a game cannot start as it is, in a few words (unfinished or busy pack code, another game build, no current shader library), and whether Prepare fixes it */

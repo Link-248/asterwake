@@ -162,9 +162,7 @@ VkShaderModule vka_shader_cs_module(vka_shader *s) {
 const char *vka_shader_lib_path(void) { return g_lib_path; }
 
 // Match ShaderLibs.newer at launch, even when two libraries were installed together.
-static int library_newer(const char *p, time_t mtime, const char *best, time_t bt) {
-    return !*best || mtime > bt || (mtime == bt && strcmp(p, best) > 0);
-}
+#include "vka_library_choice.h"
 
 // The launcher verified a complete generated scan. The fallback may have changed since then.
 // Only the library actually opened by ABI may use the sampled verification path. No keep marker is created.
@@ -198,18 +196,8 @@ static int lib_load(void) {
     int have = !access(path, R_OK) && vka_shlib_open(&g_lib, path, DM_SHADERS_VERSION, DM_GAME_ID, DM_LIBRARY_VERSION, err, sizeof err);
     if (!have && !(e && *e)) {   // this version's library not in the pack (yet): the newest other v-<V>/ that this host reads the same (its library version)
         char why[256]; snprintf(why, sizeof why, "%s", access(path, R_OK) ? "missing" : err);
-        char sd[1024], best[1024] = ""; time_t bt = 0; snprintf(sd, sizeof sd, "%s/shaders", dir);
-        DIR *d = opendir(sd); struct dirent *de;
-        while (d && (de = readdir(d))) {
-            if (strncmp(de->d_name, DMSH_VK_DIR_PREFIX, strlen(DMSH_VK_DIR_PREFIX))) continue;
-            char p[1024]; struct stat st; vka_shlib t; char e2[256];
-            if (snprintf(p, sizeof p, "%s/%s/" DMSH_VK_LIB_FILE, sd, de->d_name) >= (int)sizeof p || stat(p, &st) || !strcmp(p, path)) continue;
-            if (vka_shlib_open(&t, p, DM_SHADERS_VERSION, DM_GAME_ID, DM_LIBRARY_VERSION, e2, sizeof e2)) {
-                vka_shlib_close(&t);
-                if (library_newer(p, st.st_mtime, best, bt)) { snprintf(best, sizeof best, "%s", p); bt = st.st_mtime; }
-            } else VLOGQ(shader, "shader library %s not usable here: %s", p, e2);
-        }
-        if (d) closedir(d);
+        char best[1024];
+        library_fallback(dir, path, DM_GAME_ID, best);
         if (*best && vka_shlib_open(&g_lib, best, DM_SHADERS_VERSION, DM_GAME_ID, DM_LIBRARY_VERSION, err, sizeof err)) {
             char v[17]; vka_shlib_str(g_lib.h->shaders, v);
             VLOG("shader library %s: this host's version %s is %s (the app's shader update makes it); playing version %s, the same library version %s", path, DM_SHADERS_VERSION, why, v, DM_LIBRARY_VERSION);

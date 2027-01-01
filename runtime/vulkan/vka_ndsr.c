@@ -152,62 +152,8 @@ int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, int
 enum { F4_IN, F4_DEPTH, F4_MV, F4_OUT, F4_N };
 static struct { int state, has_small; WlVkDispatch d; WlFsr412Lite *lite, *tier[2]; char dir[600]; VkPipeline pin; int pin_bad;
                 VkImage img[F4_N]; VkDeviceMemory mem[F4_N]; VkImageView view[F4_N]; uint32_t iw, ih, ow, oh; int cleared; uint64_t frames; int last_rc; const char *inactive; } g_f4;
-// What the launcher's overlay shows (nxhost_fsr4_status, Native.fsr4Status): whether the NPU or the GPU runs the network, or why the mode is not running; empty = not in use
-// Snapshot dimensions and backend together. A submitted inference may never reach the game.
-static pthread_mutex_t f4_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct {
-    uint64_t at;
-    char msg[96];
-    uint32_t iw, ih, ow, oh, htp_us;
-    enum f4_backend backend;
-    const char *failure;   // terminal failures persist even if no further work reaches the upscaler
-} f4_status;
+#include "vka_f4_status.h"
 
-static void f4_failure(const char *reason) {
-    pthread_mutex_lock(&f4_mu);
-    f4_status.failure = reason;
-    f4_status.at = 0;
-    pthread_mutex_unlock(&f4_mu);
-}
-
-static void f4_msg(const char *fmt, ...) {
-    pthread_mutex_lock(&f4_mu);
-    va_list ap; va_start(ap, fmt); vsnprintf(f4_status.msg, sizeof f4_status.msg, fmt, ap); va_end(ap);
-    f4_status.iw = 0;   // no completed output for this message
-    f4_status.at = ss_now();
-    pthread_mutex_unlock(&f4_mu);
-}
-
-void f4_done(uint32_t iw, uint32_t ih, uint32_t ow, uint32_t oh, enum f4_backend backend, uint32_t us, const char *state) {
-    pthread_mutex_lock(&f4_mu);
-    f4_status.iw = iw; f4_status.ih = ih; f4_status.ow = ow; f4_status.oh = oh;
-    f4_status.htp_us = us; f4_status.at = ss_now();
-    f4_status.backend = backend;
-    if (backend == F4_GPU) snprintf(f4_status.msg, sizeof f4_status.msg, "%s", state);
-    pthread_mutex_unlock(&f4_mu);
-}
-
-__attribute__((visibility("default"))) int nxhost_fsr4_status(char *buf, int n, int mode, int time, int size) {
-    if (!buf || n < 2) return 0;
-    buf[0] = 0;
-    if (VKA_ENV("DM_VK_NDSR", 4) != 5 && VKA_ENV("DM_VK_DLSS", 4) != 5) return 0;
-    pthread_mutex_lock(&f4_mu);
-    int npu = f4_status.backend == F4_NPU;
-    if (!f4_status.at || ss_now() - f4_status.at > 3000000000ull) {
-        if (mode) snprintf(buf, (size_t)n, "FSR4.1 Lite: %s", f4_status.failure ? f4_status.failure : "idle (no recent pass)");
-    } else if (!f4_status.iw) {
-        if (mode) snprintf(buf, (size_t)n, "FSR4.1 Lite: %s", f4_status.msg);
-    } else if (mode || size || (time && npu)) {
-        char timing[32] = "", dimensions[56] = "", reason[112] = "";
-        if (time && npu) snprintf(timing, sizeof timing, " %.1f ms", f4_status.htp_us / 1000.0);
-        if (size) snprintf(dimensions, sizeof dimensions, " %ux%u -> %ux%u", f4_status.iw, f4_status.ih, f4_status.ow, f4_status.oh);
-        static const char *const labels[] = {" GPU", " NPU", " SGSR 1 (RGB10A2)", " game network (RGB10A2)"};
-        if (mode && f4_status.backend == F4_GPU) snprintf(reason, sizeof reason, " (NPU: %s)", f4_status.msg);
-        snprintf(buf, (size_t)n, "FSR4.1 Lite:%s%s%s%s", mode ? labels[f4_status.backend] : "", timing, dimensions, reason);
-    }
-    pthread_mutex_unlock(&f4_mu);
-    return buf[0] != 0;
-}
 static void f4_free(void *p) { VkImage *a = p; for (int i = 0; i < F4_N; i++) { vk.vkDestroyImageView(V.dev, (VkImageView)(uintptr_t)a[F4_N + i], NULL); vk.vkDestroyImage(V.dev, a[i], NULL);
                                   vk.vkFreeMemory(V.dev, (VkDeviceMemory)(uintptr_t)a[2 * F4_N + i], NULL); } free(p); }
 // Launch policy is fixed until restart. Only an enabled graph can be on standby.
@@ -293,29 +239,8 @@ static int f4_init(void) {
     g_f4.state = 1;
     return 1;
 }
-static int f4_ready(int small) {
-    if (!f4_init()) return 0;
-    // Output size can change while another command buffer is using the old tier.
-    // Create each graph on demand, and invalidate its history whenever we return.
-    small = small && g_f4.has_small;
-    if (g_f4.tier[small]) {
-        if (g_f4.lite != g_f4.tier[small]) {
-            g_f4.lite = g_f4.tier[small];
-            wl_fsr412_lite_reset(g_f4.lite);
-        }
-        if (wl_fsr412_lite_is_gpu_ready(g_f4.lite)) return 1;
-        f4_msg("GPU pipeline unavailable");
-        return 0;
-    }
-    char pw[32]; if (vka_env_str("DM_VK_FSR4_POWER", pw, sizeof pw) <= 0) snprintf(pw, sizeof pw, "turbo");
-    int async = small && g_f4.d.has_ext_ahb && VKA_ENV("DM_VK_FSR4_ASYNC", 1);
-    g_f4.lite = g_f4.tier[small] = wl_fsr412_lite_create(&g_f4.d, g_f4.dir, pw, small, async);
-    VLOG("FSR4 path | target %u, shared capable %d, async requested %d", small ? 720u : 1080u, g_f4.d.has_ext_ahb, async);
-    if (!g_f4.lite || !wl_fsr412_lite_is_gpu_ready(g_f4.lite)) { VRED("NDSR FSR 4.1 Lite: not available (%s): SGSR 1 instead", g_f4.lite ? wl_fsr412_lite_fail_reason(g_f4.lite) : "no context");
-        f4_msg("unavailable (%s), SGSR 1", g_f4.lite ? wl_fsr412_lite_fail_reason(g_f4.lite) : "no context"); return 0; }
-    VLOG("NDSR FSR 4.1 Lite: pipeline ready from %s (power %s); NPU %s", g_f4.dir, pw, g_f4.inactive ? g_f4.inactive : "requested (the GPU runs it until its graph is compiled)");
-    return 1;
-}
+#include "vka_f4_tier.h"
+
 static int f4_images(uint32_t iw, uint32_t ih, uint32_t ow, uint32_t oh) {   // RGBA16F input, constant depth and zero motion at the render size, RGBA16F output at the output size; made on a size change
     if (g_f4.img[0] && g_f4.iw == iw && g_f4.ih == ih && g_f4.ow == ow && g_f4.oh == oh) return 1;
     if (g_f4.img[0]) {

@@ -24,6 +24,7 @@ import dev.nxnative.android.ui.Tabs;
 import dev.nxnative.android.ui.Ui;
 import dev.nxnative.android.updates.Updater;
 
+import static dev.nxnative.android.home.HomeCards.*;
 import android.annotation.SuppressLint;
 import android.graphics.Insets;
 import android.graphics.drawable.Drawable;
@@ -60,19 +61,14 @@ import java.util.Set;
 public final class GroupsHome extends FrameLayout {
     private static final long HOLD_MS = 500, REGROUP_MS = 120;
     private static final float HERO = 340, SHELF_TOP = 52, SHELF_SIDE = 16, GAP = 12, TILE = 112, PHONE_TILE = 180, PHONE_TABS = 60, PHONE_SHELF = 110, DOCK = 184, CARD = 124, ROW_STEP = 80, CHARGING = 44;
-    private static final int NAME = 0, MOST_PLAYED = 1, LAST_PLAYED = 2, NEWEST = 3;
 
     /** What the player looked at last; Home is built anew after every change */
     private static String openKey, chosen, coming, spot = "cover";
     private static int order = LAST_PLAYED;
     private static boolean ordered;   // Your games keeps the library order until the player chooses one
-    /** Whether a game still has to be prepared, as last found: a new Home knows it before its checks are done */
-    private static final Map<String, Boolean> PREP = new HashMap<>();
     private static final Map<String, String> LAST = new HashMap<>();
     /** What each game's check said last: a new Home looks as the one before it */
     private static final Map<String, String> SAID = new HashMap<>();
-    /** Whether Play asks first because not everything is built (StartGame.buildsFirst) */
-    private static final Map<String, Boolean> ASKS = new HashMap<>();
     private Set<String> updates = Set.of();   // the games that can be played and are listed as getting ready too
     private GameGrid.TileInfo checking;
 
@@ -276,24 +272,21 @@ public final class GroupsHome extends FrameLayout {
                 i.first = n > 0 && paths.contains(j.file.getPath());
                 break;
             }
-            i.ready = !waiting(i);
+            i.ready = !HomeCards.waiting(i);
             if (ti.g != null) all.add(i);
             if (!i.ready) waiting.add(i);
-            else (playedMs(i) > 0 ? recent : fresh).add(i);
+            else (HomeCards.playedMs(a, i) > 0 ? recent : fresh).add(i);
             if (i.ready && updating(ti, i.turn)) { waiting.add(i.copy()); updated.add(ti.g.orderId()); }   // an update: the game keeps its place and is on the page of the work as well
         }
         updates = updated;
-        Set<String> cards = new HashSet<>();
-        for (Item i : all) cards.add(i.g.orderId());
-        PREP.keySet().retainAll(cards);   // a game that is removed and added again has nothing to play yet
-        ASKS.keySet().retainAll(cards);
+        HomeCards.retain(all);
         for (int n = 0; n < queue.size(); n++) {   // queued, and not in the list yet
             Job job = queue.get(n);
             boolean listed = false;
             for (Item i : all) listed |= i.turn == n;
             if (listed) continue;
             TextView file = waiting(job);
-            Item i = new Item(file, null, file.getText().toString(), HomeWork.QUEUE + key(job));
+            Item i = new Item(file, null, file.getText().toString(), HomeWork.QUEUE + HomeCards.key(job));
             i.queued = job;
             i.ready = false;
             i.turn = n;
@@ -306,12 +299,8 @@ public final class GroupsHome extends FrameLayout {
         if (recent.size() > most) recent = recent.subList(0, most);
         Collator words = Collator.getInstance(getResources().getConfiguration().getLocales().get(0));
         Comparator<Item> name = (x, y) -> words.compare(x.name, y.name);
-        List<Item> every = new ArrayList<>();
-        for (Item i : all) every.add(i.copy());
-        every.sort(by(name));
-        List<Item> yours = new ArrayList<>();
-        for (Item i : ordered ? every : all) yours.add(i.copy());
-        for (Item i : waiting) if (i.g == null) yours.add(i.copy());   // files still being added have no game to sort by
+        List<Item> every = HomeCards.sorted(all, name, a, order);
+        List<Item> yours = HomeCards.yours(all, every, waiting, ordered);
         distinguish(waiting);
         List<Group> out = new ArrayList<>();
         for (String page : HomeWork.pages(all.size(), yours.size(), recent.size(), fresh.size(), waiting.size())) out.add(switch (page) {
@@ -360,16 +349,14 @@ public final class GroupsHome extends FrameLayout {
 
     private final Map<String, TextView> files = new HashMap<>();
 
-    private static String key(Job j) { return j.file.getPath() + "@" + j.created(); }
-
     /** The picture and the name of a game that waits and has no card yet, from its own file: both are there before its turn comes. Read once, off the main thread */
     private TextView waiting(Job job) {
-        TextView known = files.get(key(job));
+        TextView known = files.get(HomeCards.key(job));
         if (known != null) return known;
         TextView t = new TextView(a);
-        files.put(key(job), t);
+        files.put(HomeCards.key(job), t);
         t.setText(job.name());
-        Game g = new Game(job.titleId(), job.name(), job.dump().getPath(), job.pack().getPath());
+        Game g = HomeCards.game(job);
         boolean own = Covers.show(t, g);
         GameMeta.loadControl(job.dump(), Edition.control(a, g), own ? null : g.titleId, g.unnamed() ? g.titleId : null, m -> {
             if (m.icon != null && !own) Ui.tileIcon(t, m.icon);
@@ -379,19 +366,6 @@ public final class GroupsHome extends FrameLayout {
         return t;
     }
 
-    private Comparator<Item> by(Comparator<Item> name) {
-        return switch (order) {
-            case MOST_PLAYED -> Comparator.comparingLong((Item i) -> playedMs(i)).reversed().thenComparing(name);
-            case LAST_PLAYED -> Comparator.comparingLong((Item i) -> i.g.used).reversed().thenComparing(name);
-            case NEWEST -> {
-                Map<String, Long> since = new HashMap<>();   // read once: a file's date must not change while they are being sorted
-                yield Comparator.comparingLong((Item i) -> since.computeIfAbsent(i.id, x -> new File(i.g.gameDir).lastModified())).reversed().thenComparing(name);
-            }
-            default -> name;
-        };
-    }
-
-    private long playedMs(Item i) { return Prefs.playedMs(a, i.g.titleId) + i.ti.editionMs; }
 
     /** Whether a game that can be played gets an update: it runs, is paused, failed, or waits */
     private boolean updating(GameGrid.TileInfo ti, int turn) {
@@ -405,13 +379,6 @@ public final class GroupsHome extends FrameLayout {
     }
 
     /** A game that has to be prepared before it can be played. One that only gets an update stays where it is, and is listed as getting ready besides (updating). */
-    private static boolean waiting(Item i) {
-        if (i.g == null) return true;
-        if (i.ti.prep != null) PREP.put(i.g.orderId(), i.ti.prep);
-        Boolean known = PREP.get(i.g.orderId());
-        return known != null ? known : i.ti.work || i.turn >= 0;
-    }
-
     // ---- The screen ----
 
     private void build() {
@@ -911,7 +878,7 @@ public final class GroupsHome extends FrameLayout {
         SAID.remove(i.id);
         if (!hidden && !said.isEmpty()) { SAID.put(i.id, said); return said; }
         if (i.ti.prep == null && !i.ready) return Tx.s(R.string.home_needs_preparing);   // as its last check said, until this one is done
-        long played = i.g == null ? 0 : playedMs(i);
+        long played = i.g == null ? 0 : HomeCards.playedMs(a, i);
         return played > 0 ? Tx.s(R.string.groups_played, GameSettings.playedTime(a, played)) : Tx.s(R.string.groups_ready_to_play);
     }
 

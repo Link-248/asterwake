@@ -6,7 +6,7 @@ import java.util.function.BiConsumer;
 
 /**
  * One game per :game process, and no :game process without its screen (platform/android/README.md, "The game's task"; docs/reference/threads.md, "Two game instances").
- * The decisions GameActivity takes, without Android, for app/src/jvmtest's RunGuardJvmTest.
+ * The decisions GameActivity takes, without Android, for RunGuardTest.
  * <p>
  * The host starts once per process and cannot be unloaded (Native.load refuses a second title), so a screen created in a process whose host runs another game
  * must show that game and say "stop it first", never load or attach to it as the game it was asked for. And a game screen that goes for good (finished, not

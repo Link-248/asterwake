@@ -239,13 +239,8 @@ static uint64_t g_sh[NSLOT][SHN][SEGQ];
 static _Atomic uint32_t g_sh_use[NSLOT][SHN], g_slot_use[NSLOT];
 static int g_slot_nq[NSLOT];
 static void sh_save(unsigned slot);
-static int seg_mode(const char *env, int profile_submission) { return env && *env ? !strcmp(env, "segment") : !profile_submission; }
-// The time (ns) a report gets: its submission's completion less the GPU time from it to the last report. A completion is handled some time after the GPU's end, so the first
-// report of the next submission could read earlier than the last of this one, and a game's unsigned difference of the two would be huge: never before floor, the latest given so far
-static uint64_t seg_time(uint64_t done, uint64_t back, uint64_t floor) {
-    uint64_t t = done > back ? done - back : 0;
-    return t > floor ? t : floor;
-}
+#include "vka_segment.h"
+
 static int seg_ts(void) {
     if (g_seg < 0) { g_seg = seg_mode(getenv("DM_NVN_GPU_TS"), DM_GAME_GPU_TS_SUBMISSION);
                      VLOGQ(perf, "counter timestamps: %s (profile key gpu_timestamps; DM_NVN_GPU_TS=segment / submission)", g_seg ? "GPU time of their place in the submission" : "one time for the whole submission"); }

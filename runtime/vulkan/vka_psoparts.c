@@ -298,6 +298,14 @@ static void pt_tried_close(int discard) {
 }
 static void pt_line(char *s) { for (; *s; s++) if (*s == '\n') *s = s[1] ? ' ' : 0; }   // a switch a line, as one line
 static int pt_progress(uint32_t done, uint32_t n, uint32_t skipped);
+static int pt_batch_result(int failed, int oom, uint32_t total, uint32_t left) {
+    if (failed) return -3;
+    // The other workers can finish and save parts after one allocation failed.
+    if (oom) VLOG("prepare limit: phase=parts reason=allocation object=pipeline-state");
+    if (left) pt_progress(total - left, total, 0);
+    return oom ? 1 : 0;
+}
+
 static int pt_full(void) { uint64_t mb = (uint32_t)VKA_ENV("DM_VK_PARTS_MB", PT_MB); return mb && g_pt_end >> 20 >= mb; }   // the store at its own size
 static int pt_room(void) {   // the store under its size and the disk not nearly full
     struct statvfs v;
@@ -739,12 +747,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
         if (!g.alone) vka_pso_prep_end((uint64_t[2]){0}, 2);
         held += (now_ns() - from) * (uint64_t)(nt + 1); busy += g.busy; drv += g.drv;
         at += g.next; made += g.made; none += g.none; kept += g.kept; twins += g.twins; left -= g.made + g.none + g.kept;
-        if (g.failed) rc = -3;
-        else {
-            // The other workers can finish and save parts after one allocation failed.
-            if (g.oom) { VLOG("prepare limit: phase=parts reason=allocation object=pipeline-state"); rc = 1; }
-            if (left) pt_progress(total - left, total, 0);
-        }
+        rc = pt_batch_result(g.failed, g.oom, total, left);
     }
     if (!rc) for (uint32_t i = 0; i < plan.links && !vka_cache_full; i++) {
         const ptname *l = &plan.names[i];

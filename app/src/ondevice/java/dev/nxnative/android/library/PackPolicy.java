@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * PackService's automatic pause (ONDEVICE.md "The service and the screen"), with no Android classes so PackPolicyJvmTest runs it:
+ * PackService's automatic pause (ONDEVICE.md "The service and the screen"), with no Android classes so PackPolicyProbe runs it:
  * <ul>
  * <li>battery below 20 % and not charging: the job waits;</li>
  * <li>one of this app's games runs: the job waits ("play") and goes on when the game ends, so the game has the memory; Android ending the job's process while a game runs

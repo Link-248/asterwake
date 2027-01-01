@@ -63,18 +63,18 @@ public class OodleServiceTest extends Context {
         refusals = 2;
         var s = session();
         open(s);
-        next(Handler.delayed).run();
-        next(Handler.delayed).run();
+        Handler.takeDelayed().run();
+        Handler.takeDelayed().run();
         service.onStartCommand(next(starts), 0, 1);
         drain();
         next(Os.decoders);
         endpoint(helper).die();
         assert s.finish() && stops == 1;
-        Handler.delayed.clear(); // exit history
+        Handler.clearDelayed(); // exit history
         refusals = 1;
         s = session();
         var opening = open(s);
-        Runnable retry = next(Handler.delayed);
+        Runnable retry = Handler.takeDelayed();
         s.stop("pause");
         retry.run();
         assert opening.get(2, TimeUnit.SECONDS).equals("pause") && s.finish() && starts.isEmpty();

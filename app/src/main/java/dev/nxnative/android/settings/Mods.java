@@ -17,7 +17,7 @@ import java.util.zip.ZipInputStream;
 /**
  * Data mods, for every game: folders of replacement files laid over the game's RomFS by the host (DM_ROMFS_OVERLAY, a colon list:
  * the first folder that has a file wins, then the dump). Each mod is a folder of the player's own, &lt;files&gt;/mods/&lt;title ID&gt;/&lt;name&gt;/, made from a .zip
- * ({@link #importZip}); the dump and the save are never touched. No Android classes: ModsJvmTest runs it on the JVM.
+ * ({@link #importZip}); the dump and the save are never touched. No Android classes: ModsTest runs it on the JVM.
  * <ul>
  * <li>A data zip is laid out as the game's RomFS. The zip's own name or a version such as 2.0.1 can wrap it.
  *     A romfs folder on its own or beside a readme marks the root. Keep every path inside it.</li>

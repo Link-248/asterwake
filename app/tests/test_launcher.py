@@ -22,12 +22,19 @@ def strings(path):
 def resources(out):
     """Assign distinct IDs from the default resources without running Gradle."""
     strings = {}
+    arrays = {}
     groups = {'string': ['app_name']}   # supplied by Gradle
     for file in sorted((RES / 'values').glob('*.xml')):
         for row in ET.parse(file).getroot():
             kind = 'array' if row.tag == 'string-array' else row.tag
+            if row.tag == 'string-array':
+                arrays[row.attrib['name']] = [(item.text or '').replace("\\'", "'") for item in row]
+            if kind == 'plurals':
+                for item in row:
+                    if item.get('quantity') == 'other':
+                        strings['plurals.' + row.attrib['name']] = item.text or ''
             if kind == 'string':
-                strings[row.attrib['name']] = (row.text or '').replace("\\'", "'").replace('\\n', '\n')
+                strings['string.' + row.attrib['name']] = (row.text or '').replace("\\'", "'").replace('\\n', '\n')
             groups.setdefault(kind, []).append(row.attrib['name'].replace('.', '_'))
     for folder in sorted(RES.glob('drawable*')) + [RES / 'font']:
         groups.setdefault(folder.name.split('-')[0], []).extend(sorted(f.stem for f in folder.glob('*.*')))
@@ -42,7 +49,12 @@ def resources(out):
             print('}', file=f)
         print('public static String text(int id) { switch (id) {', file=f)
         for name, value in strings.items():
-            print(f'case string.{name}: return {json.dumps(value)};', file=f)
+            print(f'case {name}: return {json.dumps(value)};', file=f)
+        print('default: throw new AssertionError(id); } }', file=f)
+        print('public static String[] array(int id) { switch (id) {', file=f)
+        for name, values in arrays.items():
+            items = ', '.join(map(json.dumps, values))
+            print(f'case array.{name}: return new String[] {{{items}}};', file=f)
         print('default: throw new AssertionError(id); } } }', file=f)
 
 
@@ -66,8 +78,44 @@ class Launcher(unittest.TestCase):
             for test in tests:
                 name = '.'.join(test.relative_to(JAVA).with_suffix('').parts)
                 with self.subTest(name=name), tempfile.TemporaryDirectory() as work:
-                    subprocess.run(['java', '-ea', '-Duser.language=en', '-Duser.country=US', f'-Dlauncher.res={RES}', '-cp', classpath,
+                    subprocess.run(['java', '-ea', f'-Djava.io.tmpdir={work}', '-Duser.language=en', '-Duser.country=US', f'-Dlauncher.res={RES}', '-cp', classpath,
                                     'dev.nxnative.android.' + name], cwd=work, check=True, timeout=30)
+
+
+    def test_tap_names_the_action(self):
+        for path in RES.glob('values*/strings.xml'):
+            w = strings(path)
+            self.assertNotEqual(w['state_offer'], w['game_update_shaders'], path)
+            self.assertIn('%1$s', w['state_game_update_version'], path)
+
+    def test_preparation_messages_name_their_actions(self):
+        actions = {
+            'prepare_the_pack_s_game_code': 'common_prepare_again',
+            'prepare_preparing_was_not_finished_tap': 'home_continue_preparing',
+            'prepare_stopped_because_of_an_error': 'prepare_retry',
+            'job_storage_help': 'prepare_resume',
+        }
+        for path in RES.glob('values*/strings.xml'):
+            labels = strings(path)
+            for message, button in actions.items():
+                with self.subTest(locale=path.parent.name, message=message):
+                    self.assertIn(labels[button].casefold(), labels[message].casefold())
+
+    def test_final_step_names_graphics_before_and_after_the_count(self):
+        labels = strings(RES / 'values/strings.xml')
+        for key in ('compute_tile', 'compute_checkpoint'):
+            with self.subTest(key=key):
+                self.assertEqual(labels[key].split(' · ')[0], 'Building graphics for play')
+
+    def test_picture_stages(self):
+        w = strings(RES / 'values/strings.xml')
+        self.assertEqual(w['common_upscaler'], 'Game image')
+        self.assertEqual(w['common_screen_scaling'], 'Final screen scaling')
+        self.assertEqual(w['game_same_as_game'], 'Same as game')
+        for path in RES.glob('values*/strings.xml'):
+            w = strings(path)
+            for key in ('common_upscaler', 'common_screen_scaling', 'game_same_as_game'):
+                self.assertTrue(w[key], path)
 
     def test_hold_translations(self):
         for file in RES.glob('values*/strings.xml'):

@@ -23,7 +23,7 @@ import java.util.TreeSet;
  * <li>{@link #minutes}: the time a shader update takes on the phone.</li>
  * <li>{@link #selection}: the shaders Prepare builds for a profile with a selected set (shader_seen.tsv), not every shader of its map.</li>
  * </ul>
- * No Android classes: the JVM test (app/src/jvmtest ShaderLibsJvmTest, app/tests/test_shader_library.py) runs it on the Mac.
+ * No Android classes: the JVM test (ShaderLibsProbe, app/tests/test_shader_library.py) runs it on the Mac.
  */
 public final class ShaderLibs {
     private ShaderLibs() {}

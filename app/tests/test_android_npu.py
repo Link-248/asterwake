@@ -7,12 +7,9 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
-import launcher_src
-from tools.parts import take, whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 ROOT = Path(__file__).resolve().parents[2]
-JAVA = launcher_src.APP / 'main/java/dev/nxnative/android'
 spec = importlib.util.spec_from_file_location('stage_npu', ROOT / 'platform/android/tools/stage_npu.py')
 stage_npu = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stage_npu)
@@ -21,14 +18,6 @@ spec.loader.exec_module(stage_npu)
 class Accelerator(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'needs C compiler')
     def test_fsr4_render_sizes_and_completed_outputs(self):
-        vk = ROOT / 'runtime/vulkan'
-        hook = whole(vk / 'vka_draw.c')
-        pipeline = (vk / 'fsr4npu/fsr412_lite.c').read_text()
-        self.assertIn('!f4_render_size(a->w, a->h)', hook)
-        self.assertIn('!f4_render_size(iw, ih)', hook)
-        self.assertIn('!f4_render_size(rw, rh)', pipeline)
-        # Exercise the renderer's actual status code without a Vulkan or HTP device.
-        report = take('runtime/vulkan/vka_draw.c', 'f4_mu F4_GPU f4_status f4_failure f4_msg f4_done nxhost_fsr4_status')
         with tempfile.TemporaryDirectory() as d:
             main = Path(d) / 'render.c'
             main.write_text(r'''
@@ -41,7 +30,7 @@ class Accelerator(unittest.TestCase):
 static uint64_t now = 1;
 static uint64_t ss_now(void) { return now; }
 #define VKA_ENV(name, def) 5
-''' + report + r'''
+#include "vulkan/vka_f4_status.h"
 int main(void) {
     assert(f4_small_target(960,540,1280,720) && f4_small_target(610,343,1280,720));
     assert(!f4_small_target(1281,720,1280,720) && !f4_small_target(1280,721,1280,720));
@@ -105,7 +94,6 @@ int main(void) {
 
     @unittest.skipUnless(shutil.which('cc'), 'needs C compiler')
     def test_lite_switches_graph_without_reusing_history(self):
-        selector = take('runtime/vulkan/vka_draw.c', 'f4_ready')
         with tempfile.TemporaryDirectory() as d:
             main = Path(d) / 'tier.c'
             main.write_text(r'''
@@ -128,7 +116,7 @@ static Tier *wl_fsr412_lite_create(Device *d, char *path, char *power, int small
     assert(!t[small].created++);
     return &t[small];
 }
-''' + selector + r'''
+#include "vulkan/vka_f4_tier.h"
 int main(void) {
     g_f4.d.has_ext_ahb = 1;
     assert(f4_ready(1) && g_f4.lite == &t[0]); // no 720p assets
@@ -140,33 +128,8 @@ int main(void) {
 }
 ''')
             exe = Path(d) / 'tier'
-            subprocess.run(['cc', '-std=c11', main, '-o', exe], check=True)
+            subprocess.run(['cc', '-std=c11', *INCLUDES, main, '-o', exe], check=True)
             subprocess.run([exe], check=True)
-
-    def test_npu_history_contract(self):
-        vk = ROOT / 'runtime/vulkan'
-        hook = whole(vk / 'vka_draw.c')
-        pipeline = (vk / 'fsr4npu/fsr412_lite.c').read_text()
-        first = hook.split('use[F4_N] = {', 1)[1].split(',', 1)[0]
-        self.assertIn('VK_IMAGE_USAGE_TRANSFER_SRC_BIT', first)
-        self.assertEqual(hook.count('WLFSR4_FLAG_COLOR_ONLY'), 1)
-        self.assertIn('fd.flags = WLFSR4_FLAG_COLOR_ONLY;', hook)
-        self.assertIn('frame != last_frame + 1', hook)
-        self.assertIn('frame = vka_rp_frame()', hook)
-        self.assertIn('transfer != last_transfer', hook)
-        self.assertIn('vka_after(recording > last ? recording : last, f4_free, a)', hook)
-        self.assertIn('k.reset = (do_reset || (frame->flags & WLFSR4_FLAG_COLOR_ONLY))', pipeline)
-        self.assertNotIn('COLOR_ONLY', pipeline[pipeline.index('int paired = !c->need_reset'):pipeline.index('int disp_res_mv')])
-        self.assertIn('gpu_previous = overlap && paired && state == F4_DISCARD', pipeline)
-        self.assertIn('gpu_previous ? c->npu_color_copy[prev].view : vcol', pipeline)
-        self.assertIn('gpu_previous ? &c->npu_prev_c[prev] : &k', pipeline)
-        read = pipeline.split('c->npu_color_copy[prev].view, VK_IMAGE_LAYOUT_GENERAL', 1)[1].split('l4_run_pass', 1)[0]
-        for flag in ('STAGE_HOST', 'STAGE_TRANSFER', 'ACCESS_TRANSFER_WRITE', 'ACCESS_SHADER_READ'):
-            self.assertIn('VK_' + ('PIPELINE_' if flag.startswith('STAGE') else '') + flag + '_BIT', read)
-        # Warmup and GPU-only frames use separate scratch from the HTP worker.
-        self.assertIn('l4_write_sets(c, wslot, c->scratch.buf', pipeline)
-        self.assertIn('l4_write_sets(c, slot, c->scratch.buf', pipeline)
-        self.assertIn('return wrote_out ? 2', pipeline)
 
     @unittest.skipUnless(shutil.which('cc'), 'needs C compiler')
     def test_fsr4_frame_identity(self):
@@ -301,165 +264,10 @@ int main(void) {
             subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', *INCLUDES, '-I', folder, '-I', ROOT, main, '-o', exe], check=True)
             subprocess.run([exe], check=True)
 
-    @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'needs JDK')
-    def test_helper_and_motion(self):
-        with tempfile.TemporaryDirectory() as d:
-            main = Path(d) / 'Test.java'
-            main.write_text('''
-package dev.nxnative.android;
-class Test {
-    public static void main(String[] args) {
-        for (int code = -1; code < 6; ++code) {
-            assert NpuPolicy.request(false, code, 4, 3) == (code == 2);
-            assert NpuPolicy.request(true, code, 4, -1);
-            assert !NpuPolicy.request(true, code, 4, 4);
-            assert !NpuPolicy.request(false, code, 4, 4);
-            assert !NpuPolicy.request(true, code, -1, 0);
-        }
-        for (int i = 0; i < 8; ++i) {
-            boolean available = NpuPolicy.canUseMotion((i&1)!=0, (i&2)!=0, (i&4)!=0);
-            assert available == (i == 3);
-        }
-    }
-}''')
-            subprocess.run(['javac', '-d', d, JAVA / 'NpuPolicy.java', main], check=True)
-            subprocess.run(['java', '-ea', '-cp', d, 'dev.nxnative.android.Test'], check=True)
-
-    @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'needs JDK')
-    def test_activation_device_identity_and_current_boot(self):
-        with tempfile.TemporaryDirectory() as d:
-            main = Path(d) / 'Test.java'
-            main.write_text(r'''
-package dev.nxnative.android;
-import java.nio.file.*;
-import static dev.nxnative.android.NpuPolicy.*;
-class Test {
-    public static void main(String[] args) throws Exception {
-        String pkg = "io.github.daniel_h_0.thornpukit";
-        String cert = "18c925478d058ae1bb082029a7948365362e7649d51d30006e318190f3784b23";
-        assert verifiedKit(pkg, 30, cert);
-        assert manual(Access.CONFIRM, 12, 12);
-        assert !manual(Access.BLOCKED, 12, 12);
-        assert !manual(Access.READY, 12, 12);
-        assert !manual(Access.CONFIRM, 13, 12);
-        assert !manual(Access.CONFIRM, -1, -1);
-        assert step(Access.READY, true, false, true, true, true, false, 12, -1) == Step.READY;
-        assert step(Access.BLOCKED, true, false, true, true, true, false, 12, -1) == Step.INSTALL;
-        assert step(Access.CONFIRM, true, false, true, true, false, false, 12, -1) == Step.RELEASES;
-        assert step(Access.CONFIRM, true, false, true, false, true, false, 12, -1) == Step.RELEASES;
-        assert step(Access.CONFIRM, true, false, false, true, true, false, 12, -1) == Step.CHOOSE;
-        assert step(Access.READY, false, false, false, false, true, false, 12, -1) == Step.CHOOSE;
-        assert step(Access.READY, false, true, false, false, true, true, 12, 12) == Step.READY;
-        assert step(Access.CONFIRM, true, true, false, false, true, false, 12, 12) == Step.OPEN;
-        assert step(Access.CONFIRM, true, true, false, false, true, true, 13, 12) == Step.OPEN;
-        assert step(Access.CONFIRM, true, true, false, false, true, true, -1, -1) == Step.OPEN;
-        assert step(Access.BLOCKED, true, true, false, false, true, true, 12, 12) == Step.OPEN;
-        assert step(Access.CONFIRM, true, true, false, false, true, true, 12, 12) == Step.CONFIRM;
-        assert !verifiedKit(pkg + ".other", 30, cert);
-        assert !verifiedKit(pkg, 29, cert);
-        assert !verifiedKit(pkg, 30, null);
-        assert !verifiedKit(pkg, 31, cert.substring(1));
-        assert supportsKit("AYN", "AYN Thor") && supportsKit("AYN", "Odin2 Portal");
-        for (String m : new String[]{"AYN Thor Lite", "Thor", "Odin2", "Odin3", null})
-            assert !supportsKit("AYN", m);
-        assert !supportsKit("other", "AYN Thor") && !guarded("Maynard");
-        for (String maker : new String[]{"AYN", "ayn", " AYN Tech ", "AYN-EM", "ayn_oem"})
-            assert guarded(maker);
-        assert access(State.RUNNING, -1, -1) == Access.READY;
-        assert access(State.UNKNOWN, 12, 12) == Access.READY;
-        assert access(State.UNKNOWN, 13, 12) == Access.CONFIRM;
-        assert access(State.UNKNOWN, -1, -1) == Access.CONFIRM;
-        assert access(State.STOPPED, 12, 12) == Access.BLOCKED;
-
-        java.io.File record = Path.of(args[0]).resolve("confirmed").toFile();
-        confirm(record, -1);
-        assert !record.exists();
-        confirm(record, 12);
-        assert check(State.UNKNOWN, 12, record) == Access.READY;
-        assert check(State.UNKNOWN, 13, record) == Access.CONFIRM;
-        assert check(State.STOPPED, 12, record) == Access.BLOCKED;
-        assert check(State.UNKNOWN, 12, record) == Access.CONFIRM;
-        Files.writeString(record.toPath(), "x");
-        assert check(State.UNKNOWN, 12, record) == Access.CONFIRM;
-
-        Path root = Path.of(args[0]).resolve("remoteproc");
-        assert readState(root.toFile()) == State.UNKNOWN;
-        Path adsp = Files.createDirectories(root.resolve("remoteproc0"));
-        Files.writeString(adsp.resolve("name"), "adsp\n");
-        Files.writeString(adsp.resolve("state"), "running\n");
-        assert readState(root.toFile()) == State.UNKNOWN;
-        Path cdsp = Files.createDirectories(root.resolve("remoteproc7"));
-        Files.writeString(cdsp.resolve("name"), "32300000.remoteproc-cdsp\n");
-        assert readState(root.toFile()) == State.UNKNOWN;
-        for (String stopped : new String[]{"offline", "crashed", "suspended"}) {
-            Files.writeString(cdsp.resolve("state"), stopped);
-            assert readState(root.toFile()) == State.STOPPED;
-        }
-        Files.writeString(cdsp.resolve("state"), "running\n");
-        assert readState(root.toFile()) == State.RUNNING;
-        Files.delete(cdsp.resolve("name"));
-        Files.writeString(cdsp.resolve("firmware"), "qcom/device/cdsp.mdt");
-        assert readState(root.toFile()) == State.RUNNING;
-        Files.writeString(cdsp.resolve("firmware"), "other_cdsp.mdt");
-        assert readState(root.toFile()) == State.UNKNOWN;
-    }
-}''')
-            subprocess.run(['javac', '-d', d, JAVA / 'NpuPolicy.java', main], check=True)
-            subprocess.run(['java', '-ea', '-cp', d, 'dev.nxnative.android.Test', d], check=True)
-
-    @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'needs JDK')
-    def test_per_game_accelerator_switch(self):
-        with tempfile.TemporaryDirectory() as d:
-            main = Path(d) / 'Test.java'
-            main.write_text(r'''
-package dev.nxnative.android;
-import java.io.File;
-import java.util.ArrayList;
-class Test {
-    public static void main(String[] args) {
-        for (int bits = 0; bits < 512; bits++) for (int power = 0; power < 3; power++) {
-            boolean enabled = (bits & 1) != 0, upscale = (bits & 2) != 0;
-            boolean motion = (bits & 4) != 0;
-            boolean dll = (bits & 8) != 0, allowed = (bits & 16) != 0, rpc = (bits & 32) != 0;
-            File root = (bits & 64) != 0 ? new File("payload") : null;
-            boolean mlfg = (bits & 128) != 0;
-            var work = new NpuPolicy.Workloads(enabled, upscale, power, motion, mlfg);
-            assert work.mlfg == (enabled && mlfg);
-            assert work.upscale == upscale;
-            assert work.motion == (enabled && motion && !mlfg);
-            boolean support = (bits & 256) != 0;
-            assert work.needsSupport() == (enabled && (mlfg || (upscale && power != 0)));
-            assert work.graphics(dll, support) == ((support && work.needsSupport()) || (work.motion && dll));
-            var env = new ArrayList<String>();
-            work.env(root, dll, allowed, rpc, support, env);
-            boolean gpuFiles = root != null;
-            assert work.liteReady(root) == (upscale && gpuFiles);
-            boolean graphics = enabled && allowed && gpuFiles && rpc;
-            boolean fsr = graphics && support && upscale && power > 0 && !mlfg;
-            boolean unavailable = enabled && upscale && power > 0 && !mlfg && !fsr;
-            assert !mlfg || work.power == 0;
-            assert env.contains("DM_FSR4_NPU_UNAVAILABLE=1") == unavailable;
-            boolean flow = graphics && motion && dll && !mlfg;
-            boolean ml = graphics && support && mlfg;
-            assert env.remove("DM_FG_ENGINE=" + (ml ? "fsr4" : "unavailable")) == (enabled && mlfg);
-            assert env.contains("DM_VK_FSR4_NPU=" + (fsr ? 1 : 0));
-            assert env.contains("DM_LSFG_NPU=" + (flow ? 1 : 0));
-            assert env.contains("DM_FSR4_DIR=payload") == gpuFiles;
-            assert env.stream().anyMatch(s -> s.startsWith("ADSP_LIBRARY_PATH=")) == (fsr || flow || ml);
-            assert env.stream().anyMatch(s -> s.startsWith("DSP_LIBRARY_PATH=")) == (fsr || flow || ml);
-            assert env.contains("DM_VK_FSR4_POWER=burst") == (fsr && power == 2);
-            assert env.contains("DM_VK_FSR4_POWER=balanced") == (fsr && power == 1);
-            assert env.size() == 2 + (unavailable ? 1 : 0) + (gpuFiles ? 1 : 0) + (fsr || flow || ml ? 2 : 0) + (fsr ? 1 : 0);
-        }
-    }
-}''')
-            subprocess.run(['javac', '-d', d, JAVA / 'NpuPolicy.java', main], check=True)
-            subprocess.run(['java', '-ea', '-cp', d, 'dev.nxnative.android.Test'], check=True)
-
     def test_fastrpc_manifest_entry_is_optional(self):
         import xml.etree.ElementTree as xml
         android = '{http://schemas.android.com/apk/res/android}'
-        manifest = xml.parse(launcher_src.APP / 'main/AndroidManifest.xml')
+        manifest = xml.parse(ROOT / 'app/src/main/AndroidManifest.xml')
         optional = {item.attrib[android + 'name'] for item in manifest.findall('application/uses-native-library')
                     if item.get(android + 'required') == 'false'}
         self.assertIn('libcdsprpc.so', optional)

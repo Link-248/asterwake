@@ -27,7 +27,7 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * Save backups without All files access (SaveUi): where a backup goes, a backup as one .zip written through the system picker, and a picked .zip or folder
- * unpacked for Import save…. No Android classes: SaveZipJvmTest checks it.
+ * unpacked for Import save…. No Android classes: SaveZipTest checks it.
  * <ul>
  * <li><b>Where</b> ({@link #export}): backups go to &lt;Switch2 root&gt;/save-backups/&lt;id&gt; on shared storage (they outlive an uninstall) when the app may
  *     write there (All files access); otherwise, or when that folder is inside app storage (a game copied into the app or a .nup used where it is), Back up saves

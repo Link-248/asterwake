@@ -15,6 +15,7 @@ import dev.nxnative.android.play.GameAudio;
 import dev.nxnative.android.play.GameEnv;
 import dev.nxnative.android.play.GameHold;
 import dev.nxnative.android.play.GameStart;
+import dev.nxnative.android.play.GameStartup;
 import dev.nxnative.android.play.GameWork;
 import dev.nxnative.android.play.GameMessage;
 import dev.nxnative.android.play.GameOrientation;
@@ -34,6 +35,7 @@ import dev.nxnative.android.play.PanelSwipe;
 import dev.nxnative.android.play.SidePanel;
 import dev.nxnative.android.play.TextInput;
 import dev.nxnative.android.play.ThorLowerScreen;
+import dev.nxnative.android.play.ThorWindow;
 import dev.nxnative.android.play.TouchControls;
 import dev.nxnative.android.play.UserPicker;
 import dev.nxnative.android.play.WebPage;
@@ -148,7 +150,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         FrameLayout root = new FrameLayout(this);
         rootView = root;
         SurfaceView surface = screen = new SurfaceView(this);
-        if (ThorLowerScreen.supported()) thorGameSurface = surface;
+        if (ThorLowerScreen.supported()) thorWindow.attach(surface);
         surface.getHolder().addCallback(this);
         root.addView(surface);
         hud.addLog(root);
@@ -221,7 +223,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // has no game to show: the game was stopped, and the user starts it again
         if (hostRunning) {
             // A replacement screen can have a new intent for the same title. Keep the running game's choice, as onNewIntent does.
-            if (runIntent != null) getIntent().putExtra(ProgramLaunch.RETURN_TO_FRONTEND, runIntent.getBooleanExtra(ProgramLaunch.RETURN_TO_FRONTEND, false));
+            if (runIntent != null) GameReturn.inherit(getIntent(), runIntent);
             hud.progress(id);
             attach();
             if (otherAsked != null) otherRunning(otherAsked);
@@ -232,9 +234,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     public boolean started() { return started; }
     public boolean stopping() { return stopping; }
-    public boolean resumedNow() { return resumedNow; }
+    public boolean resumedNow() { return startup.resumed(); }
     public boolean clean() { return clean; }
-    public boolean stopped() { return stopped; }
+    public boolean stopped() { return startup.stopped(); }
 
     /** The panel's one-tap clean picture: stats, tag, log, touch controls and the panel arrow, saved as one flag. The overlay and log settings are left
      *  alone (the host's present stops drawing because overlayOn() is false); Back / Home still opens the menu and the panel from it, where the same button restores them. */
@@ -265,23 +267,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private FrameLayout rootView; private SurfaceView screen;
-    private SurfaceView thorGameSurface;
-    private long lastWindowPresent = -1, nextWindowSample;
-    public void refreshThorWindow() {
-        if (thorGameSurface == null) return;
-        if (!resumedNow || stopped || paused || !thorGameSurface.isShown() || !thorGameSurface.getHolder().getSurface().isValid()) {
-            lastWindowPresent = -1;
-            return;
-        }
-        long now = android.os.SystemClock.uptimeMillis();
-        if (now < nextWindowSample) return;
-        nextWindowSample = now + 1000;
-        long presented = Native.gamePresent();
-        // The Thor checks the fullscreen Activity window's frame stats. The SurfaceView's
-        // window drawing punches the transparent viewport through to the separate Vulkan layer.
-        if (lastWindowPresent >= 0 && presented > lastWindowPresent) thorGameSurface.invalidate();
-        lastWindowPresent = presented;
-    }
+    private final ThorWindow thorWindow = new ThorWindow(this, ui);
+    public void refreshThorWindow() { thorWindow.refresh(); }
 
     private final PlayTime playTime = new PlayTime();
     // The host lives for one run. A new screen can attach with a fresh interval timer.
@@ -289,7 +276,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private boolean playSurface;
 
     public void updatePlayTime() {
-        trackPlayTime(started && resumedNow && hasWindowFocus() && playSurface && !stopped && !paused && !hud.failed()
+        trackPlayTime(started && startup.resumed() && hasWindowFocus() && playSurface && !startup.stopped() && !paused && !hud.failed()
                 && (hud.drawing() || Native.gamePresent() > 0));
     }
 
@@ -344,37 +331,26 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private GameStart launch;
-    private boolean startPending, loadingFiles, cacheReady, prepared;
+    private final GameStartup startup = new GameStartup(work);
 
     public void start() {
-        if (started || loadingFiles || isFinishing() || isDestroyed()) return;
+        if (started || startup.loading() || isFinishing() || isDestroyed()) return;
         // Home can arrive during the shader check or the provider read. Only the resumed screen
         // can open a save, start the host thread or ask for audio focus.
-        if (gpu.layerReady() && !resumedNow) { startPending = true; return; }
+        if (startup.defer(gpu.layerReady())) return;
         String id = getIntent().getStringExtra("title_id"), name = getIntent().getStringExtra("name");
         if (launch == null) {
             launch = new GameStart(this, settings, gpu, hud);
             hud.bootName(name != null && !name.isEmpty() ? name : String.valueOf(id));
         }
-        if (!cacheReady) {
-            loadingFiles = true;
-            work.load(launch::open, taken -> {
-                loadingFiles = false;
-                if (!taken) { gpu.waitForCache(); return; }
-                cacheReady = true;
-                start();
-            });
+        if (!startup.cacheReady()) {
+            startup.open(launch::open, gpu::waitForCache, this::start);
             return;
         }
         if (readiness.readinessHold(id)) return;
         if (!gpu.layerReady()) { hud.progress(id); launch.checkLayer(); return; }
-        if (!prepared) {
-            loadingFiles = true;
-            work.load(launch::prepare, unused -> {
-                loadingFiles = false;
-                prepared = true;
-                start();
-            });
+        if (!startup.prepared()) {
+            startup.prepare(launch::prepare, this::start);
             return;
         }
 
@@ -385,7 +361,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (r != 0) throw GameStart.failure(r);
             hostRunning = true;
             runIntent = new Intent(getIntent());
-            if (stopped) pauseAfterReturn();
+            if (startup.stopped()) pauseAfterReturn();
             devices.startRumble(id);
             watchFrameRate();
             launch.started(readiness, ui);
@@ -605,11 +581,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * process has ended and its memory is free
      */
     void backToHome() {
-        Intent wait = new Intent(this, ProgramLaunch.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                .putExtra(ProgramLaunch.END, true).putExtra(Programs.OLD_PID, android.os.Process.myPid());
-        // Only Stop honours a direct launch's request. Back on a failed start still leads to Home.
-        if (stopping && getIntent().getBooleanExtra(ProgramLaunch.RETURN_TO_FRONTEND, false))
-            wait.putExtra(ProgramLaunch.RETURN_TO_FRONTEND, true);
+        Intent wait = GameReturn.afterGame(this, stopping);
         try { startActivity(wait); }
         catch (RuntimeException e) { android.util.Log.w("nxnative", "Home after the game: " + e); }
     }
@@ -689,16 +661,16 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // The screen was resumed before the game started (onResume then returned before lifecycle(3): the readiness check of a first start after an install comes
         // first). Without this the host never learned it, and the first Pause > Continue left the game OutOfFocus for good (input_android.c suspend_apply gives InFocus
         // only when resumed): Ocarina of Time, which asks for focus notifications, stopped its frames at a loading screen and waited (0.3.51-aw50, 2026-11-24)
-        if (resumedNow) Native.lifecycle(3);
-        if (resumedNow && !paused) { Native.motionStart(); devices.startMotion(); }   // the screen was resumed before the game started (onResume then did nothing): the sensors start here
+        if (startup.resumed()) Native.lifecycle(3);
+        if (startup.resumed() && !paused) { Native.motionStart(); devices.startMotion(); }   // the screen was resumed before the game started (onResume then did nothing): the sensors start here
         sound.start();
-        if (resumedNow) lowerScreen();   // started after the first onStart (the usual order); an earlier start leaves it to onStart
+        if (startup.resumed()) lowerScreen();   // started after the first onStart (the usual order); an earlier start leaves it to onStart
         sound.watchRoute();
     }
 
     // ---- Paused: the game suspended while its screen shows (nxhost_lifecycle 4 / 5); on its return from the background with pause-on-return on (the game's setting, on by
     // default), and by the in-game panel's Pause. The host keeps it suspended (clock, graphics, guest threads, audio, focus Background) until unpause() ----
-    private boolean paused, stopped;
+    private boolean paused;
     private TextView pausedView;
 
     public String titleId() { return String.valueOf(getIntent().getStringExtra("title_id")); }
@@ -737,7 +709,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     public void pause() {
         if (!started || paused) return;
         trackPlayTime(false);
-        lastWindowPresent = -1;
+        thorWindow.reset();
         paused = true;
         devices.releaseMouse();
         Native.lifecycle(4);
@@ -756,7 +728,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         paused = false;
         pausedView.setVisibility(View.GONE);
         Native.lifecycle(5);
-        if (resumedNow) { Native.motionStart(); devices.resumeMotion(); }
+        if (startup.resumed()) { Native.motionStart(); devices.resumeMotion(); }
         updatePlayTime();
     }
 
@@ -791,16 +763,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         c.hide(android.view.WindowInsets.Type.systemBars());
     }
 
-    // Keys (Back, a keyboard's; the Thor's pad goes to the top screen either way) go to the screen in front. Touching a window over the lower one that is no activity, as
-    // AYN's assistant is, puts that screen in front; when it closes only ThorLowerScreen is left there, whose window takes no key: the game runs on, and the first key ends
-    // in "isn't responding" (issue 19). Android says so at the touch, by the cover becoming the top resumed activity: the game's screen comes to the front again
-    private static final int KEYS_BACK_MS = 500;   // well under the 5 s a key waits before Android says the app is not responding
-    private final Runnable keysBack = () -> { if (this.resumedNow) ThorLowerScreen.returnKeys(this); };
-
     @Override public void onTopResumedActivityChanged(boolean isTop) {
         super.onTopResumedActivityChanged(isTop);
-        ui.removeCallbacks(keysBack);
-        if (!isTop) ui.postDelayed(keysBack, KEYS_BACK_MS);
+        thorWindow.topChanged(isTop);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -844,11 +809,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private void pauseAfterReturn() {
         // back from the background: stays suspended (4 before 2, so the host never lets it run in between) until the tap
-        if (stopped && !paused && Setting.PAUSE_ON_RETURN.get(this, titleId()) && !getIntent().getBooleanExtra("no_pause", false)) {
+        if (startup.shouldPause(paused, () -> Setting.PAUSE_ON_RETURN.get(this, titleId()), getIntent())) {
             paused = true; Native.lifecycle(4);
             if (!controls.editing()) pausedView.setVisibility(View.VISIBLE);   // the layout editor stays usable; its Done shows Paused (onEditEnd)
         }
-        stopped = false;
+        startup.returned();
         hostInBackground = false;
     }
 
@@ -856,19 +821,17 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         super.onResume();
         WebPage.running(true);
         GameReturn.homeInRecents(this, false);   // one card in Recents while the game shows: the game's (Home puts its own back when it shows)
-        resumedNow = true;   // also before the start: start() can come after the first onResume (the readiness check), and hostSetup() then starts the sensors
-        if (startPending) { startPending = false; start(); return; }   // hostSetup sends the resume
+        if (startup.resume()) { start(); return; }   // hostSetup sends the resume
         if (!started) return;
         Native.lifecycle(3);
         Native.motionRotation(getDisplay().getRotation());
         if (!paused) { Native.motionStart(); devices.resumeMotion(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
         updatePlayTime();
     }
-    private boolean resumedNow;
     @Override protected void onPause() {
         trackPlayTime(false);
-        resumedNow = false;
-        lastWindowPresent = -1;
+        startup.pause();
+        thorWindow.reset();
         if (started) GameUpscaler.shown(this, titleId());   // (keeps which upscaler the game has)
         if (started) { Native.motionStop(); devices.pauseMotion(); Native.lifecycle(0); }
         super.onPause();
@@ -877,9 +840,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override protected void onStop() {
         ScreenRecording.unwatch(this);
         ThorLowerScreen.release(this);
-        if (!started && !isChangingConfigurations() && !gpu.awaitingHelper()) stopped = true;
+        if (!started) startup.beforeStartStop(isChangingConfigurations(), gpu::awaitingHelper);
         if (started) {
-            stopped = true; if (!isChangingConfigurations()) hostInBackground = true;
+            startup.stop(); if (!isChangingConfigurations()) hostInBackground = true;
             if (!isFinishing() && !isChangingConfigurations()) GameHold.start(this);   // before the graphics drain: Android refuses it a few seconds after the screen went
             Native.lifecycle(1);
         }
@@ -902,7 +865,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override public void surfaceDestroyed(SurfaceHolder h) {
         playSurface = false;
         trackPlayTime(false);
-        lastWindowPresent = -1;
+        thorWindow.reset();
         Native.setSurface(null);
     }
 

@@ -3,10 +3,25 @@ package android.app;
 import java.util.List;
 
 public class ActivityManager {
+    public static class MemoryInfo {}
+    public boolean allowed = true;
+    public boolean isActivityStartAllowedOnDisplay(android.content.Context c, int display, android.content.Intent i) { return allowed; }
+    public static class RecentTaskInfo { public int taskId = 1; }
+    public static class AppTask {
+        public int moves;
+        public RecentTaskInfo getTaskInfo() { return new RecentTaskInfo(); }
+        public void moveToFront() { moves++; }
+    }
+    public final AppTask task = new AppTask();
+    public List<AppTask> getAppTasks() { return List.of(task); }
     public static class RunningAppProcessInfo {
         public String processName;
         public int uid, pid, importance;
     }
     public final RunningAppProcessInfo process = new RunningAppProcessInfo();
-    public List<RunningAppProcessInfo> getRunningAppProcesses() { return List.of(process); }
+    public boolean unavailable, denied;
+    public List<RunningAppProcessInfo> getRunningAppProcesses() {
+        if (denied) throw new SecurityException();
+        return unavailable ? null : List.of(process);
+    }
 }
