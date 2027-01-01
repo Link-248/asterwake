@@ -277,7 +277,7 @@ static int dlss_rect_fits(const vka_img *im, uint32_t lv, const int32_t base[2],
 // DM_VK_DLSS_LDR=0
 float vka_dlss_range(uint32_t flags, float ldr) { return flags & 1 || !VKA_ENV("DM_VK_DLSS_LDR", 1) ? 0 : ldr; }
 int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh) {
-    int full = mode == 3 && vka_dlss_output_motion(o, iw, ih, ow, oh), conv = full ? P_GCONV_OUT : P_GCONV;
+    int full = mode == 3 && vka_dlss_output_motion(o, iw, ih, ow, oh), conv = full ? P_GCONV_OUT : P_GCONV, mw = full ? ow : iw, mh = full ? oh : ih;   // mw x mh: the motion's grid
     if (mode < 2 || mode > 3 || !dl_ready(mode == 3 ? conv : 0)) return 0;
     if (d->f.kind) { VRED_ONCE("DLSS stand-in: an integer or depth output (VkFormat %d): the bilinear path instead", d->f.vk); return 0; }
     if (!blit_dst_ok(d)) return 0;
@@ -295,7 +295,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
         VkImageView dv = di && (di->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && vka_img_lv(di, &dlv) ? src_view(di, dlv, VK_IMAGE_ASPECT_DEPTH_BIT, 0) : VK_NULL_HANDLE;
         VkImageView mv = mi && (mi->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && vka_img_lv(mi, &mlv) ? src_view(mi, mlv, VK_IMAGE_ASPECT_COLOR_BIT, 0) : VK_NULL_HANDLE;
         if (!dv || !mv) { VRED_ONCE("DLSS stand-in: GSR2 without a sampled depth (%s) or motion (%s) image: FSR 1 instead", dv ? "ok" : "none", mv ? "ok" : "none"); mode = 2; }
-        else if (!dlss_rect_fits(di, dlv, o->base[DLSS_DEPTH], iw, ih) || !dlss_rect_fits(mi, mlv, o->base[DLSS_MOTION], full ? ow : iw, full ? oh : ih)) {
+        else if (!dlss_rect_fits(di, dlv, o->base[DLSS_DEPTH], iw, ih) || !dlss_rect_fits(mi, mlv, o->base[DLSS_MOTION], mw, mh)) {
             VRED_ONCE("DLSS stand-in: depth or motion rectangle outside its sampled mip, using FSR 1");
             mode = 2;
         } else {
@@ -304,7 +304,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
             int f = ready == 2 || D.lmode != 3;   // a switch back into GSR2 starts the history again
             vka_barrier(cb);
             if (D.lmode != 3) VLOGQ(present, "DLSS stand-in: GSR2 depth VkFormat %d %ux%u, motion VkFormat %d %ux%u grid %dx%d, colour VkFormat %d %ux%u, mv scale %.1f %.1f, flags %#x",
-                                    di->f.vk, di->w, di->h, mi->f.vk, mi->w, mi->h, full ? ow : iw, full ? oh : ih, s->f.vk, s->w, s->h, o->mv[0], o->mv[1], o->flags);
+                                    di->f.vk, di->w, di->h, mi->f.vk, mi->w, mi->h, mw, mh, s->f.vk, s->w, s->h, o->mv[0], o->mv[1], o->flags);
             // The tune: DM_VK_GSR2_TUNE when set (0..7, dev A/B), else the clarity step (the launcher's Motion clarity slider, DM_VK_GSR2_CLARITY 0..4, default 2 = m2)
             int ti = VKA_ENV("DM_VK_GSR2_TUNE", -1), cl = VKA_ENV("DM_VK_GSR2_CLARITY", 2); cl = cl < 0 ? 0 : cl > 4 ? 4 : cl;
             if (ti < 0 || ti >= G_NT) ti = G_CLARITY0 + cl;
@@ -319,7 +319,7 @@ int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint
                 VLOGQ(present, "DLSS stand-in: GSR2 3-pass, tune %s (clarity %d; motw %.2f boxmotw %.2f bsmov %.2f hscale %.2f lag %.2f ramp %.0f..%.0f hcr %.0f sfcap %.0f vrej %.2f/%.2f/%.2f mvnear %.0f), RCAS %.0f, "
                      "signs: motion %+.0f, jitter x %+.0f y %+.0f; Kfov %.2f, min lerp %.2f, hmin %.2f",
                      T.name, cl, T.motw, T.boxmotw, T.bsmov, T.hscale, T.lag, T.mlo, T.mhi, T.hcr, T.sfcap, T.vrej, T.vlo, T.vk, T.mvnear, sharp * 100, sg, jsx, jsy, kfov, minlerp, hmin); }
-            float mvs[2] = {(o->mv[0] ? o->mv[0] : 1.0f) / (float)iw * sg, (o->mv[1] ? o->mv[1] : 1.0f) / (float)ih * sg};
+            float mvs[2] = {vka_dlss_motion_uv(o, 0, mw, mh) * sg, vka_dlss_motion_uv(o, 1, mw, mh) * sg};
             float rst = (o->reset || f) ? 1.0f : 0.0f;
             struct { float rs[2], rr[2], mvs[2], kfov, reset; int32_t cbase[2]; float vrej, vlo, vk, range; int32_t dbase[2], mbase[2]; float motion_grid[2], pad[12]; } pc3 = {{(float)iw, (float)ih}, {1.0f / iw, 1.0f / ih}, {mvs[0], mvs[1]}, kfov, rst, {sx, sy},
                 T.vrej, T.vlo, T.vk, range / pre, {o->base[DLSS_DEPTH][0], o->base[DLSS_DEPTH][1]}, {o->base[DLSS_MOTION][0], o->base[DLSS_MOTION][1]}, {full ? (float)ow / iw : 0, full ? (float)oh / ih : 0}, {0}};

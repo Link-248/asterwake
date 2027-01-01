@@ -20,3 +20,7 @@ static inline p_dlss *vka_dlss_begin(vka_dlss_sequence *s, const p_dlss *record)
 static inline int vka_dlss_output_motion(const p_dlss *o, int iw, int ih, int ow, int oh) {
     return !(o->flags & 2u) && (iw != ow || ih != oh);
 }
+// A motion vector counts pixels of the grid it covers, w x h: what turns it into a part of the picture. A scale of 0 stands for 1.
+static inline float vka_dlss_motion_uv(const p_dlss *o, int axis, int w, int h) {
+    return (o->mv[axis] ? o->mv[axis] : 1.0f) / (float)(axis ? h : w);
+}

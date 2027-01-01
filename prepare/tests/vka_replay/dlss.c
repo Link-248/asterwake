@@ -97,5 +97,8 @@ int main(void) {
     o.flags &= ~2u;
     frame(&o, 3, 0, 0);
     assert(shown_w == 20 && shown_h == 20);
+    // Half the picture's width is half the picture on either grid, and a game that sets no scale counts pixels.
+    o.mv[0] = 1; o.mv[1] = 0;
+    assert(6 * vka_dlss_motion_uv(&o, 0, 12, 12) == 0.5f && 10 * vka_dlss_motion_uv(&o, 0, 20, 10) == 0.5f && 5 * vka_dlss_motion_uv(&o, 1, 20, 10) == 0.5f);
     return 0;
 }
