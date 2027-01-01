@@ -276,7 +276,8 @@ static int mem_need(uint64_t mem_total) {
     valid = vka_kgsl_counter("gpumem_mapped", &map) && vka_kgsl_counter("gpumem_unmapped", &unmap) && vkrs_status(&anon, &swap);
     if (!valid) return 0;
     if (dt < 30) secs += dt;
-    uint64_t t = anon + swap + map + unmap + vka_mem_placed_nolock(); if (t > peak) peak = t;
+    const char *rs = getenv("DM_VK_RAM_SAVER");   // (with it the large texture pools are in storage; a start without it has them in memory, so they count)
+    uint64_t t = anon + swap + map + unmap + vka_mem_placed_nolock() + (rs && atoi(rs) > 0 ? vka_fileback_bytes() : 0); if (t > peak) peak = t;
     int need = vklr_need(peak, mem_total, secs);
     if (need == decision || (!need && peak <= mem_total / 2)) return 0;
     decision = need;
