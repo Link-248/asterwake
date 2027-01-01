@@ -120,5 +120,6 @@ flowchart TD
 | `tools/cut_tests.py` | No new test that cuts functions out of a source file as text |
 | `--against` in each (`tools/ratchet.py`) | Compared with main, no list of accepted exceptions is longer or larger, and no module may use more, without a reason beside the entry. `./check` and GitHub do this by themselves, on pull requests and on pushes to main |
 | `tools/names.py`, `tools/lint_python.py` | No Python name that nothing defines, no new finding of the Python lint |
-| `./check quick` | All of these, and the whole Android game process compiles (under a minute) |
+| `tools/map/make.py` | Nothing: it shows the modules, their links and the health of the code on main as [a page](https://link-248.github.io/asterwake/), made again after every push |
+| `./check quick` | All the checks above, and the whole Android game process compiles (under a minute) |
 | `./check` | The same, then every C and Python test |

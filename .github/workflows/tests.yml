@@ -17,7 +17,7 @@ concurrency:
 
 env:
   # Named by path, so the image's default moving to another Xcode does not move the tests
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   GAME: 010015100B514000   # Super Mario Bros. Wonder: the profile the host and gfx tests are built for (any profile does; the tests are about code, not the game)
 
 defaults:
@@ -28,7 +28,7 @@ defaults:
 jobs:
   host-tests:
     name: Host and graphics tests
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,7 +61,7 @@ jobs:
   # A job of its own, so its time shows beside the plain tests'.
   sanitizers:
     name: Sanitizers (ASan, UBSan and TSan over the host and CPU texture tests)
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,7 +84,7 @@ jobs:
 
   tool-tests:
     name: Tool tests
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30   # Running the files serially exceeded 30 minutes on slower Macs.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,10 +101,10 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           dotnet-version: '10.0.x'   # prepare/shaders/dmsh_xlate_bin targets net10.0
-      - name: Install spirv-val
+      - name: Install spirv-val and spirv-cross
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
-        run: brew install spirv-tools
+        run: brew install spirv-tools spirv-cross
       - name: Run the test files
         run: python tools/run_tests.py -j 3 --logs logs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
