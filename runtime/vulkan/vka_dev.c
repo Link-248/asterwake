@@ -436,7 +436,7 @@ static int init_once(void) {
     V.pc_merge = merge && f8.maintenance8;
     V.int64 = f2.features.shaderInt64;   // (enabled with the rest of f2) 0 on Qualcomm's 512.676 (Adreno 740): vka_shader.c csm_i64
     V.image_atomic64 = 0;
-    if (x_image64 && V.int64 && fimage64.shaderImageInt64Atomics) {
+    if (x_image64 && V.int64 && fimage64.shaderImageInt64Atomics && VKA_ENV("DM_VK_IMAGE_ATOMIC64", 1)) {
         VkFormatProperties p;
         vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R64_UINT, &p);
         V.image_atomic64 = !!(p.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT);

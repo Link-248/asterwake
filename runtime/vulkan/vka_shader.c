@@ -797,21 +797,21 @@ static int cs_lanes_changed(const dmsh_vk_entry *e) {
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated
 // vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too. A pixel shader the
 // profile names in fs_nan_zero has its colour outputs made finite here for the same reason (fs_nan_zero)
-static int lacks_atomic64(const uint32_t *w, size_t n) {
-    for (size_t i = 5; !V.image_atomic64 && i + 1 < n && w[i] == ((2u << 16) | 17u); i += 2) if (w[i + 1] == 5016) return 1;
-    return 0;
+// A module with 64-bit image atomics on a device without them: made to do them under locks (vka_spv_wide.c). 1: *w is fit for this device; 0: it is not
+static int wide_fit(uint32_t **w, size_t *nb) {
+    if (V.image_atomic64 || !vka_spv_wide(*w, *nb / 4)) return 1;
+    size_t n = 0; uint32_t *o = vka_tex_pfb_flags() && vka_wide_locked ? vka_spv_wide_lock(*w, *nb / 4, VKA_POOL_FB_SET, VKA_POOL_FB_BINDING, VKA_WIDE_FIRST, &n) : NULL;
+    if (o) { free(*w); *w = o; *nb = n * 4; }
+    return o != NULL;
 }
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
     uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
     if (w && e && (e->stage == DMSH_VK_STAGE_FS || e->stage == DMSH_VK_STAGE_VS)) {   // a pixel shader's inputs from the triangle's corners, and the vertex modules' padding for them
         vka_corner c[VKA_CORNERS]; size_t n = *nb / 4; int k = vka_spv_corners(w, &n, c); *nb = n * 4; if (k < 0) VRED_ONCE("pixel shader %016llx reads more of its triangle's corners than there are locations: left as translated", (unsigned long long)e->key);
     }
-    // Refuse only modules declaring Int64ImageEXT. Ordinary modules and buffer
-    // address lowering remain available on devices without 64-bit image atomics.
-    if (w && lacks_atomic64(w, *nb / 4)) {
+    if (w && !wide_fit(&w, nb)) {
         snprintf(err, errn, "shader requires VK_EXT_shader_image_atomic_int64 and R64_UINT storage atomics");
-        free(w);
-        return NULL;
+        free(w); return NULL;
     }
     if (w && !V.ray && vka_spv_rays(w, *nb / 4)) {   // it traces rays on a device made without them: they hit nothing, and the program's other work is done
         size_t n = 0; uint32_t *o = vka_spv_no_rays(w, *nb / 4, &n); free(w); w = o; *nb = n * 4;
@@ -1482,7 +1482,7 @@ int vka_shader_refused(uint64_t key) {
     const dmsh_vk_module *m = vka_shlib_module(&g_lib, e, DMSH_VK_MOD_BASE);
     const dmsh_vk_bind *b = vka_shlib_binds(&g_lib, e);
     size_t nb = 0; char err[256]; uint32_t *w = m ? vka_shlib_spirv(&g_lib, m, &nb, err, sizeof err) : NULL;
-    int no = w && lacks_atomic64(w, nb / 4);
+    int no = w && !wide_fit(&w, &nb);
     dmsh_vk_bind *named = w && !no && vka_needs_names(b, e->bind_count) ? malloc(e->bind_count * sizeof *b) : NULL;
     if (named) {
         memcpy(named, b, e->bind_count * sizeof *b);

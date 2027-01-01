@@ -395,6 +395,8 @@ VkImageView vka_rect_target(vka_img *im, VkFormat fmt, uint32_t lv, uint32_t lay
     t_view_strict = 0;
     return view;
 }
+// The format a 64-bit atomic's image is bound in: one word, or the two it is with the atomics done under locks (UNDEFINED: the device can do neither)
+static VkFormat wide_format(void) { return V.image_atomic64 ? VK_FORMAT_R64_UINT : vka_wide_locked ? VK_FORMAT_R32G32_UINT : VK_FORMAT_UNDEFINED; }
 // The handle already includes the bound pools' bases. Resolve its view and
 // guest texel dimensions from the same registration, even for a mip view.
 int vka_rect_source(uint64_t handle, VkCommandBuffer cb, vka_img **im, VkExtent2D *size, VkDescriptorImageInfo *ii) {
@@ -441,10 +443,10 @@ static VkImageView id_view_ex(int id, VkCommandBuffer cb, uint8_t dim, int stora
     if (want == 1 && im->aspect != VK_IMAGE_ASPECT_COLOR_BIT && view_aspect(&e, im) == VK_IMAGE_ASPECT_STENCIL_BIT) have = 1;   // (the stencil aspect of any depth format is an integer)
     VkFormat ovr = VK_FORMAT_UNDEFINED;
     if (vka_r64_image(dim)) {
-        if (!storage || !V.image_atomic64 || vf.bw != 1 || vf.bh != 1 || vf.bpb != 8 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
+        if (!storage || !wide_format() || vf.bw != 1 || vf.bh != 1 || vf.bpb != 8 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
             pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE;
         }
-        ovr = VK_FORMAT_R64_UINT;
+        ovr = wide_format();
     } else if (force) {   // (vka_tex_id_view_bits: a colour format of 4-byte texels)
         if (vf.bw != 1 || vf.bh != 1 || vf.bpb != 4 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { pthread_mutex_lock(&g_tmu); im_unhold_locked(im); pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
         ovr = force;
@@ -646,7 +648,7 @@ static VkFormat sampled_format(const treg_ent *e, const vka_img *im, uint8_t dim
 // copies its contents, which must happen before the rendering instance.
 static int storage_pending(const treg_ent *e, vka_img *im, uint8_t dim) {
     int wide = vka_r64_image(dim);
-    if (wide && (!V.image_atomic64 || im->f.bpb != 8 || compressed(&im->f))) return 0;
+    if (wide && (!wide_format() || im->f.bpb != 8 || compressed(&im->f))) return 0;
     if (im->m.z) return 1;
     // Decide where the copy belongs regardless of how long a reader keeps
     // the image. Wait only for the actual copy, outside the render pass.
@@ -654,7 +656,7 @@ static int storage_pending(const treg_ent *e, vka_img *im, uint8_t dim) {
     if (im->par || im->nkids || im->no_storage || im->rs) return 0;
     vka_fmt f = view_fmt(e, im);
     int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0;
-    VkFormat need = wide ? VK_FORMAT_R64_UINT : storage_format(&f, want);
+    VkFormat need = wide ? wide_format() : storage_format(&f, want);
     if (!need || need == im->f.vk) return 0;
     if (img_lists(im, need)) return !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !im->fl.any && storage_able(im, need);
     if ((!wide && im->no_view >= VIEW_TRIES) || im->f.kind > 2 || compressed(&im->f) ||

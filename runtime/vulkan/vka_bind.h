@@ -15,6 +15,9 @@ static inline int vka_r64_image(uint8_t dim) {
     unsigned mask = DMSH_VK_DIM_UINT | DMSH_VK_DIM_SINT;
     return (dim & mask) == mask;
 }
+// 1: the device has no 64-bit image atomics, and the shaders with such an image do them under the locks behind the pool reads' bitmap (vka_spv_wide.c, vka_texpool.c). The image is
+// then bound as the R32G32_UINT it is, and its pipeline needs the bitmap's set
+extern int vka_wide_locked;
 
 #define VKA_NTEX (DMSH_SEPTEX_SLOT0 + DMSH_C2_SEP_SLOTS)   // texture slots of a stage: combined 0-127, separate 128-255 (nvn_obj.h NVN_SEPTEX_SLOT0)
 #define VKA_NSTAGE 8                                         // NVN stages: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute, 6 task, 7 mesh (NVN2)

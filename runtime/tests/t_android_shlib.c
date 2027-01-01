@@ -354,6 +354,12 @@ static void test_walk(void) {
         int ni = vka_walk(&cs, 5, &ei, ib, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why);
         CHECK(ni == 2 && r[0].what == VKA_R_IMG && r[0].tid == 117 && (r[0].flags & DMSH_VK_BF_ATOMIC) && r[1].what == VKA_R_NULL,
               "image handle in a uniform buffer: %d, what %d tid %d, then %d (%s)", ni, ni > 0 ? r[0].what : -1, ni > 0 ? r[0].tid : -1, ni > 1 ? r[1].what : -1, why);
+        for (int k = 0; k < 4; k++) {   // 64-bit image atomics under locks: that pipeline needs the set the locks are in, and no other does
+            int pool = 0; vka_wide_locked = k & 1; ib[0].dim = k & 2 ? 1 | DMSH_VK_DIM_UINT | DMSH_VK_DIM_SINT : 1 | DMSH_VK_DIM_UINT;
+            vka_walk(&cs, 5, &ei, ib, 0, 64, rd, NULL, r, 32, &pool, why, sizeof why);
+            CHECK(pool == (k == 3), "locks %d, 64-bit image %d: pool %d", k & 1, k >> 1, pool);
+        }
+        vka_wide_locked = 0;
     }
     // A handle in two words of a uniform buffer: either may hold the texture ID and the other the sampler's; two whole handles (the shader masks them) give one each
     {

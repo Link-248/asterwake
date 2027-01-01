@@ -33,6 +33,7 @@ class Placeholder(unittest.TestCase):
         typedef struct { struct { int target, format, width, height, depth, levels, flags; } d;
             int L; uint64_t serial; } tex_t;
         typedef struct { struct { VkFormat vk; } f; uint32_t layers, holds; } vka_img;
+        int vka_wide_locked;
         static int g_draw_cb, made, wrong_format, views;
         static vka_img images[9];
         static void nvn_tex_layout(const void *d, void *l) { (void)d; (void)l; }
@@ -79,6 +80,8 @@ class Placeholder(unittest.TestCase):
             for (int i = 0; i < made; i++) assert(images[i].holds == 1);
             assert(!placeholder(0, 0));
             assert(!placeholder(1 | DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT, 1));
+            vka_wide_locked = 1;   // the changed shader reads it as unsigned words
+            assert(placeholder(1 | DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT, 1) == placeholder(1 | DMSH_VK_DIM_UINT, 1));
             assert(!placeholder(1 | DMSH_VK_DIM_MS, 0));
             assert(made == 6);
             return 0;

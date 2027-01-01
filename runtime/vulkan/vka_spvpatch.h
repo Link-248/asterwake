@@ -132,6 +132,11 @@ uint32_t *vka_spv_samesize(const uint32_t *w, size_t nw, size_t *out_nw, int *si
 // Whether a module has ray queries, and such a module made for a device without them (vka_spv_norays.c): malloc'd, every ray hits nothing; NULL: not a module it can read
 int vka_spv_rays(const uint32_t *w, size_t nw);
 uint32_t *vka_spv_no_rays(const uint32_t *w, size_t nw, size_t *out_nw);
+// Whether a module has 64-bit image minimums or maximums, and such a module made for a device without them (vka_spv_wide.c): each one done with 32-bit words under a lock of its
+// pixel, one of VKA_WIDE_LOCKS words from `first` on in the storage buffer at set, binding. malloc'd; NULL: not a module it can read, or one that does something else with them
+enum { VKA_WIDE_FIRST = 1 << 15, VKA_WIDE_LOCKS = 1 << 14 };   // (the host's: right behind the bitmap of the pool reads, vka_texpool.c)
+int vka_spv_wide(const uint32_t *w, size_t nw);
+uint32_t *vka_spv_wide_lock(const uint32_t *w, size_t nw, uint32_t set, uint32_t binding, uint32_t first, size_t *out_nw);
 // A pixel shader's early discards ahead of implicit derivatives (texture levels) made demotions to a helper invocation, which stays in its quad for its neighbours
 // (vka_spv_demote.c, DM_VK_KILL_DEMOTE): a malloc'd copy (*out_nw words, *changed discards); NULL with err empty: nothing to do, else why the module was not read
 uint32_t *vka_spv_kill_demote(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn);

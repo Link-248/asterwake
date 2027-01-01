@@ -128,7 +128,7 @@ int g_rcl;
 
 static int nvn2, flushed, test_dirty, tracked = 1, unmapped;
 static uint64_t frame = 42, fence = 100, test_time = 20;
-int vka_direct_pools = 1;
+int vka_direct_pools = 1, vka_wide_locked;
 static uint64_t done, pool_generation = 1;
 static int done_queries;
 uint64_t vka_done(void) { done_queries++; return done; }
