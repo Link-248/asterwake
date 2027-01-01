@@ -1,1 +1,0 @@
-app/tests/test_android_thor_window.py

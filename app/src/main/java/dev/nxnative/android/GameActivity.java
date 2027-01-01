@@ -35,6 +35,7 @@ import dev.nxnative.android.play.PanelSwipe;
 import dev.nxnative.android.play.SidePanel;
 import dev.nxnative.android.play.TextInput;
 import dev.nxnative.android.play.ThorLowerScreen;
+import dev.nxnative.android.play.ThorWindow;
 import dev.nxnative.android.play.TouchControls;
 import dev.nxnative.android.play.UserPicker;
 import dev.nxnative.android.play.WebPage;
@@ -149,7 +150,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         FrameLayout root = new FrameLayout(this);
         rootView = root;
         SurfaceView surface = screen = new SurfaceView(this);
-        if (ThorLowerScreen.supported()) thorGameSurface = surface;
+        if (ThorLowerScreen.supported()) thorWindow.attach(surface);
         surface.getHolder().addCallback(this);
         root.addView(surface);
         hud.addLog(root);
@@ -266,23 +267,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private FrameLayout rootView; private SurfaceView screen;
-    private SurfaceView thorGameSurface;
-    private long lastWindowPresent = -1, nextWindowSample;
-    public void refreshThorWindow() {
-        if (thorGameSurface == null) return;
-        if (!startup.resumed() || startup.stopped() || paused || !thorGameSurface.isShown() || !thorGameSurface.getHolder().getSurface().isValid()) {
-            lastWindowPresent = -1;
-            return;
-        }
-        long now = android.os.SystemClock.uptimeMillis();
-        if (now < nextWindowSample) return;
-        nextWindowSample = now + 1000;
-        long presented = Native.gamePresent();
-        // The Thor checks the fullscreen Activity window's frame stats. The SurfaceView's
-        // window drawing punches the transparent viewport through to the separate Vulkan layer.
-        if (lastWindowPresent >= 0 && presented > lastWindowPresent) thorGameSurface.invalidate();
-        lastWindowPresent = presented;
-    }
+    private final ThorWindow thorWindow = new ThorWindow(this, ui);
+    public void refreshThorWindow() { thorWindow.refresh(); }
 
     private final PlayTime playTime = new PlayTime();
     // The host lives for one run. A new screen can attach with a fresh interval timer.
@@ -723,7 +709,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     public void pause() {
         if (!started || paused) return;
         trackPlayTime(false);
-        lastWindowPresent = -1;
+        thorWindow.reset();
         paused = true;
         devices.releaseMouse();
         Native.lifecycle(4);
@@ -777,16 +763,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         c.hide(android.view.WindowInsets.Type.systemBars());
     }
 
-    // Keys (Back, a keyboard's; the Thor's pad goes to the top screen either way) go to the screen in front. Touching a window over the lower one that is no activity, as
-    // AYN's assistant is, puts that screen in front; when it closes only ThorLowerScreen is left there, whose window takes no key: the game runs on, and the first key ends
-    // in "isn't responding" (issue 19). Android says so at the touch, by the cover becoming the top resumed activity: the game's screen comes to the front again
-    private static final int KEYS_BACK_MS = 500;   // well under the 5 s a key waits before Android says the app is not responding
-    private final Runnable keysBack = () -> { if (this.startup.resumed()) ThorLowerScreen.returnKeys(this); };
-
     @Override public void onTopResumedActivityChanged(boolean isTop) {
         super.onTopResumedActivityChanged(isTop);
-        ui.removeCallbacks(keysBack);
-        if (!isTop) ui.postDelayed(keysBack, KEYS_BACK_MS);
+        thorWindow.topChanged(isTop);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -852,7 +831,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override protected void onPause() {
         trackPlayTime(false);
         startup.pause();
-        lastWindowPresent = -1;
+        thorWindow.reset();
         if (started) GameUpscaler.shown(this, titleId());   // (keeps which upscaler the game has)
         if (started) { Native.motionStop(); devices.pauseMotion(); Native.lifecycle(0); }
         super.onPause();
@@ -886,7 +865,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override public void surfaceDestroyed(SurfaceHolder h) {
         playSurface = false;
         trackPlayTime(false);
-        lastWindowPresent = -1;
+        thorWindow.reset();
         Native.setSurface(null);
     }
 

@@ -7,6 +7,8 @@ import java.util.Map;
 public class Context {
     public android.content.res.Resources getResources() { return android.content.res.Resources.getSystem(); }
     public Intent service;
+    public final android.hardware.display.DisplayManager displays = new android.hardware.display.DisplayManager();
+    public void startActivity(Intent i, android.os.Bundle options) { throw new AssertionError(); }
     public ComponentName startForegroundService(Intent i) { service = i; return i.getComponent(); }
     public ContentResolver resolver = new ContentResolver();
     public ContentResolver getContentResolver() { return resolver; }
@@ -25,6 +27,7 @@ public class Context {
     public Object getSystemService(String name) { if ("activity".equals(name)) return processes; throw new AssertionError(name); }
     public String getPackageName() { return "test"; }
     public <T> T getSystemService(Class<T> type) {
+        if (type == android.hardware.display.DisplayManager.class) return type.cast(displays);
         if (type == android.os.PowerManager.class) return type.cast(power);
         if (type == android.app.NotificationManager.class) return type.cast(new android.app.NotificationManager());
         if (type == android.app.ActivityManager.class) return type.cast(processes);

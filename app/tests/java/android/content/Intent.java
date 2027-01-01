@@ -5,6 +5,7 @@ import android.net.Uri;
 import java.util.HashMap;
 
 public class Intent implements Parcelable {
+    public static final int FLAG_ACTIVITY_NEW_TASK = 0x10000000;
     public static final String EXTRA_INTENT = "android.intent.extra.INTENT";
     public int describeContents() { return 0; }
     public void writeToParcel(android.os.Parcel out, int flags) { throw new AssertionError(); }
@@ -26,6 +27,18 @@ public class Intent implements Parcelable {
     public Intent setType(String mime) { type = mime; return this; }
     public Intent addCategory(String category) { return this; }
     public Intent() {}
+    public Intent(Intent from) {
+        extras.putAll(from.extras);
+        target = from.target;
+        data = from.data;
+        action = from.action;
+        component = from.component;
+        flags = from.flags;
+        type = from.type;
+        pkg = from.pkg;
+        identifier = from.identifier;
+    }
+    public Intent setFlags(int bits) { flags = bits; return this; }
     public Intent(String action) { this.action = action; }
     public Intent(Context c, Class<?> cls) { target = cls; }
     public Intent setAction(String s) { action = s; return this; }

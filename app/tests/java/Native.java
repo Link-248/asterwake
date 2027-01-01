@@ -13,6 +13,11 @@ public final class Native {
     public static int touchControlsSet(float[] layout) { controls = layout.clone(); return layout.length / 6; }
     public static void touchControlsEnable(boolean on) {}
     public static int changes;
+    public static long frame;
+    public static int polls, age;
+    public static boolean fresh;
+    public static long gamePresent() { return frame; }
+    public static boolean fps(float[] out) { polls++; out[6] = age; return fresh; }
     public static boolean interrupted;
     public static void audioInterrupt(boolean on) { interrupted = on; }
     public static void audioRouteChanged() { changes++; }

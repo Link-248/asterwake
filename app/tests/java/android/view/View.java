@@ -10,6 +10,13 @@ public class View {
     public boolean enabled = true;
     public interface OnClickListener { void onClick(View view); }
     private OnClickListener click;
+    public interface OnLongClickListener { boolean onLongClick(View v); }
+    private OnLongClickListener hold;
+    ViewGroup parent;
+    public ViewParent getParent() { return parent; }
+    public void setOnLongClickListener(OnLongClickListener listener) { hold = listener; }
+    public void longClick() { assert hold.onLongClick(this); }
+    public void setSystemUiVisibility(int flags) {}
 
     public View(Context c) { context = c; }
     public Context getContext() { return context; }

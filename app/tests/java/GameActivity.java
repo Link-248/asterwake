@@ -4,6 +4,10 @@ import java.util.concurrent.Executor;
 
 /** Screen state visible to GameAudio. */
 public class GameActivity extends android.app.Activity {
+    public boolean paused, resumed;
+    public boolean paused() { return paused; }
+    public boolean resumedNow() { return resumed; }
+    public String readinessDriverName() { return "driver"; }
     public int starts;
     private final android.widget.FrameLayout root = new android.widget.FrameLayout(this);
     public android.widget.FrameLayout rootView() { return root; }
