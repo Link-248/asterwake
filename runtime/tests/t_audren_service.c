@@ -73,7 +73,11 @@ void dm_guest_thread_join(void *thread) { abort(); }
 static int g_mode_t = 1, ad_signals; static void *ad_signaled;
 int dm_opmode(void) { return g_mode_t; }
 int hle_signal_bound_system_event(void *ev) { ad_signals++; ad_signaled = ev; return 1; }
-void hle_bind_system_event(void *ev, int autoclear) { (void)ev; (void)autoclear; }
+static uint64_t ad_binding;
+static void *ad_bound;
+void hle_bind_system_event(void *ev, int autoclear) { (void)autoclear; ad_bound = ev; ad_binding++; }
+uint64_t hle_system_event_binding(void *ev) { return ev == ad_bound ? ad_binding : 0; }
+int hle_signal_system_event_binding(uint64_t id) { return id && id == ad_binding && hle_signal_bound_system_event(ad_bound); }
 uint64_t g_t0_ns;
 uint32_t hle_new_event(uint32_t *write_end) {
     if (!write_end) { event_ends++; return 43; }
@@ -614,7 +618,12 @@ static void devices(void) {   // which output plays, its volume, and the event a
     h_ad_SetVol("AudioTvOutput", 1); h_ad_SetVol("unknown", 0.5f); assert(h_ad_GetVol("unknown") == 1);
     int ev; dm_audio_opmode_changed(); assert(!ad_signals);
     assert(!h_ad_Notify(&ev)); dm_audio_opmode_changed(); assert(ad_signals == 1 && ad_signaled == &ev);
+    hle_bind_system_event(&ev, 0);   // a new event at the same address
+    dm_audio_opmode_changed(); assert(ad_signals == 1);
     h_ad_NotifyEnd(&ev); dm_audio_opmode_changed(); assert(ad_signals == 1);
+    h_ad_Notify7(&ev); dm_audio_opmode_changed(); assert(ad_signals == 2);
+    hle_bind_system_event(&ev, 0);
+    dm_audio_opmode_changed(); assert(ad_signals == 2);
 }
 static void device(void) {
     uint32_t manager, h;

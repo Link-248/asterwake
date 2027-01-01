@@ -292,6 +292,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Path:** `hle_audio.c` multiplies each output's own volume (`SetAudioOutVolume`) by it in `pull_x`, so it reaches the game's AudioOuts and the audio renderer's output alike; `GetAudioOutVolume` still reads the game's own value. At 0 the outputs play silence at the same pace, so buffers are released as before.
 - **Check:** `t_audio` (`test_app_volume`), `PanelJvmTest`.
 
+### A change of output device wakes another waiter
+
+- **Symptom:** a dock or undock signals an unrelated event after the game destroys its output notification.
+- **Cause:** the audio device service saved the address of a SystemEvent. A new event in the same storage received the previous event's device changes.
+- **Fix:** keep the binding ID from acquisition. Signalling that ID after destruction has no effect.
+- **Check:** `t_audren_service` switches modes before and after replacing both the output event and the SDK 7 switch event.
+
 ### Audio device output volume and names
 
 - **Symptom:** an abort in `sm::Initialize` under `audio::GetAudioDeviceOutputVolume` (the game thread, `main+0xee8edc`).

@@ -52,7 +52,8 @@ int dm_pcmout_append(void *k, void *b) {
 void *dm_pcmout_released(void *k) { (void)k; return drv_on && drv.ring_head != drv.ring_tail ? drv.ring[drv.ring_head++ % NBUF] : NULL; }
 void dm_pcmout_wait(void *k, int ms) { (void)k; (void)ms; }
 int dm_opmode(void) { return 1; }
-int hle_signal_bound_system_event(void *ev) { (void)ev; return 0; }
+uint64_t hle_system_event_binding(void *ev) { (void)ev; return 0; }
+int hle_signal_system_event_binding(uint64_t binding) { (void)binding; return 0; }
 void hle_bind_system_event(void *ev, int ac) { (void)ev; (void)ac; }
 void hle_clear_system_event(void *ev) { (void)ev; pthread_mutex_lock(&drv.mu); drv.clears++; drv.signaled = 0; pthread_mutex_unlock(&drv.mu); }
 uint32_t hle_dup_readable_handle(uint32_t h) { return h; }

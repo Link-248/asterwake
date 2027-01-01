@@ -740,11 +740,11 @@ HLE_FORCE("_ZN2nn5audio40SetDeviceOutputVolumeAutoTuneModeEnabledEb", "device vo
 HLE_FORCE("_ZN2nn5audio39IsDeviceOutputVolumeAutoTuneModeEnabledEv", "device volume auto-tune: what the game last set (off at start)", unsigned, h_ad_AutoTune, void) { return atomic_load(&g_dev_autotune); }
 // Returns a Result (Metroid Dread's sdk+0x534a0): 0, or 0x499 when the notification is already acquired (a flag the SDK keeps for the process), before which it binds nothing
 static atomic_int g_ad_notify;
-static void *_Atomic g_ad_ev[2];   // the change events a game holds: the notification's and SDK 7's switch event
-void dm_audio_opmode_changed(void) { for (int i = 0; i < 2; i++) { void *ev = atomic_load(&g_ad_ev[i]); if (ev) hle_signal_bound_system_event(ev); } }   // hle_oe.c: docked or taken out, so another device plays
+static _Atomic uint64_t g_ad_binding[2];   // the change events a game holds: the notification's and SDK 7's switch event
+void dm_audio_opmode_changed(void) { for (int i = 0; i < 2; i++) { uint64_t id = atomic_load(&g_ad_binding[i]); if (id) hle_signal_system_event_binding(id); } }   // hle_oe.c: docked or taken out, so another device plays
 HLE_FORCE("_ZN2nn5audio39AcquireAudioDeviceNotificationForOutputEPNS_2os11SystemEventE", "output device change notification: signaled when the operation mode changes", Result, h_ad_Notify, void *ev) {
     if (atomic_exchange(&g_ad_notify, 1)) return 0x499;
-    hle_bind_system_event(ev, 0); atomic_store(&g_ad_ev[0], ev); return RES_OK;
+    hle_bind_system_event(ev, 0); atomic_store(&g_ad_binding[0], hle_system_event_binding(ev)); return RES_OK;
 }
 // SDK 21's name of the same call (Splatoon Raiders' main+0x353b4d8; it tests the Result as above)
 HLE_FORCE("_ZN2nn5audio36AcquireAudioOutputDeviceNotificationEPNS_2os11SystemEventE", "output device change notification (SDK 21 name)", Result, h_ad_Notify21, void *ev) { return h_ad_Notify(ev); }
@@ -760,8 +760,8 @@ static void ad_release(atomic_int *held, void *ev) {
     void *destroy = guest_sym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
     if (atomic_exchange(held, 0) && destroy) guest_call(destroy, GUEST_P(ev), 0, 0, 0);
 }
-HLE_FORCE("_ZN2nn5audio36ReleaseAudioOutputDeviceNotificationEPNS_2os11SystemEventE", "output device change notification released: its event is destroyed", void, h_ad_NotifyEnd, void *ev) { atomic_store(&g_ad_ev[0], NULL); ad_release(&g_ad_notify, ev); }
+HLE_FORCE("_ZN2nn5audio36ReleaseAudioOutputDeviceNotificationEPNS_2os11SystemEventE", "output device change notification released: its event is destroyed", void, h_ad_NotifyEnd, void *ev) { atomic_store(&g_ad_binding[0], 0); ad_release(&g_ad_notify, ev); }
 HLE_FORCE("_ZN2nn5audio35ReleaseAudioInputDeviceNotificationEPNS_2os11SystemEventE", "input device change notification released: its event is destroyed", void, h_ad_NotifyInEnd, void *ev) { ad_release(&g_ad_notify_in, ev); }
 // SDK 7 names of the two above (Super Mario Odyssey): the device-switch event and the active channel count
-HLE_FORCE("_ZN2nn5audio36AcquireAudioDeviceSwitchNotificationEPNS_2os11SystemEventE", "output device switch notification (SDK 7 name): signaled when the operation mode changes", void, h_ad_Notify7, void *ev) { hle_bind_system_event(ev, 0); atomic_store(&g_ad_ev[1], ev); }
+HLE_FORCE("_ZN2nn5audio36AcquireAudioDeviceSwitchNotificationEPNS_2os11SystemEventE", "output device switch notification (SDK 7 name): signaled when the operation mode changes", void, h_ad_Notify7, void *ev) { hle_bind_system_event(ev, 0); atomic_store(&g_ad_binding[1], hle_system_event_binding(ev)); }
 HLE_FORCE("_ZN2nn5audio21GetActiveChannelCountEv", "output channel count (SDK 7 name): 2", int, h_ad_Channels7, void) { return 2; }
