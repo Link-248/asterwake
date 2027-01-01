@@ -286,7 +286,7 @@ runtime/vulkan/vka_spvpatch.c vka_spv_sink 63
 runtime/vulkan/vka_spvpatch.c vka_spv_subgroup_single 77
 runtime/vulkan/vka_tess_default.h vka_default_control 96
 runtime/vulkan/vka_tess_default.h vt_reflect 100
-runtime/vulkan/vka_tex.c 2704  # drawn mip chains are written back in Switch 1 games too
+runtime/vulkan/vka_tex.c 2653  # drawn mip chains are written back in Switch 1 games too
 runtime/vulkan/vka_tex.c img_create_ 155
 runtime/vulkan/vka_tex.c mtl_tex_write_region 90
 runtime/vulkan/vka_tex.c vka_tex_get 160

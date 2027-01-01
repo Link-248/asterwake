@@ -1,4 +1,4 @@
-// What the parts of the texture layer share: vka_tex.c (images and which texture has which), vka_texfmt.c, vka_texgw.c, vka_texup.c, vka_texsparse.c, vka_texmem.c, vka_texover.c, vka_texpool.c, vka_texdraw.c, vka_texkeep.c, vka_texread.c, vka_texgrid.c. Only these include it
+// What the parts of the texture layer share: vka_tex.c (images and which texture has which), vka_texfmt.c, vka_texgw.c, vka_texup.c, vka_texsparse.c, vka_texmem.c, vka_texover.c, vka_texdrawn.c, vka_texpool.c, vka_texdraw.c, vka_texkeep.c, vka_texread.c, vka_texgrid.c. Only these include it
 #pragma once
 #if defined(__ANDROID__)
 #include "vka_samptable.h"
@@ -461,6 +461,8 @@ static inline int img_wb_kind(const vka_img *im) { return (im->d.flags & (NVN_TE
 // the GPU may write the storage as a buffer, nor for images whose content is copied back into the storage (linear ones, small mip chains: they follow by themselves)
 enum { REUP_UNUSED_FRAMES = 120 };   // (reup_unused)
 void drawn_follow(vka_img *im, VkCommandBuffer cb);
+void drawn_watch(vka_img *im);   // at a GPU write, g_tmu held
+int drawn_changed(const vka_img *im, const tex_t *t);   // how many samples differ; g_tmu held
 // The CPU wrote the texture's storage: uploaded at its first use, or again at the next submission unless the GPU has written it since (then the GPU's content wins)
 // cpu_dirty is authoritative. The serials save a live-image scan for ordinary submissions.
 enum { REDO_MAX = 4096 };

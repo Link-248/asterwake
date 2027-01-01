@@ -122,6 +122,7 @@ static int no_reservation;
 #undef nvn_tex_level_offset
 #include "vulkan/vka_texmem.c"
 #include "vulkan/vka_texover.c"
+#include "vulkan/vka_texdrawn.c"
 #include "view_host.inc"
 #define image_view record_view
 #include "vulkan/vka_texpool.c"
