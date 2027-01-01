@@ -253,6 +253,23 @@ static void program_copies(void) {
     EXPECT("replacement and finalization keep compact keys", 2, atomic_load(&nvn_prog_compact) - compact);
 }
 
+// A list whose callback data is on the caller's stack gets the host's memory when it runs out, without the callback (which a game can leave half set up); any other list asks
+static int g_asked; static uint8_t g_more[4096];
+static void asks(NVNcommandBuffer *c, NVNcommandBufferMemoryEvent e, size_t n, void *data) { (void)e; (void)n; (void)data; g_asked++; cmd_new_segment(CB(c), g_more, sizeof g_more); }
+static void scratch_lists(void) {
+    static int elsewhere; int here = 0; _Alignas(8) uint8_t bytes[64];
+    for (int k = 0; k < 2; k++) {
+        NVNcommandBuffer cb; P(nvnCommandBufferInitialize)(&cb, &dev); g_asked = 0;
+        P(nvnCommandBufferSetMemoryCallback)(&cb, asks); P(nvnCommandBufferSetMemoryCallbackData)(&cb, k ? &elsewhere : &here);
+        cmd_new_segment(CB(&cb), bytes, sizeof bytes);
+        P(nvnCommandBufferBeginRecording)(&cb);
+        for (int i = 0; i < 40; i++) P(nvnCommandBufferSetCopyRowStride)(&cb, 64), P(nvnCommandBufferSetPointSize)(&cb, 2.0f + i);
+        P(nvnCommandBufferEndRecording)(&cb);
+        EXPECT(k ? "a full list asks the game" : "a full list on the stack is lent memory", k, g_asked > 0);
+        P(nvnCommandBufferFinalize)(&cb);
+    }
+}
+
 // Read values back through the application's proc lookup. Recording only
 // needs a small local command segment. Nothing is submitted to the GPU.
 static void stored_queries(void) {
@@ -1280,6 +1297,7 @@ int main(void) {
     // 2. Device
     NVNdeviceBuilder db; P(nvnDeviceBuilderSetDefaults)(&db); P(nvnDeviceBuilderSetFlags)(&db, 0);
     EXPECT("DeviceInitialize succeeds", 1, P(nvnDeviceInitialize)(&dev, &db));
+    scratch_lists();
     stored_queries();
     nvn2_records();
     sample_queries();

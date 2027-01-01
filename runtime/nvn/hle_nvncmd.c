@@ -231,16 +231,22 @@ NVN_NOPROTO(nvnCommandBufferSetResourceOccupancy, void, NVNcommandBuffer *c, uin
     if (target <= 1 && atomic_load_explicit(&g_control_records, memory_order_relaxed))
         record_resource_occupancy(c, target, fraction);
 }
+// A throwaway list whose allocator's data lies on the calling thread's stack is sized for NVN's own commands: on the console it never runs out, and the game leaves the function its
+// callback would call empty (Super Smash Bros. Ultimate's Spirits). It gets the host's memory without being asked
+static int scratch_list(const cmd_t *o) {
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0), data = (uintptr_t)o->cb_data;
+    return o->cur && data > here && data - here < (64u << 10);
+}
 // Get space for one record and keep `keep` bytes after it (OP_RESERVE, 0 for the END); if not enough, call back into the game per the NVN convention to add command memory
 static uint8_t *cmd_alloc_keep(cmd_t *o, uint32_t size, uint32_t keep) {
     size = (size + 7) & ~7u;
     for (int tries = 0; !o->cur || (size_t)(o->end - o->cur) < (size_t)size + keep; tries++) {
         // The game's callback cannot supply enough (newer-SDK games hand out small chunks sized for real-device commands, or disable the callback and manage memory themselves): continue recording in a host segment instead of aborting
         int use_host = !o->cb || tries == 2;
-        use_host |= o->cmd_disabled;
+        int scratch = scratch_list(o); use_host |= o->cmd_disabled | scratch;
         if (use_host) {
             static int once; if (!once++) LOGQ(nvn, "[nvn] command memory: the game's callback did not add enough (cb=%p, need %u bytes), using a host-lent segment", (void *)o->cb, size + keep);
-            size_t sz = hostseg_size(o, 0, size + keep); cmd_new_segment(o, hostseg_take(o, sz), sz); break;
+            size_t sz = scratch && size + keep + 16 <= HOSTSEG_SMALL ? HOSTSEG_SMALL : hostseg_size(o, 0, size + keep); cmd_new_segment(o, hostseg_take(o, sz), sz); break;
         }
         if (cs_on()) { pthread_mutex_lock(&g_cs_mu); g_cs.cbs++; pthread_mutex_unlock(&g_cs_mu); }
         { static int cblog = -1; if (cblog < 0) cblog = getenv("DM_NVN_CBLOG") != NULL; static uint64_t ncb;

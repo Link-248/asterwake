@@ -327,6 +327,14 @@ A game may tell NVN objects apart by their bytes, without an NVN call. A host re
 - **Fix** (`hle_nvn.c`): the pool now grows on demand (256 KB segments, abort only beyond 1 GB; `hostseg_take`). A segment is released only when the game re-grants memory overlapping the guest bytes of the recording that jumped into it (`hostseg_release` in `AddCommandMemory`): the game records setup blocks once and keeps `CallCommands`-ing them for many frames, so recycling segments after a fixed number of frames would overwrite live recordings. An empty-pool grant of at most 4 KB outside a recording gets a 4 KB segment, a record larger than 256 KB gets a segment that holds it, and the cap counts every segment's bytes (`hostseg_size`). Such a grant has no guest range, so its segment is never reclaimed. On hardware a null pool cannot be written to, so a game that grants one has run out of the command memory it measured for itself: the host's records were larger than the driver's ([Model heaps sized by the host's command record sizes](memory.md#model-heaps-sized-by-the-hosts-command-record-sizes)). That is fixed in the record sizes; the host does not try to recycle these segments by guessing which recording a grant replaces.
 - **Found on:** [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md) (the many small command buffers: its opening course, per the comment at `HOSTSEG_SZ` in `hle_nvn.c`), [Super Mario Odyssey](../../titles/0100000000010000/README.md) (it hands out many 512-byte grants before recording, and with no recording to reclaim them by, 256 KB each reached the cap entering the Wooded Kingdom: the 4 KB segments; 1.4.1 still reached it after 11 minutes of play, about 260,000 4 KB segments, because its display-list heap was full and each re-recording took a new one; fixed by the cause, [Model heaps sized by the host's command record sizes](memory.md#model-heaps-sized-by-the-hosts-command-record-sizes)).
 
+### A throwaway command list whose callback calls address 0
+
+- **Symptom:** a jump to pc=0 from the game's command memory callback (`cmd_alloc_keep` in the backtrace), with `x2` the bytes the host asked for.
+- **Cause:** our records are larger than NVN's, so a list built on the stack and sized for the console runs out here. There its callback is never needed, and the game leaves the allocator it would call empty.
+- **Fix:** a list whose callback data lies on the calling thread's stack is lent a host segment (4 KB where that is enough) without asking the game (`hle_nvncmd.c` `scratch_list`).
+- **Check:** `t_nvn`.
+- **Found on:** [Super Smash Bros. Ultimate](../../titles/01006A800016E000/README.md) (Spirits), from players' reports; not run here.
+
 ### Small command-memory grants lose their guest origin
 
 - **Symptom:** `FATAL NVN command memory: the game's pool is empty` after the host-lent segment pool grows to 1 GiB, despite the game reusing its command-memory ring.
