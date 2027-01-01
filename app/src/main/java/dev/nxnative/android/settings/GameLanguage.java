@@ -73,6 +73,14 @@ public final class GameLanguage {
         return c == null ? null : "DM_LANG=" + c;
     }
 
+    /** First row follows the phone. The remaining rows follow the console codes in order. */
+    public static String[] labels(String phoneTag) {
+        String[] labels = new String[CODES.length + 1];
+        labels[0] = label(null, phoneTag);
+        for (int i = 0; i < CODES.length; i++) labels[i + 1] = name(CODES[i]);
+        return labels;
+    }
+
     /** The setting's value line: "Phone's language · French", "Phone's language · none, English (US)", or the chosen language */
     public static String label(String choice, String phoneTag) {
         if (choice != null) return name(choice);

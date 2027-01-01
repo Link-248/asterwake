@@ -1199,9 +1199,7 @@ public final class GameSettings {
 
     /** Game language (DM_LANG, GameLanguage): the phone's language first (the default), then the console's languages; a game without the one picked uses one it has */
     static void language(android.app.Activity a, Game g, Runnable done) {   // the in-game panel's shortcut too
-        String[] labels = new String[GameLanguage.CODES.length + 1];
-        labels[0] = GameLanguage.label(null, Languages.phoneTag());
-        for (int i = 0; i < GameLanguage.CODES.length; i++) labels[i + 1] = GameLanguage.name(GameLanguage.CODES[i]);
+        String[] labels = GameLanguage.labels(Languages.phoneTag());
         String m = Setting.LANGUAGE.get(a, g.titleId);
         int checked = m == null ? 0 : 1 + Math.max(0, Arrays.asList(GameLanguage.CODES).indexOf(m));
         new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.game_game_language), g.name)).setSingleChoiceItems(labels, checked, (x, w) -> {

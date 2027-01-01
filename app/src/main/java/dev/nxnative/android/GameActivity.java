@@ -30,6 +30,7 @@ import dev.nxnative.android.play.Programs;
 import dev.nxnative.android.play.ReadinessHold;
 import dev.nxnative.android.play.ScreenRecording;
 import dev.nxnative.android.play.Shortcuts;
+import dev.nxnative.android.play.PanelSwipe;
 import dev.nxnative.android.play.SidePanel;
 import dev.nxnative.android.play.TextInput;
 import dev.nxnative.android.play.ThorLowerScreen;
@@ -193,13 +194,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // edge wins and opens the in-game menu instead (onBackPressed, SidePanel.openMenu), as Back does. The one-time hint (panelHint) says so; TalkBack reads it as a button
         float dp = getResources().getDisplayMetrics().density;
         handle = new View(this);
-        int inward = Ui.rtl(this) ? 1 : -1;
-        float[] downX = {-1};
+        PanelSwipe swipe = new PanelSwipe(Ui.rtl(this), dp);
         handle.setOnTouchListener((v, e) -> {
-            int a = e.getActionMasked();
-            if (a == MotionEvent.ACTION_DOWN) downX[0] = e.getRawX();
-            else if (a == MotionEvent.ACTION_MOVE && downX[0] >= 0 && inward * (e.getRawX() - downX[0]) > 24 * dp) { downX[0] = -1; panel.open(); }
-            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) downX[0] = -1;
+            if (swipe.opens(e.getActionMasked(), e.getRawX())) panel.open();
             return true;
         });
         handle.setContentDescription(Tx.s(R.string.game_open_the_in_game_panel));

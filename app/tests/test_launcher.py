@@ -1,6 +1,7 @@
 """Compile the launcher once with the SDK, then run each subject in a fresh JVM."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,6 +13,10 @@ SRC = HERE.parent / 'src'
 JAVA = HERE / 'java'
 RES = SRC / 'main/res'
 SDK = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT', '')) / 'platforms/android-36/android.jar'
+
+
+def strings(path):
+    return {s.get('name'): s.text.replace("\\'", "'") for s in ET.parse(path).findall('string') if s.text}
 
 
 def resources(out):
@@ -59,7 +64,7 @@ class Launcher(unittest.TestCase):
             for test in tests:
                 name = '.'.join(test.relative_to(JAVA).with_suffix('').parts)
                 with self.subTest(name=name), tempfile.TemporaryDirectory() as work:
-                    subprocess.run(['java', '-ea', '-Duser.language=en', '-Duser.country=US', '-cp', classpath,
+                    subprocess.run(['java', '-ea', '-Duser.language=en', '-Duser.country=US', f'-Dlauncher.res={RES}', '-cp', classpath,
                                     'dev.nxnative.android.' + name], cwd=work, check=True, timeout=30)
 
     def test_hold_translations(self):
@@ -80,3 +85,21 @@ class Launcher(unittest.TestCase):
     def test_texture_default(self):
         for game in (HERE.parents[1] / 'titles').glob('*/game.tsv'):
             self.assertNotRegex(game.read_text(encoding='utf-8'), r'(?m)^tex_soft\s+on', game)
+
+    def test_panel_hints(self):
+        for folder, edge in [('values', 'right edge'), ('values-ar', 'اليسرى')]:
+            w = strings(RES / folder / 'strings.xml')
+            for k in ('game_menu_hint', 'game_by_touch_swipe_or_back'):
+                with self.subTest(folder=folder, key=k):
+                    self.assertIn(edge, w[k])
+
+    def test_detail_values_in_every_language(self):
+        # Include precision specifiers, which the general string check skips.
+        keys = {'ready_ram_now': ['%1$.1f', '%2$.1f'], 'ready_space_left': ['%1$.1f'],
+                'ready_stopped_for_memory_in_the': ['%1$d', '%2$s'], 'ready_exit_reason': ['%1$d'],
+                'ready_driver_info': ['%%%d$s' % n for n in range(1, 7)]}
+        for path in RES.glob('values*/strings.xml'):
+            text = strings(path)
+            for key, values in keys.items():
+                self.assertIn(key, text, path)
+                self.assertEqual(sorted(re.findall(r'%[0-9]+\$(?:\.\d+)?[sdf]', text[key])), values, (key, path))
