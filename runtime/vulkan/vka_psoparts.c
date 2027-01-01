@@ -420,11 +420,14 @@ int parts_load(pstate *P, const vka_gkey *k, gpl_parts *G, int frame) {
     while (ns > m && !atomic_compare_exchange_weak(&g_pt_max, &m, ns)) {}
     return ok;
 }
-// The parts of P that parts_load left: the preparation did not make them, so this start compiles them (or takes them from the driver's cache of an earlier one). Each is named with
-// what its state has beside the plain one, which says what the preparation has to learn
+// The link waits for a busy part anyway. Do it while the stored cache is open, so a miss in
+// the other thread's cache cannot force a compile here. Then name what is still missing.
 static _Atomic uint32_t g_pt_absent;
-void parts_absent(const pstate *P, const vka_gkey *k, const gpl_parts *G) {
+void parts_for_link(pstate *P, const vka_gkey *k, gpl_parts *G) {
     enum { LINES = 200 };
+    int wait = t_part_wait;
+    t_part_wait = PART_WAIT_STORED;
+    parts_load(P, k, G, 0); t_part_wait = wait;
     if (!g_pt_n || (g_pre_adapt & A_COMBINED)) return;
     const int have = gpl_made(G);
     for (int i = 0; i < 2; i++) if (P->sh[i] && !(have >> i & 1)) {

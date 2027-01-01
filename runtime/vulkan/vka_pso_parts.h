@@ -290,7 +290,7 @@ typedef struct { prekey pre; fskey fs; } prefskey;
 enum { A_NOCACHE = 1, A_RETAIN = 2, A_NORI = 4, A_COMBINED = 8 };
 extern unsigned g_pre_adapt;
 int gpl_on(void);
-// cached: PART_CACHED only a part that is made already or that a cache holds: nothing is compiled, no other thread waited for (VK_NULL_HANDLE: neither, and the key is free again);
+// cached: PART_CACHED only a part that is made already or that a cache holds: nothing is compiled. Only t_part_wait waits for a busy key;
 // PART_STORE made for the parts store (vka_psoparts.c): into this thread's own cache t_part_pc (none for a part: it is not made), in no map, and let go (returned only as made
 // or not; with t_part_try only if t_part_pc holds it already). A PART_CACHED part comes from t_part_pc when there is one. t_part_pc: the pre-rasterization part's and the fragment part's
 enum { PART_CACHED = 1, PART_STORE = 2 };
@@ -302,6 +302,7 @@ typedef struct { uint32_t type; void *next; VkShaderModule module; VkPipelineCac
 enum { VKA_PART_TWIN = 0x41574332 };
 extern _Thread_local vka_part_twin *t_part_twin;   // the first of those for the next fragment library of this thread (its caller sets it back)
 void part_chain(VkGraphicsPipelineCreateInfo *ci, VkBaseInStructure *pair, int paired);
+enum { PART_WAIT_ANY = 1, PART_WAIT_STORED };
 extern __thread int t_part_wait;
 extern _Thread_local uint32_t t_part_raw[2];
 // The keys and create infos of P's two shader parts, pre-rasterization and fragment shader (gpl_link; la_main makes the same parts ahead through gpl_shader_parts). Its
@@ -322,7 +323,7 @@ uint64_t parts_bytes(void);
 void parts_freed(uint64_t raw);
 int parts_load(pstate *P, const vka_gkey *k, gpl_parts *G, int frame);   // the shader parts made before play (vka_psoparts.c)
 int parts_has(vka_shader *const sh[VKA_NSTAGE], uint64_t id, const vka_gkey *k);
-void parts_absent(const pstate *P, const vka_gkey *k, const gpl_parts *G);
+void parts_for_link(pstate *P, const vka_gkey *k, gpl_parts *G);
 enum { PT_STARTS = 32 };   // places the pixel shader's descriptors may start at (pad_units / VKA_PAD_UNITS), more than any game's
 int gpl_made(const gpl_parts *G);
 static inline int gpl_ready(const gpl_parts *G) { return gpl_made(G) == 3; }   // both: a link of them compiles no shader

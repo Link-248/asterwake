@@ -26,6 +26,11 @@ class PartsQueue(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             run_replay("parts", cwd=d, sources=(VKA / "vka_shader.c",))
 
+    def test_link_keeps_stored_part_during_another_probe(self):
+        for case in ("pixel", "vertex", "hit", "mismatch", "unstored"):
+            with self.subTest(case=case):
+                run_replay("part_link", case)
+
     def test_loaded_library_budgets(self):
         for args in ((), ("explicit",), ("compile",)):
             with self.subTest(args=args):

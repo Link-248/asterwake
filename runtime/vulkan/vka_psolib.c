@@ -68,7 +68,7 @@ static void lib_why(int kind, const void *key, char *out, size_t cap) {
 }
 _Thread_local VkPipelineCache t_part_pc[2];
 _Thread_local int t_part_try, t_part_alone;   // alone: the only compile of the pass now, so a crash is this shader's
-__thread int t_part_wait;   // this thread waits for a part another one is loading, also in a try without a compile (parts_stored: never the frame path)
+__thread int t_part_wait;   // a competing probe may finish before this cache-only try (parts_stored and parts_for_link)
 _Thread_local uint32_t t_part_raw[2];   // unpacked bytes staged in t_part_pc, charged only when installed
 static int lib_publish(void **slot, VkPipeline p, int cached, int kind, const void *key, size_t klen, uint64_t h);
 static VkPipeline lib_make(int kind, const void *key, size_t klen, VkGraphicsPipelineCreateInfo *ci, VkGraphicsPipelineLibraryFlagsEXT part, int *refused, uint64_t vs, uint64_t fs, const uint64_t *ids, int cached) {   // ids: gpl_parts.id, NULL for a part without shaders
@@ -81,7 +81,7 @@ static VkPipeline lib_make(int kind, const void *key, size_t klen, VkGraphicsPip
     if (cached != PART_STORE) {
         pthread_mutex_lock(&g_mu);
         while ((hit = km_get(&g_lib[kind], key, h)) == LIB_BUSY) {
-            if (cached && !t_part_wait) { pthread_mutex_unlock(&g_mu); return VK_NULL_HANDLE; }
+            if (cached && t_part_wait != PART_WAIT_ANY && !(own && t_part_wait == PART_WAIT_STORED)) { pthread_mutex_unlock(&g_mu); return VK_NULL_HANDLE; }
             if (!g_la_self) la_raise(kind, h);
             pthread_cond_wait(&g_lib_cv, &g_mu);
         }   // (looked up again: an adaptation may have emptied the map meanwhile)
@@ -357,7 +357,7 @@ static VkPipeline gpl_link_held(pstate *P, const vka_gkey *k, int *ready) {
         if (k->vin_static) { memcpy(key.va, k->va, sizeof key.va); memcpy(key.vb, k->vb, sizeof key.vb); }
         VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pVertexInputState = &P->vi, .pInputAssemblyState = &P->ia, .pDynamicState = &G.dy[L_VI]};
         if (!(part[nparts++] = lib_make(L_VI, &key, sizeof key, &ci, VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT, NULL, 0, 0, NULL, 0))) return VK_NULL_HANDLE; }
-    if (parts_on() && !gpl_ready(&G)) { parts_load(P, k, &G, 0); parts_absent(P, k, &G); }
+    if (parts_on() && !gpl_ready(&G)) parts_for_link(P, k, &G);
     if (!gpl_shader_parts(P, &G, part, &nparts, 0)) return VK_NULL_HANDLE;
     parts_note(P, k, &G);
     {   fokey key; output_key(&key, P, k);

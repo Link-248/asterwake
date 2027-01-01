@@ -73,6 +73,7 @@ _Atomic int vka_cache_full;
 enum { VKPB_MAX = 256, TYPED_PASS, TYPED_PLAY, VK_SUCCESS = 0,
        VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, PART_CACHED, PART_STORE, A_COMBINED };
 enum { LATE_TIME, LATE_ABSENT, LATE_OTHER, LATE_PROBE, LATE_N };
+enum { PART_WAIT_ANY = 1, PART_WAIT_STORED };
 typedef uint64_t VkShaderModule, VkPipeline, *VkPipelineCache;
 typedef struct { int sType; size_t initialDataSize; const void *pInitialData; } VkPipelineCacheCreateInfo;
 typedef struct { vka_shader *sh[VKA_NSTAGE]; vka_layout pre_lay, fs_lay; uint8_t picked[2]; struct { uint64_t module; } ss[5]; unsigned ns, fs; } pstate;
@@ -88,7 +89,7 @@ typedef struct { const void *pNext; } VkGraphicsPipelineCreateInfo;
 extern _Thread_local vka_part_twin *t_part_twin;
 static int twinned, no_twin;   // made with another's compile; the driver makes only the first no_twin - 1 of each
 #define vka_shader_bind_base(s) 32
-static int t_part_alone, t_part_try, vka_importing, vka_vs_base, g_pre_adapt, g_unf_blocked, reads, builds, refuse;
+static int t_part_alone, t_part_try, t_part_wait, vka_importing, vka_vs_base, g_pre_adapt, g_unf_blocked, reads, builds, refuse;
 static _Atomic int g_late[LATE_N];
 static int page_revision;
 static VkPipelineCache t_part_pc[2]; static uint32_t t_part_raw[2];

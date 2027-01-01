@@ -535,7 +535,7 @@ static int parts_ready(const as_job *j, pstate **P) {
 }
 int parts_stored(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {   // 1 = the first draw of k joins it without a compile (nothing is compiled here)
     as_job j = {.lay = *lay, .k = *k}; pstate *P; memcpy(j.sh, sh, sizeof j.sh);
-    t_part_wait = 1; int ok = parts_ready(&j, &P); t_part_wait = 0;
+    t_part_wait = PART_WAIT_ANY; int ok = parts_ready(&j, &P); t_part_wait = 0;
     if (ok) { gpl_parts G; gpl_keys(P, k, &G); parts_note(P, k, &G); }
     pstate_free(P);
     return ok;

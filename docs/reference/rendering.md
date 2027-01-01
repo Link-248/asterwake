@@ -1859,6 +1859,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Fix:** For unfiltered pixel fetches, `iu_optional` in `vka_spv_int.c` singles out one equality-only binding beside integer arithmetic, or one isolated conversion beside multiple converted components. The plan keeps both masks. With two such candidates it makes no combinations. A mask already requested by another form adds no job.
 - **Check:** `t_android_spv_intuse` covers the two cases, equal evidence on both fetches and two weak candidates. `t_android_partforms` checks a new store and an update with an optional binding at the top of the range.
 
+### A link loses a stored shader part during another cache lookup (Android)
+
+- **Symptom:** The first draw can compile a shader part that is already in the store. The log can also count a stored part as unprepared while another thread is still loading it.
+- **Cause:** A cache-only lookup marks the live key busy. A link could open the matching part, find that busy key and destroy the private cache without trying it. The link then waited for the same key. If the other thread missed in the driver's cache, the link had already lost the prepared bytes.
+- **Fix:** `parts_for_link` in `vka_psoparts.c` moves the link's wait into `lib_make`'s cache-only step for the open part. A hit shares the other thread's library. A miss still has the stored cache to try with compilation forbidden. The frame's quick probe and speculative loads never wait for a busy key.
+- **Check:** `test_vka_parts_queue.py` runs a link against competing vertex and pixel probes, a hit, an incompatible cache and a missing record. Only the last two need a compile.
+
 ### Shader parts are made before the first play (Android)
 
 - **Symptom:** (Android) a first visit to a place leaves draws out, or holds the frame, while its shaders compile: nothing before play compiles graphics shaders of a game without recorded recipes.
