@@ -3,7 +3,8 @@
 
 _Atomic int vka_cache_full;
 int vka_importing;
-uint32_t vka_vs_base;
+uint32_t vka_vs_base, vka_large_last;
+uint32_t vka_shader_bind_base(const vka_shader *s) { return 0; }
 #define vka_shlib_find(...) NULL
 #define vka_shlib_entry_hash(...) 1
 #define vka_mem_type(...) 0
@@ -29,7 +30,7 @@ const dmsh_vk_module *vka_shlib_module(const vka_shlib *lib, const dmsh_vk_entry
     m.off = e->key;
     return &m;
 }
-uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_module *m, size_t *nb, char *err, size_t n) {
+uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t n) {
     inspected++;
     uint32_t *words = calloc(11, 4);
     words[5] = 6 << 16 | ((exchanges >> m->off) & 1 ? 345 : 0);

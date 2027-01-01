@@ -246,7 +246,7 @@ runtime/vulkan/vka_present.c fsr_copy 76
 runtime/vulkan/vka_present.c ovl_draw 70
 runtime/vulkan/vka_present.c present_one 213
 runtime/vulkan/vka_present.c swap_create 67
-runtime/vulkan/vka_pso.c 954
+runtime/vulkan/vka_pso.c 933
 runtime/vulkan/vka_pso.c gfx_build 64
 runtime/vulkan/vka_pso.c gfx_obtain 75
 runtime/vulkan/vka_pso.c pstate_fill_parts 182
@@ -259,7 +259,7 @@ runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
-runtime/vulkan/vka_shader.c 2705  # the reason an item is left out is noted where it arises; the list itself is vka_leftout.h
+runtime/vulkan/vka_shader.c 2704  # the reason an item is left out is noted where it arises; the list itself is vka_leftout.h
 runtime/vulkan/vka_shader.c lib_load 66
 runtime/vulkan/vka_shader.c vka_prog_shaders 90
 runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66

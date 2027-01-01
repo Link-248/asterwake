@@ -13,13 +13,6 @@ enum { LEGACY_KEY_BYTES = offsetof(lkey, b[6 * DMSH_VK_STAGE_BINDINGS]) };
 _Static_assert(LEGACY_KEY_BYTES == 3080, "saved pipeline layout IDs");
 static kmap g_layouts = {.klen = LEGACY_KEY_BYTES}, g_large_layouts = {.klen = sizeof(lkey)};
 
-static int stage_overflow(const vka_shader *s) {
-    if (!s || s->e->bind_count <= DMSH_VK_STAGE_BINDINGS) return 0;
-    for (unsigned i = 0; i < s->e->bind_count; i++)
-        if (s->b[i].set == DMSH_VK_SET_DRAW && s->b[i].binding >= DMSH_VK_OVERFLOW_BASE) return 1;
-    return 0;
-}
-
 static int add_binding(lkey *k, unsigned binding, unsigned desc, unsigned count, unsigned stages) {
     if (k->n == DMSH_VK_MAX_DESCRIPTORS) {
         VRED_ONCE("more than %u set-0 bindings in one pipeline", k->n);
@@ -69,11 +62,11 @@ static int layout_key(lkey *k, vka_shader *const sh[VKA_NSTAGE], int compute, ui
         if (k->pc || sh[7]) return 0;
         k->pc = VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
     }
-    uint32_t start = compute ? 0 : pad ? pad : vs_units(sh);
-    if (start) {   // nobody writes the padding descriptors
-        uint32_t used = 0;
+    if (!compute) {   // nobody writes the padding descriptors
+        uint32_t used = 0, fill[2];
         for (uint32_t i = 0; i < k->n; i++) if (k->b[i].binding < VKA_PAD_BINDING) used += vka_pad_size(k->b[i].desc, V.ssbo_units) * k->b[i].count;
-        if (start > used && !add_binding(k, VKA_PAD_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, start - used, VK_SHADER_STAGE_FRAGMENT_BIT)) return -1;
+        pad_fill(sh, pad, used, fill);
+        for (int i = 0; i < 2; i++) if (fill[i] && !add_binding(k, i ? VKA_PAD_LAST : VKA_PAD_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, fill[i], VK_SHADER_STAGE_FRAGMENT_BIT)) return -1;
     }
     for (uint32_t i = 1; i < k->n; i++) {
         lbind b = k->b[i]; uint32_t j = i;

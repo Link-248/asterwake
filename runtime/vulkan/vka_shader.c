@@ -787,7 +787,7 @@ static int cs_lanes_changed(const dmsh_vk_entry *e) {
     vka_shader cs = {.lib = &g_lib, .e = e, .key = e->key};
     const dmsh_vk_module *m = vka_shlib_module(&g_lib, e, cs_variant(&cs));
     char err[128]; size_t nb;
-    uint32_t *w = m ? vka_shlib_spirv(&g_lib, m, &nb, err, sizeof err) : NULL;
+    uint32_t *w = m ? vka_shlib_spirv(&g_lib, e, m, &nb, err, sizeof err) : NULL;
     if (!w) return -1;
     int changed = vka_spv_exchanges(w, nb / 4);
     free(w);
@@ -804,7 +804,7 @@ static int wide_fit(uint32_t **w, size_t *nb) {
     return o != NULL;
 }
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
-    uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
+    uint32_t *w = vka_shlib_spirv(L, e, m, nb, err, errn);
     if (w && e && (e->stage == DMSH_VK_STAGE_FS || e->stage == DMSH_VK_STAGE_VS)) {   // a pixel shader's inputs from the triangle's corners, and the vertex modules' padding for them
         vka_corner c[VKA_CORNERS]; size_t n = *nb / 4; int k = vka_spv_corners(w, &n, c); *nb = n * 4; if (k < 0) VRED_ONCE("pixel shader %016llx reads more of its triangle's corners than there are locations: left as translated", (unsigned long long)e->key);
     }
@@ -1087,7 +1087,7 @@ vka_shader *vka_shader_corner_gs(vka_shader *fs) {
     if (!atomic_load(&fs->corners)) {
         vka_corner c[VKA_CORNERS]; int n = 0; size_t nb = 0, on = 0; char err[256] = ""; uint32_t *w = NULL, *o = NULL; VkShaderModule mod = VK_NULL_HANDLE;
         const dmsh_vk_module *m = vka_shlib_module(fs->lib, fs->e, DMSH_VK_MOD_BASE);
-        if (m && (w = vka_shlib_spirv(fs->lib, m, &nb, err, sizeof err))) { size_t nw = nb / 4; n = vka_spv_corners(w, &nw, c); if (n > 0) o = vka_spv_corner_gs(c, n, vka_spv_builtin(w, nw, 7), &on); }   // 7: PrimitiveId
+        if (m && (w = vka_shlib_spirv(fs->lib, fs->e, m, &nb, err, sizeof err))) { size_t nw = nb / 4; n = vka_spv_corners(w, &nw, c); if (n > 0) o = vka_spv_corner_gs(c, n, vka_spv_builtin(w, nw, 7), &on); }   // 7: PrimitiveId
         free(w);
         if (n > 0) {
             struct { vka_shader s; dmsh_vk_entry e; } *v = V.geom && o ? calloc(1, sizeof *v) : NULL;
@@ -1329,7 +1329,6 @@ int vka_shader_tex_range(const vka_shader *s) {
     int st = s->e->stage;
     return st == DMSH_VK_STAGE_TS ? DMSH_VK_STAGE_TCS : st == DMSH_VK_STAGE_MS || st == DMSH_VK_STAGE_CS ? DMSH_VK_STAGE_VS : st;
 }
-uint32_t vka_shader_bind_base(const vka_shader *s) { return s->e->stage == DMSH_VK_STAGE_VS ? vka_vs_base : (uint32_t)vka_shader_tex_range(s) * DMSH_VK_STAGE_BINDINGS; }
 uint64_t vka_shader_writes(const vka_shader *s) {
     uint64_t m = 0; uint32_t lo = vka_shader_bind_base(s);
     for (unsigned i = 0; s->b && i < s->e->bind_count; i++)
@@ -1412,13 +1411,13 @@ static vka_shader *make_new(const vka_shlib *L, uint64_t key, int private_parent
     const dmsh_vk_entry *e = vka_shlib_find(L, key);
     const dmsh_vk_bind *binds = e ? vka_shlib_binds(L, e) : NULL;
     const int mixed = e && vka_needs_names(binds, e->bind_count);
-    const int moved = vka_vs_base && e && e->stage == DMSH_VK_STAGE_VS;
+    const uint32_t moved = e ? vka_shlib_vs_base(L, e) : 0;
     size_t copy_bytes = e && (moved || mixed || vka_texel_bindings(binds, e->bind_count, NULL)) ? e->bind_count * sizeof *binds : 0;
     size_t vin_bytes = e && e->stage == DMSH_VK_STAGE_VS ? sizeof *e : 0;
     vka_shader *s = calloc(1, sizeof *s + vin_bytes + copy_bytes); if (!s) return NULL;
     dmsh_vk_entry *vin = vin_bytes ? memcpy(s + 1, e, vin_bytes) : NULL;
     dmsh_vk_bind *legacy = copy_bytes ? memcpy((uint8_t *)(s + 1) + vin_bytes, binds, copy_bytes) : NULL;
-    for (unsigned i = 0; moved && i < e->bind_count; i++) if (legacy[i].set == DMSH_VK_SET_DRAW) legacy[i].binding = (uint16_t)(legacy[i].binding + vka_vs_base);   // as its modules (vka_shlib_spirv)
+    for (unsigned i = 0; moved && i < e->bind_count; i++) if (legacy[i].set == DMSH_VK_SET_DRAW) legacy[i].binding = (uint16_t)(legacy[i].binding + moved);   // as its modules (vka_shlib_spirv)
     s->key = key; s->lib = L;
     const char *why = NULL; char err[256] = "";
     if (!e) why = "not in the shader library";
@@ -1480,7 +1479,7 @@ int vka_shader_refused(uint64_t key) {
     if (refusal(e)) return 1;
     const dmsh_vk_module *m = vka_shlib_module(&g_lib, e, DMSH_VK_MOD_BASE);
     const dmsh_vk_bind *b = vka_shlib_binds(&g_lib, e);
-    size_t nb = 0; char err[256]; uint32_t *w = m ? vka_shlib_spirv(&g_lib, m, &nb, err, sizeof err) : NULL;
+    size_t nb = 0; char err[256]; uint32_t *w = m ? vka_shlib_spirv(&g_lib, e, m, &nb, err, sizeof err) : NULL;
     int no = w && !wide_fit(&w, &nb);
     dmsh_vk_bind *named = w && !no && vka_needs_names(b, e->bind_count) ? malloc(e->bind_count * sizeof *b) : NULL;
     if (named) {

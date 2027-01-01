@@ -41,7 +41,7 @@ static const uint32_t module[] = {
 const dmsh_vk_module *vka_shlib_module(const vka_shlib *l, const dmsh_vk_entry *e, int variant) {
     static dmsh_vk_module mod; return &mod;
 }
-uint32_t *vka_shlib_spirv(const vka_shlib *l, const dmsh_vk_module *m, size_t *bytes, char *err, size_t n) {
+uint32_t *vka_shlib_spirv(const vka_shlib *l, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *bytes, char *err, size_t n) {
     uint32_t *w = malloc(sizeof module); memcpy(w, module, sizeof module);
     modules_read++; *bytes = sizeof module; return w;
 }

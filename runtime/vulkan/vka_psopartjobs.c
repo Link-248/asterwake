@@ -372,39 +372,8 @@ uint32_t pt_copies(ptplan *a) {
     }
     return end;
 }
-// The smallest available descriptor start for every pixel shader, plus its listed and recorded
-// partners. Keep all starts for shaders with no list, as before. The 20,000 guesses are not a list.
-static int pt_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return (x > y) - (x < y); }
-enum { PT_GUESSED = 20000 };
-uint32_t pt_any(ptpair **list, uint32_t n) {
-    uint64_t *vs, *fs, at[PT_STARTS] = {0}, first = 0, few = 0;
-    uint32_t nvs, nfs = vka_shader_lib_graphics(&vs, &nvs, &fs), start = 0, starts = 0, small = 0, m = n == PT_GUESSED ? 0 : n;
-    if (nfs == UINT32_MAX) return UINT32_MAX;
-    if (!nvs) { free(vs); free(fs); return n; }
-    for (uint32_t i = 0; i < nvs; i++) {
-        uint32_t c = pad_start_of(vka_shader_by_key(vs[i]));
-        if (c && (!first || c < start)) { first = vs[i]; start = c; }
-        if (c && c < PT_STARTS && !at[c]) { at[c] = vs[i]; starts++; }
-    }
-    for (uint32_t i = 0; i < nfs; i++) { vka_shader *s = vka_shader_by_key(fs[i]); if (s && s->chash && !vka_pso_prep_skip(fs[i]) && (!few || s->e->bind_count < small)) { few = fs[i]; small = s->e->bind_count; } }
-    ptpair *p = realloc(*list, ((size_t)m + nvs + (size_t)nfs * (starts ? starts : 1)) * sizeof *p);
-    if (!p) { free(vs); free(fs); return UINT32_MAX; }
-    uint64_t *listed = m && starts > 1 ? malloc(m * sizeof *listed) : NULL;
-    if (listed) { for (uint32_t i = 0; i < m; i++) listed[i] = p[i].fs; qsort(listed, m, sizeof *listed, pt_u64); }
-    pt_first_start = start;
-    uint32_t o = m;
-    for (uint32_t i = 0; i < nvs; i++) p[o++] = (ptpair){.vs = vs[i], .fs = few, .vertex = 1};
-    if (first) for (uint32_t i = 0; i < nfs; i++) {
-        p[o++] = (ptpair){.vs = first, .fs = fs[i]};
-        if (starts > 1 && (!listed || !bsearch(&fs[i], listed, m, sizeof *listed, pt_u64)))
-            for (uint32_t c = start + 1; c < PT_STARTS; c++) if (at[c]) p[o++] = (ptpair){.vs = at[c], .fs = fs[i]};
-    }
-    VLOG("shader parts before play: parts that fit every partner: %u vertex and %u pixel shaders, first descriptor start %u, %u pairs named", nvs, nfs, start * VKA_PAD_UNITS, m);
-    free(vs); free(fs); free(listed); *list = p;
-    return o;
-}
-// The pairs the game's files name, or where they name none every pair that fits; UINT32_MAX = out of memory
-uint32_t pt_pairs(ptpair **out) {
+// The pairs the game's own files name, beside its shader library
+uint32_t pt_named(ptpair **out) {
     const char *lib = vka_shader_lib_path(), *slash = strrchr(lib, '/'); char path[1100], line[96]; uint32_t n = 0, cap = 0; ptpair *p = NULL;
     snprintf(path, sizeof path, "%.*s/source-programs.tsv", slash ? (int)(slash - lib) : 1, slash ? lib : ".");
     FILE *f = fopen(path, "r");
@@ -416,8 +385,56 @@ uint32_t pt_pairs(ptpair **out) {
         p[n++] = (ptpair){.vs = v, .fs = x};
     }
     if (f) fclose(f);
-    if (vka_free_parts) n = pt_any(&p, n);
     *out = p;
     return n;
 }
+// Do the game's files name fewer pairs than it has pixel shaders? Only then do most of those need a part for each start, which the large vertex shaders' place behind them saves
+// (vka_psopad.c binds_last): 31 to 61 % of the code to compile in games without a list. With a full one it saved 0 to 7 % of it
+int pt_unnamed(void) {
+    ptpair *p = NULL; uint64_t *vs, *fs; uint32_t nvs, nfs = vka_shader_lib_graphics(&vs, &nvs, &fs), n = pt_named(&p);   // (the library first: the list lies beside it)
+    free(p); free(vs); free(fs);
+    return n != UINT32_MAX && nfs != UINT32_MAX && (n == PT_GUESSED || n < nfs);
+}
+// The smallest available descriptor start for every pixel shader, plus its listed and recorded
+// partners. Keep all starts for shaders with no list, as before. The 20,000 guesses are not a list.
+static int pt_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return (x > y) - (x < y); }
+uint32_t pt_any(ptpair **list, uint32_t n) {
+    uint64_t *vs, *fs, at[PT_STARTS] = {0}, end[PT_STARTS] = {0}, first = 0, few = 0;
+    uint32_t nvs, nfs = vka_shader_lib_graphics(&vs, &nvs, &fs), start = 0, starts = 0, small = 0, large = 0, plain = 0, ends = 0, m = n == PT_GUESSED ? 0 : n;
+    if (nfs == UINT32_MAX) return UINT32_MAX;
+    if (!nvs) { free(vs); free(fs); return n; }
+    for (uint32_t i = 0; i < nvs; i++) {
+        const vka_shader *s = vka_shader_by_key(vs[i]);
+        uint32_t c = pad_start_of(s);
+        const int last = c && binds_last(s);
+        large += last;
+        if (c && (!first || c < start || (c == start && plain < !last))) { first = vs[i]; start = c; plain = !last; }   // (a large one would get a part beside every size of pixel shader)
+        if (c && c < PT_STARTS && !at[c]) { at[c] = vs[i]; starts++; }
+    }
+    for (uint32_t i = 0; i < nfs; i++) { vka_shader *s = vka_shader_by_key(fs[i]); if (s && s->chash && !vka_pso_prep_skip(fs[i])) {
+        if (!few || s->e->bind_count < small) { few = fs[i]; small = s->e->bind_count; }
+        uint32_t c = fs_end(s) / VKA_PAD_UNITS; if (large && c < PT_STARTS && !end[c]) { end[c] = fs[i]; ends++; }
+    } }
+    ptpair *p = realloc(*list, ((size_t)m + nvs + (size_t)large * ends + (size_t)nfs * (starts ? starts : 1)) * sizeof *p);
+    if (!p) { free(vs); free(fs); return UINT32_MAX; }
+    uint64_t *listed = m && starts > 1 ? malloc(m * sizeof *listed) : NULL;
+    if (listed) { for (uint32_t i = 0; i < m; i++) listed[i] = p[i].fs; qsort(listed, m, sizeof *listed, pt_u64); }
+    pt_first_start = start;
+    uint32_t o = m;
+    for (uint32_t i = 0; i < nvs; i++) {
+        p[o++] = (ptpair){.vs = vs[i], .fs = few, .vertex = 1};
+        const vka_shader *s = large ? vka_shader_by_key(vs[i]) : NULL;   // (one that binds last: beside every size of pixel shader, listed or not)
+        if (pad_start_of(s) && binds_last(s)) for (uint32_t c = 1; c < PT_STARTS; c++) if (end[c] && end[c] != few) p[o++] = (ptpair){.vs = vs[i], .fs = end[c], .vertex = 1};
+    }
+    if (first) for (uint32_t i = 0; i < nfs; i++) {
+        p[o++] = (ptpair){.vs = first, .fs = fs[i]};
+        if (starts > 1 && (!listed || !bsearch(&fs[i], listed, m, sizeof *listed, pt_u64)))
+            for (uint32_t c = start + 1; c < PT_STARTS; c++) if (at[c]) p[o++] = (ptpair){.vs = at[c], .fs = fs[i]};
+    }
+    VLOG("shader parts before play: parts that fit every partner: %u vertex and %u pixel shaders, first descriptor start %u, %u pairs named", nvs, nfs, start * VKA_PAD_UNITS, m);
+    free(vs); free(fs); free(listed); *list = p;
+    return o;
+}
+// The pairs the game's files name, or where they name none every pair that fits; UINT32_MAX = out of memory
+uint32_t pt_pairs(ptpair **out) { uint32_t n = pt_named(out); return vka_free_parts && n != UINT32_MAX ? pt_any(out, n) : n; }
 #endif

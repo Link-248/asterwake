@@ -197,8 +197,8 @@ static void library(void) {
             if (i == S_CIMG) b[nb - 1] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_IMG, .desc = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .binding = 2, .count = 1, .reg = 1, .flags = DMSH_VK_BF_RW, .dim = 1, .soff = 0xFFFF};
             if (i == S_CSEP) { b[nb - 1].reg = DMSH_SEPTEX_SLOT0 + 1; b[nb - 1].skind = DMSH_VK_KIND_SAMP; b[nb - 1].sreg = 2; } }
         if (g_free_group && (i == S_VS || i == S_VSN)) e[i].flags |= DMSH_VK_F_TF;
-        if (g_free_group && i == S_VSU)   // 17 descriptor units instead of 1, so the pixel shader starts at 32
-            b[nb++] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_TEX, .desc = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .binding = 1, .count = 8, .dim = 1, .skind = DMSH_VK_KIND_SAMP_TEX};
+        if (g_free_group && (i == S_VSU || i == S_FS1 || (i == S_VSI && atoi(getenv("DM_VK_FREE_PARTS")) == 2)))   // 17 descriptor units instead of 1 (of one type: the software driver's have different sizes): the pixel shader starts at 32 behind these vertex shaders, or they behind 32 of S_FS1's
+            for (int k = 0; k < 16; k++) b[nb++] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_CBUF, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .binding = s0 + 8 + k, .count = 1, .reg = 1 + k % 8, .soff = 0xFFFF};
         e[i].bind_count = nb - e[i].bind;
         for (int d = 0; d < (SH[i].dual ? 2 : 1); d++) { size_t n = d ? SH[i].dn : SH[i].n; memcpy(L + blo + at, d ? SH[i].dual : SH[i].spv, n);
             if (i >= S_MSX && getenv("T_SPV")) { static const char *const N[] = {"msx", "mstx", "tsx", "gsm1", "gsm2", "gsm3", "gsa", "msc", "fsc"}; char p[600]; snprintf(p, sizeof p, "%s/%s.spv", getenv("T_SPV"), N[i - S_MSX]); FILE *f = fopen(p, "rb"); CHECK(f); n = fread(L + blo + at, 1, 1 << 16, f); fclose(f); }   // (programs with an instruction left out)
@@ -1468,11 +1468,20 @@ static void g_parts(void) {
         vka_importing = 1;
         vka_part_options next = vka_parts_options(); got[3] = next.order; vka_importing = ip;
         T(next.raw_pages, "parts: old settings prevented upgrading during preparation");
+        {   // a game whose files name enough pairs: each start is made for the partners that need it
+            CHECK(!rename("source-programs.tsv", "listed")); CHECK((q = fopen("source-programs.tsv", "w"))); for (int i = 0; i < S_N; i++) fprintf(q, "%016llx\t%016llx\t1\n", (unsigned long long)KEY(S_VS), (unsigned long long)KEY(S_FSF)); fclose(q);
+            vka_importing = 1; nxhost_env_changed(); int order = vka_parts_options().order; vka_importing = ip; nxhost_env_changed(); CHECK(!rename("listed", "source-programs.tsv"));
+            T(order == 2, "parts: with a full list of pairs an import takes the order %d, expected 2", order);
+        }
+        for (int i = 0; i < 4; i++) {   // a store of parts that fit every partner keeps its order, in play and in an import: nothing in it is made again
+            CHECK((q = fopen(set, "w"))); fprintf(q, "parts that fit every partner\n%s", i & 1 ? "large vertex shaders bind last\n" : ""); fclose(q);
+            vka_importing = i >> 1; int order = vka_parts_options().order; T(order == 2 + (i & 1), "parts: %s over a store of order %d takes %d", i >> 1 ? "an import" : "play", 2 + (i & 1), order);
+        }
         char *sw = getenv("DM_VK_FREE_PARTS"); if (sw) sw = strdup(sw); setenv("DM_VK_FREE_PARTS", "0", 1); nxhost_env_changed(); int off[2]; vka_importing = 1;   // (an import where free parts are not possible)
         for (int i = 0; i < 2; i++) { CHECK((q = fopen(set, "w"))); fputs(made[i], q); fclose(q); off[i] = vka_parts_options().order; }
         vka_importing = ip; if (sw) setenv("DM_VK_FREE_PARTS", sw, 1); else unsetenv("DM_VK_FREE_PARTS"); nxhost_env_changed(); free(sw);
         T(off[0] == 0 && off[1] == 1, "parts: an import without free parts takes the orders %d and %d over the older stores, expected theirs, 0 and 1", off[0], off[1]);
-        T(got[0] == 0 && got[1] == 1 && got[2] == 0 && got[3] == 2, "parts: the order is %d in an older store, %d in one of pixel bindings first, %d without one in play, %d in an import over the second; expected 0 1 0 2", got[0], got[1], got[2], got[3]);
+        T(got[0] == 0 && got[1] == 1 && got[2] == 0 && got[3] == 3, "parts: the order is %d in an older store, %d in one of pixel bindings first, %d without one in play, %d in an import over the second; expected 0 1 0 3", got[0], got[1], got[2], got[3]);
     }
     CHECK((q = fopen(set, "w"))); fwrite(was, 1, z0, q); fclose(q);
     { uint64_t k[2] = {KEY(S_VS), KEY(S_FS2)}; vka_pso_libs_ahead(1, k, 2); char l[4096]; for (int i = 0; i < 500; i++) { usleep(10000); vka_gpl_line(l, sizeof l); if (strstr(l, "1 loaded from the store")) break; } }   // (the game sets the program while it loads)
@@ -1805,6 +1814,7 @@ static void g_free(void) {
         CHECK(!fclose(f));
     }
     #define COMPILED() (g_compiled - g_wholes)
+    const int free_order = 1 + atoi(getenv("DM_VK_FREE_PARTS"));
     // A game prepared before the second versions were made: an update's pass leaves them out, a start asks for them, and the pass after it makes them alone
     int two = 2, r, made, had; unsigned d = 0, all = 0; unlink("cursor.parts"); unlink("cursor.typed"); CHECK((f = fopen("cursor", "w"))); fclose(f);
     r = nxhost_vk_prepare_parts(some, &two); had = COMPILED(); T(!r && had > 10 && access("cursor.typed", F_OK), "free: an old game's pass returns %d after %d compiles, and asks for second versions itself", r, had);
@@ -1838,13 +1848,24 @@ static void g_free(void) {
         vk.vkCreatePipelineLayout = g_mklay; T(g_lays <= 1, "free: two programs of one stage make %d layouts, expected at most the vertex shader's: none joined for a pixel shader", g_lays);
         T(strstr(g, ", 2 loaded from the store"), "free: programs of one stage are not loaded ahead: %.400s", strstr(g, "libraries ahead") ? strstr(g, "libraries ahead") : g);
     }
+    for (int i = 0; i < 6 && free_order == 3; i++) {   // large vertex shaders: one the list names with S_FS1 and one it does not, before pixel shaders of both sizes and before none
+        const int vs = i & 1 ? S_VSI : S_VSU, fs = (const int[]){S_FSF, S_FS1, -1}[i / 2]; static uint64_t fr = 7000; const float ink[8] = {0.25f, 0.5f, 0.75f, 1, 0.25f, 0.5f, 0.75f, 1};
+        float *v = (float *)(base + O_VTX); for (int c = 0; c < 4; c++) for (int k = 0; k < 2; k++) { int on = k ? c >> 1 : c & 1; if (i & 1) ((uint32_t *)v)[2 * c + k] = (uint32_t)on; else v[2 * c + k] = (float)on; }
+        for (int f = 0; f < 4; f++) { mtl_set_frame(++fr); begin(); states(); target(a, fs < 0 ? z : NULL); clearf(0, 0, 0, 0); if (fs < 0) P(nvnCommandBufferClearDepthStencil)(&cmd, 1, 1, 0, 0);
+            if (f == 3) { NVNdepthStencilState d; P(nvnDepthStencilStateSetDefaults)(&d); P(nvnDepthStencilStateSetDepthTestEnable)(&d, fs < 0); P(nvnDepthStencilStateSetDepthWriteEnable)(&d, fs < 0); P(nvnDepthStencilStateSetDepthFunc)(&d, NVN_DEPTH_FUNC_ALWAYS);
+                P(nvnCommandBufferBindDepthStencilState)(&cmd, &d); P(nvnCommandBufferBindProgram)(&cmd, program(vs, fs, -1), NVN_SHADER_STAGE_ALL_GRAPHICS_BITS); vs_const(-1, -1, 2, 2, 0.5f); ubo(NVN_SHADER_STAGE_FRAGMENT, ink, sizeof ink);
+                attr_state(i & 1 ? NVN_FORMAT_RG32I : NVN_FORMAT_RG32UI, 8, (uintptr_t)v, 32); P(nvnCommandBufferDrawArrays)(&cmd, NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP, 0, 4); barrier(); if (fs < 0) to_buf(z, NULL, 0, 0, 0, W, H, 1, 64 * K); else read_rt(a, 64 * K); }
+            submit(); }
+        int n = 0; for (int p = 0; p < W * H; p++) n += fs < 0 ? ((float *)out(64 * K))[p] == 0.5f : !memcmp(px(64 * K, p % W, p / W), ink, 16);
+        T(COMPILED() == made && n == W * H, "free: large vertex shader %d before pixel shader %d: %d of %d pixels right after %d compiles, expected all and none", vs, fs, n, W * H, COMPILED() - made);
+    }
     char l[8192]; void mtl_pso_line(char *, size_t); mtl_set_frame(900); begin(); states(); target(a, z); float v[8] = {1, 1, 1, 1, 1, 1, 1, 1}; quad(S_VS, -1, v, 32, 0.5f); submit(); mtl_pso_line(l, sizeof l);
     T(COMPILED() == made && strstr(l, " 0 of another state, 0 damaged"), "free: a draw without a pixel shader made %d compiles, expected none: %.300s", COMPILED() - made, strstr(l, "shader parts store") ? strstr(l, "shader parts store") : l);
     FILE *q = fopen(set, "r"); CHECK(q); was[fread(was, 1, sizeof was - 1, q)] = 0; fclose(q); T(strstr(was, "parts that fit every partner\n"), "free: the store's settings do not name its order: %s", was);
     {   // the settings of an older store
         CHECK((q = fopen(set, "w"))); fputs("pixel bindings first\n", q); fclose(q); int ip = vka_importing; vka_importing = 0; int before = vka_parts_options().order; vka_importing = ip;
         r = nxhost_vk_prepare_parts(some, &two); vka_importing = 0; int after = vka_parts_options().order; vka_importing = ip;
-        T(r == 0 && before == 1 && after == 2, "free: the pass over an older store returns %d, the order %d before and %d after it, expected 0 1 2", r, before, after);
+        T(r == 0 && before == 1 && after == free_order, "free: the pass over an older store returns %d, the order %d before and %d after it, expected 0 1 %d", r, before, after, free_order);
     }
     {   // the store is full while one of an older order is made anew: the old order's parts go (here one that lies behind the limit), the next process makes the rest
         struct { uint64_t id, off, sum, check; uint32_t len, raw; } old = {.id = 77, .off = 1 << 20, .len = 16, .raw = 16}; old.check = vka_pw_fnv(&old, sizeof old, VKA_PW_FNV0);
@@ -1852,13 +1873,13 @@ static void g_free(void) {
         CHECK((q = fopen(set, "w"))); fputs("pixel bindings first\n", q); fclose(q); setenv("DM_VK_PARTS_MB", "1", 1); nxhost_env_changed();
         r = nxhost_vk_prepare_parts(some, &two); r2 = nxhost_vk_prepare_parts(some, &two); setenv("DM_VK_PARTS_MB", "4096", 1); nxhost_env_changed(); int ip = vka_importing; vka_importing = 0; int after = vka_parts_options().order; vka_importing = ip;
         CHECK(!stat(ix, &st)); int n1 = (int)(st.st_size - 40) / 40;
-        T(r == 1 && r2 == 0 && after == 2 && n1 == n0 && COMPILED() == c0, "free: a full store of an older order gives %d, then %d, order %d, %d parts of %d after %d compiles; expected 1 0 2, the same parts and none", r, r2, after, n1, n0, COMPILED() - c0);
+        T(r == 1 && r2 == 0 && after == free_order && n1 == n0 && COMPILED() == c0, "free: a full store of an older order gives %d, then %d, order %d, %d parts of %d after %d compiles; expected 1 0 %d, the same parts and none", r, r2, after, n1, n0, COMPILED() - c0, free_order);
         char left[1150]; snprintf(left, sizeof left, "%s.new", ix); T(access(left, F_OK), "free: the new index is left beside the store");
     }
     {   // a pass over parts of other settings that is stopped goes on after what it tried; other settings again, or a pass that was through, leave nothing of it
         char tr[1100]; struct stat ts; snprintf(tr, sizeof tr, "%s.tried", bl); int full = COMPILED(), left[4]; unsigned d, all;
         for (int i = 0; i < 4; i++) {
-            if (i != 1) { CHECK((q = fopen(set, "w"))); fputs("DM_VK_OTHER=1\nparts that fit every partner\n", q); fclose(q); }
+            if (i != 1) { CHECK((q = fopen(set, "w"))); fprintf(q, "DM_VK_OTHER=1\nparts that fit every partner\n%s", free_order == 3 ? "large vertex shaders bind last\n" : ""); fclose(q); }
             if (i == 2) { CHECK((q = fopen(tr, "r+"))); fputc('?', q); fclose(q); }   // (settings of another start)
             g_cleft = i < 3 ? 5 : 1 << 30; r = nxhost_vk_prepare_parts(some, &two); g_cleft = 1 << 30;
             d = all = 0; CHECK((q = fopen("cursor.parts", "r"))); CHECK(fscanf(q, "1 %*x %u %u", &d, &all) == 2); fclose(q); left[i] = (int)(all - d);
@@ -2145,7 +2166,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "unseen")) setenv("DM_GLSLC_CAPTURE", "./unseen", 1);
     if (argc == 2 && !strcmp(argv[1], "keptdraw")) { setenv("DM_VK_SHLIB", "./parts.dmsh", 1); setenv("DM_VK_LAYER_DIR", "./layer", 1); setenv("DM_VK_LAYER_DROP", "1000", 1); }
     if (argc == 2 && !strcmp(argv[1], "held")) { setenv("DM_VK_PREWARM", "2", 1); setenv("DM_VK_PREPARE_CACHED", "1", 0); }
-    const int freed = argc == 2 && !strcmp(argv[1], "free"); if (freed) { g_free_group = 1; setenv("DM_VK_PSO_ASYNC", "2", 1); setenv("DM_VK_FREE_PARTS", "1", 1); }
+    const int freed = argc == 2 && !strcmp(argv[1], "free"); if (freed) { g_free_group = 1; setenv("DM_VK_PSO_ASYNC", "2", 1); setenv("DM_VK_FREE_PARTS", "2", 0); }   // (1: every vertex shader's bindings first, as stores from before have them)
     if (argc == 2 && (freed || !strcmp(argv[1], "parts") || !strcmp(argv[1], "held"))) { setenv("DM_VK_PARTS", "1", 1); setenv("DM_VK_PRE_LAYOUT", "1", 0); setenv("DM_VK_SHLIB", "./parts.dmsh", 1); setenv("DM_VK_PSO_SLOTS", "1", 1); setenv("DM_VK_IMPORT_PROGRESS", "cursor", 1);
         for (int i = 0; i < 3 && strcmp(argv[1], "held"); i++) { char k[1100]; snprintf(k, sizeof k, "%s.%s", getenv("DM_VK_PCACHE"), ((const char *[]){"keys", "unfinished", "busy"})[i]); unlink(k); } }   // (a first run: no recipes to take the state from, no shader an ended run blames)
     if (freed && (getenv("T_FREE_SEED") || getenv("T_FREE_FORMS"))) { CHECK(!getenv("T_FREE_DEPTH")); free_seed(); }

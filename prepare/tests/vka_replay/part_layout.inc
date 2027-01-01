@@ -42,6 +42,28 @@ static void geometry_claim(void) {
     }
 }
 
+// DM_VK_FREE_PARTS=2: a large vertex shader binds behind the pixel shader, whose part starts at 16 as with any other partner
+static void large_vertex(void) {
+    const vka_layout both = {.id = 3};
+    dmsh_vk_entry v = {.stage=DMSH_VK_STAGE_VS, .bind_count=1}, f = {.stage=DMSH_VK_STAGE_FS, .bind_count=1}, g = {.stage=DMSH_VK_STAGE_GS, .bind_count=1};
+    dmsh_vk_bind large = {.binding=VKA_VS_LAST, .count=20, .desc=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER}, pixel = {.binding=256, .count=17, .desc=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER};
+    dmsh_vk_bind mid = {.binding=192, .count=17, .desc=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER};
+    vka_shader vs = {.e=&v, .b=&large}, fs = {.e=&f, .b=&pixel}, gs = {.e=&g, .b=&mid}, *sh[VKA_NSTAGE] = {&vs, &fs};
+    vka_free_parts = vka_large_last = 1;
+    assert(vs_units(sh) == 16 && part_layout_of(sh, &both, 0).id == alone(0, &vs, 16 + 32) && part_layout_of(sh, &both, 1).id == alone(1, &fs, 16));
+    pixel.count = 16;
+    assert(part_layout_of(sh, &both, 0).id == alone(0, &vs, 16 + 16) && part_layout_of(sh, &both, 1).id == alone(1, &fs, 16));
+    pixel.binding = VKA_PAD_LAST; assert(!vs_units(sh) && part_layout_of(sh, &both, 0).id == both.id); pixel.binding = 256;   // the second padding's place is taken
+    sh[2] = &gs; assert(vs_units(sh) == 32 && part_layout_of(sh, &both, 0).id == both.id && part_layout_of(sh, &both, 1).id == alone(1, &fs, 32)); sh[2] = NULL;
+    large.binding = 0; assert(vs_units(sh) == 32 && part_layout_of(sh, &both, 0).id == alone(0, &vs, 0));   // not moved: as before
+    // Past 64 bindings the records may start with an overflow slot, which says nothing about where the range starts
+    dmsh_vk_bind wide[2] = {{.binding=DMSH_VK_OVERFLOW_BASE, .count=1, .desc=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER}, {.binding=3, .count=1, .desc=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER}};
+    dmsh_vk_entry w = {.stage=DMSH_VK_STAGE_VS, .bind_count=2}; vka_shader many = {.e=&w, .b=wide};
+    assert(vka_shader_bind_base(&many) == 0);
+    wide[0].binding += VKA_VS_LAST; wide[1].binding += VKA_VS_LAST; assert(vka_shader_bind_base(&many) == VKA_VS_LAST);
+    vka_free_parts = vka_large_last = 0;
+}
+
 static void part_layouts(void) {
     const vka_layout both = {.id = 3};
     dmsh_vk_entry v = {.stage=DMSH_VK_STAGE_VS, .bind_count=1}, f = {.stage=DMSH_VK_STAGE_FS, .bind_count=1};
@@ -100,5 +122,6 @@ static void part_layouts(void) {
     assert(part_layout_of(sh, &both, 0).id == both.id && part_layout_of(sh, &both, 1).id == alone(1, &fs, 16));
     c.binding = VKA_PAD_BINDING; assert(part_layout_of(sh, &both, 0).id == both.id);
     vka_free_parts = 0; assert(part_layout_of(sh, &both, 0).id == both.id);
+    large_vertex();
     geometry_claim();
 }

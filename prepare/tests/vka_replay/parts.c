@@ -123,5 +123,5 @@ int main(int argc, char **argv) {
     }
 }
 int pre_layout_on(void) { return 1; }
-uint32_t vka_vs_base;
+uint32_t vka_vs_base, vka_large_last;
 int vka_free_parts;

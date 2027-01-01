@@ -22,7 +22,7 @@ void vka_tex_drop(vka_img *i) {}
 int vka_cap_cpuw(uint64_t s) { return 0; }
 
 _Atomic int vka_hang_declared;
-uint32_t vka_vs_base;
+uint32_t vka_vs_base, vka_large_last;
 int nvn_dpool_base(const void *pool, int tex) { abort(); }
 nvn_compute_tail nvn_prog_compute_tail(const prog_t *p) { abort(); }
 const uint8_t *nvn_prog_ctl(const prog_t *p, unsigned i, uint32_t *n) { abort(); }

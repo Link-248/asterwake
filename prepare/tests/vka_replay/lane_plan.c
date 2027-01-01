@@ -12,7 +12,7 @@ const dmsh_vk_module *vka_shlib_module(const vka_shlib *lib, const dmsh_vk_entry
 extern unsigned expected_pin, expected_variant;
 extern uint32_t *input;
 extern size_t bytes;
-uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
+uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
     assert(m->variant == expected_variant);
     *nb = bytes;
     return memcpy(malloc(bytes), input, bytes);

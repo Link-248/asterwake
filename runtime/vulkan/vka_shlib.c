@@ -271,6 +271,11 @@ static uint32_t edit_needs_missing(const uint32_t *w, size_t nb) {
 
 uint32_t vka_vs_base;
 int vka_free_parts;
+uint32_t vka_large_last;
+uint32_t vka_shlib_vs_base(const vka_shlib *L, const dmsh_vk_entry *e) {
+    if (!e || e->stage != DMSH_VK_STAGE_VS) return 0;
+    return vka_large_last && vka_bind_units(vka_shlib_binds(L, e), e->bind_count, vka_large_last) > VKA_PAD_UNITS ? VKA_VS_LAST : vka_vs_base;
+}
 int vka_shlib_move_vertex(uint32_t *w, size_t nw, uint32_t add) {
     enum { OpEntryPoint = 15, OpFunction = 54, OpDecorate = 71, Vertex = 0, Binding = 33, DescriptorSet = 34 };
     int vertex = 0, moved = 0;
@@ -289,7 +294,7 @@ int vka_shlib_move_vertex(uint32_t *w, size_t nw, uint32_t add) {
     }
     return moved;
 }
-uint32_t *vka_shlib_spirv(const vka_shlib *L, const dmsh_vk_module *m, size_t *nbytes, char *err, size_t errn) {
+uint32_t *vka_shlib_spirv(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nbytes, char *err, size_t errn) {
     uint32_t *w = malloc(m->size);
     if (!w) { fail(err, errn, "%u bytes for a module", m->size); return NULL; }
     const uint8_t *src = L->blob + vka_shlib_mod_off(m);
@@ -324,7 +329,8 @@ uint32_t *vka_shlib_spirv(const vka_shlib *L, const dmsh_vk_module *m, size_t *n
     }
 #endif
     w = spv_override(w, &nb);
-    if (vka_vs_base) vka_shlib_move_vertex(w, nb / 4, vka_vs_base);
+    const uint32_t base = vka_shlib_vs_base(L, e);
+    if (base) vka_shlib_move_vertex(w, nb / 4, base);
     if (nbytes) *nbytes = nb;
     return w;
 }

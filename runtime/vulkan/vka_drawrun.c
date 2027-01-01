@@ -340,7 +340,7 @@ static int inst_cmp(const isnap *s, uint32_t *wv, uint32_t *wp, int64_t *delta, 
     if (nd == 0 && fixed) { *delta = 0; return 2; }   // the run's base again
     if (nd != 2) return 0;
     uint32_t v = m[0], f = m[1];
-    if (g_w.w[v].dstBinding < vka_vs_base || g_w.w[v].dstBinding >= vka_vs_base + DMSH_VK_STAGE_BINDINGS || g_w.w[f].dstBinding < DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS || g_w.w[f].dstBinding >= (DMSH_VK_STAGE_FS + 1) * DMSH_VK_STAGE_BINDINGS) return 0;
+    if ((g_w.w[v].dstBinding >= DMSH_VK_STAGE_BINDINGS && g_w.w[v].dstBinding - VKA_VS_LAST >= DMSH_VK_STAGE_BINDINGS) || g_w.w[f].dstBinding < DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS || g_w.w[f].dstBinding >= (DMSH_VK_STAGE_FS + 1) * DMSH_VK_STAGE_BINDINGS) return 0;
     int64_t dv = (int64_t)g_w.bi[v].offset - (int64_t)s->w[v].b, dp = (int64_t)g_w.bi[f].offset - (int64_t)s->w[f].b;
     if (dv != dp) return 0;
     if (fixed && (v != *wv || f != *wp)) return 0;

@@ -697,7 +697,7 @@ static void la_plain(vka_gkey *k) { memset(k, 0, sizeof *k); k->samples = 1; k->
 static _Atomic(vka_shader *) g_la_at[PT_STARTS];
 static void la_first_start(void) {   // nearly every vertex shader has the first start: one of the library, should no program have named one yet
     uint64_t *vs, *fs; uint32_t n; vka_shader_lib_graphics(&vs, &n, &fs);
-    for (uint32_t i = 0; i < n && !atomic_load(&g_la_at[1]); i++) { vka_shader *s = vka_shader_by_key(vs[i]); if (pad_start_of(s) == 1) atomic_store(&g_la_at[1], s); }
+    for (uint32_t i = 0; i < n && !atomic_load(&g_la_at[1]); i++) { vka_shader *s = vka_shader_by_key(vs[i]); if (pad_start_of(s) == 1 && !binds_last(s)) atomic_store(&g_la_at[1], s); }
     free(vs); free(fs);
 }
 static void la_alone(vka_shader *sh[VKA_NSTAGE], const uint64_t k5[5]) {
@@ -705,7 +705,7 @@ static void la_alone(vka_shader *sh[VKA_NSTAGE], const uint64_t k5[5]) {
     int met = vkla_prog_has(&la_state()->known, k5) || (sh[0] ? vkla_last_get(&la_state()->pre_by_vs, k5[0]) : vkla_last_get(&la_state()->fs_by_fs, k5[1])) != NULL;
     vkla_prog_add(&la_state()->known, k5);
     pthread_mutex_unlock(&g_la_mu);
-    if (sh[0]) { uint32_t c = pad_start_of(sh[0]); vka_shader *none = NULL; if (c && c < PT_STARTS) atomic_compare_exchange_strong(&g_la_at[c], &none, sh[0]); }   // (the first stays: each other one would make more layouts)
+    if (sh[0]) { uint32_t c = pad_start_of(sh[0]); vka_shader *none = NULL; if (c && c < PT_STARTS && !binds_last(sh[0])) atomic_compare_exchange_strong(&g_la_at[c], &none, sh[0]); }   // (the first stays: each other one would make more layouts)
     if (met) { atomic_fetch_add(&g_la_known, 1); return; }
     if (la_over_budget()) { atomic_fetch_add(&g_la_budget, 1); return; }
     static pthread_once_t once = PTHREAD_ONCE_INIT; if (sh[1]) pthread_once(&once, la_first_start);

@@ -199,17 +199,17 @@ static int pt_put(ptrec *r, const uint8_t *blob, uint32_t len, uint32_t raw) {  
 // The order of the bindings for this run (vka_order_init, before the cache's files are open): 1 = the pixel shader's first. A store that holds parts of this driver keeps its own;
 // a new one, or one that starts again, gets them first. So only the import process (vka_importing) starts with them first: a game played without a store keeps the order its
 // driver cache was made in
-static const char pt_pixel_first[] = "pixel bindings first\n", pt_free[] = "parts that fit every partner\n";
+static const char pt_pixel_first[] = "pixel bindings first\n", pt_free[] = "parts that fit every partner\n", pt_large[] = "large vertex shaders bind last\n";
 static const char pt_pages[] = "shared fragment page lookups\n";
 static const char pt_pair_mode[] = "paired fragment libraries\n";
 // Free parts only where vka_order_init takes them (the driver's descriptors have the sizes they need): elsewhere an older store keeps its order
-vka_part_options vka_parts_options(void) {   // order 0 vertex first, 1 pixel first, 2 parts that fit every partner
+vka_part_options vka_parts_options(void) {   // order 0 vertex first, 1 pixel first, 2 parts that fit every partner, 3 and large vertex shaders last
     vka_part_options opt = {0};
     char base[1024], path[1120], made[2048]; vkpt_hdr want, h; struct stat st; FILE *f;
     if (!parts_on()) return opt;
     pc_name(base, sizeof base); if (!base[0]) return opt;
     if (vka_importing) {
-        opt.order = VKA_ENV("DM_VK_FREE_PARTS", V.ssbo_units != 0) ? 2 : 1;
+        opt.order = 1 + VKA_ENV("DM_VK_FREE_PARTS", V.ssbo_units ? 1 + pt_unnamed() : 0);
         opt.raw_pages = 1;
         opt.paired_fs = 1;
     }
@@ -220,11 +220,12 @@ vka_part_options vka_parts_options(void) {   // order 0 vertex first, 1 pixel fi
     // Only new stores opt in to paired keys. An import that resumes an
     // older store keeps all the unrestricted fragments it already has.
     opt.paired_fs = 0;
-    if (opt.order != 2) opt.order = 0;
+    if (opt.order < 2) opt.order = 0;
     snprintf(path, sizeof path, "%s.parts.set", base); if (!(f = fopen(path, "r"))) return opt;
     made[fread(made, 1, sizeof made - 1, f)] = 0; fclose(f);
     opt.paired_fs = strstr(made, pt_pair_mode) != NULL;
-    if (opt.order != 2) opt.order = strstr(made, pt_free) ? 2 : strstr(made, pt_pixel_first) != NULL;
+    if (strstr(made, pt_free)) opt.order = strstr(made, pt_large) ? 3 : 2;   // (an import goes on in the order of such a store too: nothing in it is made again)
+    else if (opt.order < 2) opt.order = strstr(made, pt_pixel_first) != NULL;
     if (!vka_importing) opt.raw_pages = strstr(made, pt_pages) != NULL;
     return opt;
 }
@@ -238,6 +239,7 @@ static size_t pt_set_now(char *b, size_t n) {
     if (pre_layout_on() && m + sizeof own <= n) { memcpy(b + m, own, sizeof own); m += sizeof own - 1; }
     if (vka_vs_base && m + sizeof pt_pixel_first <= n) { memcpy(b + m, pt_pixel_first, sizeof pt_pixel_first); m += sizeof pt_pixel_first - 1; }
     if (vka_free_parts && m + sizeof pt_free <= n) { memcpy(b + m, pt_free, sizeof pt_free); m += sizeof pt_free - 1; }
+    if (vka_large_last && m + sizeof pt_large <= n) { memcpy(b + m, pt_large, sizeof pt_large); m += sizeof pt_large - 1; }
     if (V.raw_pages && m + sizeof pt_pages <= n) { memcpy(b + m, pt_pages, sizeof pt_pages); m += sizeof pt_pages - 1; }
     if (V.paired_fs && m + sizeof pt_pair_mode <= n) { memcpy(b + m, pt_pair_mode, sizeof pt_pair_mode); m += sizeof pt_pair_mode - 1; }
     // The same: rules of the build that are on without their switch (set, a switch is a line above)
@@ -682,7 +684,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     // A game can still play with the old layout and lookup mode during preparation.
     // Keep both sets of names until the new settings are published.
     const int page_change = retry && !strstr(set, pt_pages) != !V.raw_pages;
-    const int older = page_change || (retry && !strstr(set, pt_free) != !vka_free_parts);
+    const int older = page_change || (retry && (!strstr(set, pt_free) != !vka_free_parts || !strstr(set, pt_large) != !vka_large_last));
     // An empty store has no old ids, even if this process stops halfway through its first pass.
     if (!g_pt_n && (!pt_set_save() || !pt_forms_done(1))) { free(all); return vka_cache_result(-3); }
     if (retry) { pt_line(set); pt_line(set_now); VLOG("shader parts before play: the %u stored ones were made with other settings (%s; now %s): each is tried in the driver, those that no longer fit are made again", g_pt_n, set[0] ? set : "none", set_now[0] ? set_now : "none"); }

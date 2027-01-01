@@ -39,14 +39,15 @@ static VkResult make(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAll
 const dmsh_vk_module *vka_shlib_module(const vka_shlib *lib, const dmsh_vk_entry *e, int variant) {
     return variant ? NULL : lib->mod;
 }
-uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_module *m, size_t *nb, char *err, size_t n) {
+uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t n) {
     asked++;
     *nb = 4;
     return calloc(1,4);
 }
 int vka_importing, vka_wide_locked;
 unsigned vka_tex_pfb_flags(void) { return 0; }
-uint32_t vka_vs_base;
+uint32_t vka_vs_base, vka_large_last;
+uint32_t vka_shlib_vs_base(const vka_shlib *lib, const dmsh_vk_entry *e) { return 0; }
 #define vka_shlib_entry_hash(...) 1
 #include "vka_shader.c"
 static void blocks(void) {

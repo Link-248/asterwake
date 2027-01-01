@@ -15,7 +15,7 @@
 #include "vka_pso.c"
 
 int vka_free_parts;
-uint32_t vka_vs_base;
+uint32_t vka_vs_base, vka_large_last;
 static int rewrites;
 VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t u, uint32_t i, uint32_t swz) {
     uint32_t w[4096];

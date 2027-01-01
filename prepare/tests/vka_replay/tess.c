@@ -37,6 +37,7 @@ static int load_part(pstate *p, const vka_gkey *k, gpl_parts *g, int frame) {
 #define parts_on() store
 #define parts_load load_part
 #include "vka_pso.c"
+#include "vka_psopad.c"
 #include "vulkan/vka_draw_samples.h"
 static uint32_t multisample(vka_gkey *k, const vka_dstate *d) {
     return draw_sample_key(k, d, V.discard_rect, V.depth_clamp, V.sample_shading, V.sample_mask_dyn);
@@ -323,7 +324,7 @@ int main(int argc, char **argv) {
     tri.raster_flags &= ~2;
     assert(pstate_fill(&p, sh, &layout, &tri) && !p.rs.pNext);
 }
-uint32_t vka_vs_base;
+uint32_t vka_vs_base, vka_large_last;
 int vka_free_parts;
 VkDescriptorSetLayout vka_bindless_layout(void) { return VK_NULL_HANDLE; }
 VkDescriptorSetLayout vka_pfb_layout(void) { return VK_NULL_HANDLE; }

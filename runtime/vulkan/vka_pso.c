@@ -55,31 +55,6 @@ static int layout_pad(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pa
     return ok;
 }
 hc_device g_hc;
-// DM_VK_FREE_PARTS: shader parts that fit every partner. A compiled part holds its descriptors' offsets, so the stage whose bindings come second had a part for each size of its partner's:
-// a pair the preparation did not know (Unreal's files name none: 0 of 677 pipelines of one game were in the 20,000 guessed pairs) was compiled in play. Now the vertex shader's
-// bindings come first and the pixel shader's start at a multiple of VKA_PAD_UNITS descriptors: a binding nobody writes or reads fills what is between (VKA_PAD_BINDING). A vertex shader has one
-// part then, a pixel shader one for each start its partners need, mostly one or two. Turnip only (part_layout_of): its offsets are the sizes of the bindings before, 64 bytes a unit
-static uint32_t binding_units(const vka_shader *s) {
-    uint32_t n = 0;
-    for (unsigned i = 0; i < s->e->bind_count; i++) {
-        const dmsh_vk_bind *b = &s->b[i];
-        if (b->set == DMSH_VK_SET_DRAW && b->kind != DMSH_VK_KIND_TEX_POOL && b->kind != DMSH_VK_KIND_SAMP_POOL) n += vka_pad_size(b->desc, V.ssbo_units) * (b->count ? b->count : 1);
-    }
-    return n;
-}
-static uint32_t pad_units(const vka_shader *vs) { return vka_pad_start(binding_units(vs)); }   // where the pixel shader's bindings start behind vs alone
-// Which start (pad_units / VKA_PAD_UNITS) vs can stand for in the pixel shaders' parts: 0 = none, as its pipelines keep the pair's layout (vs_units) or it is left out of the preparation
-uint32_t pad_start_of(const vka_shader *vs) { return vs && vs->chash && !stage_overflow(vs) && !vka_tf_shader(vs) && !vka_pso_prep_skip(vs->key) ? pad_units(vs) / VKA_PAD_UNITS : 0; }
-uint32_t vs_units(vka_shader *const sh[VKA_NSTAGE]) {   // the start in the layout of these stages, 0 = no padding
-    if (!vka_free_parts || !sh[0] || !sh[1] || vka_tf_shader(sh[0]) || stage_overflow(sh[0]) || stage_overflow(sh[1])) return 0;
-    uint32_t n = binding_units(sh[0]);
-    for (int i = 2; i < VKA_NSTAGE; i++) if (sh[i]) {   // geometry and tessellation: their bindings lie before the pixel shader's too, so its part fits behind them as well
-        if (i > 4 || vka_tf_shader(sh[i]) || sh[i]->gs_fx > 0 || stage_overflow(sh[i])) return 0;   // (gs_fx: either the claim or the shader occupies the padding slot)
-        for (unsigned j = 0; j < sh[i]->e->bind_count; j++) if (sh[i]->b[j].binding == VKA_PAD_BINDING) return 0;   // (its place is taken)
-        n += binding_units(sh[i]);
-    }
-    return vka_pad_start(n);
-}
 int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out, int keep_fail, const hc_device *target) {
     lkey k = {0};
     uint32_t ndesc = 0;
@@ -156,8 +131,8 @@ static VkShaderModule default_control(const vka_shader *vs, const vka_shader *te
     const dmsh_vk_module *tm = vka_shlib_module(tes->lib, tes->e, DMSH_VK_MOD_BASE);
     char err[128];
     size_t nv = 0, nt = 0, n = 0;
-    uint32_t *a = vm ? vka_shlib_spirv(vs->lib, vm, &nv, err, sizeof err) : NULL;
-    uint32_t *b = tm ? vka_shlib_spirv(tes->lib, tm, &nt, err, sizeof err) : NULL;
+    uint32_t *a = vm ? vka_shlib_spirv(vs->lib, vs->e, vm, &nv, err, sizeof err) : NULL;
+    uint32_t *b = tm ? vka_shlib_spirv(tes->lib, tes->e, tm, &nt, err, sizeof err) : NULL;
     const VkPhysicalDeviceLimits *l = &V.props.limits;
     uint32_t per = l->maxTessellationControlPerVertexInputComponents;
     if (per > l->maxTessellationControlPerVertexOutputComponents) per = l->maxTessellationControlPerVertexOutputComponents;
@@ -221,8 +196,10 @@ vka_layout part_layout_of(vka_shader *const sh[VKA_NSTAGE], const vka_layout *la
     for (int i = 2; i < VKA_NSTAGE; i++) if (sh[i] && !(fs && start)) return *lay;   // (with more stages than two only the pixel shader's part has a layout of its own)
     if (!sh[0] || !sh[1] || !pre_layout_on() || (!vka_free_parts && fs != (vka_vs_base != 0)) || vka_tf_shader(sh[0])) return *lay;
     if (!fs && sh[0]->memu) return *lay;   // a mesh draw's generated vertex shader reads the arena at VKA_MEMU_ARENA_BINDING, behind the pixel shader's bindings in every order
+    const int last = binds_last(sh[0]);
+    if (!fs && last && !start) return *lay;   // its place depends on all of the pair
     vka_shader *own[VKA_NSTAGE] = {0}; vka_layout o; own[fs] = sh[fs];
-    return layout_pad(own, 0, fs ? start : 0, &o) ? o : *lay;
+    return layout_pad(own, 0, fs ? start : last ? start + fs_end(sh[1]) : 0, &o) ? o : *lay;
 }
 
 // The keys of the two shader parts of the pipeline this thread makes now, both made already (parts_known): pstate_fill then makes no shader module, and gpl_keys takes these. NULL: none
@@ -943,10 +920,12 @@ void vka_order_init(void) {
     V.paired_fs = V.paired_fs && opt.paired_fs;
     V.raw_pages = opt.raw_pages && V.driver_id == VK_DRIVER_ID_MESA_TURNIP &&
                   VKA_ENV("DM_VK_RAWLOAD", 1) == 1 && VKA_ENV("DM_VK_RAWGROUP", 1) == 1;
-    vka_free_parts = pre_layout_on() && VKA_ENV("DM_VK_FREE_PARTS", order == 2 && V.ssbo_units) != 0;
+    const int parts = pre_layout_on() ? VKA_ENV("DM_VK_FREE_PARTS", V.ssbo_units && order >= 2 ? order - 1 : 0) : 0;
+    vka_free_parts = parts != 0;
     if (!V.ssbo_units) V.ssbo_units = 1;   // (the switch alone, on a driver of other sizes: a test)
+    vka_large_last = parts == 2 ? V.ssbo_units : 0;
     vka_vs_base = pre_layout_on() && !vka_free_parts && VKA_ENV("DM_VK_PIXEL_FIRST", order != 0) ? VKA_VS_LAST : 0;
-    if (vka_free_parts) VLOGQ(pso, "descriptors: the pixel shader's start at a fixed place, so its shader parts fit every vertex shader (DM_VK_FREE_PARTS)");
+    if (vka_free_parts) VLOGQ(pso, "descriptors: the pixel shader's start at a fixed place, so its shader parts fit every vertex shader (DM_VK_FREE_PARTS=%d)", parts);
     if (vka_vs_base) VLOGQ(pso, "descriptors: the pixel shader's come first (DM_VK_PIXEL_FIRST)");
 }
 VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay) { int made; return cs_obtain(cs, lay, 0, &made, 0, 0, 1); }

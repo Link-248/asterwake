@@ -32,9 +32,12 @@ static uint32_t vka_shader_lib_graphics(uint64_t **vs, uint32_t *nv, uint64_t **
     *vs = malloc(2 * sizeof **vs); *fs = malloc(2 * sizeof **fs);
     (*vs)[0] = 2; (*vs)[1] = 1; (*fs)[0] = 3; (*fs)[1] = 4; *nv = 2; return depth_only ? 0 : 2;
 }
-static uint32_t pad_start_of(const vka_shader *s) { return (uint32_t)s->key; }
-static uint32_t vs_units(vka_shader *const *sh) { return (sh[0]->key + !!sh[2] + !!sh[3] + !!sh[4]) * VKA_PAD_UNITS; }
-static vka_layout part_layout_of(vka_shader *const *sh, const vka_layout *lay, int fs) { (void)sh; return fs ? *lay : (vka_layout){1}; }
+static uint32_t vka_large_last;   // vertex shader 2 binds behind the pixel shader, and 4 is the larger of the pixel shaders
+static int binds_last(const vka_shader *s) { return vka_large_last && s->key == 2; }
+static uint32_t fs_end(const vka_shader *s) { return (s && s->key == 4 ? 2 : 1) * VKA_PAD_UNITS; }
+static uint32_t pad_start_of(const vka_shader *s) { return !s ? 0 : binds_last(s) ? 1 : (uint32_t)s->key; }
+static uint32_t vs_units(vka_shader *const *sh) { return (pad_start_of(sh[0]) + !!sh[2] + !!sh[3] + !!sh[4]) * VKA_PAD_UNITS; }
+static vka_layout part_layout_of(vka_shader *const *sh, const vka_layout *lay, int fs) { return fs ? *lay : (vka_layout){binds_last(sh[0]) ? 1 + fs_end(sh[1]) : 1}; }
 static int held;
 static void vka_shader_pin(vka_shader **sh, int n) { CHECK(sh[0] && n == (sh[2] || sh[4] ? 5 : 2) && !held); held = n; }
 static void vka_shader_unpin(vka_shader **sh, int n) { CHECK(sh[0] && held && n == held); held = 0; }
@@ -430,6 +433,11 @@ static void cases(void) {
     free(list);
     reset(); list = calloc(PT_GUESSED, sizeof *list); n = pt_any(&list, PT_GUESSED);
     a = plan(list, n, 6, 6); CHECK(a.starts == 2); free(list);
+    // Shader 2 behind the pixel shaders: each of those has one part, and 2 one for both of their sizes, also where the list names one partner only.
+    vka_large_last = 1; reset(); list = malloc(sizeof *list); *list = *pair; n = pt_any(&list, 1);
+    a = plan(list, n, 5, 5); CHECK(!a.starts && has(1, 3, (vka_gkey){0}) && has(1, 4, (vka_gkey){0}) && !has(2, 3, (vka_gkey){0}) && !has(2, 4, (vka_gkey){0})); free(list);
+    reset(); list = malloc(2 * sizeof *list); *list = *pair; list[1] = (ptpair){.vs = 2, .fs = 3}; n = pt_any(&list, 2);
+    a = plan(list, n, 5, 5); CHECK(!a.starts); free(list); vka_large_last = 0;
     // A library with only vertex shaders still has depth-only draws.
     reset(); depth_only = 1; list = NULL; n = pt_any(&list, 0);
     a = plan(list, n, 2, 2); CHECK(has(1, 0, (vka_gkey){0}) && has(2, 0, (vka_gkey){0}));

@@ -49,6 +49,7 @@ static uint64_t available(void) { reads++; return avail; }
 #define vkla_prog_add(...) ((void)0)
 #define vkla_last_get(...) NULL
 #define pad_start_of(...) 1
+#define binds_last(...) 0
 #define part_layout_of(...) ((vka_layout){.id=1})
 #define vka_layout_of(...) 1
 #define vkla_guess(...) 0

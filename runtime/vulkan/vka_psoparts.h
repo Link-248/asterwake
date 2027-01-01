@@ -45,5 +45,8 @@ static inline int pt_order(const ptjob *j) {
 int pt_stage_list(ptplan *a);
 int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen);
 uint32_t pt_copies(ptplan *a);
+enum { PT_GUESSED = 20000 };   // as many pairs are guesses, not the files' own (shader_program.py)
+uint32_t pt_named(ptpair **out);
+int pt_unnamed(void);
 uint32_t pt_any(ptpair **list, uint32_t n);
 uint32_t pt_pairs(ptpair **out);

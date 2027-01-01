@@ -72,15 +72,15 @@ static void test_made(void) {
     const dmsh_vk_entry *fs = vka_shlib_find(&L, vka_shlib_key(md)), *vs = vka_shlib_find(&L, 0x0011223344556677ull);
     CHECK(fs && fs->stage == DMSH_VK_STAGE_FS && vs && vs->stage == DMSH_VK_STAGE_VS, "lookup");
     CHECK(!vka_shlib_find(&L, 0x0011223344556676ull) && !vka_shlib_find(&L, 0xffffffffffffffffull) && !vka_shlib_find(&L, 0), "lookup of absent keys");
-    size_t nb = 0; uint32_t *w = vka_shlib_spirv(&L, vka_shlib_module(&L, vs, DMSH_VK_MOD_BASE), &nb, err, sizeof err);
+    size_t nb = 0; uint32_t *w = vka_shlib_spirv(&L, vs, vka_shlib_module(&L, vs, DMSH_VK_MOD_BASE), &nb, err, sizeof err);
     CHECK(w && nb == 20 && w[0] == 0x07230203u, "raw module: %s", err); free(w);
-    w = vka_shlib_spirv(&L, vka_shlib_module(&L, fs, DMSH_VK_MOD_BASE), &nb, err, sizeof err);
+    w = vka_shlib_spirv(&L, fs, vka_shlib_module(&L, fs, DMSH_VK_MOD_BASE), &nb, err, sizeof err);
     CHECK(w && nb == 256 && w[0] == 0x07230203u && w[5] == 0 && w[63] == 3 * 58, "zstd module: %s", err); free(w);
     CHECK(!vka_shlib_module(&L, fs, 1), "variant 1 does not exist");
     const uint8_t *c1 = vka_shlib_c1(&L, fs); CHECK(c1 && c1[0] == 0x40 && c1[15] == 0x4f, "c1 bytes");
     // A zstd module whose recorded size is wrong is refused, not overrun
     dmsh_vk_module bad = *vka_shlib_module(&L, fs, 0); bad.size = 128;
-    w = vka_shlib_spirv(&L, &bad, &nb, err, sizeof err); CHECK(!w, "a short destination was accepted"); free(w);
+    w = vka_shlib_spirv(&L, fs, &bad, &nb, err, sizeof err); CHECK(!w, "a short destination was accepted"); free(w);
     // Out-of-order entries are refused
     dmsh_vk_entry *e = (dmsh_vk_entry *)(I.p + 128); uint64_t k = e[0].key; e[0].key = e[1].key + 1;
     CHECK(!vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, err, sizeof err) && strstr(err, "order"), "order: %s", err);
@@ -159,6 +159,10 @@ static void test_same(void) {
 
 // The vertex shaders' set-0 bindings behind the other stages' (vka_vs_base): only a vertex module's, only of set 0, whichever decoration comes first
 static void test_move_vertex(void) {
+    dmsh_vk_bind b[2] = {{.kind = DMSH_VK_KIND_CBUF, .desc = 6, .count = 16}, {.kind = DMSH_VK_KIND_SBUF, .desc = 7, .count = 1, .binding = 1}};
+    dmsh_vk_entry e = {.stage = DMSH_VK_STAGE_VS, .bind_count = 1}; const vka_shlib L = {.bind = b}; vka_large_last = 2;
+    CHECK(!vka_shlib_vs_base(&L, &e), "16 units fit the first start"); e.bind_count = 2; CHECK(vka_shlib_vs_base(&L, &e) == VKA_VS_LAST, "18 units stay first");
+    e.stage = DMSH_VK_STAGE_FS; CHECK(!vka_shlib_vs_base(&L, &e), "a pixel shader moved"); e.stage = DMSH_VK_STAGE_VS; vka_large_last = 0; CHECK(!vka_shlib_vs_base(&L, &e), "moved without the order");
     enum { DECOR = 4u << 16 | 71, ENTRY = 4u << 16 | 15 };
     uint32_t w[] = {0x07230203u, 0x10600, 0, 9, 0, ENTRY, 0, 1, 0, DECOR, 2, 34, 0, DECOR, 2, 33, 5, DECOR, 3, 33, 6, DECOR, 3, 34, 0, DECOR, 4, 34, 1, DECOR, 4, 33, 7, DECOR, 5, 30, 8, 1u << 16 | 54, DECOR, 2, 33, 9};
     const size_t n = sizeof w / sizeof *w; uint32_t was[sizeof w / sizeof *w]; memcpy(was, w, sizeof w);
@@ -186,9 +190,9 @@ static void test_extract(void) {
         CHECK(vka_shlib_entry_hash(&X, xe) == h, "entry hash %llx, extracted %llx", (unsigned long long)h, (unsigned long long)vka_shlib_entry_hash(&X, xe));
         CHECK(!memcmp(vka_shlib_binds(&X, xe), vka_shlib_binds(&L, e), e->bind_count * sizeof(dmsh_vk_bind)), "bindings");
         CHECK(e->c1_len == xe->c1_len && (!e->c1_len || !memcmp(vka_shlib_c1(&X, xe), vka_shlib_c1(&L, e), e->c1_len)), "c1 bytes");
-        size_t na = 0, nb = 0; uint32_t *wa = vka_shlib_spirv(&L, vka_shlib_module(&L, e, DMSH_VK_MOD_BASE), &na, err, sizeof err);
+        size_t na = 0, nb = 0; uint32_t *wa = vka_shlib_spirv(&L, e, vka_shlib_module(&L, e, DMSH_VK_MOD_BASE), &na, err, sizeof err);
         memset(I.p + H->blob_off, 0xee, (size_t)H->blob_size);   // the library's bytes gone (a replaced layer unmapped): the copy stands alone
-        uint32_t *wb = vka_shlib_spirv(&X, vka_shlib_module(&X, xe, DMSH_VK_MOD_BASE), &nb, err, sizeof err);
+        uint32_t *wb = vka_shlib_spirv(&X, xe, vka_shlib_module(&X, xe, DMSH_VK_MOD_BASE), &nb, err, sizeof err);
         CHECK(wa && wb && na == nb && !memcmp(wa, wb, na), "module words: %s", err);
         free(wa); free(wb);
         vka_shlib_close(&X); CHECK(!X.h, "closed");
@@ -521,7 +525,7 @@ static void test_real(void) {
         if (all || i % 97 == 0 || e->stage == DMSH_VK_STAGE_GS || e->stage == DMSH_VK_STAGE_CS || e->stage >= DMSH_VK_STAGE_TS || (e->flags & DMSH_VK_F_MESH_PRIM)) {
             const dmsh_vk_module *m = vka_shlib_module(&L, e, DMSH_VK_MOD_BASE);
             CHECK(m != NULL, "%016llx has no base module", (unsigned long long)e->key);
-            size_t nb = 0; uint32_t *w = m ? vka_shlib_spirv(&L, m, &nb, err, sizeof err) : NULL;
+            size_t nb = 0; uint32_t *w = m ? vka_shlib_spirv(&L, e, m, &nb, err, sizeof err) : NULL;
             CHECK(w != NULL, "%016llx: %s", (unsigned long long)e->key, err);
             if (w) { decoded++; spv += nb; }
             free(w);
@@ -545,7 +549,7 @@ static void test_real(void) {
             }
         }
         if (e->uint_mask) CHECK(vka_shlib_module(&L, e, DMSH_VK_MOD_UINT_MIXED) != NULL, "%016llx has uint_mask %#x and no mixed module", (unsigned long long)e->key, e->uint_mask);
-        for (unsigned m = 1; m < e->mod_count; m++) { size_t nb; uint32_t *w = vka_shlib_spirv(&L, &L.mod[e->mod + m], &nb, err, sizeof err); CHECK(w != NULL, "%016llx variant: %s", (unsigned long long)e->key, err); free(w); }
+        for (unsigned m = 1; m < e->mod_count; m++) { size_t nb; uint32_t *w = vka_shlib_spirv(&L, e, &L.mod[e->mod + m], &nb, err, sizeof err); CHECK(w != NULL, "%016llx variant: %s", (unsigned long long)e->key, err); free(w); }
     }
     // Entries as libraries of their own (the run-time layer's shaders: vka_shlib_extract): every 50th (all with DM_VK_SHLIB_ALL), the same entry hash and base module
     unsigned nx = 0;
@@ -554,7 +558,7 @@ static void test_real(void) {
         if (!vka_shlib_extract(&X, &L, e, err, sizeof err)) { CHECK(0, "%016llx not extracted: %s", (unsigned long long)e->key, err); continue; }
         CHECK(vka_shlib_entry_hash(&X, &X.ent[0]) == vka_shlib_entry_hash(&L, e), "%016llx: extracted entry hash", (unsigned long long)e->key);
         const dmsh_vk_module *ma = vka_shlib_module(&L, e, DMSH_VK_MOD_BASE), *mb = vka_shlib_module(&X, &X.ent[0], DMSH_VK_MOD_BASE);
-        size_t na = 0, nb = 0; uint32_t *wa = ma ? vka_shlib_spirv(&L, ma, &na, err, sizeof err) : NULL, *wb = mb ? vka_shlib_spirv(&X, mb, &nb, err, sizeof err) : NULL;
+        size_t na = 0, nb = 0; uint32_t *wa = ma ? vka_shlib_spirv(&L, e, ma, &na, err, sizeof err) : NULL, *wb = mb ? vka_shlib_spirv(&X, &X.ent[0], mb, &nb, err, sizeof err) : NULL;
         CHECK(!ma == !mb && na == nb && (!wa || !memcmp(wa, wb, na)), "%016llx: extracted base module", (unsigned long long)e->key);
         free(wa); free(wb); vka_shlib_close(&X); nx++;
     }

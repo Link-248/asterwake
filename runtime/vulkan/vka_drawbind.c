@@ -982,7 +982,7 @@ static const uint64_t *sampler_pairs(const vka_shader *sh, const vka_res *r, int
     if (!c) return NULL;
     const dmsh_vk_module *m = vka_shlib_module(sh->lib, sh->e, DMSH_VK_MOD_BASE);
     size_t nb = 0;
-    uint32_t *w = m ? vka_shlib_spirv(sh->lib, m, &nb, NULL, 0) : NULL;
+    uint32_t *w = m ? vka_shlib_spirv(sh->lib, sh->e, m, &nb, NULL, 0) : NULL;
     if (!read_sampler_pairs(w, nb / 4, r, n, c->bits)) memset(c->bits, 0xff, bytes);
     free(w);
     c->sh = sh; c->next = *slot; *slot = c;

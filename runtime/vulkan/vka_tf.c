@@ -144,7 +144,7 @@ static tf_variant *variant(vka_shader *s, const prog_t *p, unsigned *over_limit)
         size_t nb = 0;
         const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
         char why[128] = "missing base geometry module";
-        uint32_t *w = m ? vka_shlib_spirv(s->lib, m, &nb, why, sizeof why) : NULL;
+        uint32_t *w = m ? vka_shlib_spirv(s->lib, s->e, m, &nb, why, sizeof why) : NULL;
         if (w) v->gs_words = vka_tf_gs_spv(w, nb / 4, &layout, &v->gs, &v->gs_nw, why, sizeof why);
         free(w);
         if (!v->gs_words) {
@@ -181,7 +181,7 @@ VkShaderModule vka_tf_module(vka_shader *s, const vka_gkey *k) {
     const uint32_t *w = v->gs_words;
     if (!gs) {
         const dmsh_vk_module *base = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
-        owned = base ? vka_shlib_spirv(s->lib, base, &nb, err, sizeof err) : NULL;
+        owned = base ? vka_shlib_spirv(s->lib, s->e, base, &nb, err, sizeof err) : NULL;
         w = owned;
         nw = nb / 4;
     }

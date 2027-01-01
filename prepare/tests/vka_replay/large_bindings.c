@@ -139,7 +139,7 @@ static VkPipelineShaderStageCreateInfo load_stage(vka_shlib *lib, vka_shader *s,
     const dmsh_vk_module *module = vka_shlib_module(lib, s->e, DMSH_VK_MOD_BASE);
     char why[128];
     size_t n;
-    uint32_t *code = vka_shlib_spirv(lib, module, &n, why, sizeof why);
+    uint32_t *code = vka_shlib_spirv(lib, s->e, module, &n, why, sizeof why);
     assert(code);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = n, .pCode = code};
     VkShaderModule m;

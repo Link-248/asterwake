@@ -38,7 +38,8 @@ static int limit(void *unused) {
 }
 int vka_pso_prep_heavy(uint64_t k) { return k == 20 ? 2 : (scenario == SLOW && k == 35); }   // (2: alone)
 static int reads, unreadable;
-uint32_t vka_vs_base;
+uint32_t vka_vs_base, vka_large_last; uint32_t vka_shader_bind_base(const vka_shader *s) { return 0; }
+uint32_t vka_shlib_vs_base(const vka_shlib *lib, const dmsh_vk_entry *e) { return 0; }
 #define now_ns() 0
 #define dm_module_dir() "."
 #define vka_shlib_open(...) (abort(), 0)
@@ -59,7 +60,7 @@ const dmsh_vk_module *vka_shlib_module(const vka_shlib *lib, const dmsh_vk_entry
     m.off = e->key;
     return &m;
 }
-uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_module *m, size_t *nb, char *err, size_t n) {
+uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t n) {
     reads++;
     if (unreadable == m->off) return NULL;
     uint32_t *words = calloc(11, 4);

@@ -54,14 +54,16 @@ const dmsh_vk_module *vka_shlib_module(const vka_shlib *L, const dmsh_vk_entry *
 static inline uint64_t vka_shlib_c1_off(const dmsh_vk_entry *e) { return (uint64_t)e->c1_off_hi << 32 | e->c1_off; }
 static inline uint64_t vka_shlib_mod_off(const dmsh_vk_module *m) { return (uint64_t)m->off_hi << 32 | m->off; }
 static inline const uint8_t *vka_shlib_c1(const vka_shlib *L, const dmsh_vk_entry *e) { return e->c1_len ? L->blob + vka_shlib_c1_off(e) : NULL; }
-// The module's SPIR-V words, decompressed when stored with zstd: malloc'd (the caller frees), *nbytes its size. NULL with err on a bad module
-uint32_t *vka_shlib_spirv(const vka_shlib *L, const dmsh_vk_module *m, size_t *nbytes, char *err, size_t errn);
+// The SPIR-V words of entry e's module m, decompressed when stored with zstd: malloc'd (the caller frees), *nbytes its size. NULL with err on a bad module
+uint32_t *vka_shlib_spirv(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nbytes, char *err, size_t errn);
 // Where the vertex shaders' set-0 bindings start: 0 as the library has them, or VKA_VS_LAST, behind every other stage's range (vka_pso.c vka_order_init, before the first
 // shader). vka_shlib_spirv then gives a vertex module with its set-0 bindings moved there; whoever takes a vertex entry's binding records moves them too (vka_shader.c make_new)
 enum { VKA_VS_LAST = 5 * DMSH_VK_STAGE_BINDINGS };   // compute shares the vertex range. The mesh emulation buffers at 381..384 never share a pipeline with a guest vertex stage.
 extern uint32_t vka_vs_base;
-// The place of the pixel shader's bindings behind the vertex shader's (DM_VK_FREE_PARTS, vka_pso.c pad_units), in units of one descriptor (64 bytes with Turnip)
-enum { VKA_PAD_UNITS = 16, VKA_PAD_BINDING = DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS - 1 };   // (the geometry stage's last binding: a geometry shader that uses it gets no padding)
+uint32_t vka_shlib_vs_base(const vka_shlib *L, const dmsh_vk_entry *e);   // entry e's own: with vka_large_last only a vertex shader of more than VKA_PAD_UNITS descriptors is moved
+// The place of the pixel shader's bindings behind the vertex shader's (DM_VK_FREE_PARTS, vka_psopad.c pad_units), in units of one descriptor (64 bytes with Turnip)
+enum { VKA_PAD_UNITS = 16, VKA_PAD_BINDING = DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS - 1,   // (the geometry stage's last binding: a geometry shader that uses it gets no padding)
+       VKA_PAD_LAST = VKA_VS_LAST - 1 };   // the same between a pixel shader's bindings and those of a large vertex shader behind them
 // A geometry writer normally uses the padding slot for its per-primitive claim. When the
 // shader itself uses that slot, put the claim after the transform feedback buffers (384..388).
 enum { VKA_GS_CLAIM_BINDING = VKA_PAD_BINDING, VKA_GS_CLAIM_EXTRA = 389 };
@@ -72,7 +74,13 @@ static inline uint16_t vka_gs_claim_binding(const dmsh_vk_entry *e, const dmsh_v
     return VKA_GS_CLAIM_BINDING;
 }
 extern int vka_free_parts;
+extern uint32_t vka_large_last;   // with vka_free_parts: a large vertex shader's bindings lie behind the pixel shader's. 0 = no, else the units of a storage buffer
 static inline uint32_t vka_pad_size(uint32_t desc, uint32_t ssbo) { return desc == 7 ? ssbo : desc == 1 ? 2 : 1; }   // VkDescriptorType: a storage buffer, a combined image sampler
+static inline uint32_t vka_bind_units(const dmsh_vk_bind *b, unsigned n, uint32_t ssbo) {   // of a shader's set 0
+    uint32_t u = 0;
+    for (unsigned i = 0; i < n; i++) if (b[i].set == DMSH_VK_SET_DRAW && b[i].kind != DMSH_VK_KIND_TEX_POOL && b[i].kind != DMSH_VK_KIND_SAMP_POOL) u += vka_pad_size(b[i].desc, ssbo) * (b[i].count ? b[i].count : 1);
+    return u;
+}
 static inline uint32_t vka_pad_start(uint32_t units) { return units <= VKA_PAD_UNITS ? VKA_PAD_UNITS : (units + VKA_PAD_UNITS - 1) / VKA_PAD_UNITS * VKA_PAD_UNITS; }
 // Adds `add` to the binding of every variable of a vertex module's descriptor set 0, in place; the number moved, 0 for a module of another stage
 int vka_shlib_move_vertex(uint32_t *w, size_t nw, uint32_t add);

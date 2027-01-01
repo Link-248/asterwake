@@ -67,7 +67,16 @@ typedef struct {
     vka_pck_ent *stamp;
 } hc_device;
 extern hc_device g_hc;
+static inline int stage_overflow(const vka_shader *s) {
+    if (!s || s->e->bind_count <= DMSH_VK_STAGE_BINDINGS) return 0;
+    for (unsigned i = 0; i < s->e->bind_count; i++)
+        if (s->b[i].set == DMSH_VK_SET_DRAW && s->b[i].binding >= DMSH_VK_OVERFLOW_BASE) return 1;
+    return 0;
+}
 uint32_t pad_start_of(const vka_shader *vs);
+uint32_t fs_end(const vka_shader *fs);
+int binds_last(const vka_shader *vs);
+void pad_fill(vka_shader *const sh[VKA_NSTAGE], uint32_t pad, uint32_t used, uint32_t fill[2]);
 uint32_t vs_units(vka_shader *const sh[VKA_NSTAGE]);
 int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out, int keep_fail, const hc_device *target);
 static inline int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out, int keep_fail) {
