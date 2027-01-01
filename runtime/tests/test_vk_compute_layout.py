@@ -112,8 +112,10 @@ static void vka_pso_prep_end(const uint64_t *keys, int n) {
 static int vka_compiler_thread(pthread_t *th, void *(*fn)(void *), void *arg) {
     return pthread_create(th, NULL, fn, arg);
 }
+static int vka_shader_refused(uint64_t k) { return k == 15; }
 static vka_shader *vka_shader_make(void *lib, uint64_t k) {
     assert(!active);
+    if ((scenario == REJECTED && k == 15) || (fail == 101 && k == 101)) return NULL;   // the first has a binding without a place, the second finds no memory
     shaders[k].key = k; shaders[k].e = &entries[k];
     return &shaders[k];
 }
@@ -159,7 +161,7 @@ static int vka_prepare_mesh_pipeline(uint64_t key, int form) {
 static int vka_pso_checkpoint(void) {
     assert(!active);
     saved = 0;
-    for (int k = 1; k <= 109 && (seen[k] || k == 22); k++) saved++;
+    for (int k = 1; k <= 109 && (seen[k] || k == 22 || (scenario == REJECTED && k == 15)); k++) saved++;
     if (saved == 109 && second[30] && second[31]) saved = 112;
     if (write_error == ENOSPC) { errno = ENOSPC; vka_cache_io(-1); return 1; }   // delayed error closing a published snapshot
     return !write_error;
@@ -208,7 +210,7 @@ int main(int argc, char **argv) {
     if (write_error) assert(rc == (write_error == ENOSPC ? -ENOSPC : -3) && cursor == 11 && saved == 100);
     else if (fail) assert(rc == -2 && cursor == 100);
     else if (scenario == REJECTED) {
-        assert(rc == 0 && cursor == 109 && skipped == 4 && seen[39] && seen[40] && seen[41]);
+        assert(rc == 0 && cursor == 109 && skipped == 5 && seen[39] && seen[40] && seen[41] && !seen[15] && seen[16]);
         int before = samples;
         assert(nxhost_vk_prepare_compute(limit, NULL) == 0 && samples == before);
     }
@@ -277,7 +279,7 @@ int main(int argc, char **argv) {
             subprocess.run(['clang', '-std=gnu11', '-Werror', *INCLUDES, '-I', str(DM / 'third_party/vulkan-headers/include'), '-I', str(VK), '-o', str(exe),
                             str(path), '-pthread'], check=True)
             cases = [(0, 0, mode) for mode in range(5)]
-            cases += [(104, 0, 0), (105, 0, 0), (0, 1, 0), (0, errno.ENOSPC, 0), (0, errno.ENOSPC, 4)]
+            cases += [(101, 0, 0), (104, 0, 0), (105, 0, 0), (0, 1, 0), (0, errno.ENOSPC, 0), (0, errno.ENOSPC, 4)]
             for i, args in enumerate(cases):
                 subprocess.run([exe, Path(temp, str(i)), *map(str, args)], check=True, timeout=10)
 

@@ -277,9 +277,10 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 
 ### A refused compute pipeline stops the offline pass
 
-- **Symptom:** GPU preparation reports a device limit or a compiler refusal. It finishes compiling the other pipelines but stops with status -2. The next pass repeats them.
+- **Symptom:** GPU preparation reports a device limit, a compiler refusal or a shader whose binding the build could not place. It finishes compiling the other pipelines but stops with status -2. The next pass repeats them.
 - **Cause:** `cs_build` lost the Vulkan result at its return. The importer treated a program above the shared memory limit and a compiler refusal like a failed allocation. After a failure it withheld every later checkpoint.
 - **Fix:** Return the result to `vka_prepare_compute_pipeline`. During import, count a feature the device lacks and `VK_ERROR_UNKNOWN` after the compiler's existing second attempt among the skipped items. Both still have their diagnostics. The game still requests its own pipelines. Device loss, allocation errors and a failed save still stop the pass.
+- **Also, before the driver is asked (2027-01-01):** a shader the host itself refuses (`[RED] vk: shader … (compute): a binding the build could not place`, a 64-bit image atomic the device lacks) ended the pass the same way at every try. It is now among the skipped items too, and the boot hold counts it alike, so its finished prefix moves on. Only a shader this device can never take counts so (`vka_shader_refused`): one that failed for lack of memory still stops the pass, and the next one tries it again.
 - **Check:** `test_vk_compute_layout.py` exercises both refusals before a checkpoint, reopens the completed record, and checks device loss, allocation failure and failed saves.
 
 ### Searching a large IoStore container expands every block in memory

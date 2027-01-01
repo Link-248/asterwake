@@ -188,7 +188,7 @@ runtime/services/hle_sf.c sf_send_locked 65
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1113  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
+runtime/vulkan/vka.h 1114  # tells a shader the device can never take from a failure worth another try, beside refusal()
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -198,7 +198,7 @@ runtime/vulkan/vka_copy.c copy_t2t 187
 runtime/vulkan/vka_crumbs.c crumb_sources 85
 runtime/vulkan/vka_crumbs.c prefix_history 82
 runtime/vulkan/vka_crumbs.c prefix_report 67
-runtime/vulkan/vka_dev.c 2215  # its size on 2026-12-30, when the limits became exact
+runtime/vulkan/vka_dev.c 2210  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_dev.c init_once 570
 runtime/vulkan/vka_dispatch.c vka_dispatch 261  # a few lines from the joined area branches
 runtime/vulkan/vka_dlss.c vka_dlss_run 96
@@ -264,7 +264,7 @@ runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
-runtime/vulkan/vka_shader.c 2678
+runtime/vulkan/vka_shader.c 2698  # tells a shader the device can never take from a failure worth another try, beside refusal()
 runtime/vulkan/vka_shader.c lib_load 76
 runtime/vulkan/vka_shader.c vka_prog_shaders 90
 runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66

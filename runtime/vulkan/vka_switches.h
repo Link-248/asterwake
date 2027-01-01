@@ -109,6 +109,7 @@
     X(DM_VK_DEAD_DRAWS,          1, live, draw, "", 0, "0: draws that change nothing (no colour, depth, stencil or memory write, no query counting) are drawn all the same...") \
     X(DM_VK_DEPTH_BOUNDS,        1, restart, dev, "", 0, "0: ignores NVN's depth bounds (nvnCommandBufferSetDepthBounds), as before they were applied; by default a...") \
     X(DM_VK_DIRTY_GROUPS,          0, live, mem, "", 0, "1: a check whether the game wrote a texture reads one word for each 64 pages first, not every page's word") \
+    X(DM_VK_DRIVER_HEAP,         1, restart, mem, "", 0, "0: the GPU driver's compiler keeps the system's allocator for its large blocks. By default they come from one memory...") \
     X(DM_VK_DRV_ROWS,              0, live, draw, "", 0, "1: only the rows of changed handles of a stage's c2 driver segment are written, instead of the whole filled and compared") \
     X(DM_VK_EVENT_SPARSE,          1, live, sync, "", 0, "0: an event or report word in a virtual memory pool is used at its reserved address, as before (faults)") \
     X(DM_VK_IND_WRITER,            1, live, sync, "", 0, "0: arguments of indirect mesh and quad draws copied ahead stay in use after a drawing shader wrote buffers") \

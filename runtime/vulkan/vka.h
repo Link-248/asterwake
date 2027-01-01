@@ -817,6 +817,7 @@ vka_shader *vka_shader_loaded(uint64_t key);   // lookup only, in the prepared l
 uint32_t vka_hold_module_bytes(uint64_t key, const vka_shader *cs);
 vka_shader *vka_hold_shader(uint64_t key);   // caller frees the metadata after the build
 VkShaderModule vka_hold_module(VkDevice dev, vka_shader *cs);
+int vka_shader_refused(uint64_t key);   // 1: this device can never take it; 0: no such reason, the failure may pass (memory)
 void vka_shader_same(uint64_t *key, uint64_t *content);   // a shader of the game's library that is there under several keys: the first of them, and its hash (content NULL: not asked). Others stay as they are
 vka_shader *vka_shader_by_key(uint64_t key);   // the game library's shader of key (the library loaded first if needed); NULL = not there or refused
 VkShaderModule vka_shader_module(vka_shader *s, int variant);

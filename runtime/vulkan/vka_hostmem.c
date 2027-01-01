@@ -165,6 +165,7 @@ void vka_hostmem_log(void) {
     char b[1600];
     if (nx_vkCreateImage) { vko_line(&g_vo, b, sizeof b); VLOGQ(mem, "%s", b); dms_log(); }
     if (g_hm_on > 0) { vkhm_line(&g_hm, b, sizeof b); VLOG("%s", b); }
+    void vka_driverheap_log(void); vka_driverheap_log();
     struct mallinfo mi = mallinfo();
     VLOGQ(mem, "malloc in use: %.1f MiB in all of the process (host, driver, the driver's compiler; mallinfo), %.1f MiB mapped by the allocator",
          mi.uordblks / 1048576.0, mi.hblkhd / 1048576.0);

@@ -797,6 +797,10 @@ static int cs_lanes_changed(const dmsh_vk_entry *e) {
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated
 // vertex shader: every module of it is made from its words with those inputs flat (vka_memu_fs_flat), so the variants and retypes made from them are too. A pixel shader the
 // profile names in fs_nan_zero has its colour outputs made finite here for the same reason (fs_nan_zero)
+static int lacks_atomic64(const uint32_t *w, size_t n) {
+    for (size_t i = 5; !V.image_atomic64 && i + 1 < n && w[i] == ((2u << 16) | 17u); i += 2) if (w[i + 1] == 5016) return 1;
+    return 0;
+}
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
     uint32_t *w = vka_shlib_spirv(L, m, nb, err, errn);
     if (w && e && (e->stage == DMSH_VK_STAGE_FS || e->stage == DMSH_VK_STAGE_VS)) {   // a pixel shader's inputs from the triangle's corners, and the vertex modules' padding for them
@@ -804,13 +808,10 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
     }
     // Refuse only modules declaring Int64ImageEXT. Ordinary modules and buffer
     // address lowering remain available on devices without 64-bit image atomics.
-    if (w && !V.image_atomic64) {
-        for (size_t i = 5; i + 1 < *nb / 4 && w[i] == ((2u << 16) | 17u); i += 2) {
-            if (w[i + 1] != 5016) continue;
-            snprintf(err, errn, "shader requires VK_EXT_shader_image_atomic_int64 and R64_UINT storage atomics");
-            free(w);
-            return NULL;
-        }
+    if (w && lacks_atomic64(w, *nb / 4)) {
+        snprintf(err, errn, "shader requires VK_EXT_shader_image_atomic_int64 and R64_UINT storage atomics");
+        free(w);
+        return NULL;
     }
     if (w && !V.ray && vka_spv_rays(w, *nb / 4)) {   // it traces rays on a device made without them: they hit nothing, and the program's other work is done
         size_t n = 0; uint32_t *o = vka_spv_no_rays(w, *nb / 4, &n); free(w); w = o; *nb = n * 4;
@@ -861,7 +862,7 @@ static VkShaderModule spv_module_(VkDevice dev, const vka_shlib *L, const dmsh_v
 }
 static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn) { return spv_module_(V.dev, L, e, m, key, why, err, errn, NULL, NULL, NULL, NULL, 0); }
 // An unslotted module on the compiler device. Use the same variant, SPIR-V edits and
-// module hooks as the dispatch. A refusal leaves the import record incomplete.
+// module hooks as the dispatch. VK_NULL_HANDLE leaves the import record incomplete, unless the shader is one vka_shader_refused knows.
 VkShaderModule vka_hold_module(VkDevice dev, vka_shader *cs) {
     const dmsh_vk_module *m = vka_shlib_module(cs->lib, cs->e, cs_variant(cs));
     if (!m) return VK_NULL_HANDLE;
@@ -1472,6 +1473,25 @@ vka_shader *vka_hold_shader(uint64_t key) {
     if (s && s->bad) { free(s); return NULL; }
     return s;
 }
+// Asked after a shader, its module or its pipeline could not be made: 1 when this device can never take it (an entry refusal() names, a binding without a place, a feature it
+// lacks). 0 for everything else, a lack of memory above all: that is worth another try. Judged from the library's words alone, so a shortage here answers 0 too
+int vka_shader_refused(uint64_t key) {
+    const dmsh_vk_entry *e = vka_shlib_find(&g_lib, key);
+    if (!e) return 0;
+    if (refusal(e)) return 1;
+    const dmsh_vk_module *m = vka_shlib_module(&g_lib, e, DMSH_VK_MOD_BASE);
+    const dmsh_vk_bind *b = vka_shlib_binds(&g_lib, e);
+    size_t nb = 0; char err[256]; uint32_t *w = m ? vka_shlib_spirv(&g_lib, m, &nb, err, sizeof err) : NULL;
+    int no = w && lacks_atomic64(w, nb / 4);
+    dmsh_vk_bind *named = w && !no && vka_needs_names(b, e->bind_count) ? malloc(e->bind_count * sizeof *b) : NULL;
+    if (named) {
+        memcpy(named, b, e->bind_count * sizeof *b);
+        vka_mixed_bindings(w, nb / 4, named, e->bind_count);
+        no = vka_unplaced(named, e->bind_count) != NULL;
+    }
+    free(named); free(w);
+    return no;
+}
 // s into the table under (key, tag, ch), unless another thread put one there meanwhile: then s is undone and that one returned. own: s's own library (a layer shader's), freed with s
 static vka_shader *sh_settle(uint64_t key, const vka_shlib *tag, uint64_t ch, vka_shader *s, vka_shlib *own) {
     pthread_mutex_lock(&g_mu);
@@ -1950,7 +1970,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
                 vka_shader *sh[VKA_NSTAGE] = {0};
                 sh[5] = vka_shader_make(&g_lib, e->key);
                 job->cs = sh[5] && vka_layout_of(sh, 1, &job->layout) ? sh[5] : NULL;
-                job->result = job->cs ? 0 : -1;
+                job->result = job->cs || (!sh[5] && vka_shader_refused(e->key)) ? 0 : -1;   // (a refused one, named in the log, is left out in play too)
                 if (job->cs && (vka_pso_prep_skip(key) || vka_pso_prep_skip(e->key) || vka_pso_crash_skip(job->cs))) job->cs = NULL;
                 uint64_t buf; if (job->cs && it->form == FORM_INT && !vka_shader_int_uses(job->cs, &job->umask, &buf)) job->cs = NULL;
                 if (it->form == FORM_INT && !job->cs) job->result = 0;   // (a shader that cannot be made failed as itself)
