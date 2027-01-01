@@ -1273,7 +1273,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (h.op == OP_WAIT_EVENT) vka_staging_wait();
             if (g_pk && !vka_hung() && !vka_wait_pass(h.op, a, p)) {
                 if (g_nxret > QS_NRET) { VRED_ONCE("a wait inside command lists nested deeper than %d: passed", QS_NRET); break; }
-                g_pk->p = p + h.size; g_pk->nret = g_nxret; memcpy(g_pk->ret, g_xret, sizeof(g_xret[0]) * (size_t)g_nxret);
+                g_pk->p = p + h.size; g_pk->nret = g_nxret; memcpy(g_pk->ret, g_xret, sizeof(g_xret[0]) * (size_t)g_nxret); qs_keep(g_pk);
                 return 1;
             }
             break;
@@ -1427,8 +1427,8 @@ int vka_rp_exec_pk(const uint8_t *handle, uint64_t fence, qs_cont *out) {
 }
 // Goes on where a park stopped (c): the rest of the innermost list, then each caller's rest, outermost last
 int vka_rp_resume(const qs_cont *c, uint64_t fence, qs_cont *out) {
-    if (fence) g_cur_fence = fence;
-    qs_cont k = *c; int r = 0;
+    qs_cont k = *c; int r = 0; if (fence) g_cur_fence = fence;
+    if (!qs_kept(c)) { VRED_ONCE("a command list was recorded over while it waited: the rest of it is left out"); return 0; }
     g_pk = out; g_nxret = k.nret; memcpy(g_xret, k.ret, sizeof(g_xret[0]) * (size_t)k.nret);
     if (exec(k.p, k.nret)) r = 1;
     for (int i = k.nret - 1; !r && i >= 0; i--) { g_nxret = i; if (exec(k.ret[i], i)) r = 1; }

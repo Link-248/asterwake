@@ -38,14 +38,15 @@ static int t_exec(const uint8_t *p, int depth, qs_cont *out) {
         case T_WORK: { uint32_t id; memcpy(&id, a, 4); g_order[g_norder++] = id; break; }
         case T_SIGNAL: { struct { volatile uint32_t *w; uint32_t m, v; } e; memcpy(&e, a, sizeof e); g_cur_eff[g_ncur_eff++] = e.v; qs_event_replayed(&sc, e.w, e.m, e.v); break; }
         case T_WAIT: { struct { volatile uint32_t *w; uint32_t m, v; } e; memcpy(&e, a, sizeof e);
-            if (!qs_wait_event(&sc, e.w, e.m, e.v)) { out->p = p + h.size; out->nret = g_nxret; memcpy(out->ret, g_xret, sizeof(g_xret[0]) * (size_t)g_nxret); return 1; } break; }
-        case T_WSYNC: if (!qs_wait_sync(&sc, p)) { out->p = p + h.size; out->nret = g_nxret; memcpy(out->ret, g_xret, sizeof(g_xret[0]) * (size_t)g_nxret); return 1; } break;
+            if (!qs_wait_event(&sc, e.w, e.m, e.v)) { out->p = p + h.size; out->nret = g_nxret; memcpy(out->ret, g_xret, sizeof(g_xret[0]) * (size_t)g_nxret); qs_keep(out); return 1; } break; }
+        case T_WSYNC: if (!qs_wait_sync(&sc, p)) { out->p = p + h.size; out->nret = g_nxret; memcpy(out->ret, g_xret, sizeof(g_xret[0]) * (size_t)g_nxret); qs_keep(out); return 1; } break;
         case T_CALL: { const uint8_t *t; memcpy(&t, a, 8); g_xret[g_nxret++] = p + h.size; int r = t_exec(t, depth + 1, out); g_nxret--; if (r) return 1; break; }
         }
         p += h.size;
     }
 }
 static int t_resume(const qs_cont *c, qs_cont *out) {
+    if (!qs_kept(c)) return 0;   // as vka_rp_resume
     qs_cont k = *c; g_nxret = k.nret; memcpy(g_xret, k.ret, sizeof(g_xret[0]) * (size_t)k.nret);
     if (t_exec(k.p, k.nret, out)) return 1;
     for (int i = k.nret - 1; i >= 0; i--) { g_nxret = i; if (t_exec(k.ret[i], i, out)) return 1; }
@@ -497,8 +498,19 @@ static void test_pass_sources(void) {
     CHECK(sc.n_park == 1 && sc.n_release == 1 && sc.n_pass_old + sc.n_pass_queued + sc.n_pass_mem == n0, "a park and its release are not a wait held at once");
     reset();
 }
+// A game records into a list's memory while the replay waits in it: nothing of it is run, neither when the record after the wait changed nor when the caller's did
+static void test_recorded_over(void) {
+    for (int k = 0; k < 3; k++) {
+        reset(); volatile uint32_t w = 0; list_t in = {0}, out = {0};
+        work(&in, 1); ev(&in, T_SIGNAL, &w, 0, 0); ev(&in, T_WAIT, &w, 0, 7); uint8_t *rest = in.b + in.n; work(&in, 2); end(&in);
+        call(&out, &in); uint8_t *after = out.b + out.n; work(&out, 3); end(&out);
+        submit1(1, &out); CHECK(qs_parked(&sc) && g_norder == 1, "the list is to wait (%d)", g_norder);
+        const uint32_t code[4] = {1, 1, 0x1000, 0}; if (k) memcpy(k == 1 ? rest : after, code, sizeof code);   // the group counts and the caller of a dispatch
+        g_done = 1; w = 7; qs_poll(&sc); CHECK(!qs_parked(&sc) && g_norder == (k ? 1 : 3), "list %d recorded over: %d pieces of work ran", k, g_norder);
+    }
+}
 int main(void) {
-    test_slow_producer(); test_next_wait();
+    test_slow_producer(); test_next_wait(); test_recorded_over();
     test_many_words(); test_pred(); test_wait_event(); test_whole(); test_queued_values(); test_backlog(); test_nested(); test_wait_sync(); test_valves(); test_present(); test_pingpong(); test_gate(); test_gate_landed(); test_pass_sources();
     if (g_fail) { printf("t_android_qsched: %d FAILED\n", g_fail); return 1; }
     printf("PASS: GPU waits across NVN queues (vka_qsched.h): parks, producers, predicates, syncs, commits, presents, valves, gates\n");

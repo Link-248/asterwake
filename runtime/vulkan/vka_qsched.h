@@ -37,7 +37,11 @@ enum { QS_WHY_PRESENT, QS_WHY_FORGET, QS_WHY_CPU_WAIT, QS_WHY_BACKLOG, QS_WHY_TI
 static const char *const qs_why_name[QS_NWHY] = {"present", "queue finalized", "CPU wait", "backlog", "park time", "program finalized"};
 
 // Where a submission cut at a wait goes on: the record after the wait, and the return points of the command lists that called it (innermost last)
-typedef struct qs_cont { const uint8_t *p; int nret; const uint8_t *ret[QS_NRET]; } qs_cont;
+typedef struct qs_cont { const uint8_t *p; int nret; const uint8_t *ret[QS_NRET]; uint64_t head[QS_NRET + 1]; } qs_cont;   // head: the record headers at ret[] and, last, at p
+// The lists lie in the game's memory, and a game may record into it again while the replay is parked (Ocarina of Time: it went on inside a dispatch's record and took the group count 1 for a
+// jump). head says whether the records it goes on at are still the ones it left
+static inline void qs_keep(qs_cont *c) { for (int i = 0; i <= c->nret; i++) memcpy(&c->head[i], i < c->nret ? c->ret[i] : c->p, 8); }
+static inline int qs_kept(const qs_cont *c) { for (int i = 0; i <= c->nret; i++) if (memcmp(&c->head[i], i < c->nret ? c->ret[i] : c->p, 8)) return 0; return 1; }
 typedef struct { const uint8_t *rec; uint64_t fence; } qs_wsnap;   // a WAIT_SYNC record and the fence its sync held when submitted (0: not fenced, the wait passes)
 
 typedef struct qs_sub {

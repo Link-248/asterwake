@@ -35,6 +35,14 @@ static void g_sync(void) {
         T(v == 7 && w[0] == 1, "an event signalled before a wait in the same submission: %u after %.0f ms, expected 7 (the work before it wrote %u, expected 1)", v, sy_ms() - t, w[0]);
         w[1] = 200; P(nvnEventSignal)(&f, NVN_EVENT_SIGNAL_MODE_WRITE, 3); P(nvnQueueFinish)(&queue); T(w[2] == 200, "the work after the wait read %u, expected what the CPU wrote before it answered (200)", w[2]);
     }
+    // The game records over the rest of a list while it waits: what a dispatch leaves there read as a jump into the game's code
+    sy_event(&e, sy_ev(), 0); sy_event(&f, sy_ev(), 0); w[0] = w[2] = 0;
+    begin(); P(nvnCommandBufferClearBuffer)(&cmd, a, 4, 1); P(nvnCommandBufferSignalEvent)(&cmd, &e, NVN_EVENT_SIGNAL_MODE_WRITE, bottom, 0, 7);
+    P(nvnCommandBufferWaitEvent)(&cmd, &f, NVN_EVENT_WAIT_MODE_EQUAL, 3); P(nvnCommandBufferClearBuffer)(&cmd, a + 8, 4, 9);
+    { NVNcommandHandle h = P(nvnCommandBufferEndRecording)(&cmd); P(nvnQueueSubmitCommands)(&queue, 1, &h); P(nvnQueueFlush)(&queue); sy_poll(&e, 7, 100); usleep(5000);
+      uint8_t *r = (uint8_t *)(uintptr_t)h; op_hdr o; do { memcpy(&o, r, sizeof o); r += o.size; } while (o.op != OP_WAIT_EVENT);
+      const uint64_t code[2] = {1ull << 32 | 1, (uint64_t)(uintptr_t)g_sync}; memcpy(r, code, sizeof code); }
+    P(nvnEventSignal)(&f, NVN_EVENT_SIGNAL_MODE_WRITE, 3); P(nvnQueueFinish)(&queue); T(w[0] == 1 && !w[2], "a list recorded over while it waited: %u %u, expected 1 0", w[0], w[2]);
     // One queue waits for the CPU; the other's work must end without letting it go on early
     for (int how = 0; how < 3; how++) {
         static const char *const n[] = {"SyncWait", "QueueFinish", "an event signalled by the GPU"};

@@ -421,6 +421,13 @@ Games read this count as a position in their own command memory and size their h
 - **Check:** `t_android_qsched` (runtime/tests) runs the scheduler with a stand-in replay: the consumer submitted before its producer, the predicates and their wrap, queued `WRITE` and `ADD` values, a store through memory, a queue's backlog behind its park, a continuation inside a called list, a never-fenced and a parked-fence sync wait, a queue-level wait, the commits and the effects' order, a present behind its own queue only, and each safety valve.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game) (the Android port is pending its phone check). A general queue contract: no game key or shader-key check. The wait on a sync not yet fenced: DRAGON BALL Sparking! ZERO, upstream.
 
+### A list recorded over while the replay waits in it
+
+- **Symptom:** (Android) a crash on the replay worker in `exec`, called from `vka_rp_resume`: the record it reads lies in the game's code, at the return address of a `DispatchCompute` call. Two Ocarina of Time reports, both with the next four submissions not yet handed to the GPU.
+- **Cause:** the records lie in the command memory the game gave. The replay stops at an event or sync wait and goes on there later, and by then the game had recorded into that memory. It went on inside a dispatch's record, where the group counts 1, 1 read as a jump and the caller's address as its target. What told the game that the memory was free is not known.
+- **Fix:** the headers of the records it goes on at are kept (`vka_qsched.h` `qs_keep`) and compared (`qs_kept`). When one differs, the rest of the list is left out and the log says so once.
+- **Check:** `t_android_qsched`; `t_vk_nvn` group `sync` (needs a phone, not run). Not tried in the game.
+
 ### A GPU wait passes after another thread stops waiting
 
 - **Symptom:** a submission runs before the CPU has written the event it waits for. This can happen when two threads wait for different fences and the later fence's wait times out.
