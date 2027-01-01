@@ -167,8 +167,15 @@ uint64_t vka_done(void) {
 size_t nvn_dirty_block_bytes(void) { return block_size; }
 uint64_t nvn_dirty_now(void) { return generation; }
 int nvn_dirty_since_span(const void *span, const void *p, size_t len, uint64_t stamp) { return nvn_dirty_since(p, len, stamp); }
-static int log_buffers, enable_logs;
+static int log_buffers, enable_logs, map_buffers, enable_maps;
 int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+    if (enable_maps) {
+        assert(n == DMSH_GMEM_MAP_ENTRIES * DMSH_GMEM_MAP_ENTRY && map_buffers < 4);
+        out->ptr = malloc(n);
+        assert(out->ptr);
+        out->buf = (VkBuffer)(uintptr_t)(2 + map_buffers++);   // scratch has handle 1
+        return 1;
+    }
     if (!enable_logs) return 0;
     assert(n == VKA_GML_BYTES);
     out->ptr = calloc(1, n);
@@ -293,6 +300,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "partial")) partial_pages(argc > 2);
     else if (!strcmp(argv[1], "restore")) restore_cpu(argv[2]);
     else if (!strcmp(argv[1], "raw")) raw_logs();
+    else if (!strcmp(argv[1], "kept_maps")) kept_maps();
     else if (!strcmp(argv[1], "views")) views();
     else if (!strcmp(argv[1], "flush")) flush_test();
     else if (!strcmp(argv[1], "wide")) { assert(argc == 3); wide_test(argv[2]); }

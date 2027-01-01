@@ -50,6 +50,9 @@ class ReplayTextures(unittest.TestCase):
     def test_sparse_read_texels_region(self):
         run_texture("sparse_read")
 
+    def test_keep_global_tables_until_their_last_reader_finishes(self):
+        run_texture("kept_maps")
+
     def test_many_writers_and_changing_pool_tables(self):
         run_texture("raw")
 

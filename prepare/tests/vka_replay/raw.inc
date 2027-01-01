@@ -51,3 +51,34 @@ static void raw_logs(void) {
     vka_tex_gw_commit(21);
     done = 21; gml_poll(); assert(log_seen(0x7000, 21) && !log_seen(0x40000, 21));
 }
+
+uintptr_t raw_map(uint64_t gen, int new_submission, int *built);
+static void kept_maps(void) {
+    V.sb_align = 16;
+    enable_maps = allow_scratch = 1;
+    int built, scratch = 0;
+    uint64_t gen = 1, last[6] = {0}, holds[6] = {0};
+    for (fence = 1; fence <= 20; done = fence++) {
+        assert(raw_map(gen, 1, &built) == 2);
+        assert(built == (fence == 1) && map_buffers == 1);
+    }
+    holds[2] = gen; last[2] = done;
+    srand(1);
+    int next = 1;
+    for (int i = 0; i < 20000; i++) {
+        if (rand() % 3 == 0) gen++;
+        uintptr_t b = raw_map(gen, next, &built);
+        assert(b >= 1 && b <= 5);
+        if (b == 1) scratch++;
+        else {
+            if (built) { assert(last[b] <= done); holds[b] = gen; }
+            assert(holds[b] == gen);
+            last[b] = fence;
+        }
+        next = rand() % 4 == 0;
+        if (next) fence++;
+        if (done + 1 < fence && rand() % 6 == 0) done++;
+        if (fence > done + 12) done = fence - 6;
+    }
+    assert(map_buffers == 4 && scratch);
+}

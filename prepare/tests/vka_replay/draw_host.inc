@@ -34,13 +34,28 @@ int plat_mem_read(uint64_t addr, void *out, size_t len) { abort(); }
 nvn_compute_tail nvn_prog_compute_tail(const prog_t *p) { abort(); }
 const char *nvn_sparse_buffer_snapshot(uint64_t a, uint64_t *generation) { abort(); }
 void vka_storage_pool(uint64_t a, char *out, size_t n) { abort(); }
-static int table_requests;
+static int table_requests, table_builds;
+static uint64_t table_gen;
 int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
     assert(max > 0);
-    lo[0] = 0xc000; hi[0] = 0xd000; bda[0] = 0xe000;
+    table_builds++;
+    lo[0] = table_gen ? table_gen * 4096 : 0xc000;
+    hi[0] = lo[0] + 4096; bda[0] = lo[0] + 8192;
     return 1;
 }
-uint64_t vka_mem_gen(void) { return ++table_requests; }
+uint64_t vka_mem_gen(void) { table_requests++; return table_gen ? table_gen : table_requests; }
+uintptr_t raw_map(uint64_t gen, int new_submission, int *built) {
+    int before = table_builds;
+    VkDescriptorBufferInfo b;
+    table_gen = gen;
+    if (new_submission) g_gm.valid = 0;
+    assert(gmem_map(&b));
+    uint64_t row;
+    memcpy(&row, g_gm.s.ptr + DMSH_GMEM_MAP_ENTRY, sizeof row);
+    assert(row == gen * 4096);
+    *built = before != table_builds;
+    return (uintptr_t)b.buffer;
+}
 uint64_t vka_mem_sink(void) { return 0; }
 
 void bind_raw(int first, int fail) {
