@@ -323,8 +323,8 @@ public final class Nup {
             long tocOff = u64(sb, 8), tocSize = u64(sb, 0x10), blob = u64(sb, 0x38), size = u64(sb, 0x40);
             long pkgCount = u32(sb, 0x48), flags = u32(sb, 0x4C);
             if (headerSize < 0x80) throw new IOException(f.getName() + ": header size " + headerSize);
-            if (tocOff != headerSize) throw new IOException(f.getName() + ": the TOC is not right after the header");
-            if ((blob & 15) != 0 || tocSize < 0x30 || blob < tocOff + tocSize) throw new IOException(f.getName() + ": the TOC and blob offsets do not fit");
+            // The TOC may stand anywhere after the header (packers leave a gap before it, or write it last), as long as no file's bytes lie in it (node)
+            if (tocOff < headerSize || tocSize < 0x30 || tocSize > size - tocOff || (blob & 15) != 0 || blob < headerSize) throw new IOException(f.getName() + ": the TOC and blob offsets do not fit");
             long stored = len, metaAt = tocOff + tocSize;   // an index holds the meta blocks right after its table, not where the .nup had them
             if (index) len = size;
             if (size != len) throw new IOException(f.getName() + " is " + len + " bytes, its header says " + size + ": it is incomplete (still being copied?) or damaged");
@@ -575,7 +575,7 @@ public final class Nup {
         if (codec > 2) throw new IOException(file.getName() + ": a file of codec " + codec + ", which this app does not read");
         if (b[0x41] != 0) throw new IOException(file.getName() + ": unknown codec flags. Make a raw or Zstandard .nup and retry");
         if (size < 0 || es < 0 || (size == 0 ? es != 0 || codec != 0 : es == 0) ||
-                (es > 0 && (eo < blobOffset || eo > fileSize || es > fileSize - eo || (codec == 2 && (eo & 15) != 0))))
+                (es > 0 && (eo < blobOffset || eo > fileSize || es > fileSize - eo || (synth == null && eo < tocOffset + tocSize && tocOffset < eo + es) || (codec == 2 && (eo & 15) != 0))))
             throw new IOException(file.getName() + ": invalid file extent");
         Node f = new Node(false, fi, name(r, u32(b, 0), u32(b, 4)), size, eo, es, codec, Arrays.copyOfRange(b, 0x20, 0x40), 0, 0);
         if (codec == 2) lz4b(r, f, 0, null);

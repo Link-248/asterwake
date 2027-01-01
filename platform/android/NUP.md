@@ -8,7 +8,7 @@ app-owned NUP after verification. [`prepare/formats/nup_meta.py`](#setting-an-ic
 ## The format in one paragraph
 
 Superblock (0x80) at 0, then the TOC (packages, dirs, files, children, string pool; SHA-256 in the superblock), then the
-blob region. A package is `base` (kind 0), `update` (1, one per version) or `addon` (2, own title ID); each has an
+blob region. The readers take a TOC anywhere after the superblock that overlaps no file: some archives have a gap before it. A package is `base` (kind 0), `update` (1, one per version) or `addon` (2, own title ID); each has an
 `exefs_dir` and a `romfs_dir` (0xFFFFFFFF = none). Each file is one extent, 16-byte aligned, codec 0 (raw) or 1 (one zstd
 frame for the whole file, content size in the frame header). Equal files may share one extent. An update package holds a
 full RomFS (as `updates/<version>/romfs` does in a folder dump): no layering is needed.

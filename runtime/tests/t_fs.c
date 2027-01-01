@@ -320,6 +320,13 @@ static void nup_tests(const char *root) {
         uint8_t c[8192]; memcpy(c, b, n); c[0x80 + 0x40] ^= 1; nup_write(bp, c, n); CHECK(!img_open(bp), "a changed TOC byte fails its SHA-256");
         nup_write(bp, b, n - 16); CHECK(!img_open(bp), "a cut-off .nup is refused (file size)");
         memcpy(c, b, n); c[0x4C] = 1; nup_write(bp, c, n); CHECK(!img_open(bp), "unknown superblock flags are refused");
+        uint64_t size = nup_u64(b + 0x10), at = (n + 15) & ~15ull, end = at + size; uint8_t *l = calloc(1, end + size);   // the TOC after the files
+        memcpy(l, b, n); memset(l + 0x80, 0, size); memcpy(l + at, b + 0x80, size); memcpy(l + 8, &at, 8); memcpy(l + 0x40, &end, 8); nup_write(bp, l, end);
+        romfs_img *moved = img_open(bp); nup_write(bp, b, n); romfs_img *plain = img_open(bp);
+        CHECK(moved && plain && moved->n == plain->n, "a TOC after the files is read"); romfs_image_close(moved); romfs_image_close(plain);
+        uint64_t blob = nup_u64(b + 0x38), cut = blob + size > n ? blob + size : n;
+        memcpy(l, b, n); memcpy(l + blob, b + 0x80, size); memcpy(l + 8, &blob, 8); memcpy(l + 0x40, &cut, 8); nup_write(bp, l, cut);
+        CHECK(!img_open(bp), "a TOC over a file's bytes is refused"); free(l);
     }
     nup_block_tests(root, b, n);
     g_nmnt = 0; unsetenv("DM_ROMFS");

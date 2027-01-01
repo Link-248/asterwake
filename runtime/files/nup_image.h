@@ -277,9 +277,9 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     uint32_t npk = nup_u32(sb + 0x48), sflags = nup_u32(sb + 0x4C);
     if (nsp) {
         if (!nsp_toc_build(fd, (uint64_t)st.st_size, &toc, &toc_size, &npk, why, wn)) { e = EINVAL; goto bad; }
-        blob = 0; fsize = (uint64_t)st.st_size;
+        blob = 0; toc_off = fsize = (uint64_t)st.st_size;
     } else {
-    if (hsize < 0x80 || toc_off != hsize || blob % 16 || toc_size < 0x30 || toc_size > (1ull << 31) || blob < toc_off + toc_size || fsize != (uint64_t)st.st_size)
+    if (hsize < 0x80 || toc_off < hsize || blob % 16 || blob < hsize || toc_size < 0x30 || toc_size > (1ull << 31) || fsize != (uint64_t)st.st_size || toc_off > fsize || toc_size > fsize - toc_off)
         NUP_BAD("superblock sizes do not match the file (copied in part?)");
     if (sflags) NUP_BAD("unknown superblock flags %#x", sflags);
     if (!npk) NUP_BAD("no packages");
@@ -372,7 +372,7 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
                   if (codec > 2) NUP_BAD("unknown codec %u", codec);
                   if (r[0x41]) NUP_BAD("unknown codec flags, remake the .nup as raw or Zstandard and retry");
                   if (!size && codec) NUP_BAD("an empty file must be raw");
-                  if (size && (xo < blob || (xo % 16 && !nsp) || xo > fsize || xs > fsize - xo)) NUP_BAD("a file's extent is out of bounds");
+                  if (size && (xo < blob || (xo % 16 && !nsp) || xo > fsize || xs > fsize - xo || (xo < toc_off + toc_size && toc_off < xo + xs))) NUP_BAD("a file's extent is out of bounds");
                   if (!codec && xs != size) NUP_BAD("a raw file's extent is not its size");
                   if (codec == 1) { if (!xs) NUP_BAD("an empty zstd extent"); nz++; }
                   if (codec == 2) nb++;

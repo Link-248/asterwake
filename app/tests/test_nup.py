@@ -294,6 +294,27 @@ class Damaged(Fixture):
         for name, data, msg in cases:
             with self.subTest(name), self.assertRaisesRegex(nup.Error, msg): nup.Nup(self.bad(bytes(data), f'{name}.nup'))
 
+    def test_toc_anywhere_after_the_header(self):
+        good = self.nup.read_bytes(); n = nup.open_nup(self.nup); size = len(n.toc)
+        gap = bytearray(good[:0x80] + bytes(0x100) + good[0x80:])   # everything after the header moved up
+        struct.pack_into('<QQ', gap, 0x38, n.blob + 0x100, len(gap)); struct.pack_into('<Q', gap, 8, 0x180)
+        for at in [n.o_pkg + nup.PKG.size * i + 0x20 for i in range(len(n.packages))] + [n.o_file + nup.FILE.size * i + 0x10 for i in range(n.nf)]:
+            off, = struct.unpack_from('<Q', gap, 0x180 + at)
+            if off: struct.pack_into('<Q', gap, 0x180 + at, off + 0x100)
+        gap[0x18:0x38] = hashlib.sha256(gap[0x180:0x180 + size]).digest()
+        last = bytearray(good + bytes(-len(good) % 16) + n.toc); last[0x80:0x80 + size] = bytes(size)
+        struct.pack_into('<Q', last, 0x40, len(last)); struct.pack_into('<Q', last, 8, len(last) - size)
+        for name, data in (('gap', gap), ('last', last)):
+            with self.subTest(name):
+                m = nup.Nup(self.bad(bytes(data), f'toc-{name}.nup'))
+                self.assertEqual([p.selector for p in m.packages], [p.selector for p in n.packages])
+                for i in range(n.nf): self.assertEqual(m.read(n.nd + i), n.read(n.nd + i))
+        first = min(n.record(n.nd + i)[1] for i in range(n.nf) if n.record(n.nd + i)[0])
+        over = bytearray(good); over[first:first + size] = n.toc; struct.pack_into('<Q', over, 8, first); struct.pack_into('<Q', over, 0x40, len(over))
+        early = bytearray(good); struct.pack_into('<Q', early, 8, 0x70)
+        for name, data, msg in (('over', over, 'overlapping extents'), ('early', early, 'bad region bounds')):
+            with self.subTest(name), self.assertRaisesRegex(nup.Error, msg): nup.Nup(self.bad(bytes(data), f'toc-{name}.nup'))
+
     def test_damaged_zstd_frame(self):   # a frame whose bytes are wrong: an Error (or zstd's own), never short data taken as the file
         d = bytearray(self.nup.read_bytes()); n = nup.open_nup(self.nup)
         size, off, stored, _, codec = n.record(n.node(f'update/{VER}/romfs/Shader/big.bin'))

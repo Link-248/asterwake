@@ -524,6 +524,28 @@ public final class NupJvmTest {
         expectBad(c, "flags", "flags");
         Nup good = Nup.open(raw);
         Nup.Node main = good.lookup(good.base(), "exefs/main");
+        // The TOC last in the file, then over a file's bytes
+        int toc = (int) good.tocSize, end = b.length + 15 & ~15;
+        x = Arrays.copyOf(b, end + toc);
+        System.arraycopy(b, 0x80, x, end, toc);
+        Arrays.fill(x, 0x80, 0x80 + toc, (byte) 0);
+        java.nio.ByteBuffer.wrap(x).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(8, end).putLong(0x40, x.length);
+        File c3 = new File(t, "toc-last.nup");
+        Files.write(c3.toPath(), x);
+        Nup last = Nup.open(c3);
+        check(Arrays.equals(last.read(last.lookup(last.base(), "exefs/main"), -1), good.read(main, -1)), "a TOC after the files reads");
+        x = Arrays.copyOf(b, Math.max(b.length, (int) main.extentOffset + toc));
+        System.arraycopy(b, 0x80, x, (int) main.extentOffset, toc);
+        java.nio.ByteBuffer.wrap(x).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(8, main.extentOffset).putLong(0x40, x.length);
+        Files.write(c3.toPath(), x);
+        Nup over = Nup.open(c3);   // a file's place is checked when it is looked up
+        try {
+            over.lookup(over.base(), "exefs/main");
+            throw new AssertionError("a file under the TOC found");
+        } catch (IOException e) {
+            check(e.getMessage().contains("extent"), "a TOC over a file: " + e.getMessage());
+        }
+        c3.delete();
         x = b.clone();
         x[(int) main.extentOffset + 0x200] ^= 0x55;
         File c2 = new File(t, "damaged-blob.nup");
