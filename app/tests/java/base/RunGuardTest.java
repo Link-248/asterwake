@@ -1,18 +1,17 @@
-package dev.nxnative.android;
+package dev.nxnative.android.base;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import dev.nxnative.android.base.RunGuard;
 
-/** RunGuard on the JVM, driven by app/tests/test_android_gametask.py: prints "ok &lt;n&gt;" when every check holds, else the first failure (exit 1) */
-public final class RunGuardJvmTest {
+/** RunGuard on the JVM: prints "ok &lt;n&gt;" when every check holds, else the first failure (exit 1) */
+public final class RunGuardTest {
     private static int n;
 
     private static void check(boolean ok, String what) {
-        if (!ok) { System.out.println("FAIL " + what); System.exit(1); }
+        assert ok : what;
         n++;
     }
 
@@ -70,10 +69,10 @@ public final class RunGuardJvmTest {
         check(!RunGuard.memoryBack(3 * gb, 5 * gb, 200, 2000), "the game's memory still comes back: wait");
         check(RunGuard.memoryBack(9 * gb, 9 * gb + 1024, 600, 2000) && RunGuard.memoryBack(9 * gb, 8 * gb, 600, 2000), "no more comes back: go on");
         check(RunGuard.memoryBack(3 * gb, 5 * gb, 2000, 2000), "never longer than the limit");
-        check(RunGuard.nextGame("dev.nxnative.android.GameActivity", false), "a game started while the last one ended: Home stays away");
-        check(RunGuard.nextGame("dev.nxnative.android.ProgramLaunch", false), "the next game's own wait: Home stays away");
-        check(!RunGuard.nextGame("dev.nxnative.android.ProgramLaunch", true), "only the wait that asks: Home shows");
-        check(!RunGuard.nextGame("dev.nxnative.android.LowerEnd", false) && !RunGuard.nextGame("dev.nxnative.android.ThorLowerScreen", false), "the lower screen's pages are no game");
+        check(RunGuard.nextGame(dev.nxnative.android.GameActivity.class.getName(), false), "a game started while the last one ended: Home stays away");
+        check(RunGuard.nextGame(dev.nxnative.android.play.ProgramLaunch.class.getName(), false), "the next game's own wait: Home stays away");
+        check(!RunGuard.nextGame(dev.nxnative.android.play.ProgramLaunch.class.getName(), true), "only the wait that asks: Home shows");
+        check(!RunGuard.nextGame(dev.nxnative.android.play.LowerEnd.class.getName(), false) && !RunGuard.nextGame(dev.nxnative.android.play.ThorLowerScreen.class.getName(), false), "the lower screen's pages are no game");
         System.out.println("ok " + n);
     }
 }

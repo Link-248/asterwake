@@ -5,6 +5,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class Context {
+    public Intent service;
+    public ComponentName startForegroundService(Intent i) { service = i; return i.getComponent(); }
     public ContentResolver resolver = new ContentResolver();
     public ContentResolver getContentResolver() { return resolver; }
     public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }

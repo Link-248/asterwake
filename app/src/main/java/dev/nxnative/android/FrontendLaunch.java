@@ -14,7 +14,6 @@ import dev.nxnative.android.library.PickedNup;
 import dev.nxnative.android.library.Playable;
 import dev.nxnative.android.library.SaveWork;
 import dev.nxnative.android.play.GameReturn;
-import dev.nxnative.android.play.ProgramLaunch;
 import dev.nxnative.android.play.Shortcuts;
 import dev.nxnative.android.prepare.PackUi;
 import dev.nxnative.android.ui.PadFocus;
@@ -202,16 +201,7 @@ public final class FrontendLaunch extends Activity {
     }
 
     private void play(Game g) {
-        Intent from = getIntent();
-        Intent play = new Intent(this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("title_id", g.titleId).putExtra("name", g.name).putExtra("game", g.gameDir).putExtra("pack", g.packDir);
-        if (from.getComponent() != null && (getPackageName() + ".Launch").equals(from.getComponent().getClassName())) {
-            Bundle extras = from.getExtras();
-            // Frontends send either a string or a boolean. A typed getter warns on the other form.
-            @SuppressWarnings("deprecation")
-            Object request = extras == null ? null : extras.get(ProgramLaunch.RETURN_TO_FRONTEND);
-            if ("true".equals(request) || Boolean.TRUE.equals(request)) play.putExtra(ProgramLaunch.RETURN_TO_FRONTEND, true);
-        }
+        Intent play = GameReturn.fromFrontend(this, g);
         startActivity(play);
         GameReturn.remember(this, g.titleId, g.name, g.gameDir, g.packDir);   // the app's icon goes back to this game while it runs
         finish();

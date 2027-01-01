@@ -77,12 +77,18 @@ public final class GameStart {
 
     public void checkLayer() { gpu.prepareLayer(id, packDir, temp, settings); }
 
+    /** A provider can return after the activity has gone. Discard closes its descriptors on this same worker. */
+    String openInputs(String path) throws IOException {
+        if (!nxOnly && PickedNup.is(act, game.getPath())) nupFd = PickedNup.detachedFd(act, game);
+        if (nupFd >= 0) path = PickedPath.forHost(path, game, nupFd);
+        nx = NxPlayback.selection(act, id, game, pack);
+        return path;
+    }
+
     /** Called only after the checks pass and the game screen is resumed. May span another pause. */
     public Void prepare() throws IOException {
         String original = romfs;
-        if (!nxOnly && PickedNup.is(act, game.getPath())) nupFd = PickedNup.detachedFd(act, game);
-        if (nupFd >= 0) romfs = PickedPath.forHost(romfs, game, nupFd);
-        nx = NxPlayback.selection(act, id, game, pack);
+        romfs = openInputs(romfs);
         if (discarded) return null;   // closed while the provider was opening, before locking its save
         if (nx != null) romfs = nx.spec();
         if (romfs == null) throw new IOException(Tx.s(R.string.nx_only_unavailable));

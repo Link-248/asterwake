@@ -13,6 +13,10 @@ public class Intent implements Parcelable {
     public Intent(String action, Uri data) { this.action = action; this.data = data; }
     private final HashMap<String,Object> extras = new HashMap<>();
     public Class<?> target;
+    private ComponentName component;
+    public Intent setComponent(ComponentName c) { component = c; return this; }
+    public ComponentName getComponent() { return component; }
+    public android.os.Bundle getExtras() { return extras.isEmpty() ? null : new android.os.Bundle(extras); }
     private String action, identifier;
     private int flags;
     private Uri data;

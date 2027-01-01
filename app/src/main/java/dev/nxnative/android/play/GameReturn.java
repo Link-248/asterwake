@@ -7,6 +7,8 @@ import dev.nxnative.android.base.Logs;
 import dev.nxnative.android.base.RunGuard;
 import dev.nxnative.android.updates.ExitWatch;
 
+import dev.nxnative.android.library.Game;
+import android.os.Bundle;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.ComponentName;
@@ -33,6 +35,33 @@ public final class GameReturn {
     private static final String[] KEYS = {"title_id", "name", "game", "pack"};
 
     private GameReturn() {}
+
+    public static Intent fromFrontend(Activity screen, Game g) {
+        Intent from = screen.getIntent();
+        Intent play = new Intent(screen, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("title_id", g.titleId).putExtra("name", g.name).putExtra("game", g.gameDir).putExtra("pack", g.packDir);
+        if (from.getComponent() != null && (screen.getPackageName() + ".Launch").equals(from.getComponent().getClassName())) {
+            Bundle extras = from.getExtras();
+            // Frontends send either a string or a boolean. A typed getter warns on the other form.
+            @SuppressWarnings("deprecation")
+            Object request = extras == null ? null : extras.get(ProgramLaunch.RETURN_TO_FRONTEND);
+            if ("true".equals(request) || Boolean.TRUE.equals(request)) play.putExtra(ProgramLaunch.RETURN_TO_FRONTEND, true);
+        }
+        return play;
+    }
+
+    public static void inherit(Intent screen, Intent run) {
+        screen.putExtra(ProgramLaunch.RETURN_TO_FRONTEND, run.getBooleanExtra(ProgramLaunch.RETURN_TO_FRONTEND, false));
+    }
+
+    public static Intent afterGame(Activity screen, boolean stopping) {
+        Intent wait = new Intent(screen, ProgramLaunch.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra(ProgramLaunch.END, true).putExtra(Programs.OLD_PID, android.os.Process.myPid());
+        // Only Stop honours a direct launch's request. Back on a failed start still leads to Home.
+        if (stopping && screen.getIntent().getBooleanExtra(ProgramLaunch.RETURN_TO_FRONTEND, false))
+            wait.putExtra(ProgramLaunch.RETURN_TO_FRONTEND, true);
+        return wait;
+    }
 
     /** A game's screen is being started with these extras (Home's Play, a frontend): kept for {@link #back} */
     public static void remember(Context c, String titleId, String name, String game, String pack) {

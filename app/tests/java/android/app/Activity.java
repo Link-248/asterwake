@@ -6,6 +6,9 @@ import java.util.concurrent.*;
 public class Activity extends Context {
     public boolean finished, destroyed;
     public Intent started;
+    private Intent intent = new Intent();
+    public Intent getIntent() { return intent; }
+    public void setIntent(Intent i) { intent = i; }
     public int request;
     public boolean isFinishing() { return finished; }
     public boolean isDestroyed() { return destroyed; }
