@@ -631,6 +631,13 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Fix:** the replay tracks the program per stage. When the stages come from different programs, or the fragment stage is unbound, it builds a composite program, which gives a vertex-only pipeline for the prepass. Games that always bind every stage from one program (Mario, Engage) are unchanged.
 - **Found on:** [Metroid Dread](../../titles/010093801237C000/README.md): the combinations it uses are (program, 0x3), (null, 0x2), (null, 0x7). [13 Sentinels: Aegis Rim](../../titles/01003FC01670C000/README.md) builds one program per GLSLC output and pairs them only through these composites ([Single-stage programs paired with a cover](shaders.md#single-stage-programs-paired-with-a-cover)).
 
+### An unused shader missing from a partially bound program
+
+- **Symptom:** a depth pass or a draw combining shaders from two programs disappears while an unused stage is missing from the shader library. The skipped draw counts as `absent`.
+- **Cause:** a missing entry set `VKA_BAD_MISSING` for the whole program. After `BindProgram` unbound just the fragment stage, the same flag still rejected the vertex shader that was ready to draw.
+- **Fix:** `resolve` in `vka_draw.c` checks the selected stage. A resolved shader stays available. The program still requests the missing entry and a draw needing it still counts as missing. The refusal bits and any earlier stage failures stand. A null slot alone cannot distinguish an absent shader from a stage the program never supplied.
+- **Check:** `test_vka_layer_bind.py` covers a depth pass, both directions of a partial bind, a missing stage that is needed and a replacement arriving with a later layer. `DM_VK_RT_LOG=skips` names the resolved pair and target on a counted skip.
+
 ### Composite program taken again after a replay state restore
 
 - **Cause:** a draw ran with the vertex shader of another Shader object (`Legacy Shaders/VertexLit`'s shadow caster with the pixel shader of `PSYNC/BG_AlphaTest`, whose own pass pairs it with `00b462fe0dec6e06`). Unity binds the vertex and fragment programs apart.

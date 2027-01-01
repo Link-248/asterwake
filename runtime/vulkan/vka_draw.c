@@ -446,13 +446,9 @@ static void inst_close(void);
 // Raw global memory's table (dmsh_abi.h DMSH_GMEM_MAP_*): entry 0 empty (its last 8 bytes: the sink, vka_mem_sink), then the placed chunks and the sparse pools' mapped runs by address with delta = device address - guest address, unused entries at ~0,
 // and the chunks' lookup hints in word 6 (vka_gmem.h)
 // (kept while no segment or sparse mapping comes or goes: vka_mem_gen, nvn_sparse_gen, and DM_VK_DRV_MEMO)
-uint64_t vka_mem_gen(void);
 static int g_pt_ph;
 static vka_res g_res[512];   // the NaN scan's own walk (DM_VK_NANSCAN_FS)
-
-// ---------- Draws ----------
-// A program's shaders by its serial (a program that gets new shaders gets a new serial, hle_nvn.c), remembered for the draws after: the shader table's lock and lookup
-// were taken once per stage of every draw
+// A new shader set gets a new serial. Keep resolved stages across draws without the program table lock.
 static struct { uint64_t serial; vka_progsh ps; } g_pm[64];
 int resolve(const prog_t *p, int st, vka_shader **out, unsigned *bad) {
     *out = NULL; if (!p) return 1;
@@ -460,7 +456,11 @@ int resolve(const prog_t *p, int st, vka_shader **out, unsigned *bad) {
     uint64_t sr = p->serial; typeof(g_pm[0]) *m = &g_pm[(sr ^ sr >> 6) & 63];
     if (sr && m->serial == sr && (!m->ps.layer_gen || m->ps.layer_gen == vka_layer_gen())) ps = m->ps;
     else { if (!vka_prog_shaders(p, &ps)) return 0; if (sr) { m->serial = sr; m->ps = ps; } }
-    if (ps.bad & VKA_BAD_MISSING) vka_layer_want(p);
+    if (ps.bad & VKA_BAD_MISSING) {
+        vka_layer_want(p);
+        // BindProgram selects each stage independently. A missing sibling may have been unbound or replaced.
+        if (ps.sh[st]) ps.bad &= ~VKA_BAD_MISSING;
+    }
     if (ps.bad & (1u << st | VKA_BAD_MISSING)) { *bad |= 1u << st | (ps.bad & VKA_BAD_MISSING) | (vks_stays_missing(ps.miss_s, (uint32_t)(now_ns() / 1000000000ull)) ? VKA_BAD_STAYS : 0); return 1; }   // (VKA_BAD_MISSING kept: not the device's cause)
     *out = ps.sh[st]; return 1;
 }
