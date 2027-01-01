@@ -8,7 +8,6 @@ from pathlib import Path
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 REPO = Path(__file__).resolve().parents[2]
-GRADLE = REPO / 'app/build.gradle'
 
 READ = r'''
 #include "base/generic_profile.h"
@@ -35,9 +34,7 @@ class SharedHost(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('cc'), 'no C compiler')
     def test_the_host_takes_every_profile_written_by_hand(self):
-        gradle = GRADLE.read_text(encoding='utf-8')
-        body = gradle[gradle.index('def hostOf ='):gradle.index('def nxProfiles =')]
-        keys = re.findall(r"'([a-z0-9_]+)'", body[body.index('GradleException'):])
+        keys = (REPO / 'app/host-settings.txt').read_text(encoding='utf-8').splitlines()
         games = re.search(r'^nxGames=(.*)$', (REPO / 'app/gradle.properties').read_text(encoding='utf-8'), re.M)[1].split(',')
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'read.c').write_text(READ)

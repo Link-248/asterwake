@@ -271,10 +271,10 @@ def nxFpsPlans = (new File(repo, 'titles').listFiles() ?: []).findAll { it.isDir
     [g, fpsProfileCapsOf(g), tsvRows(g, 'fps_plan').collect { it[1..-1]*.trim().join(',') }.join(';'), tsvRows(g, 'fps_memory').collect { it[1..-1]*.trim().join(',') }.join(';')].join('\\t')
 }.join('\\n')
 // The settings the host takes of a profile, "<key> <value>" with ';' between them (runtime/base/generic_profile.c; Profile.hostSettings, column 35)
+def hostSettings = file('host-settings.txt').readLines('UTF-8')
 def hostOf = { String game ->
     ['mem_reserve', 'mem_alias', 'mem_stack', 'app_pool', 'sys_resource'].each { if (tsvRows(game, it).isEmpty()) throw new GradleException("$game: its profile has no $it") }
-    ['mem_reserve', 'mem_alias', 'mem_stack', 'app_pool', 'sys_resource', 'mem_used', 'op_mode', 'render_cond', 'av1_decoder', 'fps_target', 'fps_limit',
-     'low_ram_app_pool_mb', 'low_ram_place_part_mb', 'low_ram_img_cache_max_mb'].collectMany { key -> tsvRows(game, key).collect { key + ' ' + it[1].trim() } }.join(';')
+    hostSettings.collectMany { key -> tsvRows(game, key).collect { key + ' ' + it[1].trim() } }.join(';')
 }
 def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), '', '', resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), handheldOf(g), fpsProfileCapsOf(g), texSoftOf(g), ramSaverOf(g), hostOf(g)].join('\\t') }.join('\\n')
 

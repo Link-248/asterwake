@@ -17,7 +17,6 @@ app/tests/test_android_samplequeue.py
 app/tests/test_android_save_picker.py
 app/tests/test_android_save_stops.py
 app/tests/test_android_saves.py
-app/tests/test_android_shared_host.py
 app/tests/test_android_startwork.py
 app/tests/test_android_storage.py
 app/tests/test_android_thor_window.py
@@ -26,7 +25,6 @@ app/tests/test_android_update_install.py
 app/tests/test_android_updatebackup.py
 app/tests/test_console_defaults.py
 app/tests/test_shader_library.py
-app/tests/test_version_extras.py
 prepare/tests/test_android_packrunner.py
 prepare/tests/test_ndve.py
 prepare/tests/test_pack_android_builds.py
