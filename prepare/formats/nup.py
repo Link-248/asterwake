@@ -230,7 +230,7 @@ class Nup:
                 if hsize < SB.size: raise Error(f'{path}: header size {hsize:#x} is below 0x80')
                 if flags: raise Error(f'{path}: unknown superblock flags {flags:#x}')
                 if fsize != st.st_size: raise Error(f'{path}: {st.st_size} bytes, the superblock says {fsize} (a copy cut off, or not a whole NUP file)')
-                if toc_off != hsize or blob % 16 or blob < toc_off + toc_size or blob > fsize or toc_size < TOC.size: raise Error(f'{path}: bad region bounds in the superblock')
+                if not hsize <= toc_off <= fsize - toc_size or blob % 16 or not hsize <= blob <= fsize or toc_size < TOC.size: raise Error(f'{path}: bad region bounds in the superblock')
                 if not npk: raise Error(f'{path}: no packages')
                 toc = pread(fd, toc_size, toc_off)
         finally: os.close(fd)
@@ -253,9 +253,9 @@ class Nup:
             if kind >= 5: raise Error(f'{path}: package {i} has unknown kind {kind}')
             if pflags & ~1: raise Error(f'{path}: package {i} has unknown flags {pflags:#x}')
             if root >= nd or any(d != NONE and d >= nd for d in (exe, rom)): raise Error(f'{path}: package {i} names a directory out of range')
-            if moff and (moff < toc_off + toc_size or moff + msize > fsize): raise Error(f'{path}: package {i} meta block out of bounds')
+            if moff and (moff < SB.size or moff + msize > fsize or moff < toc_off + toc_size and toc_off < moff + msize): raise Error(f'{path}: package {i} meta block out of bounds')
             self.packages.append(Package(i, tid, root, exe, rom, ver, kind, pflags))
-        self._check_dirs(); self._check_files(); self._check_tree()
+        self._check_dirs(); self._check_files((toc_off, toc_size)); self._check_tree()
         self._classify_bases()
 
     def _classify_bases(self):
@@ -326,8 +326,8 @@ class Nup:
                 if prev is not None and prev >= n: raise Error(f'{self.path}: directory {d}: children unsorted or not unique ({prev!r}, {n!r})')
                 prev = n
 
-    def _check_files(self):
-        ext = set()
+    def _check_files(self, toc):   # toc: where it stands, anywhere after the header (a gap before it, or last) but in no file's extent
+        ext = set() if self.synthetic else {toc}
         blocks = {}
         for i in range(self.nf):
             no, nl, size, off, stored, _, codec, cflags, r1, _ = FILE.unpack_from(self.toc, self.o_file + FILE.size * i)
