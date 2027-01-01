@@ -586,6 +586,7 @@ DM_VK_I64_PTR	developer	Graphics			text		1 where the device reports no shaderInt
 DM_VK_IDLE_SKIP	developer	Graphics			text			both							
 DM_VK_ID_LOG	developer	Diagnostics			text			both							
 DM_VK_ID_LOG_N	developer	Diagnostics			text			both							
+DM_VK_IMAGE_ATOMIC64	developer	Graphics			text			both							
 DM_VK_IMGMEM	developer	Memory			text			both							
 DM_VK_IMGMEM_BLOCK_MB	developer	Memory			text			both							
 DM_VK_IMGMEM_FIT	developer	Memory			text			both							

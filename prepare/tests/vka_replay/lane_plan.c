@@ -18,6 +18,8 @@ uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_module *m, size_t 
     return memcpy(malloc(bytes), input, bytes);
 }
 
+int vka_wide_locked;
+unsigned vka_tex_pfb_flags(void) { return 0; }
 #include "vka_shader.c"
 
 void plan(unsigned sg) {

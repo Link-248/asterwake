@@ -44,7 +44,8 @@ uint32_t *vka_shlib_spirv(const vka_shlib *lib, const dmsh_vk_module *m, size_t 
     *nb = 4;
     return calloc(1,4);
 }
-int vka_importing;
+int vka_importing, vka_wide_locked;
+unsigned vka_tex_pfb_flags(void) { return 0; }
 uint32_t vka_vs_base;
 #define vka_shlib_entry_hash(...) 1
 #include "vka_shader.c"

@@ -38,6 +38,7 @@ static int ubo_samp_id(const vka_bstate *s, uint32_t h) { int x = (int)(h >> 20)
 
 int vka_direct_pools = 1;
 int vka_samp_raw = 1;
+int vka_wide_locked;
 
 // A zero-base stage of local binds already has both IDs in its upper word. Recorded-only
 // playback uses the lower word. A rotated pool needs two full host IDs, one per 32-bit half.
@@ -110,8 +111,8 @@ static inline __attribute__((always_inline)) int walk(const vka_bstate *s, const
         const dmsh_vk_bind *b = &bs[i];
         if (b->kind == DMSH_VK_KIND_UNKNOWN) return refuse(why, whyn, "binding %u has no placed kind", b->binding);
         if (b->set == DMSH_VK_SET_POOL || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL) { if (uses_pool) *uses_pool = 1; continue; }
-        unsigned cnt = b->count ? b->count : 1;
-        unsigned raw_sampler = 0;
+        if (vka_wide_locked && uses_pool && vka_r64_image(b->dim)) *uses_pool = 1;
+        unsigned cnt = b->count ? b->count : 1, raw_sampler = 0;
         for (unsigned k = 0; k < cnt; k++) {
             if (n >= max) return refuse(why, whyn, "more than %d descriptors", max);
             vka_res r = {VKA_R_NULL, b->desc, b->flags, b->dim, b->binding, (uint16_t)k, 0, 0, 0, 0, 0};

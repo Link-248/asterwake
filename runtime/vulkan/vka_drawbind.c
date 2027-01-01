@@ -675,7 +675,7 @@ static VkFormat placeholder_format(uint8_t dim) {
     return dim & DMSH_VK_DIM_SINT ? VK_FORMAT_R8G8B8A8_SINT : dim & DMSH_VK_DIM_UINT ? VK_FORMAT_R8G8B8A8_UINT : VK_FORMAT_R8G8B8A8_UNORM;
 }
 VkImageView placeholder(uint8_t dim, int storage) {
-    if (vka_r64_image(dim)) return VK_NULL_HANDLE;   // no R64ui placeholder
+    if (vka_r64_image(dim)) { if (!vka_wide_locked) return VK_NULL_HANDLE; dim &= ~DMSH_VK_DIM_SINT; }   // no R64ui placeholder; under locks it is an image of unsigned words
     static vka_img *images[3][3]; static VkImageView cache[3][7][3];   // shape and numeric class each own their image
     int cls = dim & DMSH_VK_DIM_SINT ? 1 : dim & DMSH_VK_DIM_UINT ? 2 : 0, d = dim & DMSH_VK_DIM_MASK, a = (dim & DMSH_VK_DIM_ARRAY) != 0;
     if ((dim & DMSH_VK_DIM_MS) || d == 0) return VK_NULL_HANDLE;   // 1D shapes: the replay makes no 1D images (vka_tex.c img_create) and the translator declares none

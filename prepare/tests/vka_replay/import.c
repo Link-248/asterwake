@@ -48,6 +48,8 @@ uint32_t vka_vs_base;
 #define vka_shlib_older_layer(...) (abort(), 0)
 #define vka_shlib_str(...) abort()
 #define vka_pso_save(...) abort()
+int vka_wide_locked;
+unsigned vka_tex_pfb_flags(void) { return 0; }
 #include "vka_shader.c"
 
 const dmsh_vk_module *vka_shlib_module(const vka_shlib *lib, const dmsh_vk_entry *e, int variant) {

@@ -1940,6 +1940,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Fix:** `shader_job.py` supplies the stage bank or both compute lengths. Replay keeps the shared and stage blocks separate and reads pushed handles from the appropriate range. `vk_android_spv.py` converts only matched, discarded unsigned min or max pairs to a single 64-bit reduction. Vulkan requires 64-bit image atomics and a compatible storage view.
 - **Found on:** [PRAGMATA](../../titles/0400C76024710000/README.md). The reported failure classes have synthetic tests. Other translation failures may remain.
 
+### 64-bit image atomics on a device without them
+
+- **Symptom:** on an Adreno 725, 730 or older chip, parts of the picture are missing in Resident Evil Requiem, Resident Evil 4 and PRAGMATA. The log says `shader requires VK_EXT_shader_image_atomic_int64`.
+- **Cause:** RE Engine draws some geometry with compute shaders (872 of Resident Evil Requiem's, 334 of PRAGMATA's) that keep the nearest value of a pixel, depth in the high word, with a 64-bit maximum on an image. These chips have no 64-bit atomics, neither on images nor in buffers (Mesa's `has_64b_image_atomics` and `has_64b_ssbo_atomics` begin with the Adreno 740), so the modules were refused and their work left out.
+- **Fix:** `vka_spv_wide_lock` (`vka_spv_wide.c`) changes the module when it is made: the image stays R32G32_UINT, and a function takes a lock for the pixel, compares both words and writes them. The locks lie behind the bitmap of the pool reads, in the same buffer (`VKA_WIDE_FIRST`), so no pipeline layout changes and no library is made again. All lanes of a group meet after each try: with a loser spinning while the winner beside it is parked, both would wait until the limit. Without the pool reads (`DM_VK_POOL_FB=0`, or a device that cannot have them) the modules are refused as before.
+- **Check:** `runtime/tests/test_vk_wide_lock.py` and `test_vka_wide_image.py`. On a Mali-G715, which has the real operation, one shader made both ways gave the same pixels as the processor in seven cases, up to 262,144 writes to one pixel. It took 1.2 to 2.4 times as long with the writes spread over an image, and 6 to 8 times with all of them on one pixel. `DM_VK_IMAGE_ATOMIC64=0` uses the locks on a device that does not need them. Not run on an Adreno 7xx yet.
+
 ### Pixel and compute shaders missing from an NVN2 Unreal archive
 
 - **Symptom:** preparation leaves out pixel and compute records. Draws and dispatches using those stages have to wait for the run-time layer and can be lost altogether.

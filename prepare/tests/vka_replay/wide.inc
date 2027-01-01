@@ -21,6 +21,11 @@ static void wide_test(const char *dir) {
     uint8_t dim = 1 | DMSH_VK_DIM_UINT | DMSH_VK_DIM_SINT;
     assert(!tex_id_pending(1, dim, 0));
     assert(!vl_pair_ok(own, wide));
+    // Without the atomic the image is bound as the two words it is, which needs no other view format
+    vka_wide_locked = 1;
+    assert(wide_format() == own && !tex_id_pending(1, dim, 0) && !img_view_learn_fmt(wide_format(), &im));
+    vka_wide_locked = 0;
+    assert(!wide_format());
     V.image_atomic64 = 1;
     assert(tex_id_pending(1, dim, 0));
     assert(!vka_tex_id_pending(1) && !tex_id_pending(1, 1 | DMSH_VK_DIM_UINT, 0));

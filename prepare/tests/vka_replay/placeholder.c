@@ -3,6 +3,7 @@
 #include "vka_drawbind.c"
 
 VkCommandBuffer g_draw_cb;
+int vka_wide_locked;
 static int made, wrong_format, views;
 static vka_img images[9];
 uint64_t nvn_new_serial(void) { static uint64_t serial; return ++serial; }
@@ -47,6 +48,8 @@ int main(void) {
     for (int i = 0; i < made; i++) assert(images[i].holds == 1);
     assert(!placeholder(0, 0));
     assert(!placeholder(1 | DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT, 1));
+    vka_wide_locked = 1;   // the changed shader reads it as unsigned words
+    assert(placeholder(1 | DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT, 1) == placeholder(1 | DMSH_VK_DIM_UINT, 1));
     assert(!placeholder(1 | DMSH_VK_DIM_MS, 0));
     assert(made == 6);
     return 0;
