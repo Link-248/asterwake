@@ -25,3 +25,8 @@ class PartsQueue(unittest.TestCase):
     def test_store_progress_space_and_optimizer_order(self):
         with tempfile.TemporaryDirectory() as d:
             run_replay("parts", cwd=d, sources=(VKA / "vka_shader.c",))
+
+    def test_loaded_library_budgets(self):
+        for args in ((), ("explicit",), ("compile",)):
+            with self.subTest(args=args):
+                run_replay("live", *args)
