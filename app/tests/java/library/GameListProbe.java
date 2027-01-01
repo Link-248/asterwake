@@ -679,6 +679,14 @@ public final class GameListProbe {
         File lib = new File(pack.dir, "shaders/v-c0ffee000001/dmsh_vk.lib"), lost = new File(lib.getParentFile(), "failed.tsv");
         write(lib, library(tid, 2));
         check(Pack.libraryProblem(pack.dir, tid) != null && Pack.incomplete(pack.dir, tid) == null, "a library that lacks a shader of the scan with no word about it is refused");
+        File hashes = new File(run, "shader-index-" + tid), made = new File(lib.getParentFile(), "inputs.tsv");
+        write(made, "# 1 (prepare/shaders/dmsh_chain.py inputs)\n");
+        check(!LayerGuard.keepsGood(lib, Pack.read(pack.dir).madeBy, hashes), "no update converts every shader again: without the hashes of the finished ones it leaves them alone");
+        write(new File(hashes, "a.tsv"), "x\n");
+        check(LayerGuard.keepsGood(lib, Pack.read(pack.dir).madeBy, hashes), "finished shaders with their hashes are kept");
+        write(made, "# 1 (dm/gfx/tools/dmsh_chain.py inputs)\n");
+        check(!LayerGuard.keepsGood(lib, Pack.read(pack.dir).madeBy, hashes), "the hashes of a build that is none of the releases match nothing");
+        made.delete();
         File tables = new File(pack.dir, "main.fixups.tsv"); byte[] had = tables.isFile() ? Files.readAllBytes(tables.toPath()) : null;
         write(tables, "# ARCH\t32\n# BUILD_ID\tab\n");
         check(Pack.incomplete(pack.dir, tid).startsWith("This is a 32-bit game.") && !Pack.incomplete(pack.dir, tid).contains("Files setup couldn't read"), "a 32-bit game says that it may not work");

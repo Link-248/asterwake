@@ -297,11 +297,24 @@ public final class LayerGuard {
             byte[] b = java.nio.file.Files.readAllBytes(new File(lib.getParentFile(), CONVERTER_FILE).toPath());
             if (converter.equals(new String(b, java.nio.charset.StandardCharsets.US_ASCII).trim())) return false;
         } catch (IOException e) { /* made before the file was written: not tried */ }
+        return recognised(lib, madeBy) && (ShaderLibs.failed(lib) > 0 || anyUnplaced(lib));
+    }
+
+    /**
+     * Whether shader steps over a pack take its good shaders from its library (null: it has none): only where Prepare kept their hashes (index, PackService shader-index) and
+     * this app knows them. Otherwise every shader would be made again, hours for a large game: no update does that by itself, the run-time layer converts what the game asks for
+     */
+    public static boolean keepsGood(File lib, String madeBy, File index) {
+        String[] kept = index.list();
+        return lib == null || kept != null && kept.length > 0 && recognised(lib, madeBy);
+    }
+
+    /** Whether this app recognises the library's good shaders by their hashes, so a new pass over it makes only what it lacks */
+    public static boolean recognised(File lib, String madeBy) {
         try {
             byte[] b = java.nio.file.Files.readAllBytes(new File(lib.getParentFile(), "inputs.tsv").toPath());
-            if (!new String(b, java.nio.charset.StandardCharsets.UTF_8).contains(MATCHABLE) && !madeBy.matches(RELEASED)) return false;
+            return new String(b, java.nio.charset.StandardCharsets.UTF_8).contains(MATCHABLE) || madeBy.matches(RELEASED);
         } catch (IOException e) { return false; }
-        return ShaderLibs.failed(lib) > 0 || anyUnplaced(lib);
     }
 
     /** This app's converter tried every shader of the library */

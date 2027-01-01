@@ -649,18 +649,18 @@ public final class Ondevice {
         }
     }
 
-    /**
-     * Whether shaders of this pack failed in an older app version, or came out with an image that has no place, and this app's converter has not tried them (LayerGuard.retry): the
-     * shader steps run again. The good ones are taken from the pack's library by their hashes, so only where Prepare kept those (PackService shader-index); without them every
-     * shader would be made again, and the run-time layer converts what the game asks for instead. Reads files: off the main thread
-     */
+    /** Whether shaders of this pack failed in an older app version, or came out with an image that has no place, and this app's converter has not tried them (LayerGuard.retry):
+     *  the shader steps run again (where the good ones are kept: LayerGuard.keepsGood). Reads files: off the main thread */
     static boolean failedOld(Context c, File dump, File packDir, String titleId) {
         File lib = Pack.libraryOf(packDir);
-        String[] index = lib == null ? null : new File(c.getNoBackupFilesDir(), "shader-index/" + titleId).list();
         try {
-            return index != null && index.length > 0 && LayerGuard.retry(lib, BuildConfig.NX_CONVERTER, Pack.read(packDir).madeBy)
+            return lib != null && keepsGood(c, packDir, titleId) && LayerGuard.retry(lib, BuildConfig.NX_CONVERTER, Pack.read(packDir).madeBy)
                     && DumpLayout.Split.from(dump) == null && ownPack(dump, packDir, titleId);
         } catch (IOException e) { return false; }
+    }
+
+    private static boolean keepsGood(Context c, File packDir, String titleId) {
+        try { return LayerGuard.keepsGood(Pack.libraryOf(packDir), Pack.read(packDir).madeBy, new File(c.getNoBackupFilesDir(), "shader-index/" + titleId)); } catch (IOException e) { return false; }
     }
 
     /**
@@ -687,7 +687,7 @@ public final class Ondevice {
      */
     static boolean unreadOld(Context c, File dump, File packDir, String titleId) {
         Profile p = Pack.profileFor(packDir, titleId);
-        return retrySearch(c, p) && DumpLayout.Split.from(dump) == null && ownPack(dump, packDir, titleId);
+        return retrySearch(c, p) && keepsGood(c, packDir, titleId) && DumpLayout.Split.from(dump) == null && ownPack(dump, packDir, titleId);
     }
 
     /** What to redo in a playable pack, for a card and for a program without one. Unknown code never starts an update. */

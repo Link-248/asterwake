@@ -50,6 +50,10 @@ public class ProgramsTest {
             Files.writeString(new File(pd, "pack.tsv").toPath(), "program\t" + n + "\napplication\t" + app
                     + "\nsource_build\tmain=" + id(n) + "\nsource_build\tsdk=" + id(3) + (n == 6 ? "\n" : "\nmade_by\tapp old\n"), StandardOpenOption.APPEND);
             write(new File(pd, "shaders/v-" + BuildConfig.NX_DMSH_VK_CHAIN + "/dmsh_vk.lib"), library(id, 3));
+            if (n == 3) {   // its finished shaders are recognised, so a new search may run over them (LayerGuard.keepsGood)
+                write(new File(Pack.libraryOf(pd).getParentFile(), "inputs.tsv"), "# 1 (prepare/shaders/dmsh_chain.py inputs)\n");
+                write(new File(c.getNoBackupFilesDir(), "shader-index/" + id + "/a.tsv"), "x\n");
+            }
             for (String module : List.of("main", "sdk")) {
                 write(new File(pd, module + ".android.key"), "stale");
                 write(new File(pd, module + ".fixups.tsv"), "");
