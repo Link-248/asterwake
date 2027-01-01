@@ -22,7 +22,6 @@ static int test_wait(pthread_cond_t *, pthread_mutex_t *, const struct timespec 
 #ifdef __APPLE__
 #define RUSAGE_THREAD RUSAGE_SELF
 #endif
-#undef clock_gettime
 #undef VLOG
 #define VLOG(...) ((void)++logged)
 #define dm_cond_wait_until test_wait
@@ -31,6 +30,7 @@ static int lock(pthread_mutex_t *m);
 // Execute the hang shutdown on this subprocess's main thread.
 #define pthread_create(t, attr, fn, arg) ((void)(fn)(arg), 1)
 #include "vka_dev.c"
+#undef clock_gettime
 #undef pthread_create
 #undef pthread_mutex_lock
 #undef dm_cond_wait_until
@@ -78,7 +78,32 @@ static void advance(int expected, uint64_t t) {
     now = t; pthread_cond_broadcast(&barrier);
     pthread_mutex_unlock(&g_fmu);
 }
+static unsigned gate_waits, open_at;
+static uint64_t budget;
+static void deadline(uint64_t timeout, uint64_t delay, int pending, unsigned signal, unsigned count, int left) {
+    g_gate_up = 1; gate_waits = g_gate_out = 0; g_gate_in = pending; open_at = signal;
+    uint64_t start = 999900000;   // first wait may cross a second
+    now = start + delay; budget = start + timeout;
+    assert(vka_gate_drain(start, timeout) == left && gate_waits == count);
+}
+static void deadlines(void) {
+    deadline(30000000, 30000001, 1, 0, 0, 1);  // preempted while releasing the queue
+    deadline(30000000, 30000000, 1, 0, 0, 1);
+    deadline(150000000, 149999999, 1, 0, 1, 1);
+    deadline(30000000, 0, 1, 3, 3, 0);         // signalled
+    deadline(30000000, 0, 1, 0, 60, 1);        // timeout with a pending gate
+    deadline(0, 0, 1, 0, 0, 1);               // configured off
+    deadline(30000000, 0, 0, 0, 0, 0);         // no pending work
+}
+
 static int test_wait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *dl) {
+    if (cv == &g_gidle) {
+        uint64_t end = (uint64_t)dl->tv_sec * 1000000000 + dl->tv_nsec;
+        assert(mu == &g_gmu && end > now && end <= budget && end - now <= 500000);
+        now = end;
+        if (++gate_waits == open_at) g_gate_out++;
+        return 0;
+    }
     assert(cv == &g_fcv && mu == &g_fmu);
     uint64_t until = (uint64_t)dl->tv_sec * 1000000000 + dl->tv_nsec;
     assert(until > now);
@@ -352,6 +377,7 @@ static void retirement(int hot, int worker_up) {
 #include "scratch.inc"
 
 int main(int argc, char **argv) {
+    if (!strcmp(argv[1], "deadline")) { deadlines(); return 0; }
     if (!strcmp(argv[1], "affinity")) { vka_env_gen = 0; affinity(); return 0; }
     if (!strcmp(argv[1], "staging")) { staging(argv[2], argv[3]); return 0; }
     set_number("DM_VK_HANG_EXIT", 0);

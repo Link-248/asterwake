@@ -698,8 +698,8 @@ $(B)/t_android_zshare: t_android_zshare.c $(VKA)/vka_zshare.h | $(B)
 $(B)/t_android_texlimit: t_android_texlimit.c $(VKA)/vka_texlimit.h $(VKA)/vka_texprobe.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_texlimit.c
 # The GPU timestamp tick measured against the host clock (vka_tstick.h; vka_exec.c tick_sample)
-$(B)/t_android_present_handoff: t_android_present_handoff.c $(VKA)/vka_present_handoff.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_android_present_handoff.c
+$(B)/t_android_present_handoff: t_android_present_handoff.c $(VKA)/vka_present_handoff.h $(VKA)/vka_present_gate.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -pthread -o $@ t_android_present_handoff.c
 $(B)/t_android_tstick: t_android_tstick.c $(VKA)/vka_tstick.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_tstick.c
 # A profile's low-RAM keys: the predicate (profile keys, MemTotal at most 12 GiB, DM_VK_LOW_RAM) and the image cache's ceiling (vka_lowram.h; vka_tex.c vka_low_ram, img_limit_update)

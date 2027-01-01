@@ -43,6 +43,9 @@ class CompletionOrder(unittest.TestCase):
     def test_recover(self):
         completion("recover")
 
+    def test_present_gate_deadline(self):
+        completion("deadline")
+
     def test_placement(self):
         completion("affinity")
 
