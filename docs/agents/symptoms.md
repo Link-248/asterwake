@@ -673,6 +673,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 ## Audio
 
 - a 32-bit game runs silently. The renderer opens and accepts the empty update, then returns `0x5499` when the first voice supplies a wave. → [Sample addresses inside a 32-bit renderer update](../reference/audio.md#sample-addresses-inside-a-32-bit-renderer-update)
+- `audren:u` opens a renderer with a closed transfer memory handle, or its client can lend the same work pages again while the renderer still owns them. → [Work memory for the renderer service](../reference/audio.md#work-memory-for-the-renderer-service)
 - abort with Result 0x499 in `audio::GetAudioRendererWorkBufferSize`. → [SDK 8's longer `AudioRendererParameter`](../reference/audio.md#sdk-8s-longer-audiorendererparameter)
 - the game is silent; only the game's updates render (catch-up frames that nothing plays). The log has `audren: OpenAudioRenderer (no event)` and no `render thread started`. → [A renderer opened without an event](../reference/audio.md#a-renderer-opened-without-an-event)
 - `[RED] audren: a second renderer (the host drives only one)` with different parameters from the first open, and that renderer's sound is never heard; later, `catch-up renders so far` in the thousands (7,625 in 6 minutes), about 10% of the first renderer's frames. → [A game with more than one renderer](../reference/audio.md#a-game-with-more-than-one-renderer)

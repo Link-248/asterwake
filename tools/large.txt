@@ -184,7 +184,7 @@ runtime/nvn/hle_nvnwindow.c NVN 179
 runtime/nvn/hle_nvnwindow.c fstep_tick 61
 runtime/nvn/nvn_fstep.h nvn_fstep_next 78
 runtime/services/hle_oe.c 822
-runtime/services/hle_sf.c sf_send_locked 71
+runtime/services/hle_sf.c sf_send_locked 65
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69

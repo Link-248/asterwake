@@ -26,6 +26,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Fix:** keep the fixed-width records and compare sample ranges with their pools in the client's address space. Check the whole range before converting the address. Convert the rings in the renderer's private copy before its thread uses them.
 - **Check:** `t_audren_service` runs the same PCM, ADPCM, auxiliary ring, event and AudioOut checks through sessions and domains for both client widths. It also rejects high bits and a range crossing the end of the window.
 
+### Work memory for the renderer service
+
+- **Symptom:** `audren:u` opens a renderer with a closed transfer memory handle, or its client can lend the same work pages again while the renderer still owns them.
+- **Cause:** the manager checked the requested size and the number of HIPC copy handles. It never looked up the transfer memory or held a reference to it.
+- **Fix:** read the copy handles after the optional process ID. Acquire the transfer memory by handle and check the requested size against its extent. Return the kernel invalid handle result before writing a CMIF reply on a failed copy. Release the reference on an unsuccessful open, an undeliverable reply or the last close.
+- **Check:** `t_audren_service` covers closed handles, an overreported size, event exhaustion, an unwritable reply, closing the client's handle and then closing the renderer through a duplicate session or a domain.
+
 ### SDK 8's longer `AudioRendererParameter`
 
 - **Symptom:** abort with Result 0x499 in `audio::GetAudioRendererWorkBufferSize`.

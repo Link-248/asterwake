@@ -226,6 +226,22 @@ static Result sf_audio_request(sf_audio *a, unsigned obj, unsigned dtype, unsign
     return AUD_FAILED;
 }
 
+static int sf_audio_buffers(aud_request *req, const uint32_t *m, size_t x, size_t ab, unsigned na, unsigned nb, size_t end_data, uint64_t size) {
+    if (na) req->input = sf_alias(m + ab);
+    if (nb) req->output = sf_alias(m + ab + na * 3);
+    if (ab != x && !req->input.size) {
+        uint32_t v = m[x];
+        req->input = (aud_buffer){sf_ptr(m[x+1] | (uint64_t)(v >> 12 & 15) << 32 | (uint64_t)(v >> 6 & 0x3f) << 36), v >> 16};
+    }
+    unsigned mode = m[1] >> 10 & 15, nc = mode >= 3 ? mode - 2 : mode == 2;
+    if (nc) {
+        if (nc * 8 > size - end_data) return 0;
+        const uint32_t *c = m + end_data / 4;
+        if (!req->output.size) req->output = (aud_buffer){sf_ptr(c[0] | (uint64_t)(c[1] & 0xffff) << 32), c[1] >> 16};
+    }
+    return 1;
+}
+
 static Result sf_send_locked(sf_session *s, uint32_t h, uint32_t *m, uint64_t size) {
     if (!s || !m || ((uintptr_t)m & 3) || size < 0x40) { LOG("[RED] sf: SendSyncRequest on %#x (%llu bytes), not a host session", h, (unsigned long long)size); return 0xe401u; }   // kernel ResultInvalidHandle
     uint8_t *base = (uint8_t *)m;
@@ -260,19 +276,13 @@ static Result sf_send_locked(sf_session *s, uint32_t h, uint32_t *m, uint64_t si
         }
         aud_request req = {.copies = sh >> 1 & 15};
         if (dtype == 1) { req.raw = base + hin + 16; req.size = raw_end - hin - 16; }
-        if (na) req.input = sf_alias(m + ab);
-        if (nb) req.output = sf_alias(m + ab + na * 3);
-        if (nx && !req.input.size) {
-            uint32_t v = m[x];
-            req.input = (aud_buffer){sf_ptr(m[x+1] | (uint64_t)(v >> 12 & 15) << 32 | (uint64_t)(v >> 6 & 0x3f) << 36), v >> 16};
+        if (req.copies == 2) {
+            const uint32_t *handles = m + 3 + 2 * (sh & 1);
+            req.work_handle = handles[0] == 0xffff8001u ? handles[1] : handles[0];  // the other handle is the current process
         }
-        unsigned mode = m[1] >> 10 & 15, nc = mode >= 3 ? mode - 2 : mode == 2;
-        if (nc) {
-            if (nc * 8 > size - end_data) return 0xe401u;
-            const uint32_t *c = m + end_data / 4;
-            if (!req.output.size) req.output = (aud_buffer){sf_ptr(c[0] | (uint64_t)(c[1] & 0xffff) << 32), c[1] >> 16};
-        }
+        if (!sf_audio_buffers(&req, m, x, ab, na, nb, end_data, size)) return 0xe401u;
         res = sf_audio_request(s->audio, dom ? obj : 1, dtype, cmd, dom, &req, &reply, &move, &child);
+        if (res == 0xe401u) return res;   // the kernel could not copy a handle, no CMIF reply
     }
     if (dtype == 2) { memset(base, 0, 16); return res; }
     if (s->zero) sf_zero_outputs(m, ab + 3 * na, nb, end_data, size);

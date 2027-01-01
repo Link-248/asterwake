@@ -97,7 +97,20 @@ static void *forbidden_prepare;
 void dm_guest_write_prepare(void *addr, size_t n) { assert(addr != forbidden_prepare); }
 uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec*1000000000ull + t.tv_nsec; }
 
-static uint32_t msg[128];
+static uint32_t msg[128], work_handle;
+static void lend_work(uint64_t size) {
+    static _Alignas(4096) uint8_t work[4 << 20];
+    assert(!g_nmap && size <= sizeof work);
+    g_heap = work; g_heap_cur = sizeof work;
+    uint64_t args[4] = {0, (uintptr_t)work, size, 0};
+    assert(!create_transfer(args));
+    work_handle = (uint32_t)args[1];
+}
+static void close_work(void) {
+    dm_transfer_memory *t = dm_handle_take(work_handle, DM_TRANSFER_MEMORY);
+    assert(t);
+    dm_object_release(t);
+}
 static void put_alias(uint32_t *p, aud_buffer b) {
     p[0] = (uint32_t)b.size; p[1] = (uint32_t)b.addr;
     p[2] = (uint32_t)(b.addr >> 32 & 15) << 28 | (uint32_t)(b.addr >> 36) << 2 | (uint32_t)(b.size >> 32) << 24;
@@ -110,7 +123,9 @@ static Result call(uint32_t h, unsigned obj, unsigned cmd, const void *raw, size
         msg[1] = 1u << 31;
         msg[pos++] = 1 | copies << 1;
         pos += 2; // PID
-        for (unsigned i = 0; i < copies; i++) msg[pos++] = 0x1000+i;
+        assert(copies == 2);
+        msg[pos++] = obj ? 0xffff8001u : work_handle;
+        msg[pos++] = obj ? work_handle : 0xffff8001u;
     }
     if (in.addr) { put_alias(msg + pos, in); pos += 3; }
     if (out.addr) { put_alias(msg + pos, out); pos += 3; }
@@ -120,7 +135,8 @@ static Result call(uint32_t h, unsigned obj, unsigned cmd, const void *raw, size
     msg[pos] = 0x49434653; msg[pos+2] = cmd; pos += 4;
     if (n) memcpy(msg + pos, raw, n);
     msg[1] |= pos + (n+3)/4 - data;
-    assert(h_sf_Send(h, msg, sizeof msg) == 0);
+    Result rc = h_sf_Send(h, msg, sizeof msg);
+    if (rc) { assert(msg[pos-4] == 0x49434653); return rc; }
     pos = obj ? 8 : 4;
     assert(msg[pos] == 0x4f434653);
     return msg[pos+2];
@@ -444,13 +460,25 @@ static void session(int domain) {
     assert(!call(manager, root, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}));
     uint64_t work = value(root);
     assert(work && !(work & 4095) && atomic_load(&outputs) == before);
+    lend_work(work);
+    assert(call(manager, root, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}) == AUD_SMALL_WORK);
+    u64(raw+14, work + 4096);
     assert(call(manager, root, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}) == AUD_SMALL_WORK);
     memcpy(raw+14, &work, 8);
     events_full = 1;
     assert(call(manager, root, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}) == 0xce01);
     assert(!(msg[1] >> 31) && !event_ends && !renderers);
     events_full = 0;
+    close_work();
+    assert(!g_nmap);   // failed opens keep no copy
+    assert(call(manager, root, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}) == 0xe401 && !renderers);
+    lend_work(work);
+    dm_guest_local.tlr.size = 0; register_buffer(msg, sizeof msg, 0);
+    assert(call(manager, root, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}) == 0xe401 && !renderers);
+    g_nmod--; dm_guest_local.tlr.size = sizeof msg;
     assert(!call(manager, root, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}));
+    close_work();
+    assert(g_nmap == 1);   // the renderer owns the remaining reference
     if (domain) { assert(msg[4] == 1); renderer = manager; object = msg[12]; assert(object != root); }
     else { assert(msg[2] == 1u<<5); renderer = msg[3]; object = 0; h_sf_Close(manager); }
     assert(!h_sf_Dup(&dup, renderer));
@@ -490,7 +518,7 @@ static void session(int domain) {
         assert(simple(renderer, object, 3) == SF_NO_OBJECT);
     }
     h_sf_Close(renderer);
-    assert(!event_ends && !renderers && atomic_load(&outputs) == atomic_load(&closed));
+    assert(!g_nmap && !event_ends && !renderers && atomic_load(&outputs) == atomic_load(&closed));
 }
 static void rev2_startup(void) {
     enum { voices = 128, pools = 512, reply_size = 0x2920 };
@@ -500,7 +528,9 @@ static void rev2_startup(void) {
     assert(!h_sf_Connect(&manager, "audren:u"));
     assert(!call(manager, 0, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}));
     u64(raw+14, value(0));
+    lend_work(value(0));
     assert(!call(manager, 0, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}));
+    close_work();
     uint32_t handle = msg[3];
     uint32_t header[16] = {revision, 16, pools*0x20, voices*0x170, voices*0x70, 0, 0x930, 0x140, 16};
     unsigned size = sizeof header;
@@ -517,6 +547,7 @@ static void rev2_startup(void) {
     g_nmod -= 2;
     free(in); free(out);
     h_sf_Close(handle); h_sf_Close(manager);
+    assert(!g_nmap);
 }
 static void lower_rate(void) {
     uint32_t manager, raw[18] = {32000,160,4,2,2,1,1};
@@ -524,7 +555,9 @@ static void lower_rate(void) {
     assert(!h_sf_Connect(&manager, "audren:u"));
     assert(!call(manager, 0, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}));
     u64(raw+14, value(0));
+    lend_work(value(0));
     assert(!call(manager, 0, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}));
+    close_work();
     renderer = msg[3]; object = 0;
     sf_session *owner = dm_handle_get(renderer, DM_SESSION);
     aud_renderer *r = owner->audio->objects[0].object.renderer;

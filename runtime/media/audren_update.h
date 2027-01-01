@@ -1,6 +1,7 @@
 #pragma once
 // REV1–REV4 renderer parameters and update records. On both client ABIs the addresses
 // occupy eight bytes on the wire. The values are addresses in the client's process.
+#include "guest/arm32.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -68,3 +69,11 @@ _Static_assert(sizeof(voice_in) == 0x170 && sizeof(wave_in) == 0x38, "renderer v
 _Static_assert(sizeof(effect_in) == 0xc0, "renderer effect layout");
 _Static_assert(sizeof(mix_in) == 0x930 && sizeof(sink_in) == 0x140, "renderer mix layout");
 _Static_assert(offsetof(voice_in, coef) == 0x48 && offsetof(voice_in, wave) == 0x60 && offsetof(wave_in, context) == 0x20, "renderer sample addresses");
+
+// HIPC has converted the addresses of the update buffers. Inside them, compare
+// ranges in client coordinates and translate only the addresses we actually use.
+static uint64_t client_address(uint64_t addr, uint64_t size) {
+    if (!g_is_arm32) return size <= UINTPTR_MAX - addr ? addr : 0;
+    if (addr > UINT32_MAX || size > (1ull << 32) - addr) return 0;
+    return (uintptr_t)arm32_ptr((uint32_t)addr);
+}

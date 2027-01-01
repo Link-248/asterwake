@@ -2,7 +2,7 @@
 // Only the wave queue, decoder/filter histories and playback counters persist between them.
 #include "audren_service.h"
 #include "audren_update.h"
-#include "guest/arm32.h"
+#include "guest/handles.h"
 #include "audren_fx.h"
 #include "audren_pitch.h"
 #include <math.h>
@@ -52,6 +52,7 @@ typedef struct {
 typedef struct { void *next, *ptr; uint64_t cap, size; void *tag; } pcm_block;   // hle_audio.c's gbuf (nn::audio::AudioOutBuffer): the output reads the blocks as these
 struct aud_renderer {
     renderer_param p;
+    dm_transfer_memory *work;
     update_header input, output;
     render_config config[2], *active, *next;
     voice_state *voice;
@@ -182,13 +183,6 @@ static Result validate_mix(aud_renderer *r, render_config *c) {
 }
 static void wave_free(aud_renderer *r, wave **slot) {
     if (*slot) { r->wave_bytes -= (*slot)->bytes; free(*slot); *slot = NULL; }
-}
-// HIPC has converted the addresses of the update buffers. Inside them, compare
-// ranges in client coordinates and translate only the addresses we actually use.
-static uint64_t client_address(uint64_t addr, uint64_t size) {
-    if (!g_is_arm32) return size <= UINTPTR_MAX - addr ? addr : 0;
-    if (addr > UINT32_MAX || size > (1ull << 32) - addr) return 0;
-    return (uintptr_t)arm32_ptr((uint32_t)addr);
 }
 static uint64_t sample_address(const aud_renderer *r, aud_buffer b, size_t used) {
     uint64_t addr = client_address(b.addr, b.size);
@@ -670,6 +664,7 @@ static void renderer_free(aud_renderer *r) {
         for (unsigned k = 0; k < WAVES; k++) wave_free(r, &r->voice[i].queue[k]);
     if (r->write_event) aud_service_close_event(r->write_event);
     if (r->read_event) aud_service_close_event(r->read_event);
+    dm_object_release(r->work);
     pthread_mutex_destroy(&r->lock);
     free(r->active->header); free(r->next->header); free(r->status);
     free(r->coef); free(r->pending); free(r->voice); free(r->mix); free(r->depop);
@@ -770,8 +765,12 @@ Result aud_service_command(aud_object object, unsigned cmd, const aud_request *r
         if (req->size < 0x48 || req->copies != 2) return AUD_FAILED;
         uint64_t size;
         memcpy(&size, req->raw + 0x38, 8);
-        if (size < work) return AUD_SMALL_WORK;
-        return open_renderer(&p, reply);
+        dm_transfer_memory *t = dm_handle_get(req->work_handle, DM_TRANSFER_MEMORY);
+        if (!t) return 0xe401u;
+        rc = size < work || t->size < size ? AUD_SMALL_WORK : open_renderer(&p, reply);
+        if (rc) dm_object_release(t);
+        else reply->child.renderer->work = t;
+        return rc;
     }
     aud_renderer *r = object.renderer;
     switch (cmd) {
