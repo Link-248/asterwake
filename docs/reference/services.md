@@ -1542,6 +1542,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** use the same result for a missing definition in all four lookups. Leave the output address alone on a miss. A bad module handle is a separate case.
 - **Check:** `t_nro` compares the four results and the destination. `t_arm32_load` checks the result when a loaded module lacks a symbol defined elsewhere.
 
+### Finding a module failure before an abort
+
+- **Symptom:** `nn::diag` or a fatal `Break` reports a module result such as `0x216`. The return address identifies the caller of the abort. A release log can lack the earlier lookup, registration or load.
+- **Cause:** several refusals share one result and some were logged only in the optional HLE group. Optional symbol probes can also fail in a successful run.
+- **Fix:** record the call, arguments, reason and result at each failure. The first instance at each site reaches the ordinary log. At an abort, print matching entries from the last four recorded calls on that thread, or all four if the game gives no result. These entries give context. The game itself can also create the same value. In `LoadModule`, `extra=-1` means the overload without the trailing boolean.
+- **Check:** `t_nro` turns off the log groups, makes two different registration requests at one site, and verifies the second appears only in the matching history. A symbol probe with a different result stays out.
+
 ### IL2CPP common string table intact
 
 - Not needed in the end: the tolerant common string table of pull request #15. [Ace Attorney Investigations Collection](../../titles/010005501E68C000/README.md) 1.0.0.2's `main` has the table intact at `main+0x46169ac`, 109 entries ending at `Hash128`.

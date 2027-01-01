@@ -3,12 +3,12 @@
 #include "hle.h"
 #include "handles.h"
 #include "arm32_hooks.h"
+#include "base/service_log.h"
 #include <sys/mman.h>
 #include "base/plat_guestmap.h"
 #include "mem_pretend.h"
 #include <errno.h>
 #include <fcntl.h>
-#include <unistd.h>
 #include <unistd.h>
 #include <sched.h>
 #include <time.h>
@@ -1202,7 +1202,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         module_t *mm = module_of((void *)regs[30]);
         static int nb;
         LOG("Break#%d reason=%#llx Result=%#x svc at %s+%#llx", ++nb, regs[0], res, mm ? mm->name : "?", orig_addr);
-        // in every log and for every SDK: a refusal is usual (the SDK gives cached pages back), one right before the game ends itself is the likely reason
+        if (!(regs[0] & 0x80000000ull)) dm_log_recent_services(res);
         uint64_t size = atomic_load(&g_refused_size), ago = size ? now_ns() - atomic_load(&g_refused_ns) : 0;
         if (size && ago < UINT64_C(2000000000)) LOG("[mem] the full application pool refused this game a map of %#llx bytes %llu ms before: %.2f GB mapped, probably out of memory",
                                                   (unsigned long long)size, (unsigned long long)(ago / 1000000), atomic_load(&g_alias_mapped) / 1073741824.0);
