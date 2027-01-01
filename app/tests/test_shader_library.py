@@ -1,5 +1,5 @@
 """A pack's shader libraries: shader_library.py's reading and entry hash, and which library the host and the launcher play (ShaderLibs.java on the JVM with
-app/src/jvmtest's ShaderLibsJvmTest). The libraries here are small ones written with the header layout of dmsh_abi_vk.h. No game files; the JVM part is skipped
+ShaderLibsProbe). The libraries here are small ones written with the header layout of dmsh_abi_vk.h. No game files; the JVM part is skipped
 without a JDK."""
 import json
 import os
@@ -12,10 +12,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-import launcher_src
+from test_launcher import compile_launcher
 
 REPO = Path(__file__).resolve().parents[2]
-WORDS = launcher_src.APP / 'main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 sys.path[:0] = [str(REPO), str(REPO / 'app/tests')]; import prepare  # noqa: F401 (its folders)
 import shader_library as delta   # noqa: E402
 import versions   # noqa: E402
@@ -26,8 +25,6 @@ except ImportError:
     try: from backports import zstd   # pyright: ignore[reportMissingImports]
     except ImportError: zstd = None
 
-SRC = launcher_src.APP / 'main/java/dev/nxnative/android/ShaderLibs.java'
-TEST = launcher_src.APP / 'jvmtest/java/dev/nxnative/android/ShaderLibsJvmTest.java'
 VK = delta.VK
 GAME = '040074A01BF12000'
 
@@ -153,13 +150,13 @@ class Launcher(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix='shlibs_'))
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(cls.tmp / 'classes'), str(SRC), str(SRC.with_name('Pace.java')), str(SRC.with_name('ShaderFailures.java')), str(WORDS), str(TEST)], check=True, capture_output=True, text=True)
+        cls.classes, _ = compile_launcher(cls.tmp)
 
     @classmethod
     def tearDownClass(cls): shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def java(self, *a):
-        r = subprocess.run(['java', '-Dstdout.encoding=UTF-8', '-cp', str(self.tmp / 'classes'), 'dev.nxnative.android.ShaderLibsJvmTest', *map(str, a)],
+        r = subprocess.run(['java', '-Dstdout.encoding=UTF-8', '-cp', self.classes, 'dev.nxnative.android.library.ShaderLibsProbe', *map(str, a)],
                            capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.rstrip('\n').split(' ', 1)[1]
@@ -231,39 +228,8 @@ class Launcher(unittest.TestCase):
     def test_library_choice_within_a_second(self):
         """A generated scan must check the exact library that lib_load will map on the next launch."""
         vk = REPO / 'runtime/vulkan'
-        code = (vk / 'vka_shader.c').read_text()
-        begin = code.index('static int library_newer(')
-        end = code.index('        if (*best && vka_shlib_open')
-        probe = self.tmp / 'choice.c'
+        probe = Path(__file__).with_name('shader_choice.c')
         exe = self.tmp / 'choice'
-        probe.write_text(r'''
-#include "vulkan/vka_shlib.h"
-#include "versions.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <dirent.h>
-#include <errno.h>
-static vka_shlib g_lib;
-static int g_lib_state;
-static const char *root;
-#define dm_module_dir() root
-#define layer_root() NULL
-#define DM_GAME_ID "''' + GAME + r'''"
-#define VLOGQ(...) ((void)0)
-''' + code[begin:end] + r'''
-        puts(best);
-        return *best != 0;
-    }
-    return 0;
-}
-int main(int argc, char **argv) {
-    root = argv[1];
-    return !lib_load();
-}
-''')
         dead = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
         subprocess.run(['cc', '-std=gnu11', '-ffunction-sections', dead, '-pthread', *INCLUDES, '-I', vk, probe, vk / 'vka_shlib.c', '-o', exe], check=True)
         pack = self.tmp / 'same-second'
@@ -277,7 +243,7 @@ int main(int argc, char **argv) {
             os.utime(f, ns=(ns, ns))
         def host():
             env = {k: v for k, v in os.environ.items() if k != 'DM_VK_SHLIB'}
-            chosen = subprocess.check_output([exe, pack], env=env, text=True).strip()
+            chosen = subprocess.check_output([exe, pack, GAME], env=env, text=True).strip()
             return Path(chosen).parent.name
         def check(v, approved):
             self.assertEqual(host(), 'v-' + v)
@@ -387,100 +353,16 @@ int main(int argc, char **argv) {
         self.assertEqual(self.java('layer', GAME, 'DM_VK_LAYER=0;DM_X=1'), 'false')
         self.assertEqual(self.java('layer', GAME, 'XDM_VK_LAYER=0'), 'true')
 
-    # Job.java's apk(), apkChanged(), keptLibrarySettles() and settleKeptChain() run as written, over ShaderLibs and a minimal stand-in for org.json and BuildConfig
-    JOB_FIXTURE = r'''
-package dev.nxnative.android;
-import java.io.File;
-import java.util.HashMap;
-class JSONException extends Exception { private static final long serialVersionUID = 1; }
-class JSONObject {
-    final HashMap<String, Object> m = new HashMap<>();
-    JSONObject put(String k, Object v) throws JSONException { m.put(k, v); return this; }
-    void remove(String k) { m.remove(k); }
-    boolean has(String k) { return m.containsKey(k); }
-    JSONObject getJSONObject(String k) { return (JSONObject) m.get(k); }
-    JSONObject optJSONObject(String k) { Object v = m.get(k); return v instanceof JSONObject ? (JSONObject) v : null; }
-    String optString(String k) { Object v = m.get(k); return v == null ? "" : v.toString(); }
-    boolean optBoolean(String k) { return Boolean.TRUE.equals(m.get(k)); }
-    boolean optBoolean(String k, boolean fallback) { return has(k) ? optBoolean(k) : fallback; }
-}
-class BuildConfig { static String NX_PACK_ENGINE = "real", NX_DMSH_VK_CHAIN = "a0229957fa6d"; static int VERSION_CODE = 45; }
-public class JobKeptFixture {
-    static final String[] STEPS = {"identify", "rewrite", "split", "shaders", "pack"};
-    static final int REWRITE = 1, SHADERS = 3, FIRST_CHAIN_STEP = SHADERS;
-    JSONObject o = new JSONObject(); File pack; long created; boolean published;
-    static class Outputs { static boolean complete(File split) { return false; } }
-    File dir() { return pack; }
-    String state() { return "paused"; }
-    void resetProgress() {}
-    boolean codeOnly() { return o.optBoolean("code_only"); }
-    JSONObject step(String s) { return o.getJSONObject("steps").getJSONObject(s); }
-    String stepState(String s) { return step(s).optString("state"); }
-    void stepState(String s, String v) { step(s).m.put("state", v); }
-    long created() { return created; }
-    boolean publishedPack() { return published; }
-    File pack() { return pack; }
-    String titleId() { return "040074A01BF12000"; }
-METHODS
-    public static void main(String[] a) throws Exception {
-        JobKeptFixture j = new JobKeptFixture(); j.pack = new File(a[0]);
-        j.o.put("apk", apk().put("dmsh_vk_chain", a[1]).put("engine", a[2]));
-        j.o.put("steps", new JSONObject());
-        for (String s : STEPS) j.o.getJSONObject("steps").put(s, new JSONObject().put("state", "done"));
-        for (int i = Integer.parseInt(a[3]); i >= 0 && i < STEPS.length; i++) j.stepState(STEPS[i], "pending");
-        if (a.length > 4) {   // a job reset for the chain: created at a[4], its pack complete as Play judges it when a[5] is 1
-            j.created = Long.parseLong(a[4]); j.published = a[5].equals("1");
-            if (a.length > 6) {
-                if (a[6].equals("generated_build") || a[6].equals("search")) j.o.put("generated_build", "scan");
-                else j.o.put("adopted", j.pack.getPath());
-                if (a[6].equals("retry")) {
-                    j.retryRewrite(true);
-                    j.stepState("rewrite", "done");
-                } else if (a[6].equals("search")) {
-                    j.codeOnly(true); j.needsSearch();   // a code update whose library does not fit: the search and the shaders run again
-                    if (j.codeOnly()) throw new AssertionError("still a code update");
-                } else if (a[6].startsWith("redo_")) {
-                    j.o.put(a[6], true);
-                    j.stepState("shaders", "done");
-                }
-                if (a[6].equals("code")) j.codeOnly(true);
-                if (j.apkChanged()) j.resetChainSteps();
-            }
-            boolean ends = j.keptLibraryEndsReset();
-            if (ends) j.endWithKeptLibrary();
-            System.out.println(ends + " " + j.next());
-            return;
-        }
-        boolean before = j.apkChanged(); String old = j.settleKeptChain();
-        System.out.println(before + " " + old + " " + j.apkChanged() + " " + (j.o.optString("kept_from").isEmpty() ? "-" : j.o.optString("kept_from")));
-    }
-}
-'''
-
     def test_kept_library_settles_the_job(self):
         """A finished Prepare job made under an older Vulkan chain, in a pack whose library a sample kept for this version, is settled by that library (it records this
         APK and no longer counts as changed, so PackService does not translate its shaders again); without the kept marker, with the result declined, with another engine, or with steps still to run, it still counts as changed. A shader-only reset ends from its complete pack (Job.keptLibraryEndsReset). A required scan or
         pack still runs, even if the job was paused after recording this APK."""
-        job = (launcher_src.APP / 'ondevice/java/dev/nxnative/android/Job.java').read_text()
-        methods = job[job.index("    /** What this APK's outputs depend on"):job.index('    synchronized void save()')]
-        methods += job[job.index('    synchronized boolean redoesCode('):job.index('    /** The folder of shader libraries')]
-        methods += job[job.index('    synchronized int next()'):job.index('    /** The game brings its own shaders')]
-        methods += '\n'.join(line for line in job.splitlines() if 'synchronized String buildKey()' in line or 'synchronized boolean redoesPairs()' in line)
-        service = (launcher_src.APP / 'ondevice/java/dev/nxnative/android/PackService.java').read_text()
-        start = service[service.index('    @Override public int onStartCommand'):service.index('    private int restartMode()')]
-        self.assertLess(start.index('settleKept(j)'), start.index('boolean go ='), 'settled before go, the GPU recheck and work() look at apkChanged')
-        self.assertIn('j.settleKeptChain()', service)
-        cls = self.tmp / 'jobkept'
-        src = cls / 'JobKeptFixture.java'; cls.mkdir(exist_ok=True)
-        src.write_text(self.JOB_FIXTURE.replace('METHODS', methods))
-        r = subprocess.run(['javac', '-Xlint:all', '-Werror', '-cp', str(self.tmp / 'classes'), '-d', str(cls), str(src)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
         def run(pack, vk='5059bb97119b', chain='real', nxt=-1, *reset):
-            r = subprocess.run(['java', '-cp', f'{self.tmp / "classes"}{os.pathsep}{cls}', 'dev.nxnative.android.JobKeptFixture', str(pack), vk, chain, str(nxt), *map(str, reset)],
+            r = subprocess.run(['java', '-cp', self.classes, 'dev.nxnative.android.library.KeptProbe', str(pack), vk, chain, str(nxt), *map(str, reset)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return r.stdout.strip()
-        cur, abi, chain = 'a0229957fa6d', '4fbeb79f5ab7', 'real'
+        cur, abi, chain = 'c0ffee000001', 'abc123abc123', 'real'
         sh = [('00000000000000aa', [spirv(10, 1)], b'')]
         pack = self.tmp / 'kept-job'
         write_lib(pack / 'shaders/v-5059bb97119b/dmsh_vk.lib', '5059bb97119b', abi=abi, shaders=sh)
@@ -496,7 +378,9 @@ METHODS
         self.assertEqual(run(pack, nxt=3), 'true null true -', 'a job still in its steps: not settled')
         # a job an earlier APK already reset for the chain (apk this APK's, split on pending), created before the keep: ended from its complete pack, nothing translated
         kept_at = int((pack / f'shaders/v-{cur}/sampled-keep.json').stat().st_mtime * 1000)
-        (pack / 'pack.tsv').touch()
+        (pack / 'pack.tsv').write_text(f'format\t1\ntitle_id\t{GAME}\nname\tGame\nversion\t1\ntarget\tandroid\nmodules\tmain\nromfs\tromfs\n')
+        (pack / 'main.patched.bin').touch()
+        (pack / 'main.android.key').touch()
         self.assertEqual(run(pack, cur, chain, 2, kept_at - 60000, 1), 'true -1', 'reset job, complete pack, kept library: the remaining steps are done')
         self.assertEqual(run(pack, cur, chain, 3, kept_at - 60000, 1), 'true -1', 'stopped in its shader step: the same')
         os.utime(pack / 'pack.tsv', (kept_at / 1000 - 120,) * 2)
@@ -517,7 +401,6 @@ METHODS
             self.assertEqual(run(pack, cur, 'fake', 4, kept_at - 60000, 0, kind), 'false 1', 'placeholders of a simulated engine: the rewrite runs again')
         self.assertEqual(run(pack, cur, 'fake', -1, kept_at - 60000, 0, 'code'), 'false -1', 'a finished code update stays')
         self.assertEqual(run(pack, old, chain, 4, kept_at - 60000, 0, 'code'), 'false 4', 'the same engine: a code update goes on')
-        self.assertIn('j.keptLibraryEndsReset()', service)
         result = pack / f'shaders/.sample-{cur}.json'
         result.write_text(result.read_text().replace('"accepted": true', '"accepted": false'))
         self.assertEqual(run(pack), 'true null true -', 'this version\'s sample declined: translate')

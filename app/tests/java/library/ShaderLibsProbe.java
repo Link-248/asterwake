@@ -1,4 +1,6 @@
-package dev.nxnative.android;
+package dev.nxnative.android.library;
+
+import dev.nxnative.android.base.Words;
 
 import java.io.File;
 import java.util.List;
@@ -20,7 +22,7 @@ import java.util.List;
  * versions &lt;profile dir&gt; &lt;split's shader_map.tsv&gt; &lt;dump version&gt; → "versions &lt;absent keys or none&gt; | &lt;other listed versions&gt; | &lt;their keys&gt; | &lt;the log line or none&gt;"
  * </pre>
  */
-public final class ShaderLibsJvmTest {
+public final class ShaderLibsProbe {
     public static void main(String[] a) {
         switch (a[0]) {
             case "updating":

@@ -26,6 +26,11 @@ public class JSONObject {
     }
     public boolean optBoolean(String key, boolean fallback) { return fields.get(key) instanceof Boolean b ? b : fallback; }
     public boolean optBoolean(String key) { return Boolean.TRUE.equals(fields.get(key)); }
+    public JSONObject getJSONObject(String key) throws JSONException {
+        JSONObject obj = optJSONObject(key);
+        if (obj == null) throw new JSONException(key);
+        return obj;
+    }
     public JSONObject optJSONObject(String key) {
         return fields.get(key) instanceof JSONObject o ? o : null;
     }

@@ -260,8 +260,8 @@ runtime/vulkan/vka_psopartjobs.c pt_forms 72
 runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
-runtime/vulkan/vka_shader.c 2698  # tells a shader the device can never take from a failure worth another try, beside refusal()
-runtime/vulkan/vka_shader.c lib_load 76
+runtime/vulkan/vka_shader.c 2686  # tells a shader the device can never take from a failure worth another try, beside refusal()
+runtime/vulkan/vka_shader.c lib_load 66
 runtime/vulkan/vka_shader.c vka_prog_shaders 90
 runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66
 runtime/vulkan/vka_spv_demote.c vka_spv_kill_demote 143
