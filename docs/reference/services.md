@@ -839,6 +839,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** hook each `Show…` overload the game imports: list `main`'s undefined symbols containing `Show` / `Applet` and grep the host sources for each mangled name; one overload missing is enough to crash. The shop calls return `void` and act as if the player closed the shop (`hle_misc.c`); the friends and web ones return failure (`hle_friends.c`, `hle_offline.c`). `web::ShowOfflineHtmlPage` is cut, as `ShowWebPage`. `err::ShowNetworkServiceError` is logged; the other `err` calls are shown ([below](#error-messages-and-failed-saves-were-only-in-the-log)). Also hooked, found in the imports before they were met: the `ShowShopAddOnContentList(UserHandle)` overload, and the `ec::ShowShop…` overloads without an `ApplicationId` (they show the calling application's own pages). `ec::ShowShopSubscriptionDetails` is under [Shop service accessors](#shop-service-accessors).
 - **Found on:** [Fire Emblem Engage](../../titles/0100A6301214E000/README.md) (the shop calls); [Octopath Traveler 0](../../titles/01005270232F2000/README.md) (`web::ShowOfflineHtmlPage`); [Pokémon Sword](../../titles/0100ABF008968000/README.md) (SDK 7, `err::ShowNetworkServiceError`); [Pokémon Legends: Z-A](../../titles/0100F43008C44000/README.md) (19.3.11: `ShowShopAddOnContentList(UserHandle)`, `err::ShowApplicationError`); [The Great Ace Attorney Chronicles](../../titles/010036E00FB20000/README.md) (SDK 10.4.1: the overloads without an `ApplicationId`).
 
+### The first offline page has an escaped address
+
+- **Symptom:** `ShowOfflineHtmlPage` or `ShowApplicationLegalInformationPage` closes as with B even though the package contains the requested page. A game may keep asking to open it.
+- **Cause:** `PageFiles.of` looked for the literal URL path, including escapes such as `%20`. WebView reads the decoded name, so the first lookup and links inside the same document could disagree.
+- **Fix:** remove the query and fragment, then decode the path once before looking up the document and choosing its `.htdocs` folder. Keep the original URL for WebView. The same check for dot segments applies to decoded paths.
+- **Check:** `test_a_page_as_it_is_shown` opens a synthetic page with a plus, escaped space and escaped number sign, then a stylesheet from the page's folder. It also checks a literal percent and a rejected parent path.
+
 ### A 32-bit method wrote an output at its offset argument
 
 - **Symptom:** getting a shop request's byte count can store through a file offset. Registering a certificate can overwrite the word after its identifier.
