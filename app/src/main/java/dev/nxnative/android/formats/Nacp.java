@@ -10,7 +10,7 @@ import java.util.zip.Inflater;
 
 /**
  * A game's control data in a dump folder (a version's control/ folder: control.nacp and icon_&lt;Language&gt;.dat, as OunceCake serves the Control content;
- * prepare/formats/nacp.py reads the same): its title, publisher and display version, and its icon (a JPEG per language). No Android classes: NacpJvmTest runs it.
+ * prepare/formats/nacp.py reads the same): its title, publisher and display version, and its icon (a JPEG per language). No Android classes: DumpMetaJvmTest runs it.
  */
 public final class Nacp {
     private Nacp() {}

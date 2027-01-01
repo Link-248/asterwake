@@ -6,7 +6,7 @@ import java.util.Locale;
 
 /**
  * The pure part of a .nup used in place without All files access (PickedNup): its stand-in path, the name it must have, and the descriptor form the host and the
- * packer take in its place. No Android classes, so the JVM test (PickedPathJvmTest) checks it.
+ * packer take in its place. No Android classes, so the JVM test (NupJvmTest) checks it.
  * <p>
  * A picked document has no path the app may open, but the launcher, the packer and the host name games by path. So each picked .nup gets a stand-in path in app
  * storage, {@code <app storage>/picked/<key>/<its name>}, where key is the first 16 hex digits of the SHA-256 of its document URI: the same file picked again gets

@@ -63,7 +63,6 @@ public final class StorageUi {
         return null;
     }
 
-    /** With the card out, the job's path still names the default pack (DumpCheck.workOf, AppStorage.pack). */
     static List<StorageScan.Listed> listed(List<Game> games) {
         List<StorageScan.Listed> l = new ArrayList<>();
         for (Game g : games) l.add(new StorageScan.Listed(g.titleId, g.gameDir, g.packDir));

@@ -16,7 +16,7 @@ import java.util.Map;
 /**
  * Which game build a dump (a folder or a .nup) holds, and whether a pack's code was rewritten from it ({@link #build}, PackCheck's first part), from the NSO
  * build IDs: the pack's build rows against the dump's modules of the pack's version, then that build against the builds this APK's profile supports. Also the
- * key Home's list tells one game from another by ({@link #gameKey}). No Android classes: the JVM test (BuildCheckJvmTest) runs it on the Mac, on a .nup fixture and,
+ * key Home's list tells one game from another by ({@link #gameKey}). No Android classes: the JVM test (PackCheckJvmTest) runs it on the Mac, on a .nup fixture and,
  * when they are there, on the real dumps.
  */
 public final class BuildCheck {

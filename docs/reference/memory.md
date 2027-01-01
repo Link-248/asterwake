@@ -1187,7 +1187,7 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Symptom:** after two crashes near the memory map limit, a draw or dispatch is left out even though its shader only started compiling after the fault.
 - **Cause:** the fault handler selected a worker's slot, counted the maps and then read the shader IDs from the slot. The worker could already be compiling another shader there. A second change while writing the crash record could also put a different shader in the busy file.
 - **Fix:** `vka_psocrash.c` takes the IDs and busy key together. It checks the slot's owner and start time before using the copy for both files.
-- **Check:** `test_android_psocrash.py` reuses the slot during the map count twice and checks which pipeline the next start leaves out.
+- **Check:** `test_vka_parts_queue.py` reuses the slot during the map count twice and checks which pipeline the next start leaves out.
 
 ### The driver ends the process over one compute shader (Android)
 
@@ -1195,7 +1195,7 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Cause:** Turnip calls `exit(1)` for a compute shader with a barrier when its workgroup needs more waves than the chip can hold at once (`ir3.c`). Only faults were remembered (`<cache>.crashed`). The handler for a normal exit deleted the busy file as well, so every retry compiled the same shader again. In play the game would close at it every time.
 - **Fix:** `vka_pso_clean_exit` first asks `build_exited` (`vka_psocrash.c`) whether the thread that exits is compiling. That shader is then noted as after a crash. After two such ends it is left out with its dispatches, and the preparation goes on.
 - **Open:** the shader's work is missing in the picture. A driver that returns an error, or runs such a workgroup, would be better.
-- **Check:** `test_android_psocrash.py`. In a log: `the driver ended the process while it compiled shaders`.
+- **Check:** `test_vka_parts_queue.py`. In a log: `the driver ended the process while it compiled shaders`.
 
 ### The graphics step stands still for an hour (Android)
 

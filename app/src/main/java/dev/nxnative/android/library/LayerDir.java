@@ -7,7 +7,7 @@ import java.io.File;
  * <code>DM_VK_LAYER_DIR</code> and the game's watcher and the packer's service work in. It belongs to the pack, so it stays between runs (a game with no shader library
  * plays on what it has built so far) and is not a "temporary" folder: Storage lists it on its own (StorageScan.Kind.LAYER) and never with the game's temporary files.
  * Where the pack folder cannot take it (read-only), the layer stays in the game's temporary folder as before (<code>DM_TEMP/shader_layer</code>, the host's own default).
- * No Android classes: the JVM test (LayerDirJvmTest, app/tests/test_android_layer.py) runs it on the Mac.
+ * No Android classes: the JVM test (LayerPendingJvmTest, app/tests/test_android_layer.py) runs it on the Mac.
  */
 public final class LayerDir {
     private LayerDir() {}

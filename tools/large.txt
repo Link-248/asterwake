@@ -22,7 +22,7 @@ app/src/main/java/dev/nxnative/android/home/GameChecks.java problem 75
 app/src/main/java/dev/nxnative/android/home/GameFilesPage.java gameTab 75
 app/src/main/java/dev/nxnative/android/home/GameSettings.java 1494  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/home/GameSettings.java build 321
-app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1027
+app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1026
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java buildInfo 63
 app/src/main/java/dev/nxnative/android/home/HomeDock.java dock 63
 app/src/main/java/dev/nxnative/android/home/SettingsPage.java buildSettingsInto 251

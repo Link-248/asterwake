@@ -25,6 +25,7 @@ import dev.nxnative.android.ui.Ui;
 import dev.nxnative.android.updates.Updater;
 
 import static dev.nxnative.android.home.HomeCards.*;
+
 import android.annotation.SuppressLint;
 import android.graphics.Insets;
 import android.graphics.drawable.Drawable;
@@ -366,7 +367,6 @@ public final class GroupsHome extends FrameLayout {
         return t;
     }
 
-
     /** Whether a game that can be played gets an update: it runs, is paused, failed, or waits */
     private boolean updating(GameGrid.TileInfo ti, int turn) {
         // The worker may move on before a playable game's new card finds its paused update.
@@ -378,7 +378,6 @@ public final class GroupsHome extends FrameLayout {
         return HomeWork.lists(true, ti.work && Ondevice.tileState() != Ondevice.TILE_DONE, turn, a.gameChecks.updating(ti.st));
     }
 
-    /** A game that has to be prepared before it can be played. One that only gets an update stays where it is, and is listed as getting ready besides (updating). */
     // ---- The screen ----
 
     private void build() {

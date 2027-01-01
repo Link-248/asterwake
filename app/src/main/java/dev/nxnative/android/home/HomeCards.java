@@ -23,6 +23,7 @@ final class HomeCards {
         ASKS.keySet().retainAll(cards);
     }
 
+    /** A game that has to be prepared before it can be played. One that only gets an update stays where it is, and is listed as getting ready besides (updating). */
     static boolean waiting(Item i) {
         if (i.g == null) return true;
         if (i.ti.prep != null) PREP.put(i.g.orderId(), i.ti.prep);

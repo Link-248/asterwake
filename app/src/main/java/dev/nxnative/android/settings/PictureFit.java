@@ -4,7 +4,7 @@ package dev.nxnative.android.settings;
  * Where the game's picture sits in the game view, normalized: the launcher's twin of the present's vka_fit_rect (runtime/vulkan/vka_present_fit.h), so the
  * touch mapping (TouchControls, Native.touchLayout) and the drawn picture agree. Fit keeps the game's 16:9 at the largest size that fits; Stretch fills the view
  * (DM_VK_STRETCH); Picture size (DM_VK_PICTURE_SIZE, SIZE_MIN..100 %) shrinks either about its own aspect; the result sits at (px, py) of the free space
- * (0 left / top, 0.5 centred, 1 right / bottom; nxhost_picture_place). Pure Java: checked on the JVM (PictureFitJvmTest).
+ * (0 left / top, 0.5 centred, 1 right / bottom; nxhost_picture_place). Pure Java: checked on the JVM (PanelJvmTest).
  */
 public final class PictureFit {
     private PictureFit() {}

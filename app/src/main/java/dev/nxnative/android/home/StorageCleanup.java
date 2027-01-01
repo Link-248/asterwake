@@ -45,6 +45,7 @@ final class StorageCleanup {
         return now;
     }
 
+    /** With the card out, the job's path still names the default pack (DumpCheck.workOf, AppStorage.pack). */
     private static final java.util.regex.Pattern JOB_PATH = java.util.regex.Pattern.compile(
             "/(" + StorageScan.TITLE + ")-work(?:/([0-9]+-[0-9a-f]{64}))?/ondevice/job\\.json\\z");
 

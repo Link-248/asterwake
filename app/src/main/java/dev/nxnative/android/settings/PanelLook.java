@@ -3,7 +3,7 @@ package dev.nxnative.android.settings;
 /**
  * The in-game panel's size and text size (SidePanel; Setting.PANEL_SIZE / panelText, for every game): Small, Normal (the panel as it was) or Large. The size sets the
  * panel's width (dp, at most a share of the screen's width) and the least height of each row a finger or the D-pad lands on; the text size scales every line in it.
- * Pure Java: checked on the JVM (PanelLookJvmTest).
+ * Pure Java: checked on the JVM (PanelJvmTest).
  */
 public final class PanelLook {
     private PanelLook() {}

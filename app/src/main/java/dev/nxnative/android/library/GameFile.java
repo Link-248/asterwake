@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * A game whose file or folder is gone (deleted, moved, renamed; for a .nup used where it is, also its permission taken back): what the card and the readiness check
  * say, and picking it again, which links the card to the new file when it holds the same game, so its pack, settings and saves (all kept by title ID or by the
- * card) stay. No Android classes: GameFileJvmTest checks it.
+ * card) stay. No Android classes: SaveZipTest checks it.
  */
 public final class GameFile {
     private GameFile() {}
