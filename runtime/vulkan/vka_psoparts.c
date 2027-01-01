@@ -29,7 +29,7 @@ ptstage *g_pt_stage;   // p.extra, starting at 1
 ptrec *g_pt;
 uint32_t g_pt_n, *g_pt_slot, g_pt_cap;   // the index and its hash slots (i + 1); not changed while a game runs
 static _Atomic uint32_t g_pt_disk;   // records in the file
-static uint32_t *g_pt_prev, g_pt_prev_n;   // only in the pass: the record an entry replaced (i + 1), other bytes under the same id
+static uint32_t *g_pt_prev, g_pt_prev_n;   // the record an entry replaced (i + 1), other bytes under the same id: what other settings made
 static uint32_t pt_before(uint32_t s) { return s && s <= g_pt_prev_n ? g_pt_prev[s - 1] : 0; }
 static int g_pt_fd = -1, g_pt_ix = -1;
 static _Atomic uint64_t g_pt_end;
@@ -165,13 +165,12 @@ static int pt_open(uint32_t more) {
     if ((uint64_t)n + more > 1u << 30) goto none;
     for (g_pt_cap = 256; g_pt_cap < 2 * (n + more); g_pt_cap *= 2) {}
     g_pt = calloc(more ? g_pt_cap / 2 : n + 1, sizeof *g_pt); g_pt_slot = calloc(g_pt_cap, sizeof *g_pt_slot);
-    if (more) g_pt_prev = calloc(n + 1, sizeof *g_pt_prev);
-    if (!g_pt || !g_pt_slot || (more && !g_pt_prev)) { pt_close(); return -1; }
+    g_pt_prev = calloc(n + 1, sizeof *g_pt_prev);
+    if (!g_pt || !g_pt_slot || !g_pt_prev) { pt_close(); return -1; }
     if (n && pread(g_pt_ix, g_pt, n * sizeof *g_pt, sizeof h) != (ssize_t)(n * sizeof *g_pt)) goto none;
     for (; ok < n && g_pt[ok].check == pt_check(&g_pt[ok]) && g_pt[ok].off <= (uint64_t)bs.st_size && g_pt[ok].len <= (uint64_t)bs.st_size - g_pt[ok].off; ok++) {   // (up to the first record a stop cut short)
         uint32_t *s = pt_find(g_pt[ok].id);
-        if (more) pt_replaces(ok, *s);
-        *s = ok + 1;
+        pt_replaces(ok, *s); *s = ok + 1;
         if (g_pt[ok].off + g_pt[ok].len > g_pt_end) g_pt_end = g_pt[ok].off + g_pt[ok].len;
     }
     if (more && ok < n && vka_cache_io(ftruncate(g_pt_ix, (off_t)(sizeof h + ok * sizeof *g_pt)))) goto none;
@@ -397,16 +396,19 @@ int parts_load(pstate *P, const vka_gkey *k, gpl_parts *G, int frame) {
     if (n) la_start();
     uint64_t t0 = now_ns();
     if (frame) { if (t0 - window > PT_WINDOW_NS) { window = t0; spent = 0; } if (spent > (uint64_t)VKA_ENV("DM_VK_PARTS_FRAME_MS", 8) * 1000000) { atomic_fetch_add(&g_late[LATE_TIME], 1); return 0; } }
-    int ok = 0, bad = 0;
-    for (int i = 0; i < 2; i++) if (r[i]) {
-        if ((t_part_pc[i] = pt_cache(r[i]))) t_part_raw[i] = r[i]->raw;
-        else bad = 1;
-    }
-    if (!(frame && bad)) { VkPipeline part[2]; uint32_t np = 0; ok = gpl_shader_parts(P, G, part, &np, PART_CACHED); }
-    for (int i = 0; i < 2; i++) {
-        if (t_part_pc[i]) vk.vkDestroyPipelineCache(V.dev, t_part_pc[i], NULL);
-        t_part_pc[i] = VK_NULL_HANDLE; t_part_raw[i] = 0;
-    }
+    int ok = 0, bad = 0; const ptrec *at[2] = {r[0], r[1]};
+    do {   // the newest bytes, then those other settings made: a start right after one was switched back has the older ones before the next pass names them again
+        for (int i = 0; i < 2; i++) if (at[i]) {
+            if ((t_part_pc[i] = pt_cache(at[i]))) t_part_raw[i] = at[i]->raw;
+            else bad = 1;
+        }
+        if (!(frame && bad)) { VkPipeline part[2]; uint32_t np = 0; ok = gpl_shader_parts(P, G, part, &np, PART_CACHED); }
+        for (int i = 0; i < 2; i++) {
+            if (t_part_pc[i]) vk.vkDestroyPipelineCache(V.dev, t_part_pc[i], NULL);
+            t_part_pc[i] = VK_NULL_HANDLE; t_part_raw[i] = 0;
+            uint32_t b = at[i] && !(gpl_made(G) >> i & 1) ? pt_before((uint32_t)(at[i] - g_pt) + 1) : 0; at[i] = b ? &g_pt[b - 1] : NULL;
+        }
+    } while (!ok && !bad && (at[0] || at[1]));
     // An older store may have only the matching pixel part for a program with more stages.
     int pixel = !ok && !bad && !r[0] && r[1] && (P->sh[2] || P->sh[3] || P->sh[4]) && (gpl_made(G) & 2);
     atomic_fetch_add(ok || pixel ? &g_pt_loads : bad ? &g_pt_bad : &g_pt_other, 1);

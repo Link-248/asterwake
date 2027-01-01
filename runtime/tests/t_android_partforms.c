@@ -76,7 +76,7 @@ typedef struct { vka_shader *sh[VKA_NSTAGE]; vka_layout pre_lay, fs_lay; uint8_t
 typedef struct { uint64_t mod_id[4]; uint32_t stage[4], pin[4]; uint8_t gl[4]; uint64_t layout, rp; uint8_t patch_cp, clip; } prekey;
 typedef struct { uint64_t mod_id, afunc; } fskey;
 typedef struct { uint64_t module; } stage_info;
-typedef struct { uint64_t word[2]; struct { prekey pre; fskey fs; } key; stage_info *fs, own; } gpl_parts;
+typedef struct { uint64_t word[2]; struct { prekey pre; fskey fs; } key; stage_info *fs, own; int made; } gpl_parts;
 typedef struct { uint32_t type; void *next; VkShaderModule module; VkPipelineCache cache; uint64_t textures; uint32_t set, first; uint32_t *made; } vka_part_twin;
 enum { VKA_PART_TWIN = 0x41574332 };
 typedef int VkStructureType;
@@ -120,7 +120,7 @@ static int plat_maps_count(int *max) { (void)max; return 0; }
 #define pre_layout_on() 1
 #define pc_open() ((void)0)
 #define gpl_on() 1
-#define gpl_made(g) ((void)(g), 0)
+#define gpl_made(g) ((g)->made)
 #define vka_init() 1
 #define pstate_free(p) free(p)
 #define vka_shader_module_id(m) (m)
@@ -185,10 +185,10 @@ static void parts_kept(uint64_t raw);
 static int gpl_shader_parts(pstate *p, gpl_parts *g, VkPipeline *part, uint32_t *n, int mode) {
     (void)p; (void)n;
     if (mode == PART_CACHED) {
-        for (int i = 0; i < 2; i++) if (p->sh[i] ? !t_part_pc[i] || *t_part_pc[i] != g->word[i] : !!t_part_pc[i]) return 0;
         CHECK(started);
-        for (int i = 0; i < 2; i++) if (t_part_pc[i]) parts_kept(t_part_raw[i]);
-        return 1;
+        for (int i = 0; i < 2; i++) if (!p->sh[i]) { CHECK(!t_part_pc[i]); g->made |= 1 << i; }
+            else if (!(g->made >> i & 1) && t_part_pc[i] && *t_part_pc[i] == g->word[i]) { g->made |= 1 << i; parts_kept(t_part_raw[i]); }
+        return g->made == 3;
     }
     CHECK(mode == PART_STORE);
     for (int i = 0; i < 2; i++) if (t_part_pc[i]) {
@@ -567,6 +567,7 @@ static void page_lookups(void) {
         CHECK(!prepare(5) && builds == (i < 2) && play_pages());
         draw(plain);
         CHECK(!prepare(0) && !reads && !builds);
+        if (i) { page_revision = 3 - i % 2; draw(plain); page_revision = 2 + i % 2; }   // a start before the next pass: the other setting's part is found too
     }
     // A compile option of the driver that changes no part throws none away, and its first pass makes none.
     uint32_t parts = g_pt_n;
