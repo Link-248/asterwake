@@ -208,6 +208,9 @@ int main(int argc, char **argv) {
     def test_sparse_read_texels_region(self):
         run_texture("sparse_read")
 
+    def test_many_writers_and_changing_pool_tables(self):
+        run_texture("raw")
+
     def test_counter_replay(self):
         for case in ("stamps", "measured", "depth", "unlogged"):
             with self.subTest(case=case):

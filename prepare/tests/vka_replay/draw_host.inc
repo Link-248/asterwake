@@ -34,6 +34,32 @@ int plat_mem_read(uint64_t addr, void *out, size_t len) { abort(); }
 nvn_compute_tail nvn_prog_compute_tail(const prog_t *p) { abort(); }
 const char *nvn_sparse_buffer_snapshot(uint64_t a, uint64_t *generation) { abort(); }
 void vka_storage_pool(uint64_t a, char *out, size_t n) { abort(); }
-int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) { abort(); }
-uint64_t vka_mem_gen(void) { abort(); }
-uint64_t vka_mem_sink(void) { abort(); }
+static int table_requests;
+int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
+    assert(max > 0);
+    lo[0] = 0xc000; hi[0] = 0xd000; bda[0] = 0xe000;
+    return 1;
+}
+uint64_t vka_mem_gen(void) { return ++table_requests; }
+uint64_t vka_mem_sink(void) { return 0; }
+
+void bind_raw(int first, int fail) {
+    static vka_dstate state;
+    dmsh_vk_entry e = {0};
+    vka_shader shader = {.e=&e};
+    vka_res r[2] = {{.what=VKA_R_GMEM_MAP, .desc=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                    {.what=VKA_R_GMEM_LOG, .desc=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .binding=1}};
+    int log = first == VKA_R_GMEM_LOG ? 0 : 1;
+    if (!log) { vka_res t = r[0]; r[0] = r[1]; r[1] = t; }
+    g_drv_memo = 0; g_w.n = 0; table_requests = 0;
+    assert(stage_write_descriptors(&state, 1, &shader, r, 2, 0, NULL, 0, 0));
+    assert(table_requests == 1 && g_w.n == 2);
+    if (fail) assert(!g_w.bi[0].buffer && !g_w.bi[1].buffer);
+    else {
+        assert(g_w.bi[1-log].buffer == g_gm.s.buf && g_w.bi[log].range == VKA_GML_BYTES);
+        ((uint32_t *)g_w.bi[log].buffer)[0] = 1u << 1;
+    }
+}
+int vka_tbuf_pool_id(int k) { abort(); }
+void vka_tbuf_pool_read(int id) { abort(); }
+int vka_wait_done(uint64_t f, uint64_t timeout_ns) { abort(); }

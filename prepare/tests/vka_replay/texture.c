@@ -162,7 +162,16 @@ uint64_t vka_done(void) { done_queries++; return done; }
 size_t nvn_dirty_block_bytes(void) { return block_size; }
 uint64_t nvn_dirty_now(void) { return generation; }
 int nvn_dirty_since_span(const void *span, const void *p, size_t len, uint64_t stamp) { return nvn_dirty_since(p, len, stamp); }
-int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) { return 0; }
+static int log_buffers, enable_logs;
+int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+    if (!enable_logs) return 0;
+    assert(n == VKA_GML_BYTES);
+    out->ptr = calloc(1, n);
+    assert(out->ptr);
+    out->buf = (VkBuffer)out->ptr;
+    log_buffers++;
+    return 1;
+}
 uint64_t vka_frame(void) { return frame; }
 static unsigned fence_calls;
 uint64_t vka_rp_fence(void) { fence_calls++; return fence; }
@@ -250,6 +259,7 @@ static VkResult format_dense(VkPhysicalDevice pd, VkFormat fmt, VkImageType type
 #include "integer.inc"
 #include "uniforms.inc"
 #include "rotating.inc"
+#include "raw.inc"
 
 int main(int argc, char **argv) {
     assert(argc >= 2);
@@ -259,6 +269,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "storage")) { assert(argc == 3); storage_test(atoi(argv[2])); }
     else if (!strcmp(argv[1], "sparse_policy")) sparse_policy();
     else if (!strcmp(argv[1], "region_order")) region_order();
+    else if (!strcmp(argv[1], "raw")) raw_logs();
     else if (!strcmp(argv[1], "views")) views();
     else if (!strcmp(argv[1], "flush")) flush_test();
     else if (!strcmp(argv[1], "wide")) { assert(argc == 3); wide_test(argv[2]); }

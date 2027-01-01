@@ -39,7 +39,12 @@ static struct {
 } pages;
 
 int nvn_sparse_any(const void *pool, uint64_t a, uint64_t n) { return inspect_views ? view_any(pool, a, n) : pages.im != NULL; }
-uint64_t nvn_sparse_buffer_run(uint64_t a, uint64_t n, uint64_t *physical) { abort(); }
+// Sparse pool pages at 0x40000 to 0x41000, held by the physical page 0x7000.
+uint64_t nvn_sparse_buffer_run(uint64_t a, uint64_t n, uint64_t *physical) {
+    if (a < 0x40000 || a >= 0x41000) return 0;
+    *physical = 0x7000 + (a - 0x40000);
+    return n < 0x41000 - a ? n : 0x41000 - a;
+}
 static uint8_t *region_data;
 static uint64_t region_size, region_gathered;
 static const uint64_t region_address = 0x100000000ull;
