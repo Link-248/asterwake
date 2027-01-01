@@ -295,5 +295,7 @@ int main(int argc, char **argv) {
     }
     return 0;
 }
+int vka_wide_locked;
+unsigned vka_tex_pfb_flags(void) { return 0; }
 int dm_guest_suspended(void) { return 0; }
 void guest_clock_freeze_for(int reason, int on) {}
