@@ -721,7 +721,7 @@ Games read this count as a position in their own command memory and size their h
 - **Cause:** plain `nvnCommandBufferPushDebugGroup` on the older SDK takes its label in x1, like plain Insert. Reading x2 as the label picked up a register the caller did not set for this call. The Android host passed that value to `strnlen`.
 - **Fix:** `plain_marker` in `hle_nvn.c` takes the older label from x1 and supplies domain zero. NVN2 and the older Static and Dynamic forms use w1 for the domain and x2 for the label. `engine_marker` copies through the platform reader, one page at a time. It records only a complete string within the method limit. Pop needs no label.
 - **Found on:** [Fire Emblem: Three Houses](../../titles/010055D009F78000/README.md).
-- **Check:** `runtime/tests/test_nvn_markers.py` tests both calling conventions, retained text, page boundaries and unreadable labels.
+- **Check:** `runtime/tests/test_nvn_commands.py` tests both calling conventions, retained text, page boundaries and unreadable labels.
 
 ### Newest GPU code version reported by the driver
 
@@ -788,7 +788,7 @@ Games read this count as a position in their own command memory and size their h
 
 On Switch 2, `nvnTextureBuilderGetStorageClass` and `nvnTextureGetStorageClass` use the format, target, flags and saved device mode. A linear target or buffer returns `0x100`. Tiled classes use `0x100` plus the memory kind with kind 6 normalized to zero. Device flag `0x10000` selects `0x300` plus the original tiled kind. Resetting the builder keeps the device mode. An initialized texture keeps its own mode and effective layout. Switch 1 retains the existing zero result.
 
-The lookup assumes normal GA10F kind availability and compression support. Alternate hardware overrides remain unverified. The result can affect a caller's pool choice. Android virtual mappings still ignore this class. The [storage test](../../runtime/tests/test_vka_texture_storage.py) checks mode changes, format families, compression and linear precedence.
+The lookup assumes normal GA10F kind availability and compression support. Alternate hardware overrides remain unverified. The result can affect a caller's pool choice. Android virtual mappings still ignore this class. The [storage test](../../runtime/tests/test_nvn_commands.py) checks mode changes, format families, compression and linear precedence.
 
 ### Texture view comparison and builder offsets
 
