@@ -8,6 +8,21 @@ enum { PT_STAGE_LIMIT = 4096 };
 // A job keeps a pointer into the immutable recipe list or the masks of one inferred form, never a whole graphics key.
 static uint32_t pt_first_start = 1;   // smallest usable pad_start_of in the library
 
+// The pixel shaders of the console's 2D layouts: layout-shaders.tsv beside the library (shader_split.py layout_shader), a key a line. The parts pass reads it once, on its own thread
+static uint64_t *g_layout;
+static uint32_t g_layout_n;
+void pt_layouts(void) {
+    const char *lib = vka_shader_lib_path(), *slash = strrchr(lib, '/'); char path[1100], line[32]; uint32_t cap = 0; unsigned long long k;
+    snprintf(path, sizeof path, "%.*s/layout-shaders.tsv", slash ? (int)(slash - lib) : 1, slash ? lib : ".");
+    FILE *f = fopen(path, "r"); g_layout_n = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        if (sscanf(line, "%16llx", &k) != 1) continue;
+        if (g_layout_n == cap) { uint64_t *q = realloc(g_layout, (cap = cap ? 2 * cap : 256) * sizeof *q); if (!q) break; g_layout = q; }
+        uint64_t x = k; vka_shader_same(&x, NULL); g_layout[g_layout_n++] = x;
+    }
+    if (f) fclose(f);
+}
+int pt_layout_key(uint64_t k) { for (uint32_t i = 0; i < g_layout_n; i++) if (g_layout[i] == k) return 1; return 0; }   // ponytail: a walk, 750 keys in the largest of 149 games; sort them if a game has thousands
 // One supported multisample count selects the full module. Some devices offer four samples but not two.
 static uint8_t pt_samples(void) {
     uint32_t counts = V.props.limits.framebufferColorSampleCounts | V.props.limits.framebufferDepthSampleCounts;
@@ -387,5 +402,22 @@ uint32_t pt_any(ptpair **list, uint32_t n) {
     VLOG("shader parts before play: parts that fit every partner: %u vertex and %u pixel shaders, first descriptor start %u, %u pairs named", nvs, nfs, start * VKA_PAD_UNITS, m);
     free(vs); free(fs); free(listed); *list = p;
     return o;
+}
+// The pairs the game's files name, or where they name none every pair that fits; UINT32_MAX = out of memory
+uint32_t pt_pairs(ptpair **out) {
+    const char *lib = vka_shader_lib_path(), *slash = strrchr(lib, '/'); char path[1100], line[96]; uint32_t n = 0, cap = 0; ptpair *p = NULL;
+    snprintf(path, sizeof path, "%.*s/source-programs.tsv", slash ? (int)(slash - lib) : 1, slash ? lib : ".");
+    FILE *f = fopen(path, "r");
+    while (f && fgets(line, sizeof line, f)) {
+        unsigned long long vs, fs; unsigned files;
+        if (sscanf(line, "%16llx %16llx %u", &vs, &fs, &files) != 3 || !vs || !fs) continue;
+        if (n == cap) { ptpair *q = realloc(p, (cap = cap ? 2 * cap : 1024) * sizeof *p); if (!q) { free(p); fclose(f); return UINT32_MAX; } p = q; }
+        uint64_t v = vs, x = fs; vka_shader_same(&v, NULL); vka_shader_same(&x, NULL);
+        p[n++] = (ptpair){.vs = v, .fs = x};
+    }
+    if (f) fclose(f);
+    if (vka_free_parts) n = pt_any(&p, n);
+    *out = p;
+    return n;
 }
 #endif

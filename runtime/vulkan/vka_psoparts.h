@@ -15,6 +15,7 @@ uint32_t *pt_find(uint64_t id);
 vka_part_options vka_parts_options(void);
 extern uint8_t *g_pt_tried;
 int pt_pair(const ptpair *p, vka_shader *sh[VKA_NSTAGE], vka_layout *lay);
+void pt_layouts(void);
 int pt_layout_key(uint64_t k);
 enum { PT_PLAIN, PT_TEXTURE, PT_RECIPE, PT_UINT, PT_MIXED, PT_DUAL, PT_CENTROID, PT_LATE, PT_BOTH, PT_VIN, PT_ALPHA, PT_REASONS };
 typedef struct {
@@ -45,3 +46,4 @@ int pt_stage_list(ptplan *a);
 int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen);
 uint32_t pt_copies(ptplan *a);
 uint32_t pt_any(ptpair **list, uint32_t n);
+uint32_t pt_pairs(ptpair **out);
