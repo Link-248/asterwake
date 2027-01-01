@@ -19,7 +19,8 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned g_freed, g_taken, g_missed;   // slots changed, and libraries that could not be
 static void *(*g_new)(size_t), *(*g_new_nt)(size_t, const void *);
 
-static void *big(size_t n, int zero) { return n >= VKBA_MIN && atomic_load_explicit(&g_on, memory_order_relaxed) ? vkba_alloc(&g_ba, n, zero) : NULL; }
+// acquire: a thread that gets a block here also sees every release pointer changed before g_on was set
+static void *big(size_t n, int zero) { return n >= VKBA_MIN && atomic_load_explicit(&g_on, memory_order_acquire) ? vkba_alloc(&g_ba, n, zero) : NULL; }
 static void dh_free(void *p) {
     if (!vkba_has(&g_ba, p)) free(p);
     else if (!vkba_free(&g_ba, p)) { VRED("driver heap: free of %p, which is no live block", p); abort(); }   // (as the system's allocator ends it)
@@ -81,7 +82,7 @@ static int free_cb(struct kg_info *in, size_t sz, void *u) {
     for (int i = 0; i < in->phnum; i++) {
         const struct kg_phdr *h = &in->phdr[i];
         if (h->type != 1 || !(h->flags & 2)) continue;   // PT_LOAD, writable
-        uintptr_t at = (in->addr + h->vaddr + 7) & ~(uintptr_t)7, end = (in->addr + h->vaddr + h->filesz) & ~(uintptr_t)7;
+        uintptr_t at = (in->addr + h->vaddr + 7) & ~(uintptr_t)7, end = (in->addr + h->vaddr + h->memsz) & ~(uintptr_t)7;   // (with .bss: a table of functions filled at the library's start)
         for (uintptr_t next; at < end; at = next) {
             next = (at & ~(pg - 1)) + pg; if (next > end) next = end;
             int hit = 0, ro;

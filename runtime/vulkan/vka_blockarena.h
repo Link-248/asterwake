@@ -98,7 +98,7 @@ static inline unsigned vkba_swap(uintptr_t *at, size_t bytes, void *const *from,
     unsigned done = 0;
     for (uintptr_t *w = at, *end = at + bytes / sizeof *w; w < end; w++) {
         uintptr_t v = __atomic_load_n(w, __ATOMIC_RELAXED);
-        if (v) for (int i = 0; i < n; i++) if (v == (uintptr_t)from[i]) { __atomic_store_n(w, (uintptr_t)to[i], __ATOMIC_RELEASE); done++; break; }
+        if (v) for (int i = 0; i < n; i++) if (v == (uintptr_t)from[i]) { done += __atomic_compare_exchange_n(w, &v, (uintptr_t)to[i], 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED); break; }   // (live data: never over a newer value)
     }
     return done;
 }
