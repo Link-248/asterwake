@@ -1,25 +1,13 @@
-"""Run the native source-program preparation worker with deterministic memory and GPU responses."""
-from pathlib import Path
-import os
-import subprocess
-import tempfile
-import unittest
-from tools.parts import whole
-
-REPO = Path(__file__).resolve().parents[2]
-
-
-class SourceProgress(unittest.TestCase):
-    def test_checked_usable_memory_and_completion(self):
-        source = whole(REPO / 'runtime/vulkan/vka_pso.c')
-        worker = source[source.index('static _Atomic int g_source_progress'):source.index('static void pw_source_start(void)')]
-        harness = r'''#include <assert.h>
-#include <stdatomic.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-
-#define pthread_setname_np(...) ((void)0)
+#define mallopt(...) (abort(), 0)
+#include "fixture.h"
+#include "vka_pso_parts.h"
+#include <sys/resource.h>
+#undef VKA_ENV
+#undef VLOG
+#undef VLOGQ
+#undef LOG_ON
+#define gettid() 1
+#define mem_avail_mb() test_available()
 #define vka_fp_host(...) ((void)0)
 #define pc_open() ((void)0)
 #define setpriority(...) ((void)0)
@@ -29,14 +17,15 @@ class SourceProgress(unittest.TestCase):
 #define VLOGQ(g, ...) VLOG(__VA_ARGS__)
 #define LOG_ON(g) 1
 static int limit = 8192, remaining, calls, at[128];
-static char message[256];
+static char message[2048];
 int nxhost_source_progress(void);
-static uint64_t mem_avail_mb(void) { return remaining-- > 0 ? 4096 : 1024; }
-static int vka_prepare_source_pair(uint64_t v, uint64_t f) {
+static uint64_t test_available(void) { return remaining-- > 0 ? 4096 : 1024; }
+int vka_prepare_source_pair(uint64_t v, uint64_t f) {
     at[calls++] = nxhost_source_progress();
     return v == 1 && f == 2;
 }
-''' + worker + r'''
+#include "vka_psohold.c"
+
 static void check(const char *plan, int room, int status, const char *summary) {
     FILE *f = tmpfile(); assert(f);
     fputs(plan, f); rewind(f);
@@ -58,13 +47,3 @@ int main(void) {
     limit = 1;
     check("1 2 1\n2 1 1\n", 1, 100, "1/1 archive stage pairs checked, 1 usable");
 }
-'''
-        with tempfile.TemporaryDirectory() as d:
-            src, binary = Path(d) / 'worker.c', Path(d) / 'worker'
-            src.write_text(harness)
-            subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', str(src), '-o', str(binary)], check=True)
-            subprocess.run([str(binary)], check=True)
-
-
-if __name__ == '__main__':
-    unittest.main()

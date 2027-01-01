@@ -27,8 +27,6 @@ runtime/tests/test_android_cache_loss.py
 runtime/tests/test_android_join.py
 runtime/tests/test_android_mlfg.py
 runtime/tests/test_android_motion_async.py
-runtime/tests/test_android_pack_starters.py
-runtime/tests/test_android_source_progress.py
 runtime/tests/test_auto_defaults.py
 runtime/tests/test_dmsh_value_stores.py
 runtime/tests/test_guest_alloc.py
@@ -46,7 +44,6 @@ runtime/tests/test_vka_gmem_kept.py
 runtime/tests/test_vka_joins.py
 runtime/tests/test_vka_kept_pipeline.py
 runtime/tests/test_vka_memu.py
-runtime/tests/test_vka_opt_calm.py
 runtime/tests/test_vka_partslive.py
 runtime/tests/test_vka_pool_release.py
 runtime/tests/test_vka_pre_exposure.py

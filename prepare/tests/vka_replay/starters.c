@@ -1,50 +1,15 @@
-"""Check real native pack/local recipe merging and promotion using small compute records."""
-from pathlib import Path
-import subprocess
-import tempfile
-import unittest
-from tools.parts import take, whole
-INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
-
-VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
-
-
-class PackStarter(unittest.TestCase):
-    def test_real_load_observe_save(self):
-        native = whole(VK / 'vka_pso.c')
-        fixture = r'''
-#include "vulkan/vka_pwlist.h"
-#include "vulkan/vka_pwpriority.h"
-#include "vulkan/vka_cachefile.h"
+#include "fixture.h"
+#include "vka_pso_parts.h"
+#define gettid() 1
 _Atomic int vka_cache_full;
-#include <assert.h>
-#include <stdatomic.h>
-#include <pthread.h>
-#include <dirent.h>
-static int enabled = 1;
-#define VKA_ENV(key, value) (!strcmp(key,"DM_VK_PREWARM_SEED") ? enabled : (value))
-#define VLOG(...) ((void)0)
-#define VLOGQ(g, ...) ((void)0)
-#define LOGQ(g, ...) ((void)0)
-#define LOG_ON(g) 0
-#define VRED(...) ((void)0)
-static char g_pw_path[] = "./vk_pipelines-local.keys", g_pc_path[] = "./vk_pipelines-local.bin", g_pw_shared[] = "./vk_pipelines.keys";
-static const size_t dm_vk_prewarm_seed_len;
-static const unsigned char dm_vk_prewarm_seed[1];
-static const char *dm_module_dir(void) { return "."; }
-// pw_cost_load also feeds the pipeline libraries made ahead (tested in runtime/tests/t_android_libsahead.c): off here
-static struct { int qcom_old, vin_dyn, provoking_last, discard_rect, sample_pos, sample_mask_dyn; } V;
-static int la_on(void) { return 0; }
-static void la_learn(const uint64_t key[5], const void *kb, uint32_t klen, int known) { (void)key; (void)kb; (void)klen; (void)known; }
-// the prewarm pick and whether the pipeline cache was read back (vka_pso.c's pw_pick_on and g_pc_persisted): the pick changes only the cost file, not the lists checked here
-static int g_pc_persisted;
-static int pw_pick_on(void) { return VKA_ENV("DM_VK_PREWARM_PICK", 1) != 0; }
-'''
-        fixture += take('runtime/vulkan/vka_pso.c', 'g_pw_mu g_pw_buf g_pw_len g_pw_n g_pw_dirty g_pw_build_hash g_pw_cost_path g_pw_cost_dirty g_pw_set g_pw_setcap g_pw_load g_pw_load_len g_pw_load_n')
-        fixture += take('runtime/vulkan/vka_pso.c', 'pw_size pw_slot pw_set_add pw_observe')
-        fixture += take('runtime/vulkan/vka_pso.c', 'pw_cost_read pw_cost_load pw_append')
-        fixture += take('runtime/vulkan/vka_pso.c', 'pw_take pw_pack_seed game_list_next guesses_drop pw_load pw_save')
-        fixture += r'''
+char g_pw_path[1100] = "./vk_pipelines-local.keys", g_pc_path[1024] = "./vk_pipelines-local.bin", g_pw_shared[1100] = "./vk_pipelines.keys";
+int g_pc_persisted;
+#define dm_module_dir() "."
+#define vka_mem_total() 8192
+#define la_on() 0
+#define la_learn(...) ((void)0)
+#include "vka_prewarm.c"
+
 static const uint64_t local[] = {7, 4}, pack[] = {3, 4, 5}, other[] = {9, 7}, decoy[] = {11};
 static void list(const char *path, const uint64_t *keys, size_t n, int wrong) {
     FILE *f = fopen(path, "wb"); assert(f);
@@ -79,7 +44,7 @@ int main(int argc, char **argv) {
     if (mode == 4 || mode == 7) { list("vk_pipelines-other.keys", other, 2, 0); list("vk_pipelines-other.keys.tmp", decoy, 1, 0); }   // (its 9 made ahead, not saved; a .tmp not read)
     if (mode == 4 || mode == 7) { costs("vk_pipelines-local.bin.priority", 7, 1, 4, 20); costs("vk_pipelines-other.bin.priority", 7, 17, 4, 5); }
     if (mode != 0) list(g_pw_path, local, 2, 0);
-    if (mode == 2) enabled = 0;
+    if (mode == 2) set_number("DM_VK_PREWARM_SEED", 0);
     list("vk_prewarm.keys", pack, 3, mode == 3);
     pw_load();
     if (mode == 2 || mode == 3) { assert(g_pw_load_n == 2); return 0; }
@@ -103,13 +68,3 @@ int main(int argc, char **argv) {
     assert(!munmap((void *)bytes, len));
     return 0;
 }
-'''
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            exe = root / 'pw'
-            subprocess.run(['cc', '-std=gnu11', *INCLUDES, '-I', VK, '-x', 'c', '-', '-pthread', '-o', exe],
-                           input=fixture, text=True, check=True)
-            for case in range(8):
-                folder = root / str(case)
-                folder.mkdir()
-                subprocess.run([exe, str(case)], cwd=folder, check=True)
