@@ -169,7 +169,7 @@ DM_MEM_COOL_MB	developer	Memory			text			both
 DM_MEM_FILEBACK	advanced	Memory	RAM saver		toggle			game		Game settings > RAM saver					
 DM_MEM_FILEBACK_FRESH	developer	Memory			text			both							
 DM_MEM_FILEBACK_KEEP_MB	developer	Memory			text			both							
-DM_MEM_FILEBACK_KINDS	advanced	Memory	Textures in storage	Storage is nearly full, or you want fewer writes to it (Off keeps texture pools in RAM)	choice	Off=shader;On=shader,texture	On with RAM saver or 12 GB or less: shader code and large texture pools in a file; Off on 16 GB without RAM saver (since 2026-12-11)	both	Each area load writes the textures it streams to storage.						
+DM_MEM_FILEBACK_KINDS	advanced	Memory	Textures in storage	Storage is nearly full, or you want fewer writes to it (Off keeps texture pools in RAM)	choice	Off=shader;On=shader,texture	On with RAM saver: shader code and large texture pools in a file; Off without it	both	Each area load writes the textures it streams to storage.						
 DM_MEM_FILEBACK_MB	developer	Memory			text			both							
 DM_MEM_KEEP	developer	Memory			text			both							
 DM_MEM_KEEP_FLOOR_MB	developer	Memory			text			both							

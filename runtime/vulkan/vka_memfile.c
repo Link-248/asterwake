@@ -3,7 +3,7 @@
 #include "vka_mem_parts.h"
 // ---------- File-backed pools (DM_MEM_FILEBACK; vka_fileback.h) ----------
 // From Anka Native (EddizEge's MIT fork, v0.2.2; NOTICE.md). DM_MEM_FILEBACK (read once; default 1, every game; 0 turns it off): a memory pool of the kinds
-// DM_MEM_FILEBACK_KINDS names (default "shader,texture" with RAM saver or on a device of 12 GB or less, "shader" otherwise since 2026-12-11: Ocarina of Time's 14-minute route wrote 46 GB to flash, 0.6 GB
+// DM_MEM_FILEBACK_KINDS names (default "shader,texture" with RAM saver, "shader" otherwise; 16 GB since 2026-12-11, smaller devices since 2026-12-31: Ocarina of Time's 14-minute route wrote 46 GB to flash, 0.6 GB
 // with texture pools in RAM, and its worst frame fell from 90 to 67 ms on 16 GB; "shader" = shader code only, the launcher's Advanced › Textures in storage Off) becomes, at
 // nvnMemoryPoolInitialize (hle_nvn.c, after mtl_pool_add), a MAP_SHARED mapping of an unlinked sparse file in TMPDIR (the app's cache folder) instead of private anonymous
 // memory, by the swap the placements use: the range read-only (writers wait in the fault hook and the pre-write hook), the pages that hold data copied into the file's
@@ -105,9 +105,11 @@ static vkfb_notes g_fb_notes;   // under g_fbmu
 int g_fb_fd = -2, g_fb_pm = -2, g_fb_err;
 static uint64_t g_fb_next;
 static struct { uint64_t pools, moved, kept, back, cut, fails, back_fails, gone; int64_t wb0; } g_fbs;   // kept: of moved, bytes left in memory at the move (fb_keep)
+static int g_fb_follow;   // the texture kind follows RAM saver (nothing else was asked for)
 static int fb_kinds(void) {   // bit 1 shader, bit 2 texture; 0 off
     static int v = -1;
-    if (v >= 0) return v;
+    const char *rs = getenv("DM_VK_RAM_SAVER"); int saver = rs && atoi(rs) > 0;
+    if (v >= 0) return g_fb_follow && saver ? v | 2 : v;   // (RAM saver came on by itself, DM_VK_RAM_SAVER_AUTO: the pools made from then on go to the file)
     const char *e = getenv("DM_MEM_FILEBACK"), *k = getenv("DM_MEM_FILEBACK_KINDS");
     int on = e && *e ? atoi(e) > 0 : 1; v = 0;   // (default on: both kinds)
     // pagemap and mincore count kernel pages. A fixed move of part of one could also replace neighbouring guest bytes.
@@ -115,14 +117,24 @@ static int fb_kinds(void) {   // bit 1 shader, bit 2 texture; 0 off
         VLOG("file-backed pools: need %d-byte host pages, keeping pools in memory", VKFB_PG);
         return 0;
     }
-    const char *rs = getenv("DM_VK_RAM_SAVER");   // (the texture kind by default with RAM saver or on 12 GB or less; 16 GB keeps texture pools in RAM, since 2026-12-11)
-    uint64_t mt = vka_mem_total(); int small = !mt || mt <= (13ull << 30);
-    if (on) { const char *ks = k && *k ? k : (rs && atoi(rs) > 0) || small ? "shader,texture" : "shader"; v = (strstr(ks, "shader") ? 1 : 0) | (strstr(ks, "texture") ? 2 : 0);
+    g_fb_follow = on && !(k && *k);   // (the texture kind with RAM saver only: a game that streams into these pools wrote 130 to 300 GB an hour to flash)
+    if (on) { const char *ks = k && *k ? k : saver ? "shader,texture" : "shader"; v = (strstr(ks, "shader") ? 1 : 0) | (strstr(ks, "texture") ? 2 : 0);
               if ((v & 1) && !nvn_shader_pools_deferred()) { v &= ~1; VLOG("file-backed pools: shader kind off: DM_VK_PLACE_SHADER_POOLS=1 places shader-code pools for their address"); }
               if (v) VLOGQ(mem, "file-backed pools (DM_MEM_FILEBACK): %s%s%s (DM_MEM_FILEBACK_KINDS=%s), an unlinked file in %s", v & 1 ? "shader-code pools" : "", v == 3 ? " and " : "",
                    v & 2 ? "texture pools (large: flash writes at every area load)" : "", ks, getenv("TMPDIR") ? getenv("TMPDIR") : "(no TMPDIR: off)");
               if (!v && !strstr(ks, "shader") && !strstr(ks, "texture")) VRED("DM_MEM_FILEBACK_KINDS=%s names no kind (shader, texture): file-backed pools stay off", ks); }
     return v;
+}
+// A large texture pool on a device of 8 GB or less that would leave under 2 GiB available in memory, nothing chosen for RAM saver: it comes on now and the pool goes to
+// the file. At 350 MiB (vklr_auto) the pool would long be in memory
+static int fb_saver(uint64_t size) {
+    const char *rs = getenv("DM_VK_RAM_SAVER");
+    if (!g_fb_follow || (rs && *rs) || VKA_ENV("DM_VK_RAM_SAVER_AUTO", 1) <= 0 || !vktl_8gb(vka_mem_total())) return 0;
+    int64_t avail = rk_avail_mb();
+    if (vkrk_keep_at_move(avail, size, 2048) || setenv("DM_VK_RAM_SAVER", "1", 1)) return 0;
+    atomic_fetch_add(&vka_env_gen, 1);
+    VLOGQ(mem, "RAM saver: on by itself for the rest of this run, a texture pool of %.0f MiB with MemAvailable %lld MiB (DM_VK_RAM_SAVER_AUTO)", size / 1048576.0, (long long)avail);
+    return 1;
 }
 static int64_t proc_write_bytes(void) {   // /proc/self/io write_bytes, -1 unknown
     FILE *f = fopen("/proc/self/io", "re"); if (!f) return -1;
@@ -172,8 +184,8 @@ static int fb_keep(uint64_t size, int64_t *avail_out) {
     return vkrk_keep_at_move(avail, size, mb);
 }
 void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_nvn.c nvnMemoryPoolInitialize, after mtl_pool_add; kind 1 shader code, 2 other
-    int k = fb_kinds(); if (!(k & kind) || !size) return;
-    if (kind == 2) { static int64_t mb = -1; if (mb < 0) { const char *e = getenv("DM_MEM_FILEBACK_MB"); mb = e && *e ? atoll(e) : 64; } if (size < (uint64_t)mb << 20) return; }
+    int k = fb_kinds(); if (!size || (!(k & kind) && kind != 2)) return;
+    if (kind == 2) { static int64_t mb = -1; if (mb < 0) { const char *e = getenv("DM_MEM_FILEBACK_MB"); mb = e && *e ? atoll(e) : 64; } if (size < (uint64_t)mb << 20 || (!(k & 2) && !fb_saver(size))) return; }
     uintptr_t lo = (uintptr_t)mem, hi = lo + size; const char *what = kind == 1 ? "shader code" : "texture";
     if ((lo | size) & (VKFB_PG - 1)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOGQ(mem, "file-backed pools: pool %#lx+%#llx is not page aligned: stays anonymous", (unsigned long)lo, (unsigned long long)size); return; }
     uint64_t t0 = mono_ns();
