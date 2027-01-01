@@ -1050,6 +1050,13 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Fix.** The recorder marks each part that moves images and passes that flag to the encoder with the command buffer. Device loss or failure to end or submit a part carrying moves stops GPU work. The encoder discards later parts, presentation stops and the completion thread drains CPU effects in order. Other split part errors are logged and replay continues. For other failed commits, `vka_fence_recover` queues the original wait and signal without a command buffer, so effects follow earlier work. Failure of that empty submission still stops GPU work. Dry capture and a missing device keep their CPU path.
 - **Check.** `test_vka_completion.py` injects end and submit errors in split and final parts and checks later recording, presentation, CPU effects and empty submission recovery. `test_vk_loss_retirement.py` checks ordered retirement after device loss.
 
+### Texture transfers across parts of a placed pool
+
+- **Symptom:** textures are missing after a buffer to texture copy, or a readback leaves the old bytes. Replay reports a range outside placed guest RAM even though both parts of the pool are placed.
+- **Cause:** an ordinary NVN buffer is contiguous in the guest. Placing a pool in parts can give adjacent bytes different Vulkan buffers. A single buffer lookup failed and the split transfer path accepted only virtual pool mappings.
+- **Fix:** after a failed whole buffer lookup, `bt_runs` in `vka_copy.c` resolves each placed segment. `bt_move` gathers the active rows into GPU scratch for an upload or scatters them for a readback, recording each written range. A gap rejects the entire transfer. Ordinary buffers work with sparse copies off. The first split logs `texture copy across` with the segment and byte counts.
+- **Check:** `test_vka_copy_indirect.py` transfers a row across two different buffers in both directions and checks the bytes, barriers and destination ranges. It also checks a gap in the row with no partial transfer.
+
 ### Sparse buffer and texture copies
 
 - **Symptom:** a buffer to texture upload or a texture readback reports that a mapped virtual buffer is outside placed guest RAM.

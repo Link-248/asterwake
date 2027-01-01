@@ -92,6 +92,8 @@ static uint64_t ssbo_piece;
 static int g_crumb_lv;
 #define VKA_ENV(name, value) (value)
 #define VLOG(...) ((void)0)
+static int allow_sparse_copies;
+static int nvn_sparse_copies(void) { return allow_sparse_copies; }
 static uint64_t vka_frame(void) { return 0; }
 static void late_use(uint64_t a, uint64_t n) { (void)a; (void)n; }
 static void ssbo_unplaced(uint64_t a, uint64_t n, int mapped) { errors++; }
@@ -206,6 +208,7 @@ static uint64_t write_dst;
         code += "#define __builtin_thread_pointer() ((void *)pthread_self())\nstatic _Atomic(void *) g_rlc_tp; static _Atomic uint64_t g_lk_walk; static int lookup_keep(void) { return 1; }\n"   # the main thread records and keeps what it found
         code += "uint64_t nvn_sparse_gen(void) { return atomic_load(&g_vp_gen); }\n"
         code += take('runtime/vulkan/vka_mem.c', 'vka_buffer_run')
+        code += take('runtime/vulkan/vka_exec.c', 'bt_run bt_runs')
         code += function((GFX / 'vulkan/vka.h').read_text(), "static inline int vka_indirect_range(")
         code += "typedef struct { uint64_t ibuf; int count, itype; } p_draw_idx;\n"
         code += take('runtime/vulkan/vka_draw.c', 'index_range')
@@ -264,6 +267,15 @@ int main(void) {
     vpte *pt[] = {NULL};
     struct vpool v = {.base=reservation, .len=sizeof reservation, .size=sizeof reservation, .pt=pt};
     struct vpool *pool = &v; g_vp = &pool; g_nvp = 1;
+    // A single ordinary address range spans two placed buffers with different offsets.
+    sg[0] = (seg_view){src, src + 0x1000, 1, 0x100};
+    sg[1] = (seg_view){src + 0x1000, src + 0x2000, 2, 0x400};
+    bt_run first, *split = NULL;
+    assert(!vka_addr(src + 0xff0, 48, NULL, NULL, NULL));
+    assert(bt_runs(src + 0xff0, 48, &first, &split) && split);
+    assert(first.buf == 1 && first.off == 0x10f0 && first.end == 16);
+    assert(split[1].buf == 2 && split[1].off == 0x400 && split[1].start == 16 && split[1].end == 48);
+    free(split); split = NULL;
     sg[0] = (seg_view){src, src + 0x4000, 1, 0}; sg[1] = (seg_view){pa, pa + sizeof phys, 2, 0};
     vpt_set(&v, 0, 0x2000, phys + 0x1000);
     vpt_set(&v, 0x2000, 0x1000, phys);
@@ -272,6 +284,11 @@ int main(void) {
     assert(!nvn_sparse_buffer_run(va, 0, &p));
     assert(nvn_sparse_buffer_run(va + 0xff0, 0x3000, &p) == 0x1010 && p == pa + 0x1ff0);
     assert(!nvn_sparse_buffer_run(va + 0x3000, 4, &p));
+    assert(!bt_runs(va + 0x1ff0, 48, &first, &split) && !split);
+    allow_sparse_copies = 1;
+    assert(bt_runs(va + 0x1ff0, 48, &first, &split) && split);
+    assert(first.physical == pa + 0x2ff0 && first.end == 16 && split[1].physical == pa && split[1].end == 48);
+    free(split);
     // Only a complete, placed and aligned run can back all indices of a direct draw.
     for (int it = 0; it < 3; it++) {
         size_t width = 1u << it;

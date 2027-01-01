@@ -301,30 +301,45 @@ static struct { int64_t copy_stride, copy_img_stride; } S;
 static int g_copy_slices, g_stat_ops, merges, writes, stores, barriers;
 static unsigned n, packets, moves, errors, opaque;
 static uint64_t physical[2], sizes[2];
-static int fragmented, hole, reading;
-static int nvn_sparse_copies(void) { return 1; }
+static int fragmented, hole, reading, ordinary, mixed, sparse_on=1;
+static uint8_t parts[2][96], scratch[144], pixels[16];
+static int nvn_sparse_copies(void) { return sparse_on; }
 static uint64_t vka_buffer_run(uint64_t a, uint64_t len, VkBuffer *b, VkDeviceSize *o, uint64_t *p) {
     assert(a>=4092 && a<4108);
-    *b=VK_NULL_HANDLE;
+    *b=(VkBuffer)parts[a>=4096];
     *o=a<4096 ? 60 : 80;
-    *p=a<4096 ? 0x1ffc : 0x8000;
+    *p=ordinary || (mixed && a>=4096) ? a : a<4096 ? 0x1ffc : 0x8000;
     if (a>=4096 && hole) return 0;
     return fragmented && a<4096 ? 4 : len;
+}
+static uint64_t vka_addr_run(uint64_t a, uint64_t len, VkBuffer *b, VkDeviceSize *o) {
+    uint64_t p;
+    return ordinary ? vka_buffer_run(a,len,b,o,&p) : 0;
 }
 static void track(uint64_t a, uint64_t len) {
     if(a) { assert(opaque<2); physical[opaque]=a; sizes[opaque++]=len; }
 }
 static VkBufferImageCopy got[130];
-static void regions(unsigned count, const VkBufferImageCopy *r) {
+static void regions(VkBuffer buf, unsigned count, const VkBufferImageCopy *r) {
     assert(count && count <= 64 && n + count <= 130);
+    if (fragmented) {
+        assert(buf==(VkBuffer)scratch && count==1 && r->bufferOffset==128);
+        assert(barriers==!reading && moves==(reading?0:2));
+        if (reading) memcpy(scratch+128,pixels,16);
+        else assert(!memcmp(scratch+128,pixels,16));
+    }
     memcpy(got + n, r, count * sizeof *r);
     packets++; n += count;
 }
-static void move(const VkBufferCopy *c) {
+static void move(VkBuffer src, VkBuffer dst, const VkBufferCopy *c) {
     if(fragmented) {
         assert(moves<2 && c->size==(moves?12:4));
         assert((reading?c->dstOffset:c->srcOffset)==(moves?80:60));
         assert((reading?c->srcOffset:c->dstOffset)==(moves?132:128));
+        assert(barriers==reading);
+        assert((reading?dst:src)==(VkBuffer)parts[moves]);
+        assert((reading?src:dst)==(VkBuffer)scratch);
+        memcpy((uint8_t *)dst+c->dstOffset,(uint8_t *)src+c->srcOffset,c->size);
         moves++; return;
     }
     assert(c->size == image.f.bpb && c->dstOffset == 128 + 4 * moves);
@@ -332,9 +347,9 @@ static void move(const VkBufferCopy *c) {
     moves++;
 }
 static struct { typeof(regions) *regions; typeof(move) *move; } vk = {regions, move};
-#define vkCmdCopyBufferToImage(cb,b,i,l,n,r) regions(n,r)
-#define vkCmdCopyImageToBuffer(cb,i,l,b,n,r) regions(n,r)
-#define vkCmdCopyBuffer(cb,s,d,n,c) move(c)
+#define vkCmdCopyBufferToImage(cb,b,i,l,n,r) regions(b,n,r)
+#define vkCmdCopyImageToBuffer(cb,i,l,b,n,r) regions(b,n,r)
+#define vkCmdCopyBuffer(cb,s,d,n,c) move(s,d,c)
 #define ds_layout(im) 0   // no packed depth-stencil image here
 #define ds_move(...) (assert(0), 0)
 #define vka_tex_get(t,cb) (&image)
@@ -345,7 +360,7 @@ static struct { typeof(regions) *regions; typeof(move) *move; } vk = {regions, m
 #define vka_picture_trace(...) 0
 #define vka_staging_kept(...) NULL
 #define vka_addr(a,len,b,o,p) (*(o)=32,*(b)=VK_NULL_HANDLE,(a)==0)
-#define vka_scratch(size,al,p) (assert((size)==(fragmented?16:12)),(p)->off=128,1)
+#define vka_scratch(size,al,p) (assert((size)==(fragmented?16:12)),(p)->off=128,(p)->buf=(VkBuffer)scratch,1)
 #define vka_tex_gw_opaque(a,len) track(a,len)
 #define vka_img_read(...) ((void)0)
 #define vka_img_written(...) (++writes)
@@ -414,17 +429,26 @@ int main(void) {
     assert(!errors && n==1 && got[0].bufferOffset==60 && !moves);
     assert(opaque==1 && physical[0]==0x1ffc && sizes[0]==16);
     fragmented=1;
-    for(reading=0;reading<2;reading++) {
-        n=moves=opaque=0; copy_bt(&c,!reading);
-        assert(!errors && n==1 && got[0].bufferOffset==128 && moves==2);
+    for(unsigned i=0;i<16;i++) pixels[i]=(uint8_t)(i+1);
+    // A direct NVN buffer can span two Vulkan buffers with sparse copies off or on.
+    for(int mode=0;mode<3;mode++) for(reading=0;reading<2;reading++) {
+        ordinary=mode!=0; sparse_on=mode!=1;
+        memset(scratch,0,sizeof scratch); memset(parts,0,sizeof parts);
+        if (!reading) { memcpy(parts[0]+60,pixels,4); memcpy(parts[1]+80,pixels+4,12); }
+        n=moves=opaque=barriers=0; copy_bt(&c,!reading);
+        assert(!errors && n==1 && barriers==2 && moves==2);
         if(reading) {
-            assert(opaque==2 && physical[0]==0x1ffc && physical[1]==0x8000);
+            assert(opaque==2 && physical[0]==(ordinary?4092:0x1ffc) && physical[1]==(ordinary?4096:0x8000));
             assert(sizes[0]==4 && sizes[1]==12);
+            assert(!memcmp(parts[0]+60,pixels,4) && !memcmp(parts[1]+80,pixels+4,12));
         } else assert(!opaque);
     }
-    n=moves=opaque=0; hole=1;
-    copy_bt(&c,1); copy_bt(&c,0);
-    assert(errors==2 && !n && !moves && !opaque);
+    // A hole in either buffer, a disabled sparse mapping or mixed addressing rejects the span.
+    for(int mode=0;mode<4;mode++) {
+        ordinary=mode==0; hole=mode<2; sparse_on=mode==1 || mode==3; mixed=mode==3;
+        n=moves=opaque=barriers=errors=0; copy_bt(&c,1); copy_bt(&c,0);
+        assert(errors==2 && !n && !moves && !opaque && !barriers);
+    }
     // No direct transfer if a guest stride or the last byte wraps before lookup.
     c.src=0; c.r.height=3;
     fragmented=hole=0;

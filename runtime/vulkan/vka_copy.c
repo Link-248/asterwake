@@ -612,22 +612,22 @@ static void ds_merge(vka_img *im, const VkBufferImageCopy *rg, int n, VkBuffer b
     vk.vkCmdDispatch(g_cb, (w + 7) / 8, (h + 7) / 8, (uint32_t)n);
     vka_dyn_invalidate();   // the draws' last push is no longer bound (vka_draw.c push_same)
 }
-// Sparse copy runs are GPU-only. Resolve the entire span before issuing any transfer.
-// Keep the common contiguous case on the stack. Split copies use the existing packed scratch image.
+// An ordinary pool placed in parts can also need several VkBuffers. Resolve the whole span before moving any bytes.
 typedef struct { VkBuffer buf; VkDeviceSize off; uint64_t physical, start, end; } bt_run;
 static int bt_runs(uint64_t a, uint64_t span, bt_run *first, bt_run **split) {
-    if (!nvn_sparse_copies() || !span || span > UINT64_MAX - a) return 0;
+    if (!span || span > UINT64_MAX - a) return 0;
+    int sparse = nvn_sparse_copies();
     bt_run *list = NULL;
     size_t count = 0, cap = 0;
     for (uint64_t at = 0; at < span;) {
-        bt_run r = {.start = at};
-        uint64_t n = vka_buffer_run(a + at, span - at, &r.buf, &r.off, &r.physical);
-        if (!n || r.physical == a + at) { free(list); return 0; }
+        bt_run r = {.physical = a + at, .start = at};
+        uint64_t n = sparse ? vka_buffer_run(a + at, span - at, &r.buf, &r.off, &r.physical)
+                            : vka_addr_run(a + at, span - at, &r.buf, &r.off);
+        // A single NVN buffer cannot switch between ordinary and virtual addressing.
+        if (!n || (at && (r.physical == a + at) != (first->physical == a))) { free(list); return 0; }
         r.end = at + n;
-        if (!at) {
-            *first = r;
-            if (n == span) return 1;
-        }
+        if (!at) *first = r;
+        if (n == span) return 1;
         if (count == cap) {
             cap = cap ? cap * 2 : 4;
             bt_run *next = realloc(list, cap * sizeof *list);
@@ -637,11 +637,12 @@ static int bt_runs(uint64_t a, uint64_t span, bt_run *first, bt_run **split) {
         list[count++] = r;
         at += n;
     }
+    static int told;
+    if (first->physical == a && !told) { told = 1; VLOG("texture copy across %zu placed segments, %llu bytes", count, (unsigned long long)span); }
     *split = list;
     return 1;
 }
-// Walk the two layouts in order. Skip pitch padding, including gaps across page boundaries.
-// One copy per backing run for tight images, even when a run ends inside a row.
+// Skip pitch padding. Tight images need one copy per run, even for a split inside a row.
 static void bt_move(const bt_run *r, const vka_span *s, int to_tex, size_t wb, size_t rows,
                     size_t row, size_t img, size_t packed, int nz) {
     if (row == wb) {
@@ -660,7 +661,6 @@ static void bt_move(const bt_run *r, const vka_span *s, int to_tex, size_t wb, s
         }
     }
 }
-// Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
 // A copy's Z is relative to its view. Check the whole interval before issuing the first batch.
 static int copy_slices_fit(const vka_img *im, unsigned lv, const view_t *view, int z, int n) {
     // A 3D texture addresses slices through Z within its mip, with a single array layer.
