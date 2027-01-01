@@ -403,7 +403,7 @@ public final class GameEnv {
             if (pair != null) env.add("DM_SPLIT_VOLUME=" + pair.first.getPath());
             env.add("DM_VK_IMPORT_PROGRESS=" + ComputeProgress.file(act, temp, id));   // the import's compute record: the boot hold makes the library's compute pipelines while it is not complete (vka_pso.c hold_compute)
             if (LayerDir.inPack(PrepareOverlay.layerRoot, temp)) env.add("DM_VK_LAYER_DIR=" + PrepareOverlay.layerRoot);
-            if (played(id).openGl && !BuildConfig.NX_MESA_GL.isEmpty()) env.add("DM_GL_LIB=" + MesaGl.lib(act));
+            if (!BuildConfig.NX_MESA_GL.isEmpty()) env.add("DM_GL_LIB=" + MesaGl.lib(act));
             PrepareOverlay.seed(nxOnly, game, pack);
             env.add(0, "NX_BUILD_TAG=" + Prefs.buildTag(act) + " \u00b7 signer " + Prefs.signerId(act));   // nxlaunch.c writes it as the log's first line; the signer says which key signed the APK (Signer)
             // a game of several programs: each program index's RomFS for the indexed MountRom (hle_fs.c DM_ROMFS_PROGRAM_<i>; 0 is the game's, an Edition's "conorig")

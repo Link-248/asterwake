@@ -69,10 +69,10 @@ public final class ReadinessHold {
     }
 
     private void check(String id) throws IOException {
-        if (ThorProfile.needsDriver(act, id) || ThorProfile.staleBundled(act) || MesaGl.missing(act, settings.played(id))) {
+        if (ThorProfile.needsDriver(act, id) || ThorProfile.staleBundled(act) || MesaGl.missing(act)) {
             ui.post(() -> { hud.message(Tx.s(R.string.thor_preparing_driver)); hud.showLog(); });
             ThorProfile.ensureForStart(act, id);
-            MesaGl.ensure(act, settings.played(id));
+            MesaGl.ensure(act);
         }
         Prefs.pinDriver(act, id);
         List<String> genv = new ArrayList<>();

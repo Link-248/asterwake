@@ -759,9 +759,8 @@ public final class GameListProbe {
                 "a finished scan that found no shader: the layer has its inputs, and the game is not called ready");
         write(stamp, "game\t" + tid + "\ninputs\t123456abcdef\ncount\t0\nnone\t1\n");
         check(Pack.libraryProblem(pack.dir, tid) == null && Pack.profileFor(pack.dir, tid).noShaders, "a game that brings its own shaders plays with no library: " + Pack.libraryProblem(pack.dir, tid));
-        check(!Pack.profileFor(pack.dir, tid).openGl, "it draws with Vulkan");
         write(stamp, "game\t" + tid + "\ninputs\t123456abcdef\ncount\t0\nnone\t1\napi\tgl\n");
-        check(Pack.libraryProblem(pack.dir, tid) == null && Pack.profileFor(pack.dir, tid).openGl, "one that draws with OpenGL gets Mesa");
+        check(Pack.libraryProblem(pack.dir, tid) == null && Pack.profileFor(pack.dir, tid).noShaders, "so does one that draws with OpenGL");
         write(stamp, "game\t" + tid + "\ninputs\t123456abcdef\ncount\t3\n");
         Process fresh = new ProcessBuilder(new File(System.getProperty("java.home"), "bin/java").getPath(), "-cp", System.getProperty("java.class.path"),
                 GameListProbe.class.getName(), "registered", Profile.registry.getPath(), nup.getPath(), tid).inheritIO().start();

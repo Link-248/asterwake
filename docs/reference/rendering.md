@@ -1324,6 +1324,13 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Fix:** the host's GL layer (`runtime/vulkan/vka_guestgl.c`) answers the EGL imports and `eglGetProcAddress` (the rest of this section).
 - **Found on:** [Digimon Story Cyber Sleuth: Complete Edition](../../titles/010014E00DB56000/README.md) (SDK 6.4.0, Media.Vision's MVGL engine; one boot).
 
+### OpenGL in a game the preparation takes for an NVN one
+
+- **Symptom:** `[RED] vk: OpenGL: Mesa does not load: dlopen failed: library "libEGL_aw.so" not found`, then the game's own `Break`, or `a game called an OpenGL function Mesa does not have` and a jump to address 0 from `main`.
+- **Cause:** the launcher unpacked Mesa only for a game whose preparation said OpenGL (`split.tsv` `api gl`). A game that asks for EGL without naming `glShaderSource` in `main`, or that has shaders for NVN too, got no display and no functions from `eglGetProcAddress`.
+- **Fix:** `MesaGl.java` unpacks it before the first start of any game, once for each build (14 MB). The host still loads it only at the game's first `eglGetDisplay` or `eglGetProcAddress`.
+- **Open:** not tried in the two games it was reported on; no copy was at hand.
+
 ### Direct GL imports use the same implementations as the loader
 
 - **Found on:** Darkest Dungeon Complete (`01008F1008DA6000`, update v327680, SDK 3.6.0, provisional profile), reported in [issue #228](https://github.com/seedds/nxnative/issues/228).

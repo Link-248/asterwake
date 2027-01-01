@@ -28,7 +28,6 @@ public final class Profile {
     public final int shaderTotal;
     public boolean noShaders;   // the scan found that the game draws with Vulkan or OpenGL and brings its own shaders: no library (split.tsv "none")
     public boolean asksAll;   // the scan finished and found no shader (a container no reader knows): the game starts without a library and the layer builds everything it asks for
-    public boolean openGl;   // it draws with OpenGL (split.tsv "api"): the start unpacks Mesa for it (MesaGl)
     public String search = "";   // the search that found the shaders (split.tsv, versions.h DM_SEARCH_VERSION)
     public String reader = "";   // app commit for omitted files, empty-<reader version> for a complete search that found no shaders
     public int unreadable;   // the files and parts a generated profile's scan could not read and left out (split.tsv, prepare/pack/split_android.py)
@@ -767,7 +766,7 @@ public final class Profile {
         String inputs = "";
         int total = 0, unreadable = 0;
         String reader = "", search = "";
-        boolean none = false, gl = false, asksAll = false;
+        boolean none = false, asksAll = false;
         if (games != null) {
             File stamp = new File(new File(games, id), "split.tsv");
             try {
@@ -779,7 +778,6 @@ public final class Profile {
                 if (id.equalsIgnoreCase(rows.get("game")) && rows.getOrDefault("inputs", "").matches("[0-9a-f]{12}")) {
                     total = Integer.parseInt(rows.getOrDefault("count", "0"));
                     none = total == 0 && "1".equals(rows.get("none"));
-                    gl = none && "gl".equals(rows.get("api"));
                     unreadable = Integer.parseInt(rows.getOrDefault("unreadable", "0"));
                     asksAll = total == 0 && !none && unreadable > 0;   // (split_android.py publish)
                     if (total > 0 || none || asksAll) inputs = rows.get("inputs");
@@ -797,7 +795,6 @@ public final class Profile {
         p.search = search;
         p.noShaders = none;
         p.asksAll = asksAll;
-        p.openGl = gl;
         String[] fps = fpsPlan(id);   // the generic host takes the repo profile's timing plan from the launcher (GameActivity: DM_FPS_PROFILE_*)
         if (fps != null) p.fpsProfileCaps = java.util.Arrays.stream(fps[1].trim().split(" +")).mapToInt(Integer::parseInt).toArray();
         java.util.regex.Matcher main = java.util.regex.Pattern.compile("(?:^| )main=([0-9a-f]{32})").matcher(builds);

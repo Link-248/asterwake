@@ -31,7 +31,7 @@ if (thorExtras && !thorDriverPath) throw new GradleException('The extra Thor dri
 thorExtras.each { kind, v -> if (!file(v[0]).isFile()) throw new GradleException("The requested $kind Thor driver archive is missing.") }
 if (nxLive && (nxPlay || nxApp)) throw new GradleException('nxLive builds the release app: give neither nxPlay nor nxApp')
 // Mesa's OpenGL on Vulkan for the games that draw with OpenGL (platform/android/tools/mesa-gl/build.sh's zip): -PnxMesaGl or NX_MESA_GL, checked against its pinned SHA-256 and stored as
-// assets/gl/mesa-gl.zip; the launcher unpacks it only when such a game starts (MesaGl). Without it the APK starts no OpenGL game
+// assets/gl/mesa-gl.zip; the launcher unpacks it before the first start of a game (MesaGl). Without it the APK starts no OpenGL game
 def mesaGlPath = providers.gradleProperty('nxMesaGl').orElse(providers.environmentVariable('NX_MESA_GL')).getOrNull()
 def mesaGlSha = '6bcf77be9ac0d39ad704f01c5498793c99e62b66c10bdb0188c9e9d2a8b3d3f2'
 if (nxLive && !mesaGlPath) throw new GradleException('Set nxMesaGl or NX_MESA_GL to the zip that platform/android/tools/mesa-gl/build.sh made (ASTERWAKE.md)')
