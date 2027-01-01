@@ -94,7 +94,7 @@ import java.util.regex.Pattern;
  *     each going on is a line in the step's log with the thermal status, the thermal headroom and the battery.</li>
  * <li>One of this app's games runs (ExitWatch.gameRunning, looked at twice a second, so also a game started from elsewhere and one whose process died): the tool is interrupted and
  *     the job waits like the battery pause, reason "play", so the game has the memory; it goes on by itself when the game ends. A sticky restart while a game runs does not
- *     count the ended start toward the step's failure (PackPolicy.killCounts), and a job that waits for a game is restarted like a running one.</li>
+ *     count the ended start toward the step's failure (PackPolicy.killCounts), and the service then ends: Home or the game's end (PrepareLine.carryOn) goes on with the job.</li>
  * <li>Android 15+'s 6 hours per 24 hours for dataSync services (onTimeout): paused like Pause, reason "timeout"; the launcher's Resume, once the app is open, goes on, and so
  *     does ChargingPrepare while the phone charges, with this service only bound.</li>
  * </ul>
@@ -368,6 +368,13 @@ public final class PackService extends Service {
             if (!PackPolicy.killCounts(playing)) {
                 stepLog(j, "a game runs: this end does not count toward the step's failure, and the job waits for the game");
                 j.endedAll();
+                // With memory short Android ends a waiting process and starts it again, over and over while the game loads (8 times in 8 minutes). Home or the game's end goes on with it
+                if (remembered != null) {
+                    j.state("paused", "play", null);
+                    save(j, true);
+                    stopSelf(startId);
+                    return START_NOT_STICKY;
+                }
             }
         }
         if (!go) {

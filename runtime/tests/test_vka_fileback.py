@@ -14,7 +14,7 @@ class FileBack(unittest.TestCase):
     def test_pool_move_requires_matching_host_pages(self):
         """Page queries and fixed replacements both need one kernel page per pool page."""
         src = (VKA / "vka_memfile.c").read_text()
-        a = src.index("static int fb_kinds(")
+        a = src.index("static int g_fb_follow;")
         code = r"""
 #include "vulkan/vka_fbcopy.h"
 #include <assert.h>
@@ -24,15 +24,29 @@ class FileBack(unittest.TestCase):
 static long page;
 #define sysconf(key) (assert((key) == _SC_PAGESIZE), page)
 #define nvn_shader_pools_deferred() 1
-#define vka_mem_total() (16ull << 30)
+static uint64_t ram;
+#define vka_mem_total() ram
+#define vktl_8gb(total) ((total) <= 9ull << 30)
+#define VKA_ENV(name, dflt) (getenv(name) ? atoi(getenv(name)) : (dflt))
+static int64_t left;
+#define rk_avail_mb() left
+#include "vulkan/vka_reskeep.h"
+#include <stdatomic.h>
+static _Atomic unsigned vka_env_gen;
 #define VLOG(...) ((void)0)
 #define VLOGQ(...) ((void)0)
 #define VRED(...) ((void)0)
 """ + src[a:src.index("static int64_t proc_write_bytes(", a)] + r"""
 int main(int argc, char **argv) {
-    page = atol(argv[1]);
+    page = atol(argv[1]); ram = strtoull(argv[3], 0, 0) << 30;
     int kinds = fb_kinds();
-    return kinds != atoi(argv[2]) || fb_kinds() != kinds;
+    if (kinds != atoi(argv[2]) || fb_kinds() != kinds) return 1;
+    // a 640 MiB texture pool: with room it waits; short of it RAM saver comes on at 8 GB, unless the player or a switch chose
+    int may = ram == 8ull << 30 && kinds && !getenv("DM_VK_RAM_SAVER") && !getenv("DM_MEM_FILEBACK_KINDS");
+    left = 2800; if (fb_saver(640ull << 20)) return 2;
+    left = 2217; if (fb_saver(640ull << 20) != may || (may && (fb_kinds() != (kinds | 2) || fb_saver(640ull << 20)))) return 3;
+    setenv("DM_VK_RAM_SAVER", "1", 1);   // on by itself during the run: only an unset choice follows it
+    return fb_kinds() != (kinds && !getenv("DM_MEM_FILEBACK_KINDS") ? kinds | 2 : kinds);
 }
 """
         with tempfile.TemporaryDirectory() as tmp:
@@ -40,12 +54,12 @@ int main(int argc, char **argv) {
             subprocess.run(["cc", "-std=gnu11", "-Werror", *INCLUDES, "-x", "c", "-", "-o", exe],
                            input=code, text=True, check=True)
             for page in (4096, 16384, -1):
-                for settings, kinds in (({}, 1), ({"DM_VK_RAM_SAVER": "1"}, 3),
-                                        ({"DM_MEM_FILEBACK": "1", "DM_MEM_FILEBACK_KINDS": "texture"}, 2),
-                                        ({"DM_MEM_FILEBACK": "0"}, 0)):
-                    with self.subTest(page=page, settings=settings):
+                for settings, kinds, ram in (({}, 1, 16), ({}, 1, 12), ({}, 1, 8), ({"DM_VK_RAM_SAVER": "0"}, 1, 8), ({"DM_VK_RAM_SAVER": "1"}, 3, 8), ({"DM_VK_RAM_SAVER": "2"}, 3, 16),
+                                        ({"DM_MEM_FILEBACK": "1", "DM_MEM_FILEBACK_KINDS": "texture"}, 2, 16), ({"DM_MEM_FILEBACK_KINDS": "shader"}, 1, 8),
+                                        ({"DM_MEM_FILEBACK": "0"}, 0, 8)):
+                    with self.subTest(page=page, settings=settings, ram=ram):
                         expected = kinds if page == 4096 else 0
-                        subprocess.run([exe, str(page), str(expected)], env=settings, check=True, timeout=5)
+                        subprocess.run([exe, str(page), str(expected), str(ram)], env=settings, check=True, timeout=5)
 
     def test_copy_over_split_pools(self):
         hdr = (VKA / "vka_fileback.h").read_text()

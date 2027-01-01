@@ -48,7 +48,7 @@
     X(DM_MEM_FILEBACK,           VKS_AT_USE, restart, mem, "", 0, "0: disable file-backed pools. Storage backing requires 4 KiB host pages.") \
     X(DM_MEM_FILEBACK_FRESH,     VKS_AT_USE, restart, mem, "", 0, "0: the game's memcpy over file-backed pool pages that are not in memory reads their old bytes back from flash first") \
     X(DM_MEM_FILEBACK_KEEP_MB,   VKS_AT_USE, restart, mem, "", 0, "=<MiB>: with DM_MEM_FILEBACK: a pool moved to the file at nvnMemoryPoolInitialize keeps its pages in memory...") \
-    X(DM_MEM_FILEBACK_KINDS,     VKS_AT_USE, env, mem, "", 0, "=shader,texture (default with RAM saver or 12 GB or less), shader (shader code only; default on more RAM without RAM saver): shader = SHADER_CODE pools, texture = large pools that...") \
+    X(DM_MEM_FILEBACK_KINDS,     VKS_AT_USE, env, mem, "", 0, "=shader,texture (default with RAM saver), shader (shader code only; default without RAM saver): shader = SHADER_CODE pools, texture = large pools that...") \
     X(DM_MEM_FILEBACK_MB,        VKS_AT_USE, env, mem, "", 0, "=<MiB>: with DM_MEM_FILEBACK_KINDS holding texture: smaller pools of that kind stay anonymous") \
     X(DM_MEM_KEEP,               VKS_AT_USE, restart, mem, "", 0, "0: no resident keeper: by default one thread, vk-keep, looks every 250 ms at up to 256 MiB of the file-backed...") \
     X(DM_MEM_KEEP_FLOOR_MB,      VKS_AT_USE, restart, mem, "", 0, "=<MiB>: with DM_MEM_KEEP: while MemAvailable (/proc/meminfo, read at most once a second) is under it the...") \
