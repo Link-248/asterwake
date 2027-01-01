@@ -228,6 +228,10 @@ OBS_SEAD_STEP = 42
 # interval on (sead_join()), the gate goes there instead, as OBS_SEAD_JOIN, and the host writes both fields: the parameter is the controller's register, the interval's field / 4
 # (bits 5-12) and the rate's (bits 13-20)
 OBS_SEAD_JOIN = 43
+# A later build of the controller (Tears of the Kingdom's Switch 2 edition v0, main+0x2c1e114) hands the rate on in the sdiv's own register, and its early way out reads that register back
+# from the controller and jumps to the meeting place (sead_join_reg()). The host writes the register as well: the parameter is the controller's register, the fields / 4 (five bits each,
+# from bits 5 and 10) and the rate's register (from bit 15)
+OBS_SEAD_JOIN_REG = 45
 
 SDIV_W, SDIV_M = 0x1AC00C00, 0xFFE0FC00          # sdiv wd, wn, wm
 MOV60 = 0x52800780                               # movz wd, #60
@@ -248,11 +252,21 @@ def _sead_md():
 
 def _sead_regs(ins, which):
     """The x-register numbers (w and x alike) an instruction reads (0) or writes (1)"""
-    out = set()
-    for r in ins.regs_access()[which]:
+    out, acc = set(), ins.regs_access()
+    if ins.mnemonic in ('cmp', 'cmn', 'tst'): acc = (acc[0] + acc[1], [])   # (Capstone gives a comparison's first register as written)
+    for r in acc[which]:
         nm = ins.reg_name(r)
         if nm[0] in 'wx' and nm[1:].isdigit(): out.add(int(nm[1:]))
     return out
+
+
+def _sead_dead(w, k, n, md):
+    """Whether word k on writes register n before anything reads it, within four straight-line instructions"""
+    for ins in (next(md.disasm(struct.pack('<I', u), 0), None) for u in w[k:k + 4]):
+        if ins is None or n in _sead_regs(ins, 0): return False
+        if n in _sead_regs(ins, 1): return True
+        if any(ins.group(g) for g in (1, 2, 3, 7)): return False
+    return False
 
 
 def sead_site(w, i, md=None):
@@ -285,7 +299,9 @@ def sead_site(w, i, md=None):
         if not dead and n in wr: dead = True
         if d in wr and not stored: return None
         if stored and dead: return n, m, base
-        if any(ins.group(g) for g in (1, 2, 3, 7)): return None   # a jump, a call or a return: the window ends
+        if any(ins.group(g) for g in (1, 2, 3, 7)):   # a jump, a call or a return: the window ends
+            t = _cond_target(u, k)   # but a branch on the rate (below the lowest the controller reports) may have the dividend written anew on both its ways
+            return (n, m, base) if stored and t is not None and 0 <= t < len(w) and _sead_dead(w, k + 1, n, md) and _sead_dead(w, t, n, md) else None
     return None
 
 
@@ -352,6 +368,50 @@ def sead_join(img, text_end, off, regs):
         back = next((q for q in range(b, min(b + 8, len(w))) if w[q] & 0xFC000000 == 0x14000000), None)
         if not i < b <= t and (back is None or not i < back + ((w[back] & 0x3ffffff ^ 0x2000000) - 0x2000000) <= t): return None
     return (lo + t) * 4, c | field << 5 | rate << 13
+
+
+def sead_join_reg(img, text_end, off, regs):
+    """(offset, OBS_SEAD_JOIN_REG's parameter) where the paths of the controller around the sdiv at off meet with the rate in the sdiv's register, or None: the target of the jump after the
+    early way out's load of that register from the rate's field. Every way from the sdiv leads there and leaves the controller's register and the rate's alone, and the interval is read
+    back from the controller before anything writes either"""
+    import bisect
+    n, m, c = regs
+    try: fns = fde_ranges(img)
+    except (AssertionError, ValueError, struct.error, IndexError): return None
+    j = bisect.bisect_right([s for s, _ in fns], off) - 1
+    if j < 0 or off >= fns[j][1]: return None
+    lo, hi, i = fns[j][0] // 4, min(fns[j][1], text_end) // 4, off // 4
+    w = struct.unpack_from(f'<{hi - lo}I', img, lo * 4); i -= lo; d = w[i] & 31
+    def field(reg, ks): return next((w[k] >> 10 & 0xfff for k in ks if w[k] & UIMM_M == STRW and w[k] & 31 == reg and _sead_rn(w[k]) == c), None)
+    itv, rate = field(m, range(i - 1, max(i - 5, -1), -1)), field(d, range(i + 1, min(i + 5, len(w))))
+    if not itv or not rate or max(itv, rate) > 31 or d == c: return None
+    def jump(k): return k + ((w[k] & 0x3ffffff ^ 0x2000000) - 0x2000000) if w[k] & 0xFC000000 == 0x14000000 else None
+    early = {t for k in range(i) if (t := _cond_target(w[k], k)) is not None and i < t < len(w) - 1 and w[t] == LDRW | rate << 10 | c << 5 | d}
+    if len(early) != 1: return None
+    join = jump(early.pop() + 1)
+    if join is None or not i < join < len(w) - 1: return None
+    md, todo, seen = _sead_md(), [i + 1], set()
+    while todo:   # every way on from the sdiv
+        k = todo.pop()
+        if k == join or k in seen: continue
+        if not i < k < len(w) or len(seen) > 64: return None
+        seen.add(k); ins = next(md.disasm(struct.pack('<I', w[k]), 0), None)
+        if ins is None or {c, d} & _sead_regs(ins, 1): return None
+        b, t = jump(k), _cond_target(w[k], k)
+        if b is None and t is None and any(ins.group(g) for g in (1, 2, 3, 7)): return None
+        todo += [b] if b is not None else [k + 1] + ([t] if t is not None else [])
+    for k in range(join, min(join + 8, len(w))):
+        if w[k] & UIMM_M == LDRW and _sead_rn(w[k]) == c and w[k] >> 10 & 0xfff == itv: return (lo + join) * 4, c | itv << 5 | rate << 10 | d << 15
+        ins = next(md.disasm(struct.pack('<I', w[k]), 0), None)
+        if ins is None or c in _sead_regs(ins, 1): return None
+    return None
+
+
+def sead_meet(img, text_end, off, regs):
+    """(offset, gate, its parameter) where the paths of the controller around the sdiv at off meet, in either form, or None"""
+    for gate, find in ((OBS_SEAD_JOIN, sead_join), (OBS_SEAD_JOIN_REG, sead_join_reg)):
+        if (at := find(img, text_end, off, regs)) is not None: return at[0], gate, at[1]
+    return None
 
 
 def sead_check(img, text_end, off):

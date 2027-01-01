@@ -790,7 +790,7 @@ static int sead_step_measured(void) {
     if (v < 0) { const char *e = getenv("DM_SEAD_STEP"); en = v = e && !strcmp(e, "rate"); }
     return v;
 }
-static int sead_rate_gated(void) { return gate_obs_present(OBS_SEAD_RATE) || (sead_step_measured() && (gate_obs_present(OBS_SEAD_STEP) || gate_obs_present(OBS_SEAD_JOIN))); }   // a gate measures the rate, and holds the interval itself
+static int sead_rate_gated(void) { return gate_obs_present(OBS_SEAD_RATE) || (sead_step_measured() && (gate_obs_present(OBS_SEAD_STEP) || gate_obs_present(OBS_SEAD_JOIN) || gate_obs_present(OBS_SEAD_JOIN_REG))); }   // a gate measures the rate, and holds the interval itself
 static void sead_join_rate(uint64_t *r, int param, struct timespec now) {   // the join has the interval and the rate in the controller's fields, not in registers
     int c = param & 31, field = (param >> 5 & 0xff) * 4, rate = (param >> 13 & 0xff) * 4; int32_t k;
     if (c > 28 || !field || !rate || !rd(r[c] + field, &k, sizeof k) || k < 1 || k > 8) return;
@@ -808,7 +808,14 @@ static void sead_join(uint64_t *r, int param) {
     if (sead_step_measured()) { struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now); if (PLAT_ANDROID) sead_join_rate(r, param, now); }
     else if (sead_step_on()) sead_join_at(r, param);
 }
-__attribute__((constructor)) static void sead_step_attach(void) { gate_obs_set(OBS_SEAD_STEP, sead_step); gate_obs_set(OBS_SEAD_JOIN, sead_join); }
+static void sead_join_reg_by(uint64_t *r, int param, void (*join)(uint64_t *, int)) {   // the game takes the rate from a register there: it follows the field where it held the same
+    int c = param & 31, rate = param >> 10 & 31, reg = param >> 15 & 31; uint32_t was, now;
+    int same = c <= 28 && reg <= 28 && rd(r[c] + (uint64_t)rate * 4, &was, sizeof was) && was == (uint32_t)r[reg];
+    join(r, c | (param >> 5 & 31) << 5 | rate << 13);
+    if (same && rd(r[c] + (uint64_t)rate * 4, &now, sizeof now)) r[reg] = now;
+}
+static void sead_join_reg(uint64_t *r, int param) { sead_join_reg_by(r, param, sead_join); }
+__attribute__((constructor)) static void sead_step_attach(void) { gate_obs_set(OBS_SEAD_STEP, sead_step); gate_obs_set(OBS_SEAD_JOIN, sead_join); gate_obs_set(OBS_SEAD_JOIN_REG, sead_join_reg); }
 
 static void sead_ctl_tune(uint64_t ctl, int target, const char *src) {
     static int retry_s = -1, nlog, nretry; static float patience_s = -1, frame_s; static int32_t game_patience; static struct timespec slow_since, last_tick; static int slow;

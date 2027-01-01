@@ -139,7 +139,7 @@ runtime/extras/hle_cheats.c load_all 75
 runtime/extras/hle_cheats.c meta_load 72
 runtime/extras/hle_cheats.c parse_file 115
 runtime/extras/hle_cheats.c vm_run 162
-runtime/extras/hle_fpslock.c 1414
+runtime/extras/hle_fpslock.c 1421  # the gate for a controller that hands its rate on in a register
 runtime/extras/hle_fpslock.c dm_fps_lock_tick 117
 runtime/extras/pkp_aspect.c pane_rules 89
 runtime/extras/pkp_aspect.c proj_done 66

@@ -98,6 +98,31 @@ class SeadRate(unittest.TestCase):
                            'the side path does not come back': {'w24': NOP}, 'a call on the line': {'w15': 0x94000010}}.items():
             self.assertIsNone(self.joined(**edit), what)
 
+    # Tears of the Kingdom's Switch 2 edition (main v0 +0x2c1e114 on, shortened the same way): the sdiv is followed by a branch, the rate goes on in its register, and the early way out
+    # loads that register before it jumps to the meeting place
+    def joined_reg(self, **edit):
+        def b(frm, to): return 0x14000000 | (to - frm) & 0x3ffffff
+        w = [0xaa0003f4, 0x5400000d | (22 - 1) << 5] + HEAD + [   # mov x20, x0; b.le early
+             mov60(8), ldr_w(9, 20, 0x28), str_w(21, 20, 0x40), sdiv(2, 8, 21), str_w(2, 20, 0x50),   # 5-9
+             0x6b09005f, 0x5400000b | (18 - 11) << 5, str_w(2, 20, 0x54),   # cmp w2, w9; b.lt side; 12
+             ldr_w(8, 19, 0xe0), 0x6b02011f, ldr_w(20, 20, 0x40), str_w(20, 19, 0x88), RET,   # 13: the meeting place
+             0xf9401e88, str_w(8, 20, 0x54), b(20, 13), NOP,   # 18 side: ldr x8, [x20, #0x38]
+             ldr_w(2, 20, 0x50), b(23, 13)]   # 22 early
+        for k, v in edit.items(): w[int(k[1:])] = v
+        img = bytearray(struct.pack('<I', NOP) * (TEXT // 4)); struct.pack_into(f'<{len(w)}I', img, FN, *w); unwind(img, [(FN, FN + 4 * len(w))])
+        off, regs, why = nso_code.sead_find(bytes(img), TEXT)
+        if off is None: return None
+        self.assertEqual((off, regs), (FN + 4 * 8, (8, 21, 20)), why); self.assertIsNone(nso_code.sead_join(bytes(img), TEXT, off, regs))
+        at = nso_code.sead_meet(bytes(img), TEXT, off, regs); self.assertIn(at and at[1], (None, nso_code.OBS_SEAD_JOIN_REG))
+        return at and (at[0], at[2])
+
+    def test_join_with_the_rate_in_a_register(self):
+        self.assertEqual(self.joined_reg(), (FN + 4 * 13, 20 | 0x40 // 4 << 5 | 0x50 // 4 << 10 | 2 << 15))
+        for what, edit in {'the dividend read on the side path': {'w18': str_w(8, 20, 0x54)}, 'no early way out': {'w1': NOP}, 'the early way loads another field': {'w22': ldr_w(2, 20, 0x54)},
+                           'the rate register written on the way': {'w12': mov_w(2, 9)}, 'the controller register written on the side path': {'w19': mov_w(20, 9)},
+                           'a call on the line': {'w12': 0x94000010}, 'the interval not read back': {'w15': ldr_w(20, 20, 0x44)}}.items():
+            self.assertIsNone(self.joined_reg(**edit), what)
+
     def test_field_too_far_for_the_gate_number(self):
         img, site = image([mov60(8), str_w(21, 20, 0x400), sdiv(8, 8, 21), str_w(8, 20, 0x50), RET], 2)
         self.assertEqual(nso_code.sead_find(img, TEXT)[0], site)

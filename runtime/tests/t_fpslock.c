@@ -449,6 +449,11 @@ static void sead_auto_check(void) {
     memset(r, 0, sizeof r); r[20] = (uintptr_t)ctl; ctl[0x12] = 1; ctl[0x16] = 60; *k = 3; sead_join_at(r, 20 | 0x48 / 4 << 5 | 0x58 / 4 << 13);
     assert(ctl[0x12] == 3 && ctl[0x16] == 20 && ctl[0] == 1 && ctl[1] == 3 && !r[21] && *(uint64_t *)(void *)(g_step_page + 0x30) == 603);
     *k = 0; ctl[0x12] = 1; ctl[0x16] = 60; sead_join_at(r, 20 | 0x48 / 4 << 5 | 0x58 / 4 << 13); assert(ctl[0x12] == 1 && ctl[0x16] == 60);
+    // the later build's: the register the game takes the rate from follows the field, but only where it held the same before
+    #define REG(step, held) (*k = (step), ctl[0x10] = 1, ctl[0x14] = 60, r[2] = (held), sead_join_reg_by(r, 20 | 0x40 / 4 << 5 | 0x50 / 4 << 10 | 2 << 15, sead_join_at))
+    REG(2, 60); assert(ctl[0x10] == 2 && ctl[0x14] == 30 && r[2] == 30 && r[20] == (uintptr_t)ctl); REG(2, 7); assert(ctl[0x14] == 30 && r[2] == 7);
+    REG(0, 60); assert(ctl[0x10] == 1 && ctl[0x14] == 60 && r[2] == 60);   // no step handed out
+    #undef REG
     // DM_SEAD_STEP=rate at the join: the rate field takes the measured rate, the interval's stays; the first frame, and the decoupling off, leave both
     atomic_store(&g_decouple, 1); memset(&g_sr, 0, sizeof g_sr); const int J = 20 | 0x48 / 4 << 5 | 0x58 / 4 << 13;
     #define JOIN(ns) (ctl[0x12] = 1, ctl[0x16] = 60, atomic_fetch_add(&g_presents, 1), sead_join_rate(r, J, (struct timespec){100, (ns)}))
