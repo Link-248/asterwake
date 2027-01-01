@@ -1797,6 +1797,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Check:** `PrepareTextJvmTest` and `test_android_preparetext` cover the copied failure and the two profile paths.
 - **Found on:** Metroid Prime 4: Beyond, Switch 2 Edition and The Legend of Zelda: Breath of the Wild. Neither report includes the individual compiler errors.
 
+### A shader failure loses its reason after a later batch
+
+- **Symptom:** a layer request still says `fail` in `built.tsv`, but its row in `failed.tsv` disappears after other shaders build. A later converter cannot tell which limit the shader hit.
+- **Cause:** `vk_publish.py` removed the previous library's failure list even for a batch. `shader_layer.write_failed` then had only the results of the latest batch.
+- **Fix:** leave the list with the layer until it merges the new results. A whole library build still replaces its own list.
+- **Check:** `test_prepare_split_space.py` publishes a batch and a whole library over an earlier failure. `test_shader_layer.py` checks that a successful retry removes the row.
+
 ### A library with failed shaders passed as finished (Android)
 
 - **Symptom:** the phone's card says Ready, and the game draws black where shaders are missing (`[RED] vk: shader … is not in the shader library`); the shaders step's log lists failed shaders, but the step did not fail.

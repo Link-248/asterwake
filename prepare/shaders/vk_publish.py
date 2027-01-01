@@ -61,12 +61,12 @@ def write_status(results):
         print(f'the list of results was not written: {e}', flush=True)
 
 
-def publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release):
+def publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release, *, layer=False):
     progress('library')
     _bad = [r for r in results if r[1] != 'ok']
     FAILED = set()   # the shaders left out of a strict build's library (DMSH_VK_PARTIAL)
     _record = os.path.join(out, 'failed.tsv')   # beside the library it is of: ShaderLibs.failed counts its rows, pack_android.py copies it
-    if os.path.exists(_record): os.unlink(_record)   # an earlier library's
+    if not layer and os.path.exists(_record): os.unlink(_record)   # shader_layer.write_failed merges this batch with earlier failures
     if _bad and os.environ.get('DMSH_VK_REQUIRE_ALL') == '1':   # the phone's job: a library without every shader must not pass as finished
         # a key list (a profile's selected set, shader_seen.tsv) too: the card said Ready with 3,384 of Pokopia's 8,157 failed (docs/reference/shaders.md, A library with failed
         # shaders passed as finished)

@@ -187,7 +187,7 @@ runtime/services/hle_sf.c sf_send_locked 65
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1114  # levels the GPU copied in keep their content
+runtime/vulkan/vka.h 1108  # levels the GPU copied in keep their content
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73

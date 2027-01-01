@@ -115,7 +115,7 @@ class Space(unittest.TestCase):
         self.root = Path(tmp.name)
         self.peaks = []
 
-    def fixture(self, out, interrupt, **scope):
+    def fixture(self, out, interrupt, layer=False, **scope):
         res = Path(os.environ['DMSH_VK_RESULTS'])
         keys = [f'{i:016x}' for i in reversed(range(16))]
         peak = 0
@@ -150,7 +150,7 @@ class Space(unittest.TestCase):
             results = [(k, 'translation failed', 'no tool', None) for k in keys]
         sample()
         try:
-            failed, hashes = publish(results, set(), scope.get('_split_library'), False, None, False, (), scope.get('_release_split_result'))
+            failed, hashes = publish(results, set(), scope.get('_split_library'), False, None, False, (), scope.get('_release_split_result'), layer=layer)
         finally:
             sample()
             self.peaks.append(peak)
@@ -265,6 +265,19 @@ class Space(unittest.TestCase):
 
     def test_strict_failure(self):
         self.build(True, 'failure')
+
+    def test_layer_preserves_failures_outside_its_batch(self):
+        out, res = self.root / 'out', self.root / 'res'
+        out.mkdir(); res.mkdir()
+        failed = out / 'failed.tsv'
+        old = 'aaaaaaaaaaaaaaaa\tps\treflection failed\tmissing binding\n'
+        failed.write_text(old)
+        with patch.dict(os.environ, dict(DMSH_VK_RESULTS=str(res)), clear=True), contextlib.redirect_stdout(io.StringIO()):
+            self.fixture(out, False, layer=True)
+            self.assertTrue(failed.is_file())
+            self.assertEqual(failed.read_text(), old)
+            self.fixture(out, False)
+            self.assertFalse(failed.exists())
 
     def test_failed_shaders_left_out_and_recorded(self):
         # a game with no bundled profile, whose missing shaders the layer can still be asked for in play: one shader in 9,769 no longer keeps the other 9,768 from it

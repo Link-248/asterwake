@@ -110,4 +110,5 @@ try:   # the package descriptors are closed however the translation ends (the ph
 finally:
     close_pool(); close_packs()
 shutil.rmtree(w, ignore_errors=True)
-FAILED, _hashes = publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release)
+FAILED, _hashes = publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release,
+                          layer=globals().get('VK_BUILD_ORDER') is not None)
