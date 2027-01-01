@@ -1,26 +1,55 @@
-"""Commands place their own ranges until they name data in enough live SHADER_CODE pools (nvn_pools.c, Shader-code pools)."""
-import subprocess
-import tempfile
-import unittest
-from pathlib import Path
-from tools.parts import take
-INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
+#include "fixture.h"
+#include "hle_nvnstate.c"
+#include "hle_nvntex.c"
+#include "hle_nvnpool.c"
+#include "gpu/nvn_pools.c"
+static int ounce;
+int dm_sdk_ounce(void) { return ounce; }
+uint64_t dm_guest_unmapped(uintptr_t a, size_t n) { return 0; }
 
-NVN = Path(__file__).resolve().parents[2] / 'runtime/nvn'
-PROGRAM = r"""
-#include <assert.h>
-#include <pthread.h>
-#include <sched.h>
-#include <stdatomic.h>
-#include <stdlib.h>
-#include "gpu/nvn_pools.h"
-#define LOG(...)
-#define LOGQ(...)
-#define dm_guest_unmapped(a, n) 0
+static void texture_classes(void) {
+    NVNdevice d = {0};
+    NVNtextureBuilder b = {0};
+    tex_t t = {0};
+    const struct { NVNformat fmt; int normal, compressed, extended, ext_compressed; } cases[] = {
+        {NVN_FORMAT_NONE,              0x100, 0x100, 0x300, 0x300},
+        {NVN_FORMAT_RGBA8,             0x100, 0x108, 0x306, 0x308},
+        {NVN_FORMAT_DEPTH32F,          0x100, 0x109, 0x306, 0x309},
+        {NVN_FORMAT_STENCIL8,          0x102, 0x10a, 0x302, 0x30a},
+        {NVN_FORMAT_DEPTH16,           0x101, 0x10b, 0x301, 0x30b},
+        {NVN_FORMAT_DEPTH24_STENCIL8,  0x103, 0x10c, 0x303, 0x30c},
+        {NVN_FORMAT_DEPTH32F_STENCIL8, 0x104, 0x10d, 0x304, 0x30d},
+        {NVN_FORMAT_RGB_DXT1,          0x100, 0x100, 0x306, 0x306},
+        {NVN_FORMAT_RGBA_ASTC_4x4,     0x100, 0x100, 0x306, 0x306},
+    };
+    for (int mode = 0; mode < 3; mode++) {
+        ounce = mode != 0;
+        int extended = mode == 1;
+        ((dev_t_ *)&d)->flags = extended ? 0x10000 : 0x20000;
+        h_nvnTextureBuilderSetDevice(&b, &d);
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            h_nvnTextureBuilderSetDefaults(&b);
+            TB(&b)->d.format = cases[i].fmt;
+            assert(h_nvnTextureBuilderGetStorageClass(&b) ==
+                   (!ounce ? 0 : extended ? cases[i].extended : cases[i].normal));
+            TB(&b)->d.flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE;
+            int want = !ounce ? 0 : extended ? cases[i].ext_compressed : cases[i].compressed;
+            assert(h_nvnTextureBuilderGetStorageClass(&b) == want);
+            t.storage_extended = TB(&b)->storage_extended;
+            t.d = TB(&b)->d;
+            TB(&b)->d.target = NVN_TEXTURE_TARGET_BUFFER;
+            assert(h_nvnTextureBuilderGetStorageClass(&b) == (ounce ? 0x100 : 0));
+            assert(h_nvnTextureGetStorageClass((const NVNtexture *)&t) == want);
+            t.d.flags |= NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
+            assert(h_nvnTextureGetStorageClass((const NVNtexture *)&t) == (ounce ? 0x100 : 0));
+        }
+    }
+}
 static struct { const void *p; uint64_t n; } placed[16]; static int nplaced;
-static void mtl_pool_need(const void *p, uint64_t n, const char *why) { (void)why; placed[nplaced].p = p; placed[nplaced++].n = n; }
-%s
+void mtl_pool_need(const void *p, uint64_t n, const char *why) { (void)why; placed[nplaced].p = p; placed[nplaced++].n = n; }
+
 int main(int argc, char **argv) {
+    if (argc == 1) { texture_classes(); return 0; }
     static uint8_t m[203][4096]; pool_t p[203];
     int live = atoi(argv[1]), named = atoi(argv[2]);
     g_shp_place = 0;
@@ -59,22 +88,3 @@ int main(int argc, char **argv) {
     shp_bind_slow(SHK_UBO, a, 256); assert(nplaced == 12 && placed[11].n == 256);
     return 0;
 }
-"""
-
-
-class ShaderPools(unittest.TestCase):
-    def test_pools_of_a_game_that_keeps_data_in_them(self):
-        pools = (NVN.parent / "gpu/nvn_pools.c").read_text()
-        part = pools[pools.index("_Atomic uint64_t g_shp_lo"):pools.index("// ---------- Descriptor pools")]
-        part += take('runtime/nvn/hle_nvn.c', 'g_shk_name g_shk_n nvn_shader_code_readable SHP_COMMANDS shp_mixed shp_use shp_skip shp_bind_slow')
-        with tempfile.TemporaryDirectory() as d:
-            c, exe = Path(d) / "pools.c", Path(d) / "pools"
-            c.write_text(PROGRAM.replace("%s", part))
-            subprocess.run(["cc", "-std=gnu11", "-Werror", "-fsanitize=address,undefined", "-pthread", *INCLUDES, "-I", NVN, "-I", Path(__file__).resolve().parents[2] / 'runtime/gpu', c, "-o", exe], check=True)
-            for named, live in ((1, 202), (1, 2), (3, 3), (4, 7), (4, 8)):
-                with self.subTest(named=named, live=live):
-                    subprocess.run([exe, str(live), str(named)], check=True)
-
-
-if __name__ == "__main__":
-    unittest.main()

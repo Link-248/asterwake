@@ -39,8 +39,6 @@ runtime/tests/test_avc_config.py
 runtime/tests/test_avc_init.py
 runtime/tests/test_dmsh_value_stores.py
 runtime/tests/test_guest_alloc.py
-runtime/tests/test_nvn_markers.py
-runtime/tests/test_nvn_shader_pools.py
 runtime/tests/test_vk_compute_lanes.py
 runtime/tests/test_vk_compute_layout.py
 runtime/tests/test_vk_compute_wait.py
@@ -74,6 +72,5 @@ runtime/tests/test_vka_sparse_buffers.py
 runtime/tests/test_vka_sparse_events.py
 runtime/tests/test_vka_tess.py
 runtime/tests/test_vka_texture_replay.py
-runtime/tests/test_vka_texture_storage.py
 runtime/tests/test_vka_unplace.py
 runtime/tests/test_vka_virtual_placement.py
