@@ -43,9 +43,24 @@ void touch_range(int gestures, int w, int h) { range[gestures][0] = w; range[ges
 int dm_sdk_ounce(void) { return ounce; }
 int gesture_fill(void *out, int n, uint64_t now) { (void)out; (void)n; (void)now; return 0; }
 void dm_gfx_shot_at(long frame, const char *path) { (void)frame; (void)path; }
-void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; }
+static void *bound[32];
+static unsigned bindings;
+uint64_t hle_system_event_binding(void *g) {
+    for (unsigned i = 1; i <= bindings; i++) if (bound[i] == g) return i;
+    return 0;
+}
+void hle_bind_system_event(void *g, int autoclear) {
+    (void)autoclear;
+    if (!hle_system_event_binding(g)) {
+        if (++bindings >= sizeof bound / sizeof *bound) abort();
+        bound[bindings] = g;
+    }
+}
 void hle_signal_system_event(void *g) { g_signalled = g; g_signals++; }
 int hle_signal_bound_system_event(void *g) { g_signalled = g; g_signals++; return 1; }
+int hle_signal_system_event_binding(uint64_t binding) {
+    return binding && binding <= bindings && bound[binding] && hle_signal_bound_system_event(bound[binding]);
+}
 void dm_ctl_peek(uint64_t a, int n) { (void)a; (void)n; }
 void dm_ctl_poke(uint64_t a, const char *words) { (void)a; (void)words; }
 void crash_dump_now(const char *why) { (void)why; }
@@ -120,6 +135,13 @@ static void t_npads(void) {
     CHECK(g_signals == 1, "setting the styles again signals nothing");
     g_signals = 0; g_mode = 1; dm_hid_opmode_changed();
     CHECK(g_signals == 2 && h_hid_GetStyle(&(uint32_t){0}) == STYLE_FULLKEY && h_hid_GetStyle(&(uint32_t){NPAD_HANDHELD}) == 0, "a change of operation mode signals No1's and Handheld's style events");
+    bound[hle_system_event_binding(evh)] = NULL;
+    hle_bind_system_event(evh, 0);   // the same address now belongs to a different service
+    g_signals = 0; dm_hid_opmode_changed();
+    CHECK(g_signals == 1 && g_signalled == ev0, "a mode change skips a replacement for the Handheld event");
+    h_hid_BindStyleEv(&(uint32_t){NPAD_HANDHELD}, evh, 0);
+    g_signals = 0; dm_hid_opmode_changed();
+    CHECK(g_signals == 2, "binding the replacement to Handheld starts notifications again");
     atomic_store(&g_styles_set, 0); g_signals = 0;   // a game that never sets its styles
     CHECK(h_hid_GetStyle(&(uint32_t){0}) == 0 && buttons_of(0, STYLE_FULLKEY) == 0 && g_signals == 1 && g_signalled == ev0 && h_hid_GetStyle(&(uint32_t){0}) == STYLE_FULLKEY,
           "a state read without supported styles reports the controllers from then on");

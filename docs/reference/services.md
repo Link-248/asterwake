@@ -552,6 +552,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [Pokémon Sword](../../titles/0100ABF008968000/README.md) (1.3.2).
 - **Check:** `t_hid` (no style before the set, an empty set lifts nothing, the bound events fire once, a state read lifts it).
 
+### Controller changes wake a reused event
+
+- **Symptom:** a wait unrelated to controllers finishes when a player connects a pad or switches between handheld and docked.
+- **Cause:** `BindNpadStyleSetUpdateEvent` kept an address after the game destroyed the event. A later style change signalled a replacement at that address.
+- **Fix:** `hle_hid.c` keeps the binding ID for each npad. Destruction retires that ID and a subsequent bind installs a fresh one.
+- **Check:** `t_hid` replaces only the Handheld event, checks that the other pad still signals and binds Handheld again.
+
 ### The Handheld npad's style event and a change of operation mode
 
 - **Symptom:** after switching between handheld and docked while the game runs, the game no longer reads player 1's controller (Link's Awakening).
