@@ -1616,6 +1616,9 @@
     <string name="compute_empty">لا توجد حسابات لإعدادها</string>
     <string name="compute_checkpoint">الحوسبة دون اتصال · %1$s · حُفظ %2$s من %3$s</string>
     <string name="compute_skipped">تحضير الرسومات · تم إنشاء %1$s · تم تخطي %2$s · قيد الانتظار %3$s</string>
+    <string name="compute_not_needed">تحضير الرسومات · تم إنشاء %1$s · غير لازم %2$s · قيد الانتظار %3$s</string>
+    <string name="compute_left_out">مستبعد %1$s</string>
+    <string name="compute_made_later">يُنشأ أثناء اللعب %1$s</string>
     <string name="compute_short">المساحة قليلة. ستُجهّز بعض الرسومات أثناء اللعب. يلزم توفر %1$s للإعداد التلقائي.</string>
     <string name="compute_paused">الحوسبة متوقفة مؤقتًا · %1$s</string>
     <string name="pipelines_ready">اكتملت التهيئة · 100%</string>

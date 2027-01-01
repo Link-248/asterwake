@@ -1621,6 +1621,9 @@
     <string name="compute_empty">Nenhum cálculo para preparar</string>
     <string name="compute_checkpoint">Computação offline · %1$s · %2$s de %3$s salvos</string>
     <string name="compute_skipped">Preparação gráfica · %1$s compilados · %2$s ignorados · %3$s em espera</string>
+    <string name="compute_not_needed">Preparação gráfica · %1$s compilados · %2$s desnecessários · %3$s em espera</string>
+    <string name="compute_left_out">%1$s deixados de fora</string>
+    <string name="compute_made_later">%1$s compilados durante o jogo</string>
     <string name="compute_short">Pouco espaço. Parte dos gráficos será preparada ao jogar. Deixe %1$s livres no total para o preparo automático.</string>
     <string name="compute_paused">Computação pausada · %1$s</string>
     <string name="pipelines_ready">Pré-carregamento concluído · 100%</string>

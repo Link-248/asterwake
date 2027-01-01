@@ -1600,6 +1600,9 @@
     <string name="compute_empty">Brak obliczeń do przygotowania</string>
     <string name="compute_checkpoint">Obliczenia poza grą · %1$s · zapisano %2$s z %3$s</string>
     <string name="compute_skipped">Przygotowanie grafiki · Utworzono %1$s · Pominięto %2$s · W kolejce %3$s</string>
+    <string name="compute_not_needed">Przygotowanie grafiki · Utworzono %1$s · Niepotrzebne %2$s · W kolejce %3$s</string>
+    <string name="compute_left_out">Wykluczono %1$s</string>
+    <string name="compute_made_later">W trakcie gry %1$s</string>
     <string name="compute_short">Mało miejsca. Część grafiki powstanie w trakcie gry. Automatyczne przygotowanie wymaga łącznie %1$s wolnego miejsca.</string>
     <string name="compute_paused">Obliczenia wstrzymane · %1$s</string>
     <string name="pipelines_ready">Rozgrzewanie ukończone · 100%</string>

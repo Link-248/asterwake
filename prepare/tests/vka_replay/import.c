@@ -139,10 +139,14 @@ void vka_pso_logged_open(void) {}   // t_vk_nvn.c tests the real one
 static int test_replace(const char *path, const char *data, size_t n) {
     unsigned done;
     if (strstr(path, ".lanes")) assert(n == 2 && !memcmp(data, "2\n", n));
-    else if (!strstr(path, ".typed")) assert(sscanf(data, "1 %*x %u", &done) == 1 && done <= saved);
+    else if (!strstr(path, ".typed") && !strstr(path, ".left")) assert(sscanf(data, "1 %*x %u", &done) == 1 && done <= saved);
     FILE *f = fopen(path, "w");
     assert(f && fwrite(data, 1, n, f) == n);
     return fclose(f) == 0;
+}
+// What the pass wrote down as left out for good, each with its reason; the other skipped ones were not needed
+static void left_out(const char *record, const char *expected) {
+    vka_leftout l; vklo_open(&l, record, 0); assert(l.known && !strcmp(l.text ? l.text : "", expected)); vklo_close(&l);
 }
 int main(int argc, char **argv) {
     vk.vkCreateComputePipelines = compile;
@@ -181,11 +185,13 @@ int main(int argc, char **argv) {
     else if (fail) assert(rc == -2 && cursor == 100);
     else if (scenario == REJECTED) {
         assert(rc == 0 && cursor == 109 && skipped == 5 && seen[39] && seen[40] && seen[41] && !seen[15] && seen[16]);
+        left_out(argv[1], "000000000000000f -1 r\n0000000000000016 -1 c\n0000000000000027 -1 d\n0000000000000028 -1 d\n");   // and 1 of the 5 not needed: a mesh shader without that form
         int before = samples;
         assert(nxhost_vk_prepare_compute(limit, NULL) == 0 && samples == before);
     }
     else {
         assert(rc == 0 && cursor == 109 && skipped == 2 && beside);
+        left_out(argv[1], "0000000000000016 -1 c\n");
         compute_cursor_save(argv[1], 42, 106, 106, 1, (vka_compute_update){0});   // a record of before the mesh shaders' forms counted: only they are left
         assert(compute_cursor_read(argv[1], 42, 109, 106, &skipped, &old) == 106 && skipped == 1);
         for (int k = 107; k <= 109; k++) seen[k] = 0;
@@ -237,6 +243,7 @@ int main(int argc, char **argv) {
         seen[30] = seen[32] = seen[49] = second[30] = fail = 0;
         assert(nxhost_vk_prepare_compute(limit, NULL) == 0 && seen[30] && seen[32] && seen[49] && second[30] && !second[32]);
         assert(compute_cursor_read(argv[1], 42, 112, 106, &skipped, &old) == 112 && skipped == 3);
+        left_out(argv[1], "0000000000000016 -1 c\n");   // (each once, however often a pass came by)
         before = samples; reads = 0;
         assert(nxhost_vk_prepare_compute(limit, NULL) == 0 && samples == before && !reads);
     }

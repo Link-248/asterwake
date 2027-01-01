@@ -317,7 +317,7 @@ int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay, uint64_t
     gval temporary = {0};
     VkResult r = cs_build(&temporary, cs, lay, umask, 0, 1, 0);
     // A device limit or a compiler refusal after both modes belongs to this item. Keep the other pipelines' checkpoint.
-    if (vka_importing && (r == VK_ERROR_FEATURE_NOT_PRESENT || r == VK_ERROR_UNKNOWN)) return 0;
+    if (vka_importing && (r == VK_ERROR_FEATURE_NOT_PRESENT || r == VK_ERROR_UNKNOWN)) return -2;
     if (!temporary.p) return umask || vka_shader_refused(cs->key) ? 0 : -1;
     vk.vkDestroyPipeline(V.dev, temporary.p, NULL);
     return 1;
@@ -326,7 +326,7 @@ int vka_prepare_mesh_pipeline(uint64_t key, int form) {   // (private shaders: n
     struct vka_lyh *held; vka_shader *parent = vka_memu_parent_open(key, &held);
     if (!parent) return 0;
     vka_shader *cs = vka_memu_private_cs(parent, form), *sh[VKA_NSTAGE] = {[5] = cs}; vka_layout lay;
-    int made = cs && layout_slow(sh, 1, 0, &lay, 0) && vka_prepare_compute_pipeline(cs, &lay, 0) > 0;
+    int made = !cs ? 0 : layout_slow(sh, 1, 0, &lay, 0) && vka_prepare_compute_pipeline(cs, &lay, 0) > 0 ? 1 : -2;
     if (cs) vka_memu_free_cs(cs);
     vka_memu_parent_close(parent, held);
     return made;

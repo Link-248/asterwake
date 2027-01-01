@@ -1605,6 +1605,9 @@
     <string name="compute_empty">Tidak ada perhitungan yang perlu disiapkan</string>
     <string name="compute_checkpoint">Komputasi offline · %1$s · %2$s dari %3$s disimpan</string>
     <string name="compute_skipped">Persiapan grafis · %1$s dibuat · %2$s dilewati · %3$s menunggu</string>
+    <string name="compute_not_needed">Persiapan grafis · %1$s dibuat · %2$s tidak diperlukan · %3$s menunggu</string>
+    <string name="compute_left_out">%1$s tidak disertakan</string>
+    <string name="compute_made_later">%1$s dibuat saat bermain</string>
     <string name="compute_short">Ruang hampir habis. Sebagian grafis akan disiapkan saat bermain. Sisakan total %1$s untuk penyiapan otomatis.</string>
     <string name="compute_paused">Komputasi dijeda · %1$s</string>
     <string name="pipelines_ready">Pemanasan selesai · 100%</string>

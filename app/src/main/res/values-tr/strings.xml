@@ -1584,6 +1584,9 @@
     <string name="compute_empty">Hazırlanacak hesaplama yok</string>
     <string name="compute_checkpoint">Oyun dışında hesaplama · %1$s · %2$s/%3$s kaydedildi</string>
     <string name="compute_skipped">Grafik hazırlığı · %1$s derlendi · %2$s atlandı · %3$s bekliyor</string>
+    <string name="compute_not_needed">Grafik hazırlığı · %1$s derlendi · %2$s gereksiz · %3$s bekliyor</string>
+    <string name="compute_left_out">%1$s dışarıda bırakıldı</string>
+    <string name="compute_made_later">%1$s oynarken derlenir</string>
     <string name="compute_short">Yer az. Bazı grafikler oynarken hazırlanacak. Otomatik hazırlık için toplam %1$s boş yer gerekli.</string>
     <string name="compute_paused">Hesaplama duraklatıldı · %1$s</string>
     <string name="pipelines_ready">Ön hazırlık tamamlandı · %100</string>

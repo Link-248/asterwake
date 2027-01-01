@@ -1629,6 +1629,9 @@
     <string name="compute_empty">Нет вычислений для подготовки</string>
     <string name="compute_checkpoint">Автономные вычисления · %1$s · сохранено %2$s из %3$s</string>
     <string name="compute_skipped">Подготовка графики · Собрано %1$s · Пропущено %2$s · В очереди %3$s</string>
+    <string name="compute_not_needed">Подготовка графики · Собрано %1$s · Не нужно %2$s · В очереди %3$s</string>
+    <string name="compute_left_out">Исключено %1$s</string>
+    <string name="compute_made_later">Во время игры %1$s</string>
     <string name="compute_short">Мало места. Часть графики будет подготовлена во время игры. Для автоподготовки нужно %1$s свободного места.</string>
     <string name="compute_paused">Вычисления приостановлены · %1$s</string>
     <string name="pipelines_ready">Прогрев завершён · 100%</string>

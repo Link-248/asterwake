@@ -1015,13 +1015,13 @@ public final class Job {
 
     public synchronized ComputeProgress driverProgress() {
         return !gpuPhase() || !o.has("gpu_total") ? null
-                : new ComputeProgress(o.optInt("gpu_done"), o.optInt("gpu_total"), o.optInt("gpu_skipped"), o.optBoolean("gpu_counting"));
+                : new ComputeProgress(o.optInt("gpu_done"), o.optInt("gpu_total"), o.optInt("gpu_skipped"), o.optInt("gpu_left", o.optInt("gpu_skipped") == 0 ? 0 : -1), o.optInt("gpu_later"), o.optBoolean("gpu_counting"), null);
     }
 
     private void resetProgress() {
         pass = null;
         resetGpuReport();
-        for (String key : new String[]{"percent", "gpu_from", "gpu_at", "gpu_done", "gpu_total", "gpu_skipped", "gpu_counting", "gpu_starts", "gpu_attempt_at"}) o.remove(key);
+        for (String key : new String[]{"percent", "gpu_from", "gpu_at", "gpu_done", "gpu_total", "gpu_skipped", "gpu_left", "gpu_later", "gpu_counting", "gpu_starts", "gpu_attempt_at"}) o.remove(key);
     }
 
     public synchronized long gpuSeen() { return o.optLong("gpu_seen"); }
@@ -1039,7 +1039,7 @@ public final class Job {
             ComputeProgress gpu = driverProgress();
             if (gpu != null && (!o.has("gpu_seen") || o.optLong("gpu_seen") > 0))
                 out.append(' ').append(gpu.done).append('/').append(gpu.total)
-                        .append(" skipped=").append(gpu.skipped).append(" stillCounting=").append(gpu.uncounted);
+                        .append(" skipped=").append(gpu.skipped).append(" leftOut=").append(gpu.left < 0 ? "unknown" : gpu.left).append(" noRoom=").append(gpu.later).append(" stillCounting=").append(gpu.uncounted);
             if (o.has("gpu_retries")) out.append(" gpuRetries=").append(o.optInt("gpu_retries"));
             if (o.has("gpu_no_progress")) out.append(" gpuNoProgress=").append(o.optInt("gpu_no_progress"));
             if (o.has("gpu_disconnects")) out.append(" gpuDisconnects=").append(o.optInt("gpu_disconnects"));
@@ -1081,7 +1081,7 @@ public final class Job {
                     o.put("gpu_seen", System.currentTimeMillis());
                 }
                 o.put("gpu_from", from).put("gpu_at", at).put("gpu_done", p.done).put("gpu_total", p.total)
-                        .put("gpu_skipped", p.skipped).put("gpu_counting", p.uncounted);
+                        .put("gpu_skipped", p.skipped).put("gpu_left", p.left).put("gpu_later", p.later).put("gpu_counting", p.uncounted);
                 if (old != null && !recount && next <= before) return;
                 if (next > before && gpuStarts() > 1) o.put("gpu_starts", 1);   // the resumed pass made progress
             }

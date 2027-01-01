@@ -1589,6 +1589,9 @@
     <string name="compute_empty">Немає обчислень для підготовки</string>
     <string name="compute_checkpoint">Обчислення поза грою · %1$s · збережено %2$s із %3$s</string>
     <string name="compute_skipped">Підготовка графіки · Зібрано %1$s · Пропущено %2$s · У черзі %3$s</string>
+    <string name="compute_not_needed">Підготовка графіки · Зібрано %1$s · Не потрібно %2$s · У черзі %3$s</string>
+    <string name="compute_left_out">Вилучено %1$s</string>
+    <string name="compute_made_later">Під час гри %1$s</string>
     <string name="compute_short">Мало місця. Частину графіки буде підготовлено під час гри. Для автоматичної підготовки потрібно %1$s вільного місця.</string>
     <string name="compute_paused">Обчислення призупинено · %1$s</string>
     <string name="pipelines_ready">Прогрівання завершено · 100%</string>

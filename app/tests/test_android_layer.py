@@ -305,7 +305,8 @@ class Panel {
         int done = 7, total = 7, skipped;
         Offline now(Panel p, String title, String build) { return this; }
         String detail() { return ""; }
-        boolean allBuilt() { return done == total && skipped == 0; }
+        boolean lacks() { return skipped > 0; }
+        boolean allBuilt() { return done == total && !lacks(); }
     }
     static class Stats { Offline offline; String pipelineDetails() { return null; } }
     static class Native { static long[] cache; static long[] computeCacheReport() { return cache; } }

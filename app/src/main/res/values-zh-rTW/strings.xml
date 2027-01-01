@@ -1574,6 +1574,9 @@
     <string name="compute_empty">不需準備運算</string>
     <string name="compute_checkpoint">離線計算準備 · %1$s · 已儲存 %2$s/%3$s</string>
     <string name="compute_skipped">圖形準備 · 已建置 %1$s · 已略過 %2$s · 等候中 %3$s</string>
+    <string name="compute_not_needed">圖形準備 · 已建置 %1$s · 無需 %2$s · 等候中 %3$s</string>
+    <string name="compute_left_out">已排除 %1$s</string>
+    <string name="compute_made_later">遊玩時建置 %1$s</string>
     <string name="compute_short">儲存空間不足，部分圖形將在遊玩時準備。自動準備共需 %1$s 可用空間。</string>
     <string name="compute_paused">計算準備已暫停 · %1$s</string>
     <string name="pipelines_ready">預熱完成 · 100%</string>

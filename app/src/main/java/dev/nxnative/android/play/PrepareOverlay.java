@@ -504,7 +504,7 @@ public final class PrepareOverlay {
 
     private boolean frameFailure;
     public boolean layerIssue() {
-        return frameFailure || runLayer && layer != null && layer.failed() > 0 || stats.offline != null && stats.offline.skipped > 0;
+        return frameFailure || runLayer && layer != null && layer.failed() > 0 || stats.offline != null && stats.offline.lacks();
     }
 
     /** The first failed built.tsv row and the driver of this run, from the same scan. No log reads during play. */

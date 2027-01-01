@@ -897,8 +897,8 @@ typedef struct { VkPipelineLayout layout; VkDescriptorSetLayout set0; int push; 
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out);   // the set-0 layout of these stages' records with the pools' set 1
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k);
 extern _Thread_local int vka_pso_wait;   // after vka_gfx_pipeline / vka_cs_pipeline_frame returned NULL: 1 when the pipeline is still being made in the background (the draw waits, no failure), 0 when it was refused
-int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay, uint64_t umask);   // umask: its version with those images and textures as uints; 1 made, 0 none to make, -1 failed
-int vka_prepare_mesh_pipeline(uint64_t key, int form);   // a task or mesh shader's compute form (vka_memu_tag) into the driver's cache: 1 made, 0 not. Any thread
+int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay, uint64_t umask);   // umask: its version with those images and textures as uints; 1 made, 0 none to make, -1 failed, -2 in the import: the driver gave none
+int vka_prepare_mesh_pipeline(uint64_t key, int form);   // a task or mesh shader's compute form (vka_memu_tag) into the driver's cache: 1 made, 0 no such form, -2 none given. Any thread
 VkPipeline vka_cs_pipeline(vka_shader *cs, const vka_layout *lay);
 VkPipeline vka_cs_pipeline_spare(vka_shader *cs, const vka_layout *lay);   // one a dispatch can do without: from the driver's cache, else VK_NULL_HANDLE and made in the background (DM_VK_CS_ASYNC). Never compiled or waited for here
 VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay);   // a dispatch's: VK_NULL_HANDLE while the asynchronous threads make it (DM_VK_CS_ASYNC), the dispatch then skipped

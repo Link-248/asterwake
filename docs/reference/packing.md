@@ -339,6 +339,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Fix:** At the first group of a new import, log the previous batch and busy key counts, the total held back, whether marker transfer was blocked and the number of recorded crashes. The batch runs one key at a time. A key left busy by an isolated compile is held out of speculative work. The markers alone cannot identify a memory kill. Compare them with Android’s exit reason.
 - **Check:** `test_vka_parts_queue` ends a process in a group of three and its successor on the second key alone. The third process reports one busy key and only that key is held.
 
+### "847 skipped" after the graphics preparation (Android)
+
+- **Symptom:** a finished preparation names hundreds of skipped items, the in-game panel offers the shader details, and nothing is missing in the picture.
+- **Cause:** one count held everything the compute pass did not make: second versions of compute shaders that turned out not to be needed, shaders the device lacks something for, those the driver crashed on, those it gave no pipeline for, and shader parts without room in the storage.
+- **Fix:** the pass notes what it leaves out for good, with the reason, in `<record>.left` (`vka_leftout.h`: `r` refused, `c` crashed or stuck before, `d` no pipeline from the driver) before the record that counts it. `ComputeProgress` shows "not needed", "left out" and "made as you play" apart, and only the last two count as lacking. The preparation's log and the start of the game's log name the counts and the first 24 keys, a report's `gpu` line has `leftOut=` and `noRoom=`. A record of an earlier version has no such file and still says "skipped" until its next pass.
+- **Check:** `test_vk_compute_layout` compares the file after refusals, a crash record and repeated passes, `ComputeProgressTest` the words and what counts as complete.
+
 ### The shader search loses memory partway through an IDRK archive
 
 - **Symptom:** Progress within one large file advances for a while, then Android ends the process for memory. The next search starts that file over.

@@ -1696,6 +1696,9 @@
     <string name="compute_empty">No calculations to prepare</string>
     <string name="compute_checkpoint">Building graphics for play · %1$s · %2$s of %3$s done</string>
     <string name="compute_skipped">Graphics preparation · %1$s built · %2$s skipped · %3$s waiting</string>
+    <string name="compute_not_needed">Graphics preparation · %1$s built · %2$s not needed · %3$s waiting</string>
+    <string name="compute_left_out">%1$s left out</string>
+    <string name="compute_made_later">%1$s made as you play</string>
     <string name="compute_short">Low storage. Some graphics will be prepared as you play. Automatic setup needs %1$s free in total.</string>
     <string name="compute_paused">Compute paused · %1$s</string>
     <string name="pipelines_ready">Warmup complete · 100%</string>

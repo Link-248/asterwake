@@ -1605,6 +1605,9 @@
     <string name="compute_empty">Không có phép tính nào cần chuẩn bị</string>
     <string name="compute_checkpoint">Tính toán ngoại tuyến · %1$s · đã lưu %2$s/%3$s</string>
     <string name="compute_skipped">Chuẩn bị đồ họa · Đã tạo %1$s · Đã bỏ qua %2$s · Đang chờ %3$s</string>
+    <string name="compute_not_needed">Chuẩn bị đồ họa · Đã tạo %1$s · Không cần %2$s · Đang chờ %3$s</string>
+    <string name="compute_left_out">Bị loại %1$s</string>
+    <string name="compute_made_later">Tạo khi chơi %1$s</string>
     <string name="compute_short">Thiếu bộ nhớ. Một số đồ họa sẽ được chuẩn bị khi chơi. Cần tổng cộng %1$s trống để tự động chuẩn bị.</string>
     <string name="compute_paused">Đã tạm dừng tính toán · %1$s</string>
     <string name="pipelines_ready">Làm nóng hoàn tất · 100%</string>

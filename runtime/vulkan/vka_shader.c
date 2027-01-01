@@ -13,7 +13,7 @@
 #include "game_profile.h"
 #include "vka_spvpatch.h"
 #include "vka_layerreq.h"
-#include "vka_cachefile.h"
+#include "vka_leftout.h"
 #include "vka_modmap.h"
 #include "vka_partid.h"
 #include "vka_psogate.h"
@@ -1748,7 +1748,7 @@ typedef struct {
     vka_layout layout;
     uint64_t mesh;   // instead of cs: a task or mesh shader, its compute form `form`
     uint64_t umask;   // with cs: made with these images and textures as uints (vka_shader_int_uses)
-    int form, result, big, started;
+    int form, result, big, started, why;   // why: left out for good (vka_leftout.h)
 } import_job;
 // A long Turnip compile holds up to 28,000 memory maps, so one of these runs at a time, beside the small ones. By the SPIR-V it compiles: Kirby Air Riders' 85 shaders of
 // 1.1 MB take 5.8 s each on the Adreno 740, those of 0.4 to 0.6 MB 0.3 s, a few up to 3.2 s
@@ -1799,6 +1799,7 @@ static unsigned pass_items(pass_item *out, unsigned *compute, int typed) {
 static void import_compile(import_job *job) {
     if (job->cs) job->result = vka_prepare_compute_pipeline(job->cs, &job->layout, job->umask);
     else if (job->mesh) job->result = vka_prepare_mesh_pipeline(job->mesh, job->form);
+    if (job->result == -2) { job->result = 0; job->why = VKLO_DRIVER; }
 }
 // The next job for a worker: a big one first when none runs, since it takes longest; NULL: nothing left that may start
 static import_job *import_next(import_group *g) {
@@ -1932,6 +1933,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
     if (old.end && !compute_revisit(items, &old, &resume, &skipped, NULL)) { free(items); return -3; }
     ordinal = resume; made = resume - skipped;
     if (progress && !compute_cursor_save(progress, identity, resume, total, skipped, old)) { free(items); return vka_cache_result(-3); }
+    vka_leftout out; vklo_open(&out, progress, !resume && !old.end);
     if (again) mesh_lanes_old(progress, 1);   // (after the record: a pass that ends in between begins the forms again)
     vka_pso_logged_open();
     VLOGQ(pso, "import GPU preparation: starting at %u/%u verified compute pipelines", resume, total);
@@ -1970,16 +1972,19 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
                 sh[5] = vka_shader_make(&g_lib, e->key);
                 job->cs = sh[5] && vka_layout_of(sh, 1, &job->layout) ? sh[5] : NULL;
                 job->result = job->cs || (!sh[5] && vka_shader_refused(e->key)) ? 0 : -1;   // (a refused one, named in the log, is left out in play too)
-                if (job->cs && (vka_pso_prep_skip(key) || vka_pso_prep_skip(e->key) || vka_pso_crash_skip(job->cs))) job->cs = NULL;
+                if (!job->cs && !job->result && it->form == FORM_CS) job->why = VKLO_REFUSED;
+                if (job->cs && (vka_pso_prep_skip(key) || vka_pso_prep_skip(e->key) || vka_pso_crash_skip(job->cs))) { job->cs = NULL; job->why = VKLO_CRASHED; }
                 uint64_t buf; if (job->cs && it->form == FORM_INT && !vka_shader_int_uses(job->cs, &job->umask, &buf)) job->cs = NULL;
                 if (it->form == FORM_INT && !job->cs) job->result = 0;   // (a shader that cannot be made failed as itself)
                 job->big = job->cs && cs_bytes(job->cs) >= IMPORT_BIG_BYTES;
                 big += job->big;
-            } else if (!vka_pso_prep_skip(key)) { job->mesh = e->key; job->form = it->form; }
+            } else if (!vka_pso_prep_skip(key)) { job->mesh = e->key; job->form = it->form; } else job->why = VKLO_CRASHED;
             if (alone || ordinal % IMPORT_JOBS == 0) break;
         }
         import_run(jobs, count, two && slots > 1 ? slots / 2 : slots);   // (a long one among them: two slots each)
         for (int j = 0; j < count; j++) {
+            const pass_item *it = &items[ordinal - count + j];
+            vklo_note(&out, g_lib.ent[it->entry].key, it->form, jobs[j].why);
             if (jobs[j].result > 0) made++;
             else if (jobs[j].result < 0) failed++;
             else if (vka_compute_repeated_skip(&old, ordinal - count + j)) made++;   // one more retained item was made
@@ -1988,14 +1993,16 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
         if (ordinal / 25 != (ordinal - count) / 25)
             VLOGQ(pso, "import GPU preparation: %u/%u compute pipelines, %u failed", ordinal, total, failed);
         if (progress && !failed && ordinal % IMPORT_JOBS == 0 &&
-                (!vka_pso_checkpoint() || vka_cache_full || !compute_cursor_save(progress, identity, ordinal, total, skipped, old))) { free(items); return vka_cache_result(-3); }
+                (!vka_pso_checkpoint() || vka_cache_full || !vklo_save(&out) || !compute_cursor_save(progress, identity, ordinal, total, skipped, old))) { free(items); vklo_close(&out); return vka_cache_result(-3); }
     }
     free(items);
-    if (vka_cache_full) return -ENOSPC;
-    int saved = !made || vka_pso_checkpoint();
+    int saved = !vka_cache_full && (!made || vka_pso_checkpoint());
     if (progress && saved && !vka_cache_full && !failed)
-        saved = compute_cursor_save(progress, identity, made + skipped, total, skipped, old);
-    VLOG("import GPU preparation: %u/%u compute pipelines made (%u of them for mesh and task shaders or tried again for whole-number textures), %u failed, %u unused or refused, resource limit %d, cache saved %d; graphics pipelines need recorded draw state",
+        saved = vklo_save(&out) && compute_cursor_save(progress, identity, made + skipped, total, skipped, old);
+    char why[1400]; if (*vklo_words(&out, why, sizeof why)) VLOG("import GPU preparation: %u items not needed, %s", skipped - vklo_count(&out, 0), why);
+    vklo_close(&out);
+    if (vka_cache_full) return -ENOSPC;
+    VLOG("import GPU preparation: %u/%u compute pipelines made (%u of them for mesh and task shaders or tried again for whole-number textures), %u failed, %u not needed or left out, resource limit %d, cache saved %d; graphics pipelines need recorded draw state",
          made, total, total - compute, failed, skipped, partial, saved);
     vka_compute_report_log();
     return vka_cache_result(failed ? -2 : !saved ? -3 : partial ? 1 : 0);
@@ -2004,6 +2011,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
 unsigned vka_compute_pass_list(uint64_t **keys, unsigned *resume, unsigned *skipped, vka_compute_update *old) {
     const char *progress = getenv("DM_VK_IMPORT_PROGRESS");
     if (!progress || !*progress || !lib_ready() || g_lib_empty) return 0;
+    vka_leftout out; vklo_open(&out, progress, 0); char why[1400]; if (vklo_count(&out, 0)) VLOG("graphics prepared before play: %s", vklo_words(&out, why, sizeof why)); vklo_close(&out);
     int typed = vka_pass_typed(TYPED_ASK);
     unsigned n = 0, compute, total = pass_items(NULL, &compute, typed);
     int accepted; uint64_t identity = vka_compute_cache_id(&accepted);

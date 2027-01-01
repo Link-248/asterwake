@@ -1605,6 +1605,9 @@
     <string name="compute_empty">準備する計算はありません</string>
     <string name="compute_checkpoint">オフラインコンピュート · %1$s · %2$s/%3$s保存済み</string>
     <string name="compute_skipped">グラフィックスの準備 · 作成済み %1$s · スキップ %2$s · 待機中 %3$s</string>
+    <string name="compute_not_needed">グラフィックスの準備 · 作成済み %1$s · 不要 %2$s · 待機中 %3$s</string>
+    <string name="compute_left_out">除外 %1$s</string>
+    <string name="compute_made_later">プレイ中に作成 %1$s</string>
     <string name="compute_short">空き容量が少ないため、一部の描画データはプレイ中に準備します。自動準備には合計%1$sの空き容量が必要です。</string>
     <string name="compute_paused">コンピュートを一時停止中 · %1$s</string>
     <string name="pipelines_ready">ウォームアップ完了 · 100%</string>

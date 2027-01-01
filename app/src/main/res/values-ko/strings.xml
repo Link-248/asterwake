@@ -1565,6 +1565,9 @@
     <string name="compute_empty">준비할 계산이 없어요</string>
     <string name="compute_checkpoint">게임 실행 전 컴퓨트 준비 · %1$s · %3$s개 중 %2$s개 저장</string>
     <string name="compute_skipped">그래픽 준비 · 생성 %1$s · 건너뜀 %2$s · 대기 중 %3$s</string>
+    <string name="compute_not_needed">그래픽 준비 · 생성 %1$s · 필요 없음 %2$s · 대기 중 %3$s</string>
+    <string name="compute_left_out">제외 %1$s</string>
+    <string name="compute_made_later">플레이 중 생성 %1$s</string>
     <string name="compute_short">공간이 부족해 일부 그래픽은 게임 중에 준비돼요. 자동 준비에는 총 %1$s의 여유 공간이 필요해요.</string>
     <string name="compute_paused">컴퓨트 준비 일시 중지 · %1$s</string>
     <string name="pipelines_ready">예열 완료 · 100%</string>

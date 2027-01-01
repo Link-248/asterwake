@@ -55,6 +55,18 @@ public class ComputeProgressTest {
         // The start's boot hold went on with the pass: the overlay said "Compute paused, 19%" for a whole session with every compute shader made (Ocarina on Dev 801)
         Files.writeString(ComputeProgress.file(context, cache, "TITLE").toPath(), stamp+"6000 8092 0");
         assert atStart.now(context, "TITLE", null).done == 6000;
+        // What was not needed is told apart from what is missing. A record of before the reasons were noted says neither
+        Path record = ComputeProgress.file(context, cache, "TITLE").toPath(), left = Path.of(record + ".left");
+        Files.writeString(record, stamp+"5999 5999 847");
+        ComputeProgress all = ComputeProgress.forBuild(context, "TITLE", null);
+        assert all.left == -1 && all.lacks() && all.detail().equals("Graphics preparation · 5,152 built · 847 skipped · 0 waiting");
+        Files.writeString(left, "");
+        all = ComputeProgress.forBuild(context, "TITLE", null);
+        assert !all.lacks() && all.allBuilt() && all.detail().equals("Graphics preparation · 5,152 built · 847 not needed · 0 waiting");
+        Files.writeString(left, "000000000000000f -1 r\n0000000000000016 -1 c\n");
+        all = ComputeProgress.forBuild(context, "TITLE", null);
+        assert all.left == 2 && all.lacks() && !all.allBuilt() && all.detail().equals("Graphics preparation · 5,152 built · 845 not needed · 0 waiting · 2 left out");
+        Files.delete(left);
         Files.delete(ComputeProgress.file(context, cache, "TITLE").toPath());
         assert atStart.now(context, "TITLE", null) == atStart;
 

@@ -19,19 +19,24 @@ import java.util.UUID;
 /** Last complete checkpoint of the selected driver's offline pass: compute pipelines, then shader parts, then the pipelines earlier plays recorded. */
 public final class ComputeProgress {
     public final int done, total, skipped;   // skipped: counted as done but not made
+    public final int left, later;   // of those: left out for good (vka_leftout.h; -1 a record of before the reasons were noted), and without room in the storage, so made in play. The rest was not needed
     final boolean uncounted;  // the shader parts are still to come and nobody knows how many: total holds one step for all of them
     private final String identity;  // native cache identity for a single record, absent on combined or UI counts
-    ComputeProgress(int done, int total, int skipped, boolean uncounted) { this(done, total, skipped, uncounted, null); }
-    private ComputeProgress(int done, int total, int skipped, boolean uncounted, String identity) {
-        this.done = done; this.total = total; this.skipped = skipped; this.uncounted = uncounted; this.identity = identity;
+    ComputeProgress(int done, int total, int skipped, boolean uncounted) { this(done, total, skipped, skipped == 0 ? 0 : -1, 0, uncounted, null); }
+    ComputeProgress(int done, int total, int skipped, int left, int later, boolean uncounted, String identity) {
+        this.left = left; this.later = later; this.done = done; this.total = total; this.skipped = skipped; this.uncounted = uncounted; this.identity = identity;
     }
 
     private ComputeProgress plus(ComputeProgress other) {
-        return new ComputeProgress(done + other.done, total + other.total, skipped + other.skipped, false);
+        return new ComputeProgress(done + other.done, total + other.total, skipped + other.skipped, left < 0 || other.left < 0 ? -1 : left + other.left, later + other.later, false, null);
     }
 
+    private ComputeProgress open() { return new ComputeProgress(done, total + 1, skipped, left, later, true, null); }   // one step more, for the parts nobody has counted
+
     boolean finished() { return done == total; }   // a skipped item ends its turn too
-    public boolean allBuilt() { return finished() && skipped == 0; }
+    /** Whether something the game can ask for was not made */
+    public boolean lacks() { return left < 0 ? skipped > 0 : left + later > 0; }
+    public boolean allBuilt() { return finished() && !lacks(); }
 
     /** Whether a running pass can be measured by this record. Not when its count is full (what still runs is not in it) or only the uncounted parts are left */
     public boolean measures() { return done < (uncounted ? total - 1 : total); }
@@ -56,22 +61,36 @@ public final class ComputeProgress {
             if (fields.length != 5 || !fields[0].equals("1") || !fields[1].matches("[0-9a-f]{16}")) return null;
             int done = Integer.parseInt(fields[2]), total = Integer.parseInt(fields[3]);
             int skipped = Integer.parseInt(fields[4]);
-            return total >= 0 && done >= 0 && done <= total && skipped >= 0 && skipped <= done ? new ComputeProgress(done, total, skipped, false, fields[1]) : null;
+            return total >= 0 && done >= 0 && done <= total && skipped >= 0 && skipped <= done ? new ComputeProgress(done, total, skipped, skipped == 0 ? 0 : -1, 0, false, fields[1]) : null;
         } catch (IOException | NumberFormatException e) { return null; }
+    }
+
+    /** The compute pass's own record, with what it noted as left out */
+    private static ComputeProgress compute(File file) {
+        ComputeProgress p = read(file); File note = new File(file + ".left");
+        if (p == null || p.skipped == 0 || !note.isFile() || note.length() > 1 << 20) return p;
+        try { return new ComputeProgress(p.done, p.total, p.skipped, Math.min(p.skipped, Files.readAllLines(note.toPath(), StandardCharsets.US_ASCII).size()), 0, false, p.identity); }
+        catch (IOException e) { return p; }
+    }
+
+    /** The shader parts' record: what it skips had no room */
+    private static ComputeProgress parts(File file) {
+        ComputeProgress p = read(new File(file + ".parts"));
+        return p == null ? null : new ComputeProgress(p.done, p.total, p.skipped, 0, p.skipped, false, p.identity);
     }
 
     public static ComputeProgress forBuild(Context c, String title, String build) {
         File root = c.getExternalFilesDir(null);
         if (root == null) return null;
         File file = file(c, GpuCacheLease.cacheDirectory(root, title, build), title);
-        ComputeProgress compute = read(file), parts = read(new File(file + ".parts"));   // the graphics pipelines' shader parts, made after the compute pass (vka_psoparts.c)
+        ComputeProgress compute = compute(file), parts = parts(file);   // the graphics pipelines' shader parts, made after the compute pass (vka_psoparts.c)
         if (compute == null) return null;
         // The pipelines earlier plays recorded, the pass's last part (vka_pso.c). No record: made by a version that did not count them, or no pass since
         ComputeProgress logged = read(new File(file + ".logged"));
         if (logged != null) compute = compute.plus(logged);
         if (!partsWanted(c, title)) return compute;
         // No record yet: a game prepared before the parts were asked for. One step open, so its pass runs again and makes them
-        return parts == null ? new ComputeProgress(compute.done, compute.total + 1, compute.skipped, true) : compute.plus(parts);
+        return parts == null ? compute.open() : compute.plus(parts);
     }
 
     /** One preparation can need many memory-limited processes. Count new work saved in
@@ -141,7 +160,7 @@ public final class ComputeProgress {
             File f = started ? file : file(c, GpuCacheLease.cacheDirectory(root, title, build), title);
             boolean select = !f.equals(file);
             if (select) withParts = partsWanted(c, title);
-            ComputeProgress compute = read(f), parts = withParts ? read(new File(f + ".parts")) : null, logged = read(new File(f + ".logged"));
+            ComputeProgress compute = compute(f), parts = withParts ? parts(f) : null, logged = read(new File(f + ".logged"));
             if (select) {
                 file = f; before = compute; oldParts = parts; oldLogged = logged;
                 return null;
@@ -153,7 +172,7 @@ public final class ComputeProgress {
             if (freshLog || logged != null && logged.done == 0) compute = compute.plus(logged);
             if (!withParts) return compute;
             if (freshParts || parts != null && freshLog && logged.done > 0) return compute.plus(parts);
-            return new ComputeProgress(compute.done, compute.total + 1, compute.skipped, true);
+            return compute.open();
         }
     }
 
@@ -257,7 +276,12 @@ public final class ComputeProgress {
     public String detail(String progress) {
         if (total == 0) return Tx.s(R.string.compute_empty);
         java.text.NumberFormat n = java.text.NumberFormat.getIntegerInstance();
-        if (skipped > 0) return Tx.s(R.string.compute_skipped, n.format(done - skipped), n.format(skipped), uncounted ? "?" : n.format(total - done));
+        if (skipped > 0) {
+            String made = n.format(done - skipped), wait = uncounted ? "?" : n.format(total - done);
+            if (left < 0) return Tx.s(R.string.compute_skipped, made, n.format(skipped), wait);
+            return Tx.s(R.string.compute_not_needed, made, n.format(skipped - left - later), wait)
+                    + (left > 0 ? " · " + Tx.s(R.string.compute_left_out, n.format(left)) : "") + (later > 0 ? " · " + Tx.s(R.string.compute_made_later, n.format(later)) : "");
+        }
         if (uncounted) return Tx.s(R.string.compute_tile, percent());
         return Tx.s(R.string.compute_checkpoint, progress, n.format(done), n.format(total));
     }
