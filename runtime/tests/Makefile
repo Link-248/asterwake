@@ -397,6 +397,7 @@ stall-dump: $(B)/t_stall_dump $(B)/t_svc_dump
 run: stall-dump
 $(B)/t_pctl: t_pctl.c ../services/hle_misc.c ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_pctl.c
+$(addprefix $(B)/,t_sf t_audren_service t_arm32_load): ../services/sf_hid.h ../guest/shared_memory.h ../guest/handles.h ../guest/handle_table.h
 $(B)/t_sf: t_sf.c ../services/hle_sf.c ../media/audren_service.h ../guest/hle.h ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_sf.c
 run: $(B)/t_font_work

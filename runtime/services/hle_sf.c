@@ -2,7 +2,7 @@
 // main+0x404bc6c) and npns (push notifications). The SDK's client code connects through sm (an abort in sm::Initialize under InitializeHipcServiceResolution, from main+0x5b8198) and talks
 // HIPC through svcSendSyncRequest; the host has neither. It hands out sessions of its own instead and answers each request in the message buffer, for the services listed in sf_served:
 // success, the output data zeroed, no objects or handles. For olsc that reads as "backup off for every user", so the game leaves the settings alone (main+0x2809c8c asks per user and
-// switches backup off where it is on). Any other service gets the same answer with the caller's output buffers zeroed too, and a red line that names it: refused as sm refuses an unregistered
+// switches backup off where it is on). Audio and HID clients can open and close service objects and share handles. An unknown service gets empty output and a red line: refused as sm refuses an unregistered
 // service, the SDK aborts, so one call nobody had replaced ended the game. The file system's own services fail every request (fsp_answer: a false success could lose a save); DM_SF_REFUSE=1 refuses them all.
 // The SDK's own client functions are taken over where they reach the kernel (their calls inside sdk go through its PLT): the session manager's CreateNewSession runs natively on
 // DuplicateSession, and ConvertToDomainImpl on QueryPointerBufferSize and ConvertSessionToDomain. DM_SF_TRACE=1 dumps every request.
@@ -13,20 +13,23 @@
 #include "guest/handles.h"
 #include "guest/arm32_hooks.h"
 #include "media/audren_service.h"
+#include "sf_hid.h"
 #include <pthread.h>
 
 // A service's own answer to a command: its result, and a kernel handle to copy to the client in *copy (0: none). NULL: success, zeroed output (olsc:u)
 typedef Result (*sf_answer)(unsigned cmd, uint32_t *copy);
 // Duplicate handles share their service object and domain children. Object IDs increase
-// across closes so an old ID cannot address a newly opened renderer.
+// across closes so an old ID cannot address a newly opened service object.
+typedef struct { aud_object audio; hid_object hid; } sf_object;
 typedef struct {
     unsigned refs, next;
+    int hid;
     uint32_t message[0x1800/4];  // descriptors plus at most 1023 HIPC data words
-    struct { unsigned id; aud_object object; } objects[16];
-} sf_audio;
+    struct { unsigned id; sf_object object; } objects[16];
+} sf_channel;
 typedef struct {
     dm_object object;
-    sf_audio *audio;
+    sf_channel *channel;
     char name[16];
     int domain, zero;
     unsigned seen;
@@ -40,13 +43,17 @@ static pthread_mutex_t g_sf_mu = PTHREAD_MUTEX_INITIALIZER;
 // when sm refuses it (0xe15, main+0x37080). An offline stand-in: events are acknowledged and discarded, with no queue kept for an upload (services.md, "Mission events through mnpp:app")
 static const char *const sf_served[] = {"olsc:u", "caps:su", "caps:u", "caps:a", "caps:c", "caps:sc", "caps:ss", "notif:a", "mnpp:app"};
 
+static void sf_object_close(sf_object obj) {
+    if (obj.audio.kind) aud_service_close(obj.audio);
+    if (obj.hid.kind) hid_object_close(&obj.hid);
+}
 static void sf_destroy(void *p) {
     sf_session *s = p;
-    if (s->audio) {
+    if (s->channel) {
         dm_host_mutex_lock(&g_sf_mu);
-        sf_audio *a = s->audio;
+        sf_channel *a = s->channel;
         if (!--a->refs) {
-            for (size_t j = 0; j < sizeof a->objects / sizeof *a->objects; j++) aud_service_close(a->objects[j].object);
+            for (size_t j = 0; j < sizeof a->objects / sizeof *a->objects; j++) sf_object_close(a->objects[j].object);
             free(a);
         }
         pthread_mutex_unlock(&g_sf_mu);
@@ -55,7 +62,7 @@ static void sf_destroy(void *p) {
 }
 // A session has one kernel handle. In-flight requests hold references of
 // their own, so either close path can remove the handle while they finish.
-static uint32_t sf_new(const char *name, int domain, int zero, sf_answer answer, sf_audio *audio) {
+static uint32_t sf_new(const char *name, int domain, int zero, sf_answer answer, sf_channel *channel) {
     sf_session *s = calloc(1, sizeof *s);
     if (!s) return 0;
     dm_object_init(&s->object, DM_SESSION, sf_destroy);
@@ -63,17 +70,19 @@ static uint32_t sf_new(const char *name, int domain, int zero, sf_answer answer,
     s->domain = domain;
     s->zero = zero;
     s->answer = answer;
-    s->audio = audio;
+    s->channel = channel;
     uint32_t h = dm_handle_publish(&s->object);
     if (!h) free(s);
     return h;
 }
-static uint32_t sf_audio_new(aud_object root) {
-    sf_audio *a = calloc(1, sizeof *a);
+static uint32_t sf_object_session(sf_object root) {
+    sf_channel *a = calloc(1, sizeof *a);
     if (!a) return 0;
     a->refs = a->next = a->objects[0].id = 1;
     a->objects[0].object = root;
-    uint32_t h = sf_new("audren:u", 0, 0, NULL, a);
+    a->hid = !!root.hid.kind;
+    const char *name = root.hid.kind == HID_APPLET_RESOURCE ? "hid:ar" : root.hid.kind ? "hid" : "audren:u";
+    uint32_t h = sf_new(name, 0, a->hid, NULL, a);
     if (!h) free(a);
     return h;
 }
@@ -129,9 +138,13 @@ HLE_FORCE("_ZN2nn2sf4hipc31InitializeHipcServiceResolutionEv", "service name res
 HLE_FORCE("_ZN2nn2sf4hipc29FinalizeHipcServiceResolutionEv", "service name resolution (sm)", void, h_sf_FinRes, void) {}
 HLE_FORCE("_ZN2nn2sf4hipc20ConnectToHipcServiceEPNS_3svc6HandleEPKc", "connect to a service through sm → a host session for the services the host serves", Result, h_sf_Connect,
           uint32_t *out, const char *name) {
+    if (!strncmp(name, "hid", 8)) {
+        *out = sf_object_session((sf_object){.hid.kind = HID_MANAGER});
+        return *out ? RES_OK : 0xd201u;
+    }
     if (!strncmp(name, "audren:u", 8)) {
         dm_host_mutex_lock(&g_sf_mu);
-        *out = sf_audio_new((aud_object){.kind = AUD_MANAGER});
+        *out = sf_object_session((sf_object){.audio.kind = AUD_MANAGER});
         pthread_mutex_unlock(&g_sf_mu);
         return *out ? RES_OK : AUD_FAILED;
     }
@@ -177,8 +190,8 @@ HLE_FORCE("_ZN2nn2sf4hipc6client16DuplicateSessionEPNS_3svc6HandleES4_", "contro
     sf_session *s = dm_handle_get(h, DM_SESSION);
     if (!s) { LOG("[RED] sf: DuplicateSession on %#x, not a host session", h); return RES_FAIL; }
     dm_host_mutex_lock(&g_sf_mu);
-    *out = sf_new(s->name, s->domain, s->zero, s->answer, s->audio);
-    if (*out && s->audio) s->audio->refs++;
+    *out = sf_new(s->name, s->domain, s->zero, s->answer, s->channel);
+    if (*out && s->channel) s->channel->refs++;
     pthread_mutex_unlock(&g_sf_mu);
     dm_object_release(s);
     return *out ? RES_OK : AUD_FAILED;
@@ -200,33 +213,43 @@ static void sf_zero_outputs(const uint32_t *m, size_t b, unsigned nb, size_t end
     if (nc * 8 > size - end_data) return;
     for (const uint32_t *c = m + end_data / 4; nc--; c += 2) { uint64_t a = sf_ptr(c[0] | (uint64_t)(c[1] & 0xffff) << 32); if (a && c[1] >> 16) memset((void *)(uintptr_t)a, 0, c[1] >> 16); }
 }
-static Result sf_audio_request(sf_audio *a, unsigned obj, unsigned dtype, unsigned cmd, int domain,
+static Result sf_object_request(sf_channel *a, unsigned obj, unsigned dtype, unsigned cmd, int domain, int *handled,
                                const aud_request *req, aud_reply *reply, uint32_t *move, uint32_t *child) {
     size_t count = sizeof a->objects / sizeof *a->objects, i = 0;
-    while (i < count && (!a->objects[i].object.kind || a->objects[i].id != obj)) i++;
-    if (i == count) return SF_NO_OBJECT;
+    while (i < count && a->objects[i].id != obj) i++;
+    if (!obj || i == count) return SF_NO_OBJECT;
+    sf_object *target = &a->objects[i].object;
     if (dtype == 2) {
-        aud_service_close(a->objects[i].object);
-        a->objects[i].object = (aud_object){0};
+        sf_object_close(*target);
+        a->objects[i].id = 0;
+        *target = (sf_object){0};
         return RES_OK;
     }
-    Result r = aud_service_command(a->objects[i].object, cmd, req, reply);
-    if (r || !reply->child.kind) return r;
+    sf_object opened = {0};
+    Result r;
+    if (target->hid.kind) {
+        if (cmd != 0) { *handled = 0; return RES_OK; }   // retain the existing answer for unserved commands
+        r = hid_resource(&target->hid, &reply->copy, &opened.hid);
+    } else {
+        r = aud_service_command(target->audio, cmd, req, reply);
+        opened.audio = reply->child;
+    }
+    if (r || (!opened.audio.kind && !opened.hid.kind)) return r;
     if (!domain) {
-        *move = sf_audio_new(reply->child);
+        *move = sf_object_session(opened);
         if (*move) return RES_OK;
     } else {
-        for (i = 0; i < count; i++) if (!a->objects[i].object.kind && a->next < UINT32_MAX) {
+        for (i = 0; i < count; i++) if (!a->objects[i].id && a->next < UINT32_MAX) {
             a->objects[i].id = *child = ++a->next;
-            a->objects[i].object = reply->child;
+            a->objects[i].object = opened;
             return RES_OK;
         }
     }
-    aud_service_close(reply->child);
-    return AUD_FAILED;
+    sf_object_close(opened);
+    return opened.hid.kind ? (domain ? 0xce01u : 0xd201u) : AUD_FAILED;
 }
 
-static int sf_audio_buffers(aud_request *req, const uint32_t *m, size_t x, size_t ab, unsigned na, unsigned nb, size_t end_data, uint64_t size) {
+static int sf_request_buffers(aud_request *req, const uint32_t *m, size_t x, size_t ab, unsigned na, unsigned nb, size_t end_data, uint64_t size) {
     if (na) req->input = sf_alias(m + ab);
     if (nb) req->output = sf_alias(m + ab + na * 3);
     if (ab != x && !req->input.size) {
@@ -266,8 +289,8 @@ static Result sf_send_locked(sf_session *s, uint32_t h, uint32_t *m, uint64_t si
     aud_reply reply = {0};
     uint32_t move = 0, child = 0;
     Result res = RES_OK;
-    int audio = s->audio != NULL;
-    if (audio) {
+    int handled = s->channel != NULL;
+    if (handled) {
         size_t raw_end = end_data;
         if (dom && dtype == 1) {
             size_t len = m[cm / 4] >> 16;
@@ -280,28 +303,28 @@ static Result sf_send_locked(sf_session *s, uint32_t h, uint32_t *m, uint64_t si
             const uint32_t *handles = m + 3 + 2 * (sh & 1);
             req.work_handle = handles[0] == 0xffff8001u ? handles[1] : handles[0];  // the other handle is the current process
         }
-        if (!sf_audio_buffers(&req, m, x, ab, na, nb, end_data, size)) return 0xe401u;
-        res = sf_audio_request(s->audio, dom ? obj : 1, dtype, cmd, dom, &req, &reply, &move, &child);
+        if (!sf_request_buffers(&req, m, x, ab, na, nb, end_data, size)) return 0xe401u;
+        res = sf_object_request(s->channel, dom ? obj : 1, dtype, cmd, dom, &handled, &req, &reply, &move, &child);
         if (res == 0xe401u) return res;   // the kernel could not copy a handle, no CMIF reply
     }
     if (dtype == 2) { memset(base, 0, 16); return res; }
-    if (s->zero) sf_zero_outputs(m, ab + 3 * na, nb, end_data, size);
+    if (!handled && s->zero) sf_zero_outputs(m, ab + 3 * na, nb, end_data, size);
     unsigned key = (obj & 0xff) << 16 | (cmd & 0xffff);   // log each object / command once
     int first = s->seen != key; s->seen = key;
     uint32_t copy = reply.copy;
-    if (!audio && s->answer) res = s->answer(cmd, &copy);   // CMIF uses the whole command word, only the log key above is shortened
-    if (!audio && ((first && LOG_ON(hle)) || trace)) LOG("sf: %s object %u command %u (%u data words in): %s%s", s->name, obj, cmd, ndw, res ? "fails" : "success, zeroed output", copy ? ", a copied handle" : "");
+    if (!handled && s->answer) res = s->answer(cmd, &copy);   // CMIF uses the whole command word, only the log key above is shortened
+    if (!handled && ((first && LOG_ON(hle)) || trace)) LOG("sf: %s object %u command %u (%u data words in): %s%s", s->name, obj, cmd, ndw, res ? "fails" : "success, zeroed output", copy ? ", a copied handle" : "");
     // The response: no descriptors. Without a handle there is no special header, so the data words start at +8; a copied handle takes a special header (its copy count) and the handle,
     // so they start at +0x10. The CMIF part starts at +0x10 either way (16-byte aligned); everything after the headers up to the buffer's end reads as zero
     size_t end = size < 0x1000 ? size : 0x1000, dw = copy || move ? 0x10 : 8;
-    if (audio) end = dw + 16 + (dom ? 16 : 0) + 16 + (res ? 0 : reply.value_size) + (child ? 4 : 0);
+    if (handled) end = dw + 16 + (dom ? 16 : 0) + 16 + (res ? 0 : reply.value_size) + (child ? 4 : 0);
     memset(base, 0, end);
     m[1] = (uint32_t)((end - dw) / 4 < 0x3ff ? (end - dw) / 4 : 0x3ff);
     if (copy) { m[1] |= 1u << 31; m[2] = 1u << 1; m[3] = copy; }   // special header: no process ID, 1 copy handle, 0 move handles
     if (move) { m[1] |= 1u << 31; m[2] = 1u << 5; m[3] = move; }
     size_t out = 0x10 + (dom ? 16 : 0);
     uint32_t *o = (uint32_t *)(base + out); o[0] = 0x4f434653; o[1] = ver; o[2] = res; o[3] = 0;   // "SFCO"; a domain's out-object count before it stays 0
-    if (audio) {
+    if (handled) {
         if (!res) memcpy(o + 4, &reply.value, reply.value_size);
         if (child) { m[4] = 1; o[4] = child; }
     }
@@ -313,28 +336,29 @@ HLE_FORCE_BIG("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a requ
     sf_session *s = dm_handle_get(h, DM_SESSION);
     sf_session *discard = NULL;
     dm_host_mutex_lock(&g_sf_mu);
-    sf_audio *audio = s ? s->audio : NULL;
+    sf_channel *channel = s ? s->channel : NULL;
     Result res;
-    if (audio) {
-        // An audio request carries guest addresses and can run concurrently with
+    if (channel) {
+        // A service request carries guest addresses and can run concurrently with
         // the client. Decode a checked snapshot, including all descriptor words.
-        size_t n = size < sizeof audio->message ? size : sizeof audio->message;
+        size_t n = size < sizeof channel->message ? size : sizeof channel->message;
         dm_guest_local.caller_sp = (uintptr_t)__builtin_dwarf_cfa();
-        if (n < 0x40 || dm_guest_read_checked((uintptr_t)m, audio->message, n)) res = 0xe401u;
+        if (n < 0x40 || dm_guest_read_checked((uintptr_t)m, channel->message, n)) res = 0xe401u;
         else {
-            res = sf_send_locked(s, h, audio->message, n);
+            res = sf_send_locked(s, h, channel->message, n);
             // The command may have returned an object or handle. If the response
             // cannot reach the client, ownership stays here.
-            uint32_t words = audio->message[1];
+            uint32_t words = channel->message[1];
             size_t written = (words >> 31 ? 16 : 8) + (words & 0x3ff) * 4;
-            if (!res && (written > n || dm_guest_write_checked((uintptr_t)m, audio->message, written))) {
-                const uint32_t *reply = audio->message;
+            if (!res && (written > n || dm_guest_write_checked((uintptr_t)m, channel->message, written))) {
+                const uint32_t *reply = channel->message;
                 if (reply[1] >> 31) {
                     if (reply[2] == (1u << 5)) discard = dm_handle_take(reply[3], DM_SESSION);
+                    else if (channel->hid) dm_object_release(dm_handle_take(reply[3], DM_SHARED_MEMORY));
                     else aud_service_close_event(reply[3]);
                 } else if (s->domain && reply[4] == 1) {
                     aud_request req = {0}; aud_reply ignored = {0}; uint32_t move = 0, child = 0;
-                    sf_audio_request(audio, reply[12], 2, 0, 1, &req, &ignored, &move, &child);
+                    sf_object_request(channel, reply[12], 2, 0, 1, NULL, &req, &ignored, &move, &child);
                 }
                 res = 0xe401u;
             }

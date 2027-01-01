@@ -493,9 +493,9 @@ static void session(int domain) {
     assert(simple(renderer, object, 0x10000) == SF_UNKNOWN_COMMAND);
     if (domain) assert(simple(renderer, 123, 0) == SF_NO_OBJECT);
     sf_session *owner = dm_handle_get(renderer, DM_SESSION);
-    sf_audio *session = owner->audio;
+    sf_channel *session = owner->channel;
     dm_object_release(owner);
-    aud_renderer *r = session->objects[domain ? 1 : 0].object.renderer;
+    aud_renderer *r = session->objects[domain ? 1 : 0].object.audio.renderer;
     play(r);
     stereo_ring(r);
     fixture(2);
@@ -588,7 +588,7 @@ static void lower_rate(void) {
     close_work();
     renderer = msg[3]; object = 0;
     sf_session *owner = dm_handle_get(renderer, DM_SESSION);
-    aud_renderer *r = owner->audio->objects[0].object.renderer;
+    aud_renderer *r = owner->channel->objects[0].object.audio.renderer;
     dm_object_release(owner);
     fixture(2);
     u32(input, REV1); u32(input+0x40, REV1); u32(input+VOICE+12, 32000);

@@ -1765,7 +1765,9 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** a Switch 2 game ends at its start after `[RED] sf: the game connects to service hid itself` (nxnative: Donkey Kong Bananza 1.0, SDK 19.3.2).
 - **Cause:** the mouse calls are linked into `main` instead of the SDK, so the host's take-overs never see them. The client opens an applet resource, maps its shared page and lends the service a ring for its samples. The host's answer held no handle, and `MapSharedMemory` and `CreateTransferMemory` were answered with nothing done.
-- **Fix:** none yet. A first one (the resource, the page and the ring served by `hle_sf.c` and `hle_svc.c`) was taken out: mapping the page could clear memory in use, and a closed handle's number could name another object. It needs real shared memory and transfer memory objects.
+- **Fix:** `hle_sf.c` and `sf_hid.h` answer `CreateAppletResource` with a moved session or a child of the domain. The child's `GetSharedMemoryHandle` gives a copy of its shared memory handle. The page starts with all sample counts zero. Each handle and [mapped view](memory.md#a-mapped-service-page-has-no-backing) keeps the same object alive after the session closes. Undelivered replies release their handles and child objects.
+- **Check:** `t_sf` covers both kinds of session, duplicate and stale handles, domain closes and failed delivery. The ARM and Thumb programs take the page through the kernel calls from the client's message buffer to a read-only mapping, then unmap and close it.
+- **Open:** the direct client's mouse ring and live samples on the shared page. The SDK hooks for controllers and mouse input have their own state.
 
 ### Run-time symbol lookups, a shown keyboard, touch history and the version field
 

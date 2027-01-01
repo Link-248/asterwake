@@ -76,6 +76,27 @@ typedef struct { u64 base, size; u32 state, attr, perm, ipc, device, pad; } memo
 static memory query(u32 a) { memory m; SVC(0x06, &m, 0, a, 0, 0); return m; }
 static u64 info(u32 id) { regs r = SVC(0x29, 0, id, 0xFFFF8001, 0, 0); return r.r1 | (u64)r.r2 << 32; }
 
+// A direct HID client follows the moved resource and copied shared memory
+// handles through the TLR, even after it closes the original sessions.
+u32 hid_request(u32 h, u32 addr) {
+    volatile u32 *m = (u32 *)read_tls();
+    static const u32 create[] = {4, 1u << 31 | 9, 1, 0, 0, 0, 0, 0, 0x49434653, 0, 0, 0, 1, 0};
+    for (unsigned i = 0; i < sizeof create / sizeof *create; i++) m[i] = create[i];
+    if (SVC(0x21, h, 0, 0, 0, 0).r0 || m[6] || m[2] != 32) return 1;
+    u32 child = m[3];
+    if (SVC(0x16, h, 0, 0, 0, 0).r0) return 2;
+    m[0] = 4; m[1] = 8; m[4] = 0x49434653; m[5] = m[6] = m[7] = 0;
+    if (SVC(0x21, child, 0, 0, 0, 0).r0 || m[6] || m[2] != 2) return 3;
+    u32 shared = m[3];
+    if (SVC(0x16, child, 0, 0, 0, 0).r0) return 4;
+    if (SVC(0x13, shared, addr, 0x40000, 1, 0).r0) return 5;
+    memory page = query(addr);
+    if (page.base != addr || page.size != 0x40000 || page.state != 6 || page.perm != 1) return 6;
+    if (*(volatile u32 *)addr || *(volatile u32 *)(addr + 0x3fffc)) return 7;
+    if (SVC(0x14, shared, addr, 0x40000, 0, 0).r0 || query(addr).state) return 8;
+    return SVC(0x16, shared, 0, 0, 0, 0).r0;
+}
+
 u32 threads(void) {
     u32 bad = 0, here;
 #define CHECK(bit, ok) do { if (!(ok)) bad |= 1u << (bit); } while (0)

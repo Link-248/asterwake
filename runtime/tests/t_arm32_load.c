@@ -266,7 +266,11 @@ int main(int argc, char **argv) {
     int failed = break_report(0);
     failed |= break_report(1);
     audio_request();
-    assert(!failed);
+    uint32_t hid;
+    assert(!h_sf_Connect(&hid, "hid"));
+    uint32_t result = arm32_call(address("hid_request"), hid, ARM32_STACK_START + ARM32_STACK_SIZE - 0x40000, 0, 0);
+    if (result) fprintf(stderr, "arm32 HID request failed at step %#x\n", result);
+    assert(!result && !failed);
     uint32_t bad = arm32_call(address("run"), arm32_thread_ctx()->tls32, 0, 0, 0);
     if (bad) { fprintf(stderr, "t_arm32_load: failed checks, one bit each (main.c): %#x\n", bad); return 1; }
     alarm(60);

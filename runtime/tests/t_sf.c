@@ -11,7 +11,8 @@
 
 // Audio sessions have their own command and lifetime tests.
 __thread dm_guest_local_memory dm_guest_local;
-int dm_guest_copy_checked(uint64_t a, void *p, size_t n, int w, const dm_guest_local_memory *t) { abort(); }
+static int message_copy(uint64_t, void *, size_t, int);
+int dm_guest_copy_checked(uint64_t a, void *p, size_t n, int w, const dm_guest_local_memory *t) { return message_copy(a, p, n, w); }
 Result aud_service_command(aud_object obj, unsigned cmd, const aud_request *req, aud_reply *reply) { abort(); }
 void aud_service_close(aud_object obj) { abort(); }
 void aud_service_close_event(uint32_t h) { abort(); }
@@ -57,6 +58,60 @@ static void session_lifetime(void) {
     CHECK(replacement && closing != replacement && h_index(closing) == h_index(replacement), "session slot reused");
     CHECK(!request(replacement, m, 3) && !m[6], "the next service answers independently");
     h_sf_Close(replacement);
+}
+static uint32_t hid_msg[0x40];
+static int block_delivery;
+static int message_copy(uint64_t a, void *p, size_t n, int w) {
+    if (a != (uintptr_t)hid_msg || n > sizeof hid_msg || (w && block_delivery)) return -1;
+    if (w) memcpy(hid_msg, p, n);
+    else memcpy(p, hid_msg, n);
+    return 0;
+}
+static Result hid_domain(uint32_t h, uint32_t obj, int close) {
+    uint32_t *m = hid_msg;
+    memset(m, 0, sizeof hid_msg);
+    m[0] = 4; m[1] = 16; m[4] = close ? 2 : (1 | 16u << 16);
+    m[5] = obj;
+    if (!close) m[8] = 0x49434653;
+    return h_sf_Send(h, m, sizeof hid_msg);
+}
+static unsigned hid_handles(void) {
+    unsigned n = 0;
+    for (unsigned i = 1; i < MAX_H; i++) if (g_h[i].type) n++;
+    return n;
+}
+static void hid_resources(void) {
+    uint32_t h = 0, dup = 0, obj = 0, *m = hid_msg;
+    CHECK(!h_sf_Connect(&h, "hid") && h, "HID manager");
+    CHECK(!request(h, m, 0) && !m[6] && m[1] >> 31 && m[2] == 1u << 5 && m[3], "create applet resource moves a session");
+    if (!m[3]) { h_sf_Close(h); return; }
+    uint32_t ar = m[3];
+    CHECK(!h_sf_Dup(&dup, ar), "duplicate an applet resource");
+    CHECK(!request(ar, m, 0) && !m[6] && m[2] == 2 && m[3], "copy a shared memory handle");
+    uint32_t page = m[3];
+    h_sf_Close(ar);
+    CHECK(!request(dup, m, 0) && !m[6] && m[2] == 2 && m[3] && m[3] != page, "second copy has its own handle");
+    dm_shared_memory *a = dm_handle_take(page, DM_SHARED_MEMORY), *b = dm_handle_take(m[3], DM_SHARED_MEMORY);
+    CHECK(a && b == a && a->size == 0x40000, "copies keep one shared object");
+    dm_object_release(a); dm_object_release(b);
+    block_delivery = 1;
+    CHECK(request(h, m, 0) == 0xe401 && request(dup, m, 0) == 0xe401 && hid_handles() == 2, "discard undelivered sessions and handles");
+    block_delivery = 0;
+    h_sf_Close(dup);
+    CHECK(!h_sf_ToDomain(&obj, h) && obj == 1 && !hid_domain(h, obj, 0) && m[4] == 1 && m[12] > obj, "domain resource ID");
+    ar = m[12];
+    CHECK(!h_sf_Dup(&dup, h), "duplicate the HID domain");
+    CHECK(!hid_domain(dup, ar, 0) && !m[10] && m[2] == 2 && m[3], "use child through duplicate");
+    page = m[3];
+    CHECK(!hid_domain(h, ar, 1) && !hid_domain(dup, ar, 0) && m[10] == SF_NO_OBJECT, "closed ID cannot be used");
+    block_delivery = 1;
+    for (int i = 0; i < 17; i++) CHECK(hid_domain(dup, obj, 0) == 0xe401, "undelivered domain child");
+    block_delivery = 0;
+    CHECK(!hid_domain(dup, obj, 0) && m[4] == 1 && m[12] > ar, "failed deliveries leave room for a fresh ID");
+    h_sf_Close(h); h_sf_Close(dup);
+    a = dm_handle_take(page, DM_SHARED_MEMORY);
+    CHECK(a && a->size == 0x40000, "client keeps its page after service close");
+    dm_object_release(a);
 }
 int main(void) {
     uint32_t m[0x40], h = 0;
@@ -153,6 +208,7 @@ int main(void) {
     h_sf_Close(dup); h_sf_Close(cam); h_sf_Close(h);
     h_sf_Close(notif);
     session_lifetime();
+    hid_resources();
     for (unsigned i = 1; i < MAX_H; i++) if (g_h[i].type) CHECK(0, "session left open");
     printf("t_sf: %d checks, %d failed\n", checks, fails);
     return fails != 0;
