@@ -126,7 +126,7 @@ static int plat_maps_count(int *max) { (void)max; return 0; }
 #define vka_shader_module_id(m) (m)
 #define vka_shader_module(s, v) ((s)->key)
 static void pc_name(char *p, size_t n) { snprintf(p, n, "%s", g_pc_path); }
-static size_t vka_build_switches(char *b, size_t n) { return (size_t)snprintf(b, n, "test\n"); }
+static size_t vka_build_switches(char *b, size_t n, int compute) { (void)compute; return (size_t)snprintf(b, n, "test\n"); }
 static int vka_layout_of(vka_shader **sh, int compute, vka_layout *lay) {
     (void)compute; lay->id = vs_units(sh); return 1;
 }
@@ -560,6 +560,21 @@ static void page_lookups(void) {
     CHECK(!ftruncate(g_pt_ix, sizeof(vkpt_hdr) + 5 * sizeof(ptrec)));
     CHECK(!prepare(5) && builds == 1 && reads == 1 && play_pages());
     CHECK(!prepare(0) && !reads && !builds && g_pt_n == 6);
+    // A setting changes the same part's code: one new part. Switched back, and on again, both are still there.
+    for (int i = 0; i < 4; i++) {
+        page_revision = 2 + i % 2;
+        CHECK(vka_cache_replace("cache.parts.set", before, len));
+        CHECK(!prepare(5) && builds == (i < 2) && play_pages());
+        draw(plain);
+        CHECK(!prepare(0) && !reads && !builds);
+    }
+    // A compile option of the driver that changes no part throws none away, and its first pass makes none.
+    uint32_t parts = g_pt_n;
+    for (int i = 0; i < 2; i++) {
+        CHECK(!(i ? unsetenv("TU_DEBUG") : setenv("TU_DEBUG", "fp16,forcecb", 1)));
+        CHECK(!prepare(5) && !builds && reads == 5 && g_pt_n == parts);
+        CHECK(!prepare(0) && !builds && !reads);
+    }
     page_revision = 0;
     pt_close();
     CHECK(!unlink("cache.parts") && !unlink("cache.parts.idx") && !unlink("cache.parts.set"));
@@ -891,6 +906,11 @@ static void cut_short(const char *name) {
     int fd = open(name, O_WRONLY | O_APPEND);
     CHECK(fd >= 0 && write(fd, "cut", 3) == 3 && !close(fd));
 }
+// An old store that never held the right bytes: they are not left behind in the file either
+static int wrong(ptrec *r, VkPipelineCache c) {
+    const uint8_t zero[64] = {0}; CHECK(r->len && r->len <= sizeof zero && pwrite(g_pt_fd, zero, r->len, (off_t)r->off) == (ssize_t)r->len);
+    return pt_store(r, c, 1) == 1;
+}
 static void files(void) {
     char dir[1024]; snprintf(dir, sizeof dir, "%s/forms.XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : ".");
     int cwd = open(".", O_RDONLY); CHECK(cwd >= 0 && mkdtemp(dir) && !chdir(dir));
@@ -953,7 +973,7 @@ static void files(void) {
     CHECK(!prepare(0) && !builds && !reads); progress(4, 4, 0);
     vka_gkey plain = {.gl_depth = 1, .samples = 1}, forced = {.gl_depth = 1, .samples = 4, .a2c = 2};
     uint64_t word = 3ull ^ (2ull << 56);
-    ptrec *old = stored(1, 3, plain); CHECK(pt_store(old, &word, 1) == 1);
+    ptrec *old = stored(1, 3, plain); CHECK(wrong(old, &word));
     uint64_t off = old->off, size = g_pt_end;
     equal_modules = 1; shs[3].lib = 9;   // the dual name can share the plain part once checked
     add(1, 3, forced); CHECK(!unlink("cursor.parts.forms"));
@@ -989,7 +1009,7 @@ static void files(void) {
     // verified that offset under the *old* ID, which tells us nothing about plain.
     pt_close(); CHECK(!unlink("cache.parts.idx") && !unlink("cache.parts") && !unlink("cursor.parts.forms"));
     reset(); typed = 1; CHECK(!prepare(5) && builds == 4);
-    old = stored(1, 3, plain); CHECK(pt_store(old, &word, 1) == 1);
+    old = stored(1, 3, plain); CHECK(wrong(old, &word));
     off = old->off; size = g_pt_end;
     CHECK(!pt_tried_open(0)); pt_tried(old); pt_tried_close(0);
     add(1, 3, forced); CHECK(!unlink("cursor.parts.forms"));

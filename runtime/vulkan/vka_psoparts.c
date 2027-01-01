@@ -18,7 +18,8 @@ int plat_maps_count(int *max);
 //   blob: a stop at any moment loses only the parts in work, and the next pass goes on after them. The id is only where to look: the driver takes a blob by its own key, so a
 //   wrong one is a miss, never a wrong shader. A start reads the index only (40 bytes a part).
 //   <cache>.parts.set: the switches they were made with that change what the driver compiles (vka_buildset.h), and which parts have their own layout. A start with others says so and marks the parts' record open, so the
-//   pass runs again; it then tries each stored part in the driver, compiling nothing, and makes only those that no longer fit.
+//   pass runs again; it then tries each stored part in the driver, compiling nothing, and makes only those that no longer fit. A part made anew leaves the one before it in both
+//   files until pt_compact, and the pass tries those too: a setting that is switched back finds what was made with it.
 //   <progress>.parts.forms: the update pass has checked the old, ambiguous ids. Only the preparation reads this note.
 //   <cache>.parts.tried, only while that pass is not through: its settings and the ids it has found right or made, so a pass that was stopped goes on after them.
 //   The pass (nxhost_vk_prepare_parts) runs in the import process after the compute pass, with the same crash record and result codes.
@@ -28,6 +29,8 @@ ptstage *g_pt_stage;   // p.extra, starting at 1
 ptrec *g_pt;
 uint32_t g_pt_n, *g_pt_slot, g_pt_cap;   // the index and its hash slots (i + 1); not changed while a game runs
 static _Atomic uint32_t g_pt_disk;   // records in the file
+static uint32_t *g_pt_prev, g_pt_prev_n;   // only in the pass: the record an entry replaced (i + 1), other bytes under the same id
+static uint32_t pt_before(uint32_t s) { return s && s <= g_pt_prev_n ? g_pt_prev[s - 1] : 0; }
 static int g_pt_fd = -1, g_pt_ix = -1;
 static _Atomic uint64_t g_pt_end;
 static pthread_mutex_t g_pt_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -88,12 +91,12 @@ uint32_t *pt_find(uint64_t id) {   // the part's slot, or the free one it would 
 }
 static uint64_t pt_check(const ptrec *r) { ptrec c = *r; c.check = 0; uint64_t h = vka_pw_fnv(&c, sizeof c, VKA_PW_FNV0); return h ? h : 1; }
 static void pt_header(vkpt_hdr *h) {
-    vkpt_header(h, V.props.pipelineCacheUUID, vkpt_tu_debug(getenv("TU_DEBUG")));   // (its compile options, not a library: ptrec.id)
+    vkpt_header(h, V.props.pipelineCacheUUID);   // (not the library: ptrec.id)
 }
 static void pt_close(void) {
     if (g_pt_fd >= 0) vka_cache_io(close(g_pt_fd));
     if (g_pt_ix >= 0) vka_cache_io(close(g_pt_ix));
-    free(g_pt_stage); g_pt_stage = NULL;
+    free(g_pt_stage); g_pt_stage = NULL; free(g_pt_prev); g_pt_prev = NULL; g_pt_prev_n = 0;
     free(g_pt); free(g_pt_slot); g_pt = NULL; g_pt_slot = NULL; g_pt_fd = g_pt_ix = -1; g_pt_end = 0; g_pt_n = 0; atomic_store(&g_pt_disk, 0);
 }
 // A full device can accept a prefix without setting errno. Finish the record or get the error on the next write.
@@ -137,6 +140,14 @@ static int pt_open_index(const char *base, int more) {
     if (moved) unlink(old); else { unlink(np); unlink(ni); }
     return open(ix, flags);
 }
+// Record i takes the place of record was (+ 1). The same bytes again, after a setting was switched back, are named once
+static void pt_replaces(uint32_t i, uint32_t was) {
+    g_pt_prev[i] = was; g_pt_prev_n = i + 1;
+    for (uint32_t *p = &g_pt_prev[i]; *p;) {
+        const ptrec *r = &g_pt[*p - 1];
+        if (!r->len || r->off == g_pt[i].off) *p = g_pt_prev[*p - 1]; else p = &g_pt_prev[*p - 1];
+    }
+}
 // The index read (more: room for that many new parts, 0 = a game's start, which only reads). 0 = no usable store, -1 = out of memory
 static int pt_open(uint32_t more) {
     char path[1100]; vkpt_hdr want, h; struct stat st, bs;
@@ -148,16 +159,19 @@ static int pt_open(uint32_t more) {
     if (g_pt_fd < 0 || g_pt_ix < 0 || fstat(g_pt_ix, &st) || fstat(g_pt_fd, &bs)) goto none;
     ssize_t got = pread(g_pt_ix, &h, sizeof h, 0);
     if (got < 0 || (got < (ssize_t)sizeof h && st.st_size >= (off_t)sizeof h)) goto none;
-    int same = got == sizeof h && !memcmp(&h, &want, sizeof h);
+    int same = got == sizeof h && vkpt_same(h, &want);
     if (!same && (!more || vka_cache_io(ftruncate(g_pt_ix, 0)) || vka_cache_io(ftruncate(g_pt_fd, 0)) || !pt_write(g_pt_ix, &want, sizeof want, 0))) goto none;
     uint32_t n = same ? (uint32_t)((st.st_size - sizeof h) / sizeof *g_pt) : 0, ok = 0;
     if ((uint64_t)n + more > 1u << 30) goto none;
     for (g_pt_cap = 256; g_pt_cap < 2 * (n + more); g_pt_cap *= 2) {}
     g_pt = calloc(more ? g_pt_cap / 2 : n + 1, sizeof *g_pt); g_pt_slot = calloc(g_pt_cap, sizeof *g_pt_slot);
-    if (!g_pt || !g_pt_slot) { pt_close(); return -1; }
+    if (more) g_pt_prev = calloc(n + 1, sizeof *g_pt_prev);
+    if (!g_pt || !g_pt_slot || (more && !g_pt_prev)) { pt_close(); return -1; }
     if (n && pread(g_pt_ix, g_pt, n * sizeof *g_pt, sizeof h) != (ssize_t)(n * sizeof *g_pt)) goto none;
     for (; ok < n && g_pt[ok].check == pt_check(&g_pt[ok]) && g_pt[ok].off <= (uint64_t)bs.st_size && g_pt[ok].len <= (uint64_t)bs.st_size - g_pt[ok].off; ok++) {   // (up to the first record a stop cut short)
-        *pt_find(g_pt[ok].id) = ok + 1;
+        uint32_t *s = pt_find(g_pt[ok].id);
+        if (more) pt_replaces(ok, *s);
+        *s = ok + 1;
         if (g_pt[ok].off + g_pt[ok].len > g_pt_end) g_pt_end = g_pt[ok].off + g_pt[ok].len;
     }
     if (more && ok < n && vka_cache_io(ftruncate(g_pt_ix, (off_t)(sizeof h + ok * sizeof *g_pt)))) goto none;
@@ -202,7 +216,7 @@ vka_part_options vka_parts_options(void) {   // order 0 vertex first, 1 pixel fi
     }
     int fd = pt_open_index(base, 0); if (fd < 0) return opt;
     pt_header(&want);
-    int holds = pread(fd, &h, sizeof h, 0) == sizeof h && !memcmp(&h, &want, sizeof h) && !fstat(fd, &st) && st.st_size >= (off_t)(sizeof h + sizeof(ptrec)); close(fd);
+    int holds = pread(fd, &h, sizeof h, 0) == sizeof h && vkpt_same(h, &want) && !fstat(fd, &st) && st.st_size >= (off_t)(sizeof h + sizeof(ptrec)); close(fd);
     if (!holds) return opt;
     // Only new stores opt in to paired keys. An import that resumes an
     // older store keeps all the unrestricted fragments it already has.
@@ -218,7 +232,10 @@ vka_part_options vka_parts_options(void) {   // order 0 vertex first, 1 pixel fi
 // The switches the store was made with against those in force: 1 = the same; both texts for the log
 static size_t pt_set_now(char *b, size_t n) {
     static const char own[] = "vertex parts by their own bindings\n";   // (not a switch line: it is on without one, and a store from before it must be told apart)
-    size_t m = vka_build_switches(b, n);
+    size_t m = vka_build_switches(b, n, 0);
+    const uint64_t driver = vkpt_tu_debug(getenv("TU_DEBUG")); char line[40];   // the driver's own compile options
+    const size_t dl = driver ? (size_t)snprintf(line, sizeof line, "driver options %llx\n", (unsigned long long)driver) : 0;
+    if (dl && m + dl < n) { memcpy(b + m, line, dl + 1); m += dl; }
     if (pre_layout_on() && m + sizeof own <= n) { memcpy(b + m, own, sizeof own); m += sizeof own - 1; }
     if (vka_vs_base && m + sizeof pt_pixel_first <= n) { memcpy(b + m, pt_pixel_first, sizeof pt_pixel_first); m += sizeof pt_pixel_first - 1; }
     if (vka_free_parts && m + sizeof pt_free <= n) { memcpy(b + m, pt_free, sizeof pt_free); m += sizeof pt_free - 1; }
@@ -474,6 +491,30 @@ static void pt_twins_store(const uint32_t twin[2], pt_twin tw[2], int plain, pt_
         pstate_free(tw[i].P);
     }
 }
+// The stored bytes of these parts in the driver, compiling nothing, the newest first, then those other settings made. One that fits is taken out of need
+static void pt_try(ptrec *need[2], pstate *P, gpl_parts *G, pt_group *g) {
+    uint32_t at[2];
+    for (int q = 0; q < 2; q++) at[q] = need[q] ? (uint32_t)(need[q] - g_pt) + 1 : 0;
+    while (at[0] || at[1]) {
+        VkPipeline part[2] = {0}; uint32_t np = 0;
+        for (int q = 0; q < 2; q++) {
+            while (at[q] && !g_pt[at[q] - 1].len) at[q] = pt_before(at[q]);
+            t_part_pc[q] = at[q] ? pt_cache(&g_pt[at[q] - 1]) : VK_NULL_HANDLE;
+        }
+        if (t_part_pc[0] || t_part_pc[1]) { t_part_try = 1; gpl_shader_parts(P, G, part, &np, PART_STORE); t_part_try = 0; }
+        for (int q = 0; q < 2; q++) if (at[q]) {
+            const ptrec *r = &g_pt[at[q] - 1];
+            if (t_part_pc[q]) vk.vkDestroyPipelineCache(V.dev, t_part_pc[q], NULL);
+            t_part_pc[q] = VK_NULL_HANDLE;
+            if (!part[q]) { at[q] = pt_before(at[q]); continue; }
+            int saved = 1;
+            if (!need[q]->check || r != need[q]) { pthread_mutex_lock(&g_pt_mu); saved = pt_index(need[q], *r); pthread_mutex_unlock(&g_pt_mu); }
+            if (saved) { atomic_fetch_add(&g->kept, 1); pt_tried(need[q]); }
+            else atomic_fetch_add(&g->failed, 1);
+            need[q] = NULL; at[q] = 0;
+        }
+    }
+}
 static void pt_one(const ptjob *j, pt_group *g) {
     uint64_t t0 = now_ns(), t1;
     vka_shader *sh[VKA_NSTAGE] = {0}; vka_layout lay; vka_gkey k; int ok = pt_pair(&j->p, sh, &lay);
@@ -493,22 +534,7 @@ static void pt_one(const ptjob *j, pt_group *g) {
         }
         // Stored with other settings, or the first pass with distinct sample modes. A copied blob (len but no check)
         // is tried without compiling under the new name. A hit needs just the index record.
-        for (int q = 0; q < 2; q++) t_part_pc[q] = need[q] && need[q]->len ? pt_cache(need[q]) : VK_NULL_HANDLE;
-        if (t_part_pc[0] || t_part_pc[1]) {
-            t_part_try = 1; if (filled) gpl_shader_parts(P, &G, part, &np, PART_STORE); t_part_try = 0;
-            for (int q = 0; q < 2; q++) {
-                if (t_part_pc[q]) vk.vkDestroyPipelineCache(V.dev, t_part_pc[q], NULL);
-                if (part[q] && need[q]) {
-                    int saved = 1;
-                    if (!need[q]->check) { pthread_mutex_lock(&g_pt_mu); saved = pt_index(need[q], *need[q]); pthread_mutex_unlock(&g_pt_mu); }
-                    if (saved) { atomic_fetch_add(&g->kept, 1); pt_tried(need[q]); }
-                    else atomic_fetch_add(&g->failed, 1);
-                    need[q] = NULL;
-                }
-                t_part_pc[q] = VK_NULL_HANDLE; part[q] = VK_NULL_HANDLE;
-            }
-            np = 0;
-        }
+        if (filled) pt_try(need, P, &G, g);
         for (int q = 0; q < 2; q++) if (need[q] && vk.vkCreatePipelineCache(V.dev, &ci, NULL, &t_part_pc[q]) != VK_SUCCESS) { t_part_pc[q] = VK_NULL_HANDLE; atomic_fetch_add(&g->failed, 1); need[q] = NULL; }
         pt_twin tw[2] = {0}; const uint32_t none[2] = {0}, *twin = j->form.kind == PT_PLAIN ? j->form.twin : none;
         if (filled && need[1]) pt_twins_begin(tw, twin, sh, &lay, &G);

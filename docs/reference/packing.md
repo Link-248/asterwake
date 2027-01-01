@@ -494,6 +494,15 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Storage limits.** A pass that runs out of space while replacing shader parts keeps the older `.parts.set`. Reopening the completed count on every settings mismatch made Home repeat the same skips after each play. `pt_open_play` leaves that count alone while the store or disk is full. For a disk shortage Home waits for at least 2,049 MiB free because `pt_room` counts whole MiB. The host tests in `test_vka_parts_queue.py` and `test_android_gpu_prepare.py` cover both cases.
 - **Found on:** Ocarina of Time; applies to every prepared game whose shader parts are made before play.
 
+### Changing a game's setting prepares its graphics again (Android)
+
+- **Symptom:** (Android) after a change of some settings on a game's page, and again after the change back, Home makes the game's shader parts again: many minutes in a game with tens of thousands of them.
+- **Cause:** the store of shader parts kept one version of each part, so a setting that was switched back found nothing of what was made with it. A compile option of the driver (Faster shader math, `TU_DEBUG=fp16`) was part of the store's head: a switch of it emptied the store, also with a driver that does not know the option. The older drawing method numbered the bindings another way, so no part fitted. Instanced draws counted as a change although their shaders are only made in play.
+- **Fix:** general, in `vka_psoparts.c`: a part that is made anew leaves the one before it in the files until `pt_compact` (more than twice what is in use), and the pass tries those too before it compiles (`pt_try`). The driver's options are a line of `<cache>.parts.set` instead of the head's (`vkpt_same`), and one progress record serves a driver (`ComputeProgress.file`). The older drawing method keeps the parts' own layouts (`pre_layout_on`) and no longer begins the compute record again (`vkbs_draws_only`). `DM_VK_INSTANCE` is not compared any more.
+- **What is still made:** the shaders a setting really changes, once: those of Faster shader memory reads, Shader edits and Direct mesh payload reads, the pixel shaders with the older drawing method, and everything for another driver. A start with a changed setting still has each stored part tried once.
+- **Check:** `t_android_partforms` switches a part's code back and forth (one compile a version, none after that) and a driver option on and off (none), `t_android_libsahead` the store's head, `t_android_buildset` the switches that count.
+- **Found on:** Ocarina of Time (a player's question); applies to every game with shader parts.
+
 ### The first start after an app update waits minutes on "Compiling pipelines" (Android)
 
 - **Symptom:** (Android) after an app update that changes a game's shaders, the first start stays on "Compiling pipelines" for minutes, although Home had finished the update (Ocarina of Time: 2,488 pipelines, 188 made after about 50 s).

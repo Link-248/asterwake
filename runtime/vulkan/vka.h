@@ -901,7 +901,7 @@ VkPipeline vka_cs_pipeline_spare(vka_shader *cs, const vka_layout *lay);   // on
 VkPipeline vka_cs_pipeline_frame(vka_shader *cs, const vka_layout *lay);   // a dispatch's: VK_NULL_HANDLE while the asynchronous threads make it (DM_VK_CS_ASYNC), the dispatch then skipped
 VkPipeline vka_cs_pipeline_img(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask);   // after vka_shader_img_ok. A null pipeline means pending or refused.
 uint64_t vka_compute_cache_id(int *accepted);
-size_t vka_build_switches(char *b, size_t n);   // the switches in force that change what the driver compiles (vka_ctl.c, vka_buildset.h)
+size_t vka_build_switches(char *b, size_t n, int compute);   // the switches in force that change what the driver compiles (vka_ctl.c, vka_buildset.h)
 // An older pass counted skips without naming them. Account for skips that could not fit in the retained prefix first.
 // On the same driver and plan assume the remaining skips in the old part were counted already, at most once.
 typedef struct { unsigned end, skipped, kept, count; } vka_compute_update;

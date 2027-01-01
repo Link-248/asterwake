@@ -57,12 +57,13 @@ static void sw_check(const char *key, double def) {   // a VKA_ENV call site's f
     double t = sw_def(i);
     if (!sw_at_use(i) && t != def && !(isnan(t) && isnan(def))) VLOG("switch %s: default %g at a call site, %g (%s) in vka_switches.h", key, def, t, g_sw[i].def);
 }
-// The switches set to something else than their default that change what the driver compiles (vka_buildset.h), one NAME=value line each in the table's order; its length
-size_t vka_build_switches(char *b, size_t n) {
+// The switches set to something else than their default that change what the driver compiles (vka_buildset.h), one NAME=value line each in the table's order; its length.
+// compute: only those a compute pipeline can depend on
+size_t vka_build_switches(char *b, size_t n, int compute) {
     size_t m = 0; if (n) b[0] = 0;
     for (int i = 0; i < NSW; i++) {
         const char *v = vkbs_counts(g_sw[i].name, g_sw[i].kind, g_sw[i].group) ? getenv(g_sw[i].name) : NULL; char *e;
-        if (!v || !*v || (!sw_at_use(i) && strtod(v, &e) == sw_def(i) && !*e)) continue;
+        if (!v || !*v || (compute && vkbs_draws_only(g_sw[i].name)) || (!sw_at_use(i) && strtod(v, &e) == sw_def(i) && !*e)) continue;
         int w = snprintf(b + m, n - m, "%s=%s\n", g_sw[i].name, v);
         if (w < 0 || (size_t)w >= n - m) { b[m] = 0; break; }
         m += (size_t)w;

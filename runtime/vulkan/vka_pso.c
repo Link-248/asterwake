@@ -238,7 +238,7 @@ int conservative_supported(const vka_gkey *k, vka_shader *const sh[VKA_NSTAGE]) 
 // needs only the offsets to agree. Another driver may not: there it stays off. DM_VK_PRE_LAYOUT=0 / 1 (restart). A vertex and a pixel shader alone (nearly every pipeline)
 int pre_layout_on(void) {
     static _Atomic int v = -1; int r = atomic_load(&v);
-    if (r < 0) { r = VKA_ENV("DM_VK_PRE_LAYOUT", V.driver_id == VK_DRIVER_ID_MESA_TURNIP) != 0 && !vka_classic_rp(); atomic_store(&v, r); }
+    if (r < 0) { r = VKA_ENV("DM_VK_PRE_LAYOUT", V.driver_id == VK_DRIVER_ID_MESA_TURNIP) != 0; atomic_store(&v, r); }
     return r;
 }
 // The stage whose bindings come first has the part that serves every partner; the other's descriptors move with the partner's number. The vertex shader came first until

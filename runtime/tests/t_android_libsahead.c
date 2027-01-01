@@ -115,9 +115,11 @@ static void test_known_programs(void) {
 static void test_parts_header(void) {
     uint8_t uuid[16] = {1, 2, 3}, want[40] = {'N', 'X', 'V', 'K', 'P', 'T', '0', '2', 1, 2, 3}; vkpt_hdr h;
     uint32_t size = sizeof(vka_gkey), layout = vka_pw_layout();
-    want[24] = 77; memcpy(want + 32, &size, 4); memcpy(want + 36, &layout, 4);
-    vkpt_header(&h, uuid, 77);
-    CHECK(sizeof h == sizeof want && !memcmp(&h, want, sizeof want), "magic, driver UUID, compile options, key size, key layout");
+    memcpy(want + 32, &size, 4); memcpy(want + 36, &layout, 4);
+    vkpt_header(&h, uuid);
+    CHECK(sizeof h == sizeof want && !memcmp(&h, want, sizeof want), "magic, driver UUID, key size, key layout");
+    vkpt_hdr old = h; old.options = 77; CHECK(vkpt_same(old, &h), "a store made with other compile options is kept and tried");
+    old.layout++; CHECK(!vkpt_same(old, &h), "another key layout is another store");
     CHECK(!vkpt_tu_debug(NULL) && !vkpt_tu_debug("forcecb,no_eocb_clean,no_tess_gmem,no_copy_batch,no_pipeline_draw_state") && !vkpt_tu_debug("nocb"),
           "driver flags that act only while commands are recorded leave the stored parts valid");
     CHECK(vkpt_tu_debug("fp16") == vka_pw_fnv("fp16", 4, VKA_PW_FNV0) && vkpt_tu_debug("forcecb,fp16,no_copy_batch") == vkpt_tu_debug("fp16"),

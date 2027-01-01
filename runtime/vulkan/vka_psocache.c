@@ -311,7 +311,9 @@ uint64_t vka_compute_cache_id(int *accepted) {
                        vka_tex_pfb_flags(), vka_shader_sg_pin(DMSH_VK_STAGE_CS)};
     uint64_t id = fnv(plan, sizeof plan, fnv(V.props.pipelineCacheUUID, VK_UUID_SIZE, g_pc_lib));
     if (vka_tbuf_direct_on()) id = fnv("lists", 5, id);   // (on without its switch too: those made before are found missing)
-    char set[2048]; size_t n = vka_build_switches(set, sizeof set);
+    const uint64_t driver = vkpt_tu_debug(getenv("TU_DEBUG"));
+    if (driver) id = fnv(&driver, sizeof driver, id);
+    char set[2048]; size_t n = vka_build_switches(set, sizeof set, 1);
     return n ? fnv(set, n, id) : id;   // (none set: the id of records made before this was part of it)
 }
 int vka_pso_checkpoint(void) {
