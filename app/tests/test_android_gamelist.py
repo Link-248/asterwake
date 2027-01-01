@@ -110,7 +110,7 @@ class ProfileRows(unittest.TestCase):
     def test_rows(self):
         self.assertEqual(self.rows('040074A01BF12000'), [CHECK])
         self.assertEqual(self.rows('0400C3F00006E000'), [CHECK])
-        self.assertEqual(self.rows('04007EF01F8AE000'), [KEYCHECK])   # GameListJvmTest romfsKeyChecks reads this form
+        self.assertEqual(self.rows('04007EF01F8AE000'), [KEYCHECK])   # GameListProbe romfsKeyChecks reads this form
 
     @unittest.skipUnless(os.environ.get('NX_TEST_MKW_ROMFS'), 'NX_TEST_MKW_ROMFS not set')
     def test_mkw_dump(self):
