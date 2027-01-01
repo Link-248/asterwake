@@ -281,6 +281,11 @@ void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) {
                                       .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
             vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
             x->laid = 1;
+            // A read past a list's end gives 0. The image's size sees to that, but not in the last row of a list of several rows, which no copy fills
+            if (is2d && t.elems > ROW && t.elems % ROW) {
+                vk.vkCmdClearColorImage(cb, x->img, VK_IMAGE_LAYOUT_GENERAL, &(VkClearColorValue){{0}}, 1, &(VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1});
+                vka_barrier(cb);
+            }
         }
         x->first = vka_rp_fence();
     }

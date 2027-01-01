@@ -2307,6 +2307,9 @@ int main(void) {
     def test_buffer_images_drop_move_and_limits(self):
         run_replay("tbuf", "limits")
 
+    def test_buffer_texture_reads_zero_past_its_last_row(self):
+        run_replay("tbuf", "last_row")
+
     def test_rotating_direct_pools(self):
         code = r"""
 #include <assert.h>
