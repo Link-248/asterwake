@@ -1,4 +1,3 @@
-app/tests/test_android_audiofocus.py
 app/tests/test_android_gamelist.py
 app/tests/test_android_gametask.py
 app/tests/test_android_glslc_capture.py
