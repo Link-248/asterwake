@@ -234,7 +234,7 @@ static int hc_one(unsigned i) {   // HC_*, -1 failed or deferred, -2 the hold st
     vka_shader *sh[VKA_NSTAGE] = {0}; vka_layout lay;
     if (!hold_live()) return -2;
     uint64_t key = g_hc_keys[i];
-    if (!g_hc_private && !(sh[5] = vka_shader_by_key(key))) return HC_SKIPPED;   // (refused: as the import counts it)
+    if (!g_hc_private && !(sh[5] = vka_shader_by_key(key))) return vka_shader_refused(key) ? HC_SKIPPED : -1;   // (as the import counts it)
     if (!g_hc_private && !vka_layout_of(sh, 1, &lay)) return -1;
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(key)) return 0;
     g_gate_cs = 1;
@@ -265,6 +265,7 @@ static int hc_one(unsigned i) {   // HC_*, -1 failed or deferred, -2 the hold st
         }
 #endif
         r = g_hc_private ? hc_build(i) : vka_prepare_compute_pipeline(sh[5], &lay, 0);
+        if (r == -1 && vka_shader_refused(key)) r = HC_SKIPPED;
 #if DM_VK_HC_RETRY
         if (retry) {
             pthread_mutex_lock(&g_prep_mu);

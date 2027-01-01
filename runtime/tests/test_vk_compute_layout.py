@@ -112,9 +112,10 @@ static void vka_pso_prep_end(const uint64_t *keys, int n) {
 static int vka_compiler_thread(pthread_t *th, void *(*fn)(void *), void *arg) {
     return pthread_create(th, NULL, fn, arg);
 }
+static int vka_shader_refused(uint64_t k) { return k == 15; }
 static vka_shader *vka_shader_make(void *lib, uint64_t k) {
     assert(!active);
-    if (scenario == REJECTED && k == 15) return NULL;   // its binding has no place
+    if ((scenario == REJECTED && k == 15) || (fail == 101 && k == 101)) return NULL;   // the first has a binding without a place, the second finds no memory
     shaders[k].key = k; shaders[k].e = &entries[k];
     return &shaders[k];
 }
@@ -278,7 +279,7 @@ int main(int argc, char **argv) {
             subprocess.run(['clang', '-std=gnu11', '-Werror', *INCLUDES, '-I', str(DM / 'third_party/vulkan-headers/include'), '-I', str(VK), '-o', str(exe),
                             str(path), '-pthread'], check=True)
             cases = [(0, 0, mode) for mode in range(5)]
-            cases += [(104, 0, 0), (105, 0, 0), (0, 1, 0), (0, errno.ENOSPC, 0), (0, errno.ENOSPC, 4)]
+            cases += [(101, 0, 0), (104, 0, 0), (105, 0, 0), (0, 1, 0), (0, errno.ENOSPC, 0), (0, errno.ENOSPC, 4)]
             for i, args in enumerate(cases):
                 subprocess.run([exe, Path(temp, str(i)), *map(str, args)], check=True, timeout=10)
 

@@ -118,7 +118,7 @@ typedef struct {
 } cs_result;
 static cs_result cs_compile(VkDevice dev, PFN_vkCreateComputePipelines create, VkPipelineCache cache, VkPipelineCreateFlags flags,
                             vka_shader *cs, const vka_layout *lay, VkShaderModule mod, int track) {
-    cs_result out = {.result = mod ? VK_ERROR_INITIALIZATION_FAILED : VK_ERROR_FEATURE_NOT_PRESENT};   // (no module: the shader needs what the device lacks, named in the log)
+    cs_result out = {.result = VK_ERROR_INITIALIZATION_FAILED};
     const uint64_t id[2] = {crash_id(0, cs)};
     if (mod && !crash_skip(id[0], 0, cs->key, 0)) {
         out.subgroup = (cs->e->flags & DMSH_VK_F_SUBGROUP) ? vka_shader_sg_pin(DMSH_VK_STAGE_CS) : 0;
@@ -318,7 +318,7 @@ int vka_prepare_compute_pipeline(vka_shader *cs, const vka_layout *lay, uint64_t
     VkResult r = cs_build(&temporary, cs, lay, umask, 0, 1, 0);
     // A device limit or a compiler refusal after both modes belongs to this item. Keep the other pipelines' checkpoint.
     if (vka_importing && (r == VK_ERROR_FEATURE_NOT_PRESENT || r == VK_ERROR_UNKNOWN)) return 0;
-    if (!temporary.p) return umask ? 0 : -1;
+    if (!temporary.p) return umask || vka_shader_refused(cs->key) ? 0 : -1;
     vk.vkDestroyPipeline(V.dev, temporary.p, NULL);
     return 1;
 }
@@ -426,7 +426,8 @@ failed:
 int hc_build(unsigned i) {
     hc_device *h = &g_hc;
     vka_shader *cs = vka_hold_shader(g_hc_keys[i]);
-    if (!cs || cs_shared_over(cs)) { free(cs); return HC_SKIPPED; }
+    if (!cs) return -1;
+    if (cs_shared_over(cs)) { free(cs); return HC_SKIPPED; }
     vka_shader *sh[VKA_NSTAGE] = {[5] = cs};
     vka_layout lay = {0};
     int made = -1;
