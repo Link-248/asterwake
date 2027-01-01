@@ -55,7 +55,6 @@ runtime/tests/test_vka_joins.py
 runtime/tests/test_vka_kept_pipeline.py
 runtime/tests/test_vka_layer_bind.py
 runtime/tests/test_vka_layer_refresh.py
-runtime/tests/test_vka_lookup_keep.py
 runtime/tests/test_vka_memu.py
 runtime/tests/test_vka_opt_calm.py
 runtime/tests/test_vka_part_layout.py
@@ -63,7 +62,6 @@ runtime/tests/test_vka_partslive.py
 runtime/tests/test_vka_pool_release.py
 runtime/tests/test_vka_pre_exposure.py
 runtime/tests/test_vka_reconstruction.py
-runtime/tests/test_vka_sparse_buffers.py
 runtime/tests/test_vka_sparse_events.py
 runtime/tests/test_vka_tess.py
 runtime/tests/test_vka_texture_replay.py

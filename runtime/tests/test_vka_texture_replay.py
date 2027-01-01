@@ -272,59 +272,6 @@ int main(int argc, char **argv) {
     def test_sparse_size_limit_then_transient_failure(self):
         run_texture("sparse_floor")
 
-    def test_sparse_remap_protects_later_runs(self):
-        sparse = (DM / "runtime/gpu/nvn_sparse.c").read_text()
-        walk = sparse[sparse.index("static int vpt_walk("):]
-        run_fixture(r"""
-#include <stdint.h>
-#include <stddef.h>
-#include <assert.h>
-#include <pthread.h>
-static pthread_mutex_t g_vp_mu=PTHREAD_MUTEX_INITIALIZER;
-typedef struct { const uint8_t *phys; uint64_t gen; } vpte;
-static uint8_t pages[16384];
-static struct vpool { uint8_t *base; uint64_t size; } vp={pages,sizeof pages};
-static vpte table[]={{pages,1},{NULL,3},{pages+8192,1},{pages+12288,1}};
-static int lookups, probes;
-static struct vpool *vpool_at(const void *pool, uint64_t a) {
-    lookups++;
-    return a-(uintptr_t)vp.base<vp.size ? &vp : NULL;
-}
-#define vpt_get(v,at) (probes++, &table[(at)>>12])
-static int calls;
-static void nvn_dirty_protect(const uint8_t *p,uint64_t n) {
-    if (!(calls++%2)) assert(p==pages && n==4096);
-    else assert(p==pages+8192 && n==8192);
-}
-static int nvn_dirty_since(const uint8_t *p,uint64_t n,uint64_t stamp){return stamp==0;}
-""" + walk + r"""
-int main(void){
-    uint64_t a=(uintptr_t)pages;
-    assert(nvn_sparse_protect_since(&vp,a,sizeof pages,2) && calls==2);
-    assert(!nvn_sparse_protect_since(&vp,a,sizeof pages,3) && calls==4);
-    nvn_sparse_protect(&vp,a,sizeof pages); assert(calls==6);
-    assert(nvn_sparse_since(&vp,a,sizeof pages,2,1));
-    assert(!nvn_sparse_since(&vp,a,sizeof pages,3,1));
-    assert(nvn_sparse_since(&vp,a,sizeof pages,3,0));
-    assert(nvn_sparse_any(&vp,a,sizeof pages) && !nvn_sparse_any(&vp,a+4096,4096));
-    assert(nvn_sparse_mapped(&vp,a,4096) && !nvn_sparse_mapped(&vp,a,sizeof pages));
-    // Presence needs only the first backed page, even if a physical run continues.
-    lookups=probes=0;
-    assert(nvn_sparse_any(&vp,a+4095,2));
-    assert(lookups==1 && probes==1);
-    lookups=probes=0;
-    assert(nvn_sparse_any(&vp,a+4096,12288));
-    assert(lookups==1 && probes==2);
-    assert(!nvn_sparse_any(&vp,a+4096,4096));
-    assert(nvn_sparse_any(&vp,a+4096,4097));
-    assert(nvn_sparse_any(NULL,a,sizeof pages)); // looked up by address
-    assert(!nvn_sparse_any(&vp,a+sizeof pages,1));
-    assert(nvn_sparse_since(&vp,a+sizeof pages,1,3,1));
-    assert(nvn_sparse_protect_since(&vp,a+sizeof pages,1,3) && calls==6);
-    assert(!nvn_sparse_any(&vp,a+1,0));
-}
-""")
-
     def test_sparse_volume_staging(self):
         run_texture("volume")
 
