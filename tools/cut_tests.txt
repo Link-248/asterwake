@@ -2,7 +2,6 @@ app/tests/test_android_gamelist.py
 app/tests/test_android_gametask.py
 app/tests/test_android_glslc_capture.py
 app/tests/test_android_gpu_prepare.py
-app/tests/test_android_hold.py
 app/tests/test_android_home_actions.py
 app/tests/test_android_launch_log.py
 app/tests/test_android_mods.py
