@@ -35,7 +35,22 @@ static void check(uint32_t event, uint32_t domain) {
     assert(id.event == event && id.domain == domain);
     records = reads = copied = 0;
 }
-int main(void) {
+#include <limits.h>
+int main(int argc, char **argv) {
+    if (argc > 1) {
+        const int widths[] = {1, 2, 3, 65, 1921, INT_MAX-1, INT_MAX};
+        for (int d=1; d<=3; ++d) {
+            for (size_t i=0; i<sizeof widths / sizeof *widths; ++i) {
+                int w=widths[i];
+                assert(dlss_ceil_div(w,d) == w/d + (w%d != 0));
+            }
+        }
+        const uint32_t met[] = {0, 8, 0x48, 0x42, 0xa, 0x4a, 2, 3, 0x6b};   // Red Dead Redemption's, PRAGMATA's, Fire Emblem Fortune's Weave's
+        for (size_t i = 0; i < sizeof met / sizeof *met; ++i) assert(!dlss_unmet(met[i]));
+        const uint32_t unmet[] = {4, 6, 0x46, 0x12, 0x82, 0x80};
+        for (size_t i = 0; i < sizeof unmet / sizeof *unmet; ++i) assert(dlss_unmet(unmet[i]));
+        return 0;
+    }
     // Even an apparently valid address can be unreadable to the guest reader.
     h_nvnCommandBufferInsertDebugMarker(&command, (uintptr_t)game, NULL);
     if (records) {
