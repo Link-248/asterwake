@@ -61,6 +61,7 @@ static char g_pc_path[] = "cache";
 static int vka_importing = 1;
 static vkpc_log g_crashed;
 static void crash_load(void) {}
+static int build_exited(void) { return 0; }   // (no compile was running)
 static int long_alone(void) { return 1; }
 #define VLOG(...) do { printf(__VA_ARGS__); puts(""); fflush(stdout); } while (0)
 #define VLOGQ(...)

@@ -56,6 +56,7 @@ static void unf_write(const char *path, const vkpb_set *s) {
     FILE *f = fopen(path, "w"); assert(f); for (int i = 0; i < s->n; ++i) fprintf(f, "%016llx\n", (unsigned long long)s->k[i]); fclose(f);
 }
 static void pause_point(void) {}
+static int build_exited(void) { return 0; }   // (no compile was running)
 static uint64_t pso_heavy_ns(void) { return 1000000000ull; }
 static int heavy_has(uint64_t k) { (void)k; return 0; }
 static int slots = 1;   // (one compile at a time: Turnip's default in play)
