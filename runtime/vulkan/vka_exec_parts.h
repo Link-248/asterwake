@@ -53,6 +53,15 @@ extern uint64_t g_job_frame;
 extern int g_job_frame_set;
 uint64_t vka_frame(void);
 void post(pop o);
+volatile uint32_t *vka_event_word(volatile uint32_t *w);
+void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v);
+static inline void replay_event(const void *a) {
+    p_wait_event e; memcpy(&e, a, sizeof e);   // SignalEvent and ReportValue carry the same word, mode and value
+    volatile uint32_t *w = vka_event_word(e.val);
+    if (!w) { VRED_ONCE("event signal at %p has no backing, skipped", (const void *)e.val); return; }
+    post((pop){1, e.mode, e.value, 0, (uintptr_t)w});
+    vka_event_replayed(w, e.mode, e.value);
+}
 extern int g_tfc_on;
 static inline int tfc_type(uint64_t t) { return t == NVN_COUNTER_TYPE_PRIMITIVES_GENERATED || t == NVN_COUNTER_TYPE_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN; }
 void tfc_done(const pop *o);

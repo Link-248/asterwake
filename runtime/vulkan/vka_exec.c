@@ -1014,7 +1014,6 @@ static void seg_write(const void *a) { struct { VkCommandBuffer cb; VkPipelineSt
 // NVN queue waits (vka_qsched.h): the replay worker answers whether a wait holds (vka_wait_pass); one that does not ends the replay of this submission here, and its continuation
 // (the record after the wait and the return points of the lists that called it) is written to g_pk for vka_rp_resume. Replays outside the worker pass every wait
 int vka_wait_pass(uint32_t op, const void *a, const uint8_t *rec);   // vka_worker.c
-void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v);
 static qs_cont *g_pk;
 // A later record of an indirect-count multi-draw that its first record makes whole (vka_draw.c vka_mdi_gpu): nothing of its own to record
 static int mdi_rest(uint32_t op, const void *a, uint32_t size) {   // (a multi-draw's record is always whole: hle_nvn.c rec_draw; a plain draw's stops before ind)
@@ -1274,12 +1273,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_CALL: { uint64_t t; memcpy(&t, a, 8);
             if (depth < 16) { g_xret[g_nxret++] = p + h.size; int pk = exec((const uint8_t *)(uintptr_t)t, depth + 1); g_nxret--; if (pk) return 1; } else VRED_ONCE("command lists nested deeper than 16");
             break; }
-        case OP_SIGNAL_EVENT: {
-            p_wait_event e; memcpy(&e, a, sizeof e);   // SignalEvent and ReportValue carry the same word, mode and value
-            volatile uint32_t *w = vka_event_word(e.val);
-            if (!w) { VRED_ONCE("event signal at %p has no backing, skipped", (const void *)e.val); break; }
-            post((pop){1, e.mode, e.value, 0, (uintptr_t)w});
-            vka_event_replayed(w, e.mode, e.value); break; }
+        case OP_SIGNAL_EVENT: replay_event(a); break;
         case OP_WAIT_EVENT: case OP_WAIT_SYNC:
             if (h.op == OP_WAIT_EVENT) vka_staging_wait();
             if (g_pk && !vka_hung() && !vka_wait_pass(h.op, a, p)) {

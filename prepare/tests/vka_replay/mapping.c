@@ -182,10 +182,8 @@ int main(int argc, char **argv) {
     else buffers();
 }
 
-_Atomic int g_latepool_n;
+#include "pool_host.h"
 _Atomic uint64_t nvn_serial;
-void late_use(uint64_t a, uint64_t n) { abort(); }
-void shp_bind_slow(int k, uint64_t a, uint64_t n) { abort(); }
 int shp_use(int k, uint64_t a, uint64_t n, uint64_t *lo, uint64_t *bytes) { return 0; }
 void dm_backtrace(uint64_t fp) { abort(); }
 int vka_ind_watch(void) { return 0; }

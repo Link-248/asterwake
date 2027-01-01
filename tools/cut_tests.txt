@@ -26,5 +26,4 @@ app/tests/test_shader_library.py
 runtime/tests/test_vka_fileback.py
 runtime/tests/test_vka_gmem_kept.py
 runtime/tests/test_vka_joins.py
-runtime/tests/test_vka_sparse_events.py
 runtime/tests/test_vka_virtual_placement.py

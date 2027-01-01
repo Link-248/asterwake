@@ -208,9 +208,9 @@ runtime/vulkan/vka_drawbind.c __attribute__ 159
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 131
 runtime/vulkan/vka_enc.c run 70
-runtime/vulkan/vka_exec.c 1449
+runtime/vulkan/vka_exec.c 1443
 runtime/vulkan/vka_exec.c dlss_eval 138
-runtime/vulkan/vka_exec.c exec 216
+runtime/vulkan/vka_exec.c exec 211
 runtime/vulkan/vka_exec.c sub_commit 101  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_exec.c vka_rp_sub_begin 73
 runtime/vulkan/vka_framegen.c lsfg_frame 260
@@ -309,7 +309,7 @@ runtime/vulkan/vka_texup.c vka_tex_prepare 313  # failed shaders are tried again
 runtime/vulkan/vka_tf.c variant 62
 runtime/vulkan/vka_tf.c vka_tf_prepare 92
 runtime/vulkan/vka_tf_spv.c rewrite 267
-runtime/vulkan/vka_worker.c worker_main 68
+runtime/vulkan/vka_worker.c worker_main 65
 tools/docs_patches.py page 175
 tools/log_digest.py 1142
 tools/log_digest.py render 71
