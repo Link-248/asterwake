@@ -55,8 +55,8 @@ public final class GameAudio {
     private void stopWatchingCalls() {
         if (audioMode != null) { audio.removeOnModeChangedListener(audioMode); audioMode = null; }
     }
-    private volatile AudioDeviceCallback route;
-    private boolean routeReady;
+    private AudioDeviceCallback route, readyRoute;
+    private boolean routeRegistered;
 
     public void start() {
         audio = (AudioManager) act.getSystemService(Context.AUDIO_SERVICE);
@@ -80,15 +80,23 @@ public final class GameAudio {
     public void watchRoute() {
         // The callback first reports the devices already there: only later changes reopen the streams
         route = new AudioDeviceCallback() {
-            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { if (routeReady) Native.audioRouteChanged(); }
-            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { if (routeReady) Native.audioRouteChanged(); }
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { if (readyRoute == this) Native.audioRouteChanged(); }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { if (readyRoute == this) Native.audioRouteChanged(); }
         };
         // Off the UI thread: the call lists the audio ports in system_server and can take seconds (issue 251: ANR in AudioSystem.listAudioPatches)
         final AudioDeviceCallback cb = route;
         Thread rt = new Thread(() -> {
             audio.registerAudioDeviceCallback(cb, ui);
-            if (route != cb) audio.unregisterAudioDeviceCallback(cb);   // the screen went meanwhile
-            else ui.post(() -> routeReady = true);
+            // Only hand responsibility for unregistering to the screen once
+            // registration has finished. Both system calls stay outside the lock.
+            synchronized (this) {
+                if (route == cb) {
+                    routeRegistered = true;
+                    ui.post(() -> { if (route == cb) readyRoute = cb; });
+                    return;
+                }
+            }
+            audio.unregisterAudioDeviceCallback(cb);
         }, "audio-route");
         rt.start();
     }
@@ -109,7 +117,13 @@ public final class GameAudio {
         if (audio != null) {
             if (focus != null) audio.abandonAudioFocusRequest(focus);
             stopWatchingCalls();
-            if (route != null) { audio.unregisterAudioDeviceCallback(route); route = null; }
+            AudioDeviceCallback cb;
+            synchronized (this) {
+                cb = routeRegistered ? route : null;
+                route = readyRoute = null;
+                routeRegistered = false;
+            }
+            if (cb != null) audio.unregisterAudioDeviceCallback(cb);
         }
     }
 }

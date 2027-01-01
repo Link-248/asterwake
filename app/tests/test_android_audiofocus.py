@@ -62,12 +62,79 @@ class Wiring(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class AudioFocusJvm(unittest.TestCase):
+    def test_audio_route_lifetime(self):
+        """Finish background registration while the UI is releasing the screen, or deliver callbacks after it."""
+        t = ACTIVITY.with_name('GameAudio.java').read_text(encoding='utf-8')
+        fields = t[t.index('private AudioDeviceCallback route'):t.index('void start()')].removesuffix('public ')
+        watch = t[t.index('void watchRoute()'):t.index('void resumeFocus()')].removesuffix('public ')
+        release = t[t.index('void release()'):t.rindex('}')]
+        source = '''
+class Screen {
+    static class Native { static int changes; static void audioRouteChanged() { changes++; } }
+    static class AudioDeviceInfo {}
+    abstract static class AudioDeviceCallback {
+        abstract void onAudioDevicesAdded(AudioDeviceInfo[] d);
+        abstract void onAudioDevicesRemoved(AudioDeviceInfo[] d);
+    }
+    static class Thread {
+        static Runnable pending;
+        Thread(Runnable work, String name) { pending = work; }
+        void start() {}
+        static void finish() { Runnable r = pending; pending = null; if (r != null) r.run(); }
+    }
+    static class Handler {
+        Runnable posted;
+        void post(Runnable r) { posted = r; }
+        void drain() { if (posted != null) posted.run(); }
+    }
+    final Handler ui = new Handler();
+    final Screen audio = this;
+    Object focus;
+    void abandonAudioFocusRequest(Object f) {}
+    void stopWatchingCalls() {}
+    AudioDeviceCallback active;
+    int removed;
+    void registerAudioDeviceCallback(AudioDeviceCallback cb, Handler h) {
+        assert active == null;
+        active = cb;
+        cb.onAudioDevicesAdded(null);
+    }
+    void unregisterAudioDeviceCallback(AudioDeviceCallback cb) {
+        if (active == cb) { active = null; removed++; }
+        // The system has removed any current callback. Let registration finish
+        // before the UI thread gets back from unregistering.
+        Thread.finish();
+    }
+''' + fields + watch + release + '''
+    public static void main(String[] args) {
+        Screen first = new Screen();
+        first.watchRoute(); first.release(); Thread.finish(); first.ui.drain();
+        assert first.active == null && first.removed == 1 : "registration survived release";
+        for (boolean ready : new boolean[]{true, false}) {
+            Screen s = new Screen();
+            s.watchRoute(); Thread.finish();
+            AudioDeviceCallback old = s.active;
+            assert Native.changes == 0;
+            if (ready) { s.ui.drain(); old.onAudioDevicesAdded(null); assert Native.changes == 1; }
+            s.release(); s.ui.drain(); old.onAudioDevicesRemoved(null);
+            assert s.active == null && s.removed == 1 && Native.changes == (ready ? 1 : 0);
+            Native.changes = 0;
+        }
+    }
+}
+'''
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'Screen.java'
+            p.write_text(source, encoding='utf-8')
+            subprocess.run(['javac', '-Xlint:all', '-Werror', str(p)], check=True)
+            subprocess.run(['java', '-ea', '-cp', d, 'Screen'], check=True, timeout=10)
+
     def test_return_during_call(self):
         """Exercise the activity's requests and callbacks. A denied request gets no gain at hang-up."""
         t = ACTIVITY.with_name('GameAudio.java').read_text(encoding='utf-8')
-        focus = t[t.index('private AudioManager audio;'):t.index('private volatile AudioDeviceCallback route;')]
+        focus = t[t.index('private AudioManager audio;'):t.index('private AudioDeviceCallback route')]
         start = t[t.index('if (audio != null && focus != null && focusState.askAgain())'):t.index('boolean ready()')].rsplit('}', 1)[0]
-        destroy = t[t.index('if (focus != null) audio.abandonAudioFocusRequest'):t.index('if (route != null) { audio.unregister')]
+        destroy = t[t.index('if (focus != null) audio.abandonAudioFocusRequest'):t.index('AudioDeviceCallback cb;', t.index('void release()'))]
         source = '''
 package dev.nxnative.android;
 class Screen {

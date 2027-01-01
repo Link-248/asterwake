@@ -200,6 +200,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 
 ## AudioOut and devices
 
+### Audio route listeners survive a screen change
+
+- **Symptom:** switching the output device after Android recreates the game screen can make the game close and reopen its streams more than once.
+- **Cause:** the old screen could unregister its device callback before the background registration finished. Registration could then complete and see the old callback still in the field. The old screen cleared the field and lost the only reference it could use to unregister. Even a queued notification could reach the host after release.
+- **Fix:** `GameAudio` transfers responsibility for unregistering to the screen once registration completes. If the screen has already gone, the registering thread removes its callback. The UI accepts device changes only for the current callback after its initial device list.
+- **Check:** `test_android_audiofocus` finishes registration during release and delivers old notifications on either side of the initial list. The callback is removed exactly once and only a live screen notifies the host.
+
 ### Returning to a game during a phone call
 
 - **Symptom:** the game stays silent after a call ends if another app took audio focus while the game was away and the player returned during the call.
