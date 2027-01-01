@@ -74,7 +74,7 @@ static int transfer_backed(uint64_t a, uint64_t n) {
         size_t i = heap_after(a);
         return (!i || g_heap_changes[i-1].perm == 3) && (i == g_heap_count || g_heap_changes[i].addr >= a + n);
     }
-    return memory_contains((uintptr_t)g_alias, g_alias_cap, a, n) && !alias_unmapped(a - (uintptr_t)g_alias, n);
+    return map_source_backed(a, n);   // also a module's own writable data: the kernel lends static buffers too
 }
 static uint32_t create_transfer(uint64_t *regs) {
     uint64_t a = regs[1], n = regs[2];

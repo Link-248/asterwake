@@ -246,6 +246,14 @@ static void ownership(void) {
 }
 
 // The loaded image on a 4 KiB host. Only the first page is executable.
+static uint32_t transfer(uintptr_t addr, size_t bytes, unsigned perm, uint32_t want) {
+    uint64_t r[31] = {0, addr, bytes, perm};
+    svc_dispatch(0x15, r, 0);
+    assert(r[0] == want);
+    if (want) return 0;
+    assert(r[1] <= UINT32_MAX && h_slot((uint32_t)r[1]));
+    return (uint32_t)r[1];
+}
 static void small_module(void) {
     uint8_t *b = mmap(NULL, 0xc000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     assert(b != MAP_FAILED);
@@ -255,6 +263,9 @@ static void small_module(void) {
     expect((uintptr_t)b + 0x2000, (uintptr_t)b + 0x2000, 0x2000, 4, 0, 3);
     assert(!map(stack, (uintptr_t)b + 0x2000, P));
     assert(!unmap(stack, (uintptr_t)b + 0x2000, P));
+    // A static buffer can be lent too, code cannot.
+    assert(transfer((uintptr_t)b, 0x1000, 0, BAD) == 0);
+    dm_object_release(dm_handle_take(transfer((uintptr_t)b + 0x3000, 0x1000, 0, 0), DM_TRANSFER_MEMORY));
     g_nmod = 0; memset(g_mod, 0, sizeof test_modules); assert(!munmap(b, 0xc000));
 }
 
@@ -799,14 +810,6 @@ static void heap_permissions(void) {
     assert(!resize(0) && !resize(2 * unit));
     expect(heap, heap, 2 * unit, 5, 0, 3);
     assert(!resize(0));
-}
-static uint32_t transfer(uintptr_t addr, size_t bytes, unsigned perm, uint32_t want) {
-    uint64_t r[31] = {0, addr, bytes, perm};
-    svc_dispatch(0x15, r, 0);
-    assert(r[0] == want);
-    if (want) return 0;
-    assert(r[1] <= UINT32_MAX && h_slot((uint32_t)r[1]));
-    return (uint32_t)r[1];
 }
 static void transfer_memory(void) {
     assert(!resize(0x200000));

@@ -73,6 +73,7 @@ _Static_assert(offsetof(voice_in, coef) == 0x48 && offsetof(voice_in, wave) == 0
 // HIPC has converted the addresses of the update buffers. Inside them, compare
 // ranges in client coordinates and translate only the addresses we actually use.
 static uint64_t client_address(uint64_t addr, uint64_t size) {
+    if (!addr) return 0;   // no buffer, on both ABIs
     if (!g_is_arm32) return size <= UINTPTR_MAX - addr ? addr : 0;
     if (addr > UINT32_MAX || size > (1ull << 32) - addr) return 0;
     return (uintptr_t)arm32_ptr((uint32_t)addr);

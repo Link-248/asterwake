@@ -655,5 +655,6 @@ int main(void) {
     g_guest32_base = (uint8_t *)((uintptr_t)input - 0x70000000);
     ib.addr = client_addr(input); ob.addr = client_addr(status);
     session(0); session(1);
+    assert(!client_address(0, 0x50) && client_address(client_addr(pcm), sizeof pcm) == (uintptr_t)pcm);
     puts("audren service: 32-bit and 64-bit IPC sessions and domains, output and events, PCM16, ADPCM, pitch and other filters, echo and reverb, the game's own effect, submixes and rejected updates passed");
 }
