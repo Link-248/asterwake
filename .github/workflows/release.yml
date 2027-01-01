@@ -45,6 +45,9 @@ env:
   # Parts built elsewhere
   INPUTS_URL: https://github.com/Link-248/asterwake/releases/download/v2.0.5/asterwake-2.0.5.apk
   INPUTS_SHA256: fa5122e92986ad28d1e217f4d958fa71f4152e67cf9db3bddc933496f5a1f96b
+  # The Turnip driver changed after that APK. Once a version with it is published, point INPUTS_URL at its APK and remove these two
+  TURNIP_URL: https://github.com/Link-248/asterwake/releases/download/turnip-c5ef4bd-4/turnip-universal.zip
+  TURNIP_SHA256: 9db0b07b8609ae9f2aacced1bcae7bb46dbf476a759dab8c93e2feb160e1a2c2
   LSFG_HEXAGON_COMMIT: 87bfb7da742de4127ed155d93f0cc393045028a5
   NPU_SUPPORT_URL: https://github.com/Link-248/asterwake/releases/download/npu-3/asterwake-npu-3.apk
   NPU_SUPPORT_SHA256: bd44018cf27d7b0ec25b1aedfac905b1f3f8539ec0bfd48dc8d6fde6841f2f33
@@ -139,6 +142,8 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/inputs.apk" "$INPUTS_URL"
           check "$RUNNER_TEMP/inputs.apk" "$INPUTS_SHA256"
           unzip -q -j "$RUNNER_TEMP/inputs.apk" 'assets/thor/*.zip' assets/gl/mesa-gl.zip -d "$in"
+          curl -fsSL -o "$in/turnip.zip" "$TURNIP_URL"
+          check "$in/turnip.zip" "$TURNIP_SHA256"
           unzip -q -j "$RUNNER_TEMP/inputs.apk" 'assets/fsr4/fsr412_lite/*' -d "$in/fsr4/fsr412_lite"
           unzip -q -j "$RUNNER_TEMP/inputs.apk" assets/fsr4/adsp/libthorflow_skel.so -d "$in/fsr4/adsp"
 
