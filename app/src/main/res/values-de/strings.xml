@@ -1338,6 +1338,7 @@
     <string name="prepare_some_shaders_could_not_be">Grafik teilweise nicht konvertiert. Bei „Trotzdem versuchen“ kann sie fehlen.</string>
     <string name="prepare_the_storage_is_full_free">" Der Speicher ist voll. Schaffe etwas Platz und tippe dann auf „Wiederholen“."</string>
     <string name="prepare_your_game_file_is_damaged">Spieldatei beschädigt. Kopiere sie erneut und tippe auf „Wiederholen“ oder überspringe defekte Teile mit „Trotzdem versuchen“. Das Spiel kann abstürzen.</string>
+    <string name="prepare_your_game_code_is_damaged">Spieldatei beschädigt. Kopiere das Spiel neu und tippe auf „Wiederholen“.</string>
     <string name="prepare_some_files_of_your_game">Dateien unlesbar. „Trotzdem versuchen“ überspringt sie. Grafik kann fehlen.</string>
     <string name="prepare_the_game_s_decoder_stopped">Entpacken fehlgeschlagen. Tippe auf „Wiederholen“ oder überspringe die Datei mit „Trotzdem versuchen“. Grafik kann fehlen.</string>
     <string name="prepare_the_phone_ran_out_of">" Dem Handy ging der Speicher aus. Schließe andere Apps und tippe dann auf „Wiederholen“."</string>

@@ -54,6 +54,12 @@ public final class PrepareTextJvmTest {
         f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] The .nup is damaged: Game [0100F43008C44000].nup:update/393216/romfs/arc/data.trpfs does not match its SHA-256", log, false);
         plain(f.text, "damaged dump");
         check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.text.contains("damaged") && f.text.contains("Retry") && f.text.contains("Try anyway") && f.detail.contains("data.trpfs"), "damaged dump: copy again or Try anyway: " + f.text);
+        for (String why : new String[]{"text segment does not match its SHA-256 in the header: the file is damaged", "data segment is stored at 0x40..0x80, past the end of the file (0x60 bytes): the file is cut short or damaged",
+                "not an NSO or NRO (magic b'\\x00\\x00\\x00\\x00')"}) {   // the game's own code (nso.py): no Try anyway, and not "tap Retry" alone
+            f = PrepareText.toolStopped("Adapting game code", 1, "[RED] main: " + why, log, false);
+            plain(f.text, "damaged code");
+            check(f.fix.equals(PrepareText.FIX_RETRY) && f.text.contains("damaged") && f.text.contains("fresh copy") && f.detail.contains(why), "damaged code: a fresh copy: " + f.text);
+        }
         f = PrepareText.toolStopped("Finding the shaders", 1, "[RED] cannot publish a complete shader survey: 2 unreadable file(s), first: a.pak: bad", log, false);
         plain(f.text, "unreadable files");
         check(f.fix.equals(PrepareText.FIX_ANYWAY) && f.text.contains("could not be read") && f.text.contains("Try anyway"), "unreadable files: Try anyway: " + f.text);

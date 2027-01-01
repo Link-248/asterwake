@@ -1370,6 +1370,7 @@
     <string name="prepare_some_shaders_could_not_be">تعذر تحويل بعض الرسومات. قد لا تظهر مع «جرّب على أي حال».</string>
     <string name="prepare_the_storage_is_full_free">" التخزين ممتلئ. حرّر بعض المساحة ثم المس «إعادة المحاولة»."</string>
     <string name="prepare_your_game_file_is_damaged">ملف اللعبة تالف. انسخه مجددًا واضغط على «إعادة المحاولة» أو اختر «جرّب على أي حال» لتخطي الأجزاء التالفة. قد تتعطل اللعبة.</string>
+    <string name="prepare_your_game_code_is_damaged">ملف اللعبة تالف. انسخ اللعبة مجددًا واضغط على «إعادة المحاولة».</string>
     <string name="prepare_some_files_of_your_game">تعذرت قراءة بعض الملفات. يتخطاها «جرّب على أي حال». قد تغيب بعض الرسومات.</string>
     <string name="prepare_the_game_s_decoder_stopped">تعذر فك ملف. اضغط على «إعادة المحاولة» أو «جرّب على أي حال» لتخطيه. قد تغيب بعض الرسومات.</string>
     <string name="prepare_the_phone_ran_out_of">" نفدت ذاكرة الهاتف. أغلق التطبيقات الأخرى ثم المس «إعادة المحاولة»."</string>

@@ -1354,6 +1354,7 @@
     <string name="prepare_some_shaders_could_not_be">Частину графіки не перетворено. Якщо вибрати «Усе одно спробувати», її може бракувати.</string>
     <string name="prepare_the_storage_is_full_free">" Сховище заповнене. Звільніть трохи місця, а потім натисніть «Повторити»."</string>
     <string name="prepare_your_game_file_is_damaged">Файл пошкоджено. Скопіюйте ще раз і натисніть «Повторити». З «Усе одно спробувати» можливі збої.</string>
+    <string name="prepare_your_game_code_is_damaged">Файл пошкоджено. Скопіюйте гру ще раз і натисніть «Повторити».</string>
     <string name="prepare_some_files_of_your_game">Деякі файли не читаються. «Усе одно спробувати» їх пропустить. Може бракувати графіки.</string>
     <string name="prepare_the_game_s_decoder_stopped">Файл не розпаковано. Виберіть «Повторити» або пропустіть через «Усе одно спробувати». Може бракувати графіки.</string>
     <string name="prepare_the_phone_ran_out_of">" На телефоні закінчилася оперативна пам'ять. Закрийте інші додатки, а потім натисніть «Повторити»."</string>

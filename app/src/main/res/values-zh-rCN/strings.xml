@@ -1330,6 +1330,7 @@
     <string name="prepare_some_shaders_could_not_be">部分图形转换失败。选择“仍然尝试”后画面可能不完整。</string>
     <string name="prepare_the_storage_is_full_free">" 存储空间已满。请释放一些空间，然后点按“重试”。"</string>
     <string name="prepare_your_game_file_is_damaged">游戏文件已损坏。请重新复制并点按“重试”，或选择“仍然尝试”跳过损坏部分。游戏可能会闪退。</string>
+    <string name="prepare_your_game_code_is_damaged">游戏文件已损坏。请重新复制游戏并点按“重试”。</string>
     <string name="prepare_some_files_of_your_game">部分文件无法读取。选择“仍然尝试”可跳过，画面可能不完整。</string>
     <string name="prepare_the_game_s_decoder_stopped">文件解压失败。请点按“重试”，或选择“仍然尝试”跳过。画面可能不完整。</string>
     <string name="prepare_the_phone_ran_out_of">" 手机内存不足。请关闭其他应用，然后点按“重试”。"</string>

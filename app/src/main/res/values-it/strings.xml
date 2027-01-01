@@ -1346,6 +1346,7 @@
     <string name="prepare_some_shaders_could_not_be">Conversione grafica incompleta. Con «Prova comunque» potrebbero mancare alcuni elementi.</string>
     <string name="prepare_the_storage_is_full_free">" L'archiviazione è piena. Libera dello spazio, poi tocca «Riprova»."</string>
     <string name="prepare_your_game_file_is_damaged">File danneggiato. Copialo di nuovo e tocca «Riprova» o salta le parti danneggiate con «Prova comunque». Il gioco potrebbe bloccarsi.</string>
+    <string name="prepare_your_game_code_is_damaged">File danneggiato. Ricopia il gioco e tocca «Riprova».</string>
     <string name="prepare_some_files_of_your_game">Alcuni file sono illeggibili. «Prova comunque» li salta. La grafica potrebbe essere incompleta.</string>
     <string name="prepare_the_game_s_decoder_stopped">Impossibile estrarre un file. Tocca «Riprova» o saltalo con «Prova comunque». La grafica potrebbe essere incompleta.</string>
     <string name="prepare_the_phone_ran_out_of">" Al telefono è finita la memoria. Chiudi le altre app, poi tocca «Riprova»."</string>

@@ -1381,6 +1381,7 @@
     <string name="prepare_some_shaders_could_not_be">Alguns gráficos não foram convertidos. Com “Tentar mesmo assim”, podem faltar.</string>
     <string name="prepare_the_storage_is_full_free">" O armazenamento está cheio. Libere espaço e toque em Tentar novamente."</string>
     <string name="prepare_your_game_file_is_damaged">Arquivo corrompido. Copie de novo e toque em “Tentar novamente” ou use “Tentar mesmo assim” para pular partes danificadas. O jogo pode travar.</string>
+    <string name="prepare_your_game_code_is_damaged">Arquivo corrompido. Copie o jogo de novo e toque em “Tentar novamente”.</string>
     <string name="prepare_some_files_of_your_game">Alguns arquivos não puderam ser lidos. “Tentar mesmo assim” os ignora. Podem faltar gráficos.</string>
     <string name="prepare_the_game_s_decoder_stopped">Falha ao descompactar. Toque em “Tentar novamente” ou pule o arquivo com “Tentar mesmo assim”. Podem faltar gráficos.</string>
     <string name="prepare_the_phone_ran_out_of">" O celular ficou sem memória. Feche outros apps e toque em Tentar novamente."</string>

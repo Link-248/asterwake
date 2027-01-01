@@ -177,7 +177,7 @@ def read(path, opener=open):
     with opener(path, 'rb') as f:
         length = f.seek(0, 2)
         f.seek(0)
-        return _load(f.read(0x100), str(path), length, f)
+        return _load(f.read(0x100), str(path).rsplit('/', 1)[-1], length, f)   # (the file's name alone: a report drops everything after a path, the reason too)
 
 
 def cli_read(path):
