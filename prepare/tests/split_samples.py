@@ -255,3 +255,10 @@ class ScanCase(unittest.TestCase):
         self.assertEqual(log.count('[RED]'), int(issue), log)
         if issue:
             self.assertIn(path, log)
+
+
+def nvn2_stage(sph_type, code_words=0x40):
+    """(control section, code area) of one NVN2 stage: a 0x80-byte SPH (word 0 the stage) and instructions, no code header; the control's version 0xc9 at +4, its own length at +0x30, the code's at +0x44"""
+    code = struct.pack('<I', sph_type) + bytes(0x7c) + bytes.fromhex('0f00000000000000') * code_words
+    ctl = bytearray(0xe0); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 4, 0xc9); struct.pack_into('<I', ctl, 0x30, len(ctl)); struct.pack_into('<I', ctl, 0x44, len(code))
+    return bytes(ctl), code

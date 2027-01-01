@@ -21,8 +21,8 @@ with tempfile.TemporaryDirectory() as profile, patch.dict(os.environ, DM_GAME=pr
 from split_samples import bnsh, vs, ps, sarc
 from split_samples import nvn2, rfrm
 from test_split_shared import inline, pixel, pak_file
-from test_split_retro_pak import pak
-from test_split_bnd2 import bundle
+from test_split_objects import pak
+from test_split_bundles import bundle
 from test_uepak_iostore import chunk_id, container
 from test_unity_text_glslc import glslc_output, serialized_file
 
@@ -170,7 +170,7 @@ def archives():
         return pack('<4I', len(code)+len(ctl)+16, len(code), len(ctl), 0)+code+ctl
     yield 'UE3', 'x.bin', {'x.bin': b'BMSG'+mixed(global_shader)}, loose
     yield 'SPKG', 'x.spkg', {'x.spkg': kt_archive.SPKG+mixed(glsl)}, loose
-    from test_split_snowdrop import slice_of, record, nvn
+    from test_split_objects import slice_of, record, nvn
     berg = slice_of(*(record(b'reflection'+b''.join(nvn(i+1)), 0xc5) for i in ORDER))
     yield 'Snowdrop BERG', 'x.sdfdata', {'x.sdfdata': berg}, loose
     stream = zlib.compress(mixed(binary))

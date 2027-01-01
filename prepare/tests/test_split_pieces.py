@@ -141,8 +141,10 @@ class Pieces(unittest.TestCase):
     def test_wrong_table_end(self):
         data = bytearray(chunks([self.data[:400], self.data[400:]], g.zstd.compress, 'fzlc'))
         data[20:24] = words(35)
-        found, _, extra, log = scan(data)
-        self.assertEqual(list(found.values()), self.stages)   # the ordinary search does without the table
+        found, pairs, extra, log = scan(data)
+        self.assertEqual(list(found.items()), list(zip(self.keys, self.stages)))
+        self.assertEqual(pairs, {tuple(self.keys[:2]), tuple(self.keys[2:])})
+        self.assertIn('wrong piece end', log)
         self.assertEqual(extra[0], 'unreadable')
         self.assertEqual(log.count('[RED]'), 1, log)
         self.assertIn('objects.bin', log)

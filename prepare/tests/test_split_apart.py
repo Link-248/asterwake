@@ -1,4 +1,4 @@
-"""shader_split on separated NVN programs. Only the file's offsets can establish a new association. All bytes are synthetic."""
+"""Adjacent, size-prefixed and separated controls. Only explicit offsets can resolve ambiguous code."""
 import contextlib
 import io
 import os
@@ -13,7 +13,8 @@ import zlib
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 import split_samples as g
-import scan_files, shader_archives, shader_generic, shader_program, split_config, unmarked
+from split_samples import nvn2, ps, replace, scan, vs, words
+import scan_files, shader_exefs, shader_archives, shader_generic, shader_program, split_config, unmarked
 
 
 def loose(a, first=False):
@@ -52,9 +53,6 @@ def primitive(a, b, gap=600):
         d += x
         if i != 3: d += bytes(gap)
     return bytes(d)
-
-
-from split_samples import replace
 
 
 class Apart(unittest.TestCase):
@@ -311,15 +309,98 @@ class Apart(unittest.TestCase):
             self.left_out(hbh((ctl, code)))
 
     def test_bad_index_does_not_escape_or_copy_its_sizes(self):
-        for d, words in ((hbh(self.A), (0, 0x24, 0x28, 72, 76, 80, 84)), (primitive(self.A, self.P), range(0, 16, 4)),
+        for d, offsets in ((hbh(self.A), (0, 0x24, 0x28, 72, 76, 80, 84)), (primitive(self.A, self.P), range(0, 16, 4)),
                          (object_file(self.A, self.P), range(0, 24, 4)), (loose(self.A), range(0, 16, 4))):
             for n in range(min(len(d), 128)):
                 self.assertFalse(shader_generic.generic_programs(d[:n], '/cut')[0])
-            for off in words:
+            for off in offsets:
                 self.assertFalse(shader_generic.generic_programs(replace(d, off, 0xffffffff), '/bad')[0])
-        # The three words following the HBH1 magic are not index fields. Its offsets live at 0x24 and 0x28.
+        # The three offsets following the HBH1 magic are not index fields. Its offsets live at 0x24 and 0x28.
         for off in (4, 8, 12):
             self.assertEqual(g.found_keys(shader_generic.generic_programs(replace(hbh(self.A), off, 0xffffffff), '/a')[0]), g.keys([self.A]))
 
 
-if __name__ == '__main__': unittest.main()
+class AdjacentRawSplit(unittest.TestCase):
+    def test_code_before_control_without_address_evidence(self):
+        ctl, code = vs(1)
+        for start in (0x20, 0x21):
+            with self.subTest(start=start):
+                data = bytes(start) + code + ctl
+                expected = [(f'main#RAW@{start + len(code):#x}', 'vs', ctl, code)]
+                self.assertEqual(shader_exefs.raw_shaders(data, 'main', set()), expected)
+
+    def test_two_neighbors_are_ambiguous(self):
+        ctl, code = vs(1)
+        _, other = ps(2)
+        data = bytes(0x21) + code + ctl + bytes(15) + other
+        self.assertEqual(shader_exefs.raw_shaders(data, 'main', set()), [])
+
+    def test_switch_2_programs_at_any_offset(self):
+        a, b = nvn2('vs', 11), nvn2('ps', 12)
+        data = bytes(0x21) + a[1] + a[0] + bytes(5) + b[1] + b[0] + bytes(0x40)
+        with mock.patch.dict('os.environ', {'DM_SPLIT_NVN': '2'}):
+            got = shader_exefs.raw_shaders(data, 'main', set())
+            self.assertEqual([p[1:] for p in got], [('vs', *a), ('ps', *b)])
+            self.assertEqual(shader_exefs.raw_shaders(data, 'main', {a[0], b[0]}), [])   # taken by another reader of main
+
+    def test_both_generations_in_one_program(self):
+        ctl, code = vs(1); two = nvn2('ps', 12)
+        with mock.patch.dict('os.environ', {'DM_SPLIT_NVN': ''}):
+            got = shader_exefs.raw_shaders(bytes(0x20) + code + ctl + bytes(0x100) + two[1] + two[0], 'main', set())
+        self.assertCountEqual([p[1:] for p in got], [('vs', ctl, code), ('ps', *two)])
+
+
+def sized(stage):
+    ctl, code = stage
+    return words(len(ctl)) + ctl + words(len(code)) + code
+
+
+class Lengths(unittest.TestCase):
+    def setUp(self):
+        self.stage = g.nvn1('ps', 42)
+        self.data = sized(self.stage)
+
+    def exact(self, data, stage, path='objects.bin'):
+        key = g.shader_program.skey(*stage)
+        self.assertEqual(scan(data, rel=path), ({key: stage}, set(), {}, ''))
+
+    def test_whole_program(self):
+        for kind in ('vs', 'ps', 'gs', 'cs'):
+            with self.subTest(kind=kind):
+                stage = g.nvn1(kind, 12, n=0x200)
+                self.exact(sized(stage), stage, 'shader.ncso')
+                self.exact(sized(stage), stage)
+                self.exact(zlib.compress(sized(stage)), stage)
+        self.assertEqual(scan(self.data, '2'), ({}, set(), {}, ''))
+
+    def test_declared_control_suffix(self):
+        for extra in (4, 24):
+            stage = g.nvn1('vs', 17, extra=extra)
+            self.exact(sized(stage), stage)
+
+    def test_invalid(self):
+        ctl, code = self.stage
+        at = len(ctl) + 4
+        for bad in (self.data[:-1], self.data + b'\0', self.data[:at], self.data[:at + 2],
+                    words(0xffffffff) + self.data[4:], words(len(ctl) - 4) + self.data[4:],
+                    self.data[:at] + words(0xffffffff) + code, self.data[:at] + words(len(code) - 4) + code,
+                    sized((ctl, bytes(len(code)))), sized((ctl, code + code)),
+                    sized((ctl + bytes(4), code))):
+            with self.subTest(size=len(bad), last=bad[-6:]):
+                found, pairs, _, log = scan(bad)
+                self.assertFalse(found or pairs)
+                self.assertEqual(log.count('[RED]'), 1, log)
+                self.assertIn('/objects.bin', log)
+
+    def test_independent_adjacent_layout(self):
+        ctl, code = self.stage
+        self.exact(words(len(ctl)) + ctl + code, self.stage)
+        self.exact(b'name' + ctl + code, self.stage)
+        self.exact(ctl + code, self.stage)
+        for n in (0x760, 0x884, 0x900, 0x1000, 0x4100):
+            with self.subTest(n=n):
+                self.exact(words(n) + ctl + code, self.stage)
+
+
+if __name__ == '__main__':
+    unittest.main()
