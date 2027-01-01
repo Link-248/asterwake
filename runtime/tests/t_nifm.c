@@ -4,6 +4,12 @@ static struct { void *ev; int signals, autoclear; } g_ev[8]; static int g_nev, g
 static int ev_of(void *ev) { for (int i = 0; i < g_nev; i++) if (g_ev[i].ev == ev) return i; return -1; }
 void hle_bind_system_event(void *ev, int autoclear) { if (ev_of(ev) < 0) { g_ev[g_nev].ev = ev; g_ev[g_nev].signals = 0; g_ev[g_nev++].autoclear = autoclear; } }
 int hle_signal_bound_system_event(void *ev) { int i = ev_of(ev); if (i >= 0) g_ev[i].signals = 1; return i >= 0; }
+// Each bind at reused storage gets a new lifetime, as in the kernel.
+uint64_t hle_system_event_binding(void *ev) { return (uint64_t)(ev_of(ev) + 1); }
+int hle_signal_system_event_binding(uint64_t binding) {
+    if (!binding || binding > (uint64_t)g_nev || !g_ev[binding - 1].ev) return 0;
+    return hle_signal_bound_system_event(g_ev[binding - 1].ev);
+}
 static int wait_event(void *ev) { int i = ev_of(ev); if (i < 0 || !g_ev[i].signals) return 0; if (g_ev[i].autoclear) g_ev[i].signals = 0; return 1; }   // 0: this wait would never end
 static void destroy_event(void *ev) { int i = ev_of(ev); if (i >= 0) { g_ev[i].ev = NULL; g_destroyed++; } }
 void *guest_sym(const char *name) { return strstr(name, "DestroySystemEvent") ? (void *)destroy_event : NULL; }
@@ -35,5 +41,11 @@ int main(int argc, char **argv) {
     h_nc_D1(obj); CHECK(g_destroyed == 1 && !h_nc_Event(obj) && h_nc_State(obj) == REQ_FREE, "destroyed, and a call after that is harmless"); h_nc_D1(obj);
     h_nr_C1m(obj, NULL, 0); h_nr_Submit(obj); ev = h_nr_Event(obj); CHECK(wait_event(ev) && wait_event(ev), "a manual-clear event stays signalled"); h_nr_D1(obj);
     void *g = h_nifm_Global(); h_nifm_Submit(); CHECK(h_nc_State(g) == REQ_ON_HOLD && !h_nifm_OnHold(), "the functions share the global object");
+    destroy_event(&mine);
+    hle_bind_system_event(&mine, 1);   // another service at the same address
+    h_nifm_Submit();
+    CHECK(!wait_event(&mine), "an old network attachment cannot signal a replacement event");
+    h_nifm_Attach(&mine); h_nifm_Cancel();
+    CHECK(wait_event(&mine), "an explicit attachment reaches the new event");
     printf("nifm%s: %d checks, %d failed\n", online ? " online" : "", checks, fails); return fails != 0;
 }

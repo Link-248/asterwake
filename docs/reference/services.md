@@ -1220,6 +1220,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `hle_offline.c` takes over the BLE calls the game reaches without a device: `InitializeBle` connects to nothing, the five `AcquireBle…Event` calls bind an event that never fires, scan parameter, scan start and `ConnectToGattServer` fail, scan stop succeeds, and the scan result and connection lists are empty. The GATT calls after a connect are never reached.
 - **Found on:** [Pokémon Violet](../../titles/01008F6008C5E000/README.md) 3.0.1 (`v720896`, a derived profile): the opening plays through. Not checked: 1.0.0 (the registered build), Pokémon Scarlet 3.0.1.
 
+### A network request wakes another service
+
+- **Symptom:** an unrelated wait completes when the game submits, cancels or queries a network request.
+- **Cause:** `AttachRequestStateUpdatedEvent` kept the guest address. A new event at the same address received the old attachment's notifications.
+- **Fix:** `hle_nifm.c` records each event's binding ID at registration and signals only that lifetime.
+- **Check:** `t_nifm` destroys an attachment, binds another event in its place and checks that only an explicit new attachment wakes it.
+
 ### Network requests stay on hold before they settle
 
 - **Symptom:** the boot sits at a black loading screen for good, CPU nearly idle, every thread waiting, about 1 boot in 6; the title movie is never opened, and the save files are never probed.

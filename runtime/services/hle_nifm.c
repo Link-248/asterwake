@@ -18,14 +18,16 @@ enum { REQ_FREE = 1, REQ_ON_HOLD = 2, REQ_ACCEPTED = 3 };   // nn::nifm::Request
 #define RES_NIFM(d) (110u | (uint32_t)(d) << 9)
 #define RES_NIFM_PROCESSING RES_NIFM(111)
 #define RES_NIFM_DISABLED RES_NIFM(1111)   // network communication disabled: how a request ends with no network
-typedef struct { int state; Result result; void *event, *attached; _Alignas(16) uint8_t own_event[0x100]; } nifm_request;
+typedef struct { int state; Result result; void *event; uint64_t binding, attached; _Alignas(16) uint8_t own_event[0x100]; } nifm_request;
 static pthread_mutex_t g_nifm_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void nifm_new(void *self, int autoclear) {
     nifm_request *r = calloc(1, sizeof *r); if (!r) die("nifm: no memory for a network request");
     memset(self, 0, g_is_arm32 ? 4 : 8);   // the session pointer, which the SDK's own methods read
     r->state = REQ_FREE; r->result = RES_NIFM_DISABLED; r->event = r->own_event;
-    hle_bind_system_event(r->event, autoclear); objmap_put(self, r);
+    hle_bind_system_event(r->event, autoclear);
+    r->binding = hle_system_event_binding(r->event);
+    objmap_put(self, r);
 }
 static void nifm_delete(void *self) {
     nifm_request *r = objmap_del(self); if (!r) return;
@@ -35,7 +37,8 @@ static void nifm_delete(void *self) {
 // A change of state signals the event. A request nobody knows (made before the host took over) reads as settled offline
 static void nifm_set(nifm_request *r, int state, Result result) {
     r->state = state; r->result = result;
-    hle_signal_bound_system_event(r->event); if (r->attached) hle_signal_bound_system_event(r->attached);   // bound: the game may have destroyed its own
+    hle_signal_system_event_binding(r->binding);
+    if (r->attached) hle_signal_system_event_binding(r->attached);
 }
 static void nifm_settle(nifm_request *r) { nifm_set(r, dm_online() ? REQ_ACCEPTED : REQ_FREE, dm_online() ? RES_OK : RES_NIFM_DISABLED); }
 static void nifm_submit(void *self, bool wait) {
@@ -74,7 +77,11 @@ HLE_FORCE("_ZN2nn4nifm22IsNetworkRequestOnHoldEv", "offline: on hold for the fir
 }
 HLE_FORCE("_ZN2nn4nifm30AttachRequestStateUpdatedEventEPNS_2os15SystemEventTypeE", "event of the functions' request: signalled when its state changes", void, h_nifm_Attach, void *ev) {
     void *g = nifm_global(); hle_bind_system_event(ev, 1);
-    pthread_mutex_lock(&g_nifm_mu); ((nifm_request *)objmap_get(g))->attached = ev; pthread_mutex_unlock(&g_nifm_mu);
+    // A game can destroy the event and bind another at the same address.
+    uint64_t binding = hle_system_event_binding(ev);
+    pthread_mutex_lock(&g_nifm_mu);
+    ((nifm_request *)objmap_get(g))->attached = binding;
+    pthread_mutex_unlock(&g_nifm_mu);
 }
 HLE_FORCE("_ZN2nn4nifm33GetGlobalNetworkConnectionPointerEv", "the functions' own NetworkConnection", void *, h_nifm_Global, void) { return nifm_global(); }
 
