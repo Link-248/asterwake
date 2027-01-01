@@ -264,7 +264,7 @@ static uint8_t g_seen[256];
 // g_map_lock is held over a whole lookup + check + change (and over QueryMemory's reads): map_find's index is only valid under it, since map_del moves the last entry into the freed slot.
 // The lock used to cover only the add and the delete, so two threads unmapping at once (stacks of exiting threads) could delete through a stale index and drop another live mapping
 #define MAX_MAP 4096
-static struct { uint64_t base, size, src; uint32_t state, src_perm; } g_map[MAX_MAP];
+static struct { uint64_t base, size, src; uint32_t state, src_perm; dm_shared_memory *shared; } g_map[MAX_MAP];
 static int g_nmap;
 // A hole-free read / write of guest heap bytes for the cheat VM (hle_cheats.c): under g_map_lock no concurrent SetHeapSize
 // can mprotect the span away between the bounds check and the copy (both hold this same lock), so a live heap address cannot
@@ -290,7 +290,7 @@ static int map_find(uint64_t a, uint64_t n) {       // returns a 1-based index, 
 }
 static void map_add(uint64_t b, uint64_t n, uint64_t src, uint32_t st) {   // caller holds g_map_lock
     if (g_nmap >= MAX_MAP) die("mapping table full");
-    g_map[g_nmap++] = (typeof(g_map[0])){b, n, src, st, 0};
+    g_map[g_nmap++] = (typeof(g_map[0])){.base=b, .size=n, .src=src, .state=st};
 }
 static void map_del(int i) { g_map[i] = g_map[--g_nmap]; }   // caller holds g_map_lock
 // The lowest address the host may use below a thread's stack at dst: STACK_ROOM lower, not past another stack or the region's start. A game's thread can have a stack of one page,
@@ -604,6 +604,7 @@ int svc_nro_deactivate(module_t *m) {
 static void map_source_query(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t *attr, uint64_t *perm) {
     uint64_t lo = *base, remaining = *size; // the final free page can end at 2^64
     for (int i = 0; i < g_nmap; ++i) {
+        if (g_map[i].shared) continue;  // a shared view is not a loan
         uint64_t src = g_map[i].src, end = src + g_map[i].size;
         uint64_t lower = lo, upper = remaining;
         if (addr >= src && addr < end) {
@@ -781,7 +782,7 @@ static uint64_t program_id(void) { static uint64_t pid; if (!pid) { const char *
 // The calls a program may make and the host does not answer, by name for the log (switchbrew.org/wiki/SVC)
 static const char *svc_name(int num) {
     static const struct { uint8_t num; const char *name; } k[] = {
-        {0x13, "MapSharedMemory"}, {0x14, "UnmapSharedMemory"}, {0x1F, "ConnectToNamedPort"}, {0x20, "SendSyncRequestLight"},
+        {0x1F, "ConnectToNamedPort"}, {0x20, "SendSyncRequestLight"},
         {0x23, "SendAsyncRequestWithUserBuffer"}, {0x28, "ReturnFromException"}, {0x2A, "FlushEntireDataCache"}, {0x2B, "FlushDataCache"},
         {0x2E, "GetDebugFutureThreadInfo"}, {0x2F, "GetLastThreadInfo"}, {0x30, "GetResourceLimitLimitValue"}, {0x31, "GetResourceLimitCurrentValue"}, {0x36, "SynchronizePreemptionState"},
         {0x37, "GetResourceLimitPeakValue"}, {0x40, "CreateSession"}, {0x41, "AcceptSession"}, {0x43, "ReplyAndReceive"}, {0x44, "ReplyAndReceiveWithUserBuffer"},
@@ -909,6 +910,7 @@ static void outside_gap(uint64_t addr, uint64_t b, uint64_t e, uint64_t *lo, uin
 }
 
 #include "mem_permissions.h"
+#include "mem_shared.h"
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     { void hlecount_svc(int); hlecount_svc(num); }   // DM_HLECOUNT: svc counts by number
     mem_init();
@@ -951,12 +953,8 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         regs[0] = 0; regs[1] = (uint64_t)g_heap; return 0;
     }
     case 0x02: case 0x03: regs[0] = set_memory_rights(num, regs); return 0;
-    case 0x15: {
-        uint64_t addr = regs[1];
-        regs[0] = create_transfer(regs);
-        if (regs[0] || g_flag.svc) LOG("svc: CreateTransferMemory(%#llx, %#llx, %#x) → %#x handle %#x", (unsigned long long)addr, (unsigned long long)regs[2], (uint32_t)regs[3], (uint32_t)regs[0], regs[0] ? 0 : (uint32_t)regs[1]);
-        return 0;
-    }
+    case 0x13: case 0x14: regs[0] = shared_memory_svc(num, regs); return 0;
+    case 0x15: transfer_memory_svc(regs); return 0;
     case 0x04: {  // MapMemory(dst, src, size): when creating a thread the SDK moves the stack on the heap into the stack region
         uint64_t dst = regs[0], src = regs[1], size = regs[2];
         uint32_t result = map_arguments(dst, src, size);
@@ -988,7 +986,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         if (result) { regs[0] = result; return 0; }
         pthread_mutex_lock(&g_map_lock);
         int k = map_find(dst, size);
-        if (!k || g_map[k - 1].base != dst || g_map[k - 1].size != size || g_map[k - 1].src != src) {
+        if (!k || g_map[k - 1].state != 0x0B || !src || g_map[k - 1].base != dst || g_map[k - 1].size != size || g_map[k - 1].src != src) {
             pthread_mutex_unlock(&g_map_lock); LOG("UnmapMemory does not match a mapping %#llx+%#llx", dst, size); regs[0] = 0xD401; return 0; }
         dm_guest_write_prepare((void *)src, size);
         memcpy((void *)src, (void *)dst, size);
@@ -1012,7 +1010,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         if (in_alias) alias_query(addr, &rb, &rn, &mapped);
         uint64_t heap = (uintptr_t)g_heap;
         if (a >= g_heap && a < g_heap + g_heap_cur) { base=(uint64_t)g_heap; size=g_heap_cur; state=5/*Heap*/; perm=3; }
-        else if ((k = map_find(addr, 1))) { base=g_map[k-1].base; size=g_map[k-1].size; state=g_map[k-1].state; perm=3; }
+        else if ((k = map_find(addr, 1))) { base=g_map[k-1].base; size=g_map[k-1].size; state=g_map[k-1].state; perm=state == 6 ? 1 : 3; }
         else if (in_alias && mapped) { base=rb; size=rn; state=5; perm=3; }
         else if (a >= g_as && a < g_as + g_reserve) {   // free: up to the adjacent mapping/heap boundary
             uint64_t lo = (uint64_t)g_as, hi = (uint64_t)g_as + g_reserve;

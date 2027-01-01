@@ -562,8 +562,8 @@ tsan: $(B)/t_audio_spsc_tsan $(B)/t_hid_tsan
 	TMPDIR="$(abspath $(B))" $(B)/t_hid_tsan
 
 MEM_FLAGS = -O1 -Wall -Werror -Wno-unused-function -Imemory_profile
-$(addprefix $(B)/,t_heap_size t_arm32_load t_audren_service): ../guest/mem_permissions.h ../guest/handles.h ../guest/handle_table.h
-MEM_DEPS = t_svc_memory.c ../guest/mem_permissions.h ../guest/handles.h ../guest/handle_table.h memory_profile/game_profile.h ../guest/hle_svc.c ../guest/hle_guestthread.c ../guest/hle.h ../base/dm.h ../guest/mem_pretend.h
+$(addprefix $(B)/,t_heap_size t_arm32_load t_audren_service): ../guest/mem_permissions.h ../guest/mem_shared.h ../guest/shared_memory.h ../guest/handles.h ../guest/handle_table.h
+MEM_DEPS = t_svc_memory.c ../guest/mem_permissions.h ../guest/mem_shared.h ../guest/shared_memory.h ../guest/handles.h ../guest/handle_table.h memory_profile/game_profile.h ../guest/hle_svc.c ../guest/hle_guestthread.c ../guest/hle.h ../base/dm.h ../guest/mem_pretend.h
 $(B)/t_svc_memory: $(MEM_DEPS) | $(B)
 	$(CLANG) $(MEM_FLAGS) -fsanitize=undefined -o $@ t_svc_memory.c
 $(B)/t_svc_memory_unlimited: $(MEM_DEPS) | $(B)

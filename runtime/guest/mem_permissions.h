@@ -65,7 +65,7 @@ static void transfer_destroy(void *p) {
     dm_transfer_memory *t = p;
     pthread_mutex_lock(&g_map_lock);
     int k = map_find(t->addr, t->size);
-    if (k && g_map[k-1].src == t->addr && g_map[k-1].base == t->addr && g_map[k-1].size == t->size) map_del(k - 1);
+    if (k && g_map[k-1].state == 5 && g_map[k-1].src == t->addr && g_map[k-1].base == t->addr && g_map[k-1].size == t->size) map_del(k - 1);
     pthread_mutex_unlock(&g_map_lock);
     free(t);
 }
@@ -101,4 +101,9 @@ static uint32_t create_transfer(uint64_t *regs) {
     if (!h) { dm_object_release(t); return 0xD201; }   // OutOfHandles
     regs[1] = h;
     return 0;
+}
+static void transfer_memory_svc(uint64_t *regs) {
+    uint64_t addr = regs[1];
+    regs[0] = create_transfer(regs);
+    if (regs[0] || g_flag.svc) LOG("svc: CreateTransferMemory(%#llx, %#llx, %#x) → %#x handle %#x", (unsigned long long)addr, (unsigned long long)regs[2], (uint32_t)regs[3], (uint32_t)regs[0], regs[0] ? 0 : (uint32_t)regs[1]);
 }
