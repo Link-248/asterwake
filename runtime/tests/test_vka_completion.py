@@ -9,6 +9,12 @@ def completion(*args):
 
 
 class CompletionOrder(unittest.TestCase):
+    def test_lost_part_preserves_pending_guest_effects(self):
+        for mode in (0, 2):
+            for hot in (0, 1):
+                with self.subTest(mode=mode, hot=hot):
+                    run_replay("loss", str(hot), str(mode), sources=(HERE / "loss_device.c",))
+
     def test_hang_report_identifies_the_pending_work(self):
         run_replay("submit", "report")
 

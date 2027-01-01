@@ -5,6 +5,7 @@
 // until the shader side lands. Every transfer op is followed by a full memory barrier: correct, not fast
 #if defined(__ANDROID__)
 #include "vka_exec_parts.h"
+#include "vka_counter_rules.h"
 #include "vka_dlss_input.h"
 qstate S;
 vka_tf_queue *vka_tf_current(void) { return &S.tf; }
@@ -53,7 +54,6 @@ static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
 // read 0 (an earlier submission's still on the GPU read old memory) and every address a non-timestamp report had ever written read unknown for good; before that a pair of
 // samples-passed reports both read the constant 1 and a RENDER_IF_NOT_EQUAL block on an occlusion query was skipped, and a table of 64 timestamp reports dropped the rest
 // (Splatoon Raiders' 285 ink queries came before its conditional clears, and the clears wiped the lit scene)
-enum { RCK_TS = 1, RCK_CONST = 2, RCK_OQ = 3, RCK_OQC = 4, RCK_MEASURED = 5 };   // OQC continues an occlusion count. MEASURED uses the completed record only.
 typedef struct { uint64_t addr, sub, q0; uint32_t kind; uint16_t nq, lost;
 #ifdef DM_GENERIC_HOST
     uint64_t since;   // first write after this report, including occlusion reports (q0 is their query)
@@ -1312,7 +1312,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                 unsigned id = DM_GAME_RENDER_COND == 2 && ts ? rc_reserve(ad) : 0;
                 post((pop){2, (uint32_t)vka_rp_frame(), q, (uint32_t)t, ad, q ? atomic_load(&g_slot_use[g_sq_base / SEGQ]) : 0, id});
             }
-            if (DM_GAME_RENDER_COND) rc_note(ad, ts ? RCK_TS : counted ? (sg.fresh ? RCK_OQ : RCK_OQC) : (stats || (feedback && g_cb) ? RCK_MEASURED : RCK_CONST), sg.q0, sg.q1 - sg.q0, sg.lost);
+            if (DM_GAME_RENDER_COND) rc_note(ad, vka_counter_kind(ts, counted, sg.fresh, stats, feedback, g_cb != VK_NULL_HANDLE), sg.q0, sg.q1 - sg.q0, sg.lost);
             if (atomic_load_explicit(&g_synclog, memory_order_relaxed) > 0) VLOG("sync report: frame %llu type %llu at draw %llu of the submission, part %d, recording at %.2f ms", (unsigned long long)g_frame,
                                                                            (unsigned long long)t, (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, ms_now());
             break; }

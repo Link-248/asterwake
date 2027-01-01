@@ -5,6 +5,7 @@
 #include "vulkan/vka_draw_rules.h"
 #include "vulkan/vka_mesh_rules.h"
 #include "vulkan/vka_output_key.h"
+#include "vulkan/vka_counter_rules.h"
 
 static int prior;
 static int add(vka_shader *ts, vka_shader *ms, int bars, int cond, int ok) {
@@ -14,6 +15,13 @@ static int add(vka_shader *ts, vka_shader *ms, int bars, int cond, int ok) {
     return result;
 }
 int main(void) {
+    assert(vka_counter_kind(1, 0, 0, 0, 0, 0) == RCK_TS);
+    assert(vka_counter_kind(0, 1, 1, 0, 0, 0) == RCK_OQ);
+    assert(vka_counter_kind(0, 1, 0, 0, 0, 0) == RCK_OQC);
+    assert(vka_counter_kind(0, 0, 0, 1, 0, 0) == RCK_MEASURED);
+    assert(vka_counter_kind(0, 0, 0, 0, 1, 0) == RCK_CONST);
+    assert(vka_counter_kind(0, 0, 0, 0, 1, 1) == RCK_MEASURED);
+
     pstate pipeline = {0};
     pipeline.ms.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
     fokey output;
