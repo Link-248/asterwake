@@ -19,6 +19,9 @@ class FileBack(unittest.TestCase):
     def test_copy_over_split_pools(self):
         run_replay("fileback", "split")
 
+    def test_nearly_full_storage_takes_what_fits(self):
+        run_replay("fileback", "full")
+
     def test_overlapping_guest_copy(self):
         run_replay("fileback", "overlap")
 

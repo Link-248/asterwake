@@ -102,8 +102,9 @@ static void *wrap_mmap(void *p, size_t n, int prot, int flags, int fd, off_t off
     return mmap(p, n, prot, flags, fd, off);
 }
 static int host_open(char *tmp, int fl) { return mkstemp(tmp); }
+static uint64_t room;   // the free bytes of a nearly full phone, 0: plenty
 static int host_space(int fd, struct statvfs *st) {
-    st->f_bavail = (1u << 21) - (fault == 7);
+    st->f_bavail = room ? room / 4096 : (1u << 21) - (fault == 7);
     st->f_frsize = 4096;
     return 0;
 }
@@ -144,6 +145,7 @@ static int file_space(int fd, int flags, off_t off, off_t n) {
     if (!flags) {
         allocations++;
         if (fault == 2) { errno = ENOSPC; return -1; }
+        if (room) { assert((uint64_t)n <= room); room -= n; }
         return fd == 1 ? 0 : ftruncate(fd, off+n);
     }
     if (flags & FALLOC_FL_PUNCH_HOLE) { punched++; return 0; }
@@ -185,6 +187,27 @@ static void split(void) {
     fb_fresh(p, 64*p, 27*p);
     assert(calls == 1 && cleared == 0xff00000000ULL && !locked(&g_fbmu));
     assert(g_fr.bytes == 66*p-2);  // last copy saw only the first piece
+}
+// Nearly full storage: the parts of a pool that fit go to the file, the rest keeps its bytes in memory, and the phone keeps its reserve.
+static void full(void) {
+    const uint64_t mb = 1 << 20, n = 256 * mb;
+    uint8_t *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(p != MAP_FAILED);
+    for (uint64_t i = 0; i < n; i += 16 * mb) p[i] = 1 + i / (16 * mb);
+    set_number("DM_MEM_FILEBACK_KEEP_MB", 0);
+    set_number("DM_VK_RAM_SAVER", 1);
+    g_fb_pm = 42; g_fb_fd = 1; mapped = 1;
+    const int want[][2] = {{100, 0}, {511, 0}, {586, 64}, {700, 128}, {767, 192}, {768, 256}};   // free MiB, MiB in the file
+    for (int k = 0; k < 6; k++) {
+        room = want[k][0] * mb;
+        dm_gfx_pool_fileback(p, n, 2);
+        assert(vkfb_tab_bytes(&g_fb) == want[k][1] * mb && room == (want[k][0] - want[k][1]) * mb);
+        assert(!temp && !held && !g_fb.reserved && !locked(&g_pl) && !locked(&g_fbmu));
+        for (uint64_t i = 0; i < n; i += 16 * mb) assert(p[i] == 1 + i / (16 * mb));
+        free(g_fb.p);
+        g_fb = (vkfb_tab){0};
+    }
+    assert(!munmap(p, n));
 }
 static void overlap(void) {
     char b[80] = "XTake-Two Interactive group of companies";
@@ -285,6 +308,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "move")) move_failure();
     else if (!strcmp(argv[1], "overlap")) overlap();
     else if (!strcmp(argv[1], "split")) split();
+    else if (!strcmp(argv[1], "full")) full();
     else if (!strcmp(argv[1], "touched")) touched();
     else {
         page = atol(argv[1]);

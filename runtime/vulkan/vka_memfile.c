@@ -183,6 +183,27 @@ static int fb_keep(uint64_t size, int64_t *avail_out) {
     *avail_out = avail;
     return vkrk_keep_at_move(avail, size, mb);
 }
+// Whether the storage holds size bytes more and FB_FREE for the rest of the phone (a game's save too). Unknown: the file's own growth decides
+#define FB_FREE (512ull << 20)
+#define FB_PART (64ull << 20)   // the smallest part a pool is halved to
+static int fb_room(uint64_t size) {
+    struct statvfs v;
+    return fstatvfs(g_fb_fd, &v) || (uint64_t)v.f_bavail * v.f_frsize >= size + FB_FREE;
+}
+static void fb_stays(uintptr_t lo, uint64_t size, const char *what, int placed, int over, int no_slot, int err) {   // the log line for a pool that did not go to the file
+    if (g_fb_fd >= 0 && (placed || over)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOGQ(mem, "file-backed pools: pool %#lx+%#llx (%s) %s: stays as it is", (unsigned long)lo, (unsigned long long)size, what,
+                                                                                 placed ? "is placed memory already" : "may overlap a file-backed piece"); }
+    else if (no_slot) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("file-backed pools: no room in the table: pool stays anonymous"); }
+    else if (g_fb_fd >= 0) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("file-backed pools: pool %#lx+%#llx (%s): the file did not grow (%s): stays anonymous memory", (unsigned long)lo, (unsigned long long)size, what, strerror(err)); }
+}
+// Nearly full storage: as much of a pool as fits goes to the file, not all or nothing (2.4 GiB of textures stayed in memory on full 8 GB phones)
+void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind);
+static void fb_halves(const void *mem, uint64_t size, int kind) {
+    static _Atomic int n; if (atomic_fetch_add(&n, 1) < 2) VLOGQ(mem, "file-backed pools: pool %p+%#llx is larger than the free storage: moved by parts as far as they fit", mem, (unsigned long long)size);
+    uint64_t half = size / 2 & ~(uint64_t)(VKFB_PG - 1);
+    dm_gfx_pool_fileback(mem, half, kind);
+    dm_gfx_pool_fileback((const char *)mem + half, size - half, kind);
+}
 void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_nvn.c nvnMemoryPoolInitialize, after mtl_pool_add; kind 1 shader code, 2 other
     int k = fb_kinds(); if (!size || (!(k & kind) && kind != 2)) return;
     if (kind == 2) { static int64_t mb = -1; if (mb < 0) { const char *e = getenv("DM_MEM_FILEBACK_MB"); mb = e && *e ? atoll(e) : 64; } if (size < (uint64_t)mb << 20 || (!(k & 2) && !fb_saver(size))) return; }
@@ -209,16 +230,15 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_n
     // Reserve the entry before touching guest bytes. An allocation failure
     // from the staging mmap leaves the original range intact and the file empty.
     int no_slot = g_fb_fd >= 0 && !placed && !over && !vkfb_tab_room(&g_fb, 1);
-    int64_t off = g_fb_fd < 0 || placed || over || no_slot ? -1 : vkfb_alloc(g_fb_fd, &g_fb_next, size);
+    int64_t off = g_fb_fd < 0 || placed || over || no_slot ? -1 : !fb_room(size) ? -ENOSPC : vkfb_alloc(g_fb_fd, &g_fb_next, size);
+    int halve = off == -ENOSPC && size >= 2 * FB_PART;
     if (off >= 0) g_fb.reserved = 1;
-    else if (g_fb_fd >= 0 && !placed && !over) g_fbs.fails++;
+    else if (g_fb_fd >= 0 && !placed && !over && !halve) g_fbs.fails++;
     pthread_mutex_unlock(&g_fbmu);
     if (off < 0) {
         pthread_mutex_unlock(&g_pl);
-        if (g_fb_fd >= 0 && (placed || over)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOGQ(mem, "file-backed pools: pool %#lx+%#llx (%s) %s: stays as it is", (unsigned long)lo, (unsigned long long)size, what,
-                                                                                     placed ? "is placed memory already" : "may overlap a file-backed piece"); }
-        else if (no_slot) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("file-backed pools: no room in the table: pool stays anonymous"); }
-        else if (g_fb_fd >= 0) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("file-backed pools: pool %#lx+%#llx (%s): the file did not grow (%s): stays anonymous memory", (unsigned long)lo, (unsigned long long)size, what, strerror((int)-off)); }
+        if (halve) fb_halves(mem, size, kind);
+        else fb_stays(lo, size, what, placed, over, no_slot, (int)-off);
         return;
     }
     nvn_dirty_hold(mem, size);   // (as place: the tracker's protections must not change under the swap)
