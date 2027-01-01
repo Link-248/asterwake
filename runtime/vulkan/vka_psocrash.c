@@ -120,6 +120,7 @@ static _Thread_local uint64_t g_build_cpu;   // the thread's processor time when
 static uint64_t thread_cpu_ns(void) { struct timespec t; return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) ? 0 : (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 int build_begin(const char *what, uint64_t vs, uint64_t fs, const uint64_t *id) {   // id: crash_ids' two, NULL = none
     static pthread_once_t o = PTHREAD_ONCE_INIT; pthread_once(&o, build_reg);
+    void vka_driverheap_libs(void); vka_driverheap_libs();   // (Qualcomm's compiler is a library of its own, which may be loaded with the first build)
     g_build_cpu = thread_cpu_ns();
     for (int i = 0; i < NBUILD; i++) { pid_t z = 0; if (atomic_compare_exchange_strong(&g_build[i].tid, &z, -1)) {
         atomic_store(&g_build[i].what, what); atomic_store(&g_build[i].vs, vs); atomic_store(&g_build[i].fs, fs); for (int q = 0; q < 2; q++) atomic_store(&g_build[i].id[q], id ? id[q] : 0); atomic_store(&g_build[i].t0, now_ns()); atomic_store(&g_build[i].tid, gettid()); return i; } }

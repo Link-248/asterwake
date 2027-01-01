@@ -465,6 +465,7 @@ DM_VK_DRAW_SKIP_KEY	developer	Diagnostics			text			both
 DM_VK_DRAW_TEXTURE	developer	Graphics			text			both							
 DM_VK_DREAD_KEEP	developer	Graphics			text			both							
 DM_VK_DRIVER	advanced	Graphics	GPU driver		toggle			game		Settings > GPU driver					
+DM_VK_DRIVER_HEAP	developer	Diagnostics			text			both							
 DM_VK_DRV_MEMO	developer	Memory			text			both							
 DM_VK_DRV_ROWS	developer	Graphics			text			both							
 DM_VK_DRV_STAMP	developer	Graphics			text			both							

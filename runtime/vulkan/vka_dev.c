@@ -520,7 +520,7 @@ static int init_once(void) {
     V.sample_pos_depth = pdr0.driverID == VK_DRIVER_ID_MESA_TURNIP ? V.sample_pos : V.sample_pos & ~1;
     V.discard_rect = x_discard && pdiscard.maxDiscardRectangles && vk.vkCmdSetDiscardRectangleEXT;
 #undef D
-    void vka_hostmem_install(void); vka_hostmem_install();   // the live objects counted (vka_hostmem.c): first, so the wrappers below call through it
+    void vka_driverheap_start(void), vka_hostmem_install(void); vka_driverheap_start(); vka_hostmem_install();   // the compiler's blocks (vka_driverheap.c) and the live objects counted (vka_hostmem.c): first, so the wrappers below call through it
     if (!vk.vkMapMemory2KHR) vk.vkMapMemory2KHR = (PFN_vkMapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkMapMemory2");   // core in 1.4
     if (!vk.vkUnmapMemory2KHR) vk.vkUnmapMemory2KHR = (PFN_vkUnmapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkUnmapMemory2");
     if (!vk.vkMapMemory2KHR || !vk.vkUnmapMemory2KHR) V.placed = V.placed_range = 0;
@@ -2001,12 +2001,7 @@ static void kg_scan(int keep_fds) {   // this process's descriptors on /dev/kgsl
 // queue's contexts are dropped while the floor is above 0. With the floor at 0 (DM_VK_GPU_FLOOR=0) both pass as they are. DM_VK_KGSL_FILTER=0 (restart) leaves the calls alone
 #include <sys/mman.h>
 #include <stdarg.h>
-struct kg_phdr { uint32_t type, flags; uint64_t off, vaddr, paddr, filesz, memsz, align; };   // (the ELF64 layouts: <link.h> clashes with dm.h's)
-struct kg_info { uintptr_t addr; const char *name; const struct kg_phdr *phdr; uint16_t phnum; };
-struct kg_dyn { int64_t tag; uint64_t val; };
-struct kg_rela { uint64_t off, info; int64_t add; };
-struct kg_sym { uint32_t name; uint8_t info, other; uint16_t shndx; uint64_t value, size; };
-extern int dl_iterate_phdr(int (*)(struct kg_info *, size_t, void *), void *);
+#include "vka_dlinfo.h"
 struct kgsl_dcc { unsigned int flags, id; };
 #define KGSL_IOCTL_DRAWCTXT_CREATE _IOWR(0x09, 0x13, struct kgsl_dcc)
 enum { KGSL_CONTEXT_PWR_CONSTRAINT = 0x800, KGSL_CONTEXT_PRIORITY = 0xf000, KG_MARK = 1024 };
