@@ -1,6 +1,5 @@
 app/tests/test_android_gametask.py
 app/tests/test_android_launch_log.py
-app/tests/test_android_mods.py
 app/tests/test_android_npu.py
 app/tests/test_android_nx_playback.py
 app/tests/test_android_startwork.py

@@ -42,7 +42,7 @@ public class ContentResolver {
                     default -> throw new AssertionError(columns[i]);
                 };
             }
-            public boolean isNull(int i) { return rows.get(row).bytes == null; }
+            public boolean isNull(int i) { return columns[i].equals("_size") && rows.get(row).bytes == null; }
             public long getLong(int i) { return rows.get(row).bytes; }
             public Bundle getExtras() { return extras; }
             public void close() {}

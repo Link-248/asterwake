@@ -12,7 +12,11 @@ public class Ui {
     public static AlertDialog.Builder sheet(Activity a, CharSequence title, View content) {
         return new AlertDialog.Builder(a).setTitle(title);
     }
-    public static class Setting {}
+    public static class Setting {
+        public CharSequence progress, value;
+        public Setting value(CharSequence text) { value = text; return this; }
+        public Setting status(CharSequence text) { progress = text; return this; }
+    }
     public static AlertDialog.Builder explain(Activity a, CharSequence title, CharSequence message, CharSequence detail) {
         return new AlertDialog.Builder(a).setTitle(title).setMessage(message);
     }

@@ -1,4 +1,4 @@
-package dev.nxnative.android;
+package dev.nxnative.android.settings;
 
 import dev.nxnative.android.library.Pack;
 import java.io.ByteArrayInputStream;
@@ -16,8 +16,8 @@ import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-/** Mods (the data mods' folders and zip import) on the JVM, driven by app/tests/test_android_mods.py. Prints "ok" or the failed checks. */
-public final class ModsJvmTest {
+/** Mods (the data mods' folders and zip import) on the JVM, driven by app/tests/test_launcher.py. Prints "ok" or the failed checks. */
+public final class ModsTest {
     private static int fails;
     private static void check(boolean c, String m) { if (!c) { fails++; System.out.println("FAIL " + m); } }
 
