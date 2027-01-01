@@ -1389,6 +1389,7 @@
     <string name="prepare_some_shaders_could_not_be">Часть графики не преобразована. При выборе «Всё равно попробовать» она может пропасть.</string>
     <string name="prepare_the_storage_is_full_free">" Хранилище заполнено. Освободите место и нажмите «Повторить»."</string>
     <string name="prepare_your_game_file_is_damaged">Файл повреждён. Скопируйте заново и нажмите «Повторить». С «Всё равно попробовать» возможны сбои.</string>
+    <string name="prepare_your_game_code_is_damaged">Файл повреждён. Скопируйте игру заново и нажмите «Повторить».</string>
     <string name="prepare_some_files_of_your_game">Часть файлов не читается. «Всё равно попробовать» пропустит их. Возможны пропуски в графике.</string>
     <string name="prepare_the_game_s_decoder_stopped">Файл не распакован. Нажмите «Повторить» или пропустите его через «Всё равно попробовать». Возможны пропуски в графике.</string>
     <string name="prepare_the_phone_ran_out_of">" На телефоне закончилась память. Закройте другие приложения и нажмите «Повторить»."</string>

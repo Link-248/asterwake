@@ -55,6 +55,8 @@ public final class PrepareText {
     /** Worker exceptions reach the parent as text. Match the error, excluding words in a file name. */
     private static final Pattern NO_SPACE = Pattern.compile("(?:^|: |\\()(?:\\[Errno 28\\](?: |$)|ENOSPC(?: \\(|$)|No space left(?: on device)?(?:\\)|: |$))");
 
+    private static final Pattern BAD_MODULE = Pattern.compile("the file is (?:cut short or )?damaged|does not decompress|header is cut short|: short read|not an NSO or NRO");
+
     public static boolean storageFull(String reason) {
         return reason != null && NO_SPACE.matcher(reason).find();
     }
@@ -74,6 +76,9 @@ public final class PrepareText {
         // the parts of a copy with zeros in it are often ones the game reaches late or never (Pokémon Legends: Z-A's French text)
         if (red.contains("The .nup is damaged"))
             return new Failure(Words.s("prepare_your_game_file_is_damaged", "Game file damaged. Copy it again and tap Retry, or use Try anyway to skip damaged parts. The game may crash."), detail, FIX_ANYWAY);
+        // nso.py's checks of the game's code against its own header: without all of it nothing can be prepared, and a retry reads the same file
+        if (BAD_MODULE.matcher(red).find())
+            return new Failure(Words.s("prepare_your_game_code_is_damaged", "Game file damaged. Make a fresh copy of the game and tap Retry."), detail, FIX_RETRY);
         if (red.contains("cannot publish a complete shader survey"))   // files no reader could read in an intact dump (shader_split.py split)
             return new Failure(Words.s("prepare_some_files_of_your_game", "Some files could not be read. Use Try anyway to skip them. Graphics may be missing."), detail, FIX_ANYWAY);
         // the game's own decoder ended on a stream (Yoshi and the Mysterious Book: its nn::diag abort): Try anyway leaves that stream out and starts the decoder again

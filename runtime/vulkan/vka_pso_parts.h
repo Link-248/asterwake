@@ -186,6 +186,7 @@ enum { PIPE_CODE_FLAGS = VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR | VK_PIPE
 int pipe_code_want(uint64_t key);
 void pipe_code_write(VkPipeline p, uint64_t key);
 int build_begin(const char *what, uint64_t vs, uint64_t fs, const uint64_t *id);
+int build_exited(void);
 int heavy_has(uint64_t k);
 void heavy_load(void);
 // Speculative compiles that did not finish (vka_pwbusy.h): while a prewarm key or an optimizer's twin builds, its shader key is in <cache file>.busy; a key still there at

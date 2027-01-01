@@ -29,8 +29,9 @@ static void strong_checks(void) {   // RAM saver: Strong is the level alone (DM_
 }
 static void tight_checks(void) {   // an 8 GB device with little left when the game starts; nothing changes on a larger one or with room
     const uint64_t G8 = 6999 * MIB, G12 = 11265 * MIB;
-    CHECK(vklr_prewarm_max(2, G8, 1981 * MIB) == 990 && vklr_prewarm_max(2, G8, 600 * MIB) == 512, "pipelines made ahead by what is available, 512 at least");
-    CHECK(vklr_prewarm_max(2, G8, 2560 * MIB) == UINT32_MAX && vklr_prewarm_max(2, G12, 1000 * MIB) == UINT32_MAX && vklr_prewarm_max(2, G8, 0) == UINT32_MAX && vklr_prewarm_max(2, 0, 1000 * MIB) == UINT32_MAX,
+    CHECK(vklr_pool_late(2, G8, 64 * MIB) && !vklr_pool_late(2, G8, 63 * MIB) && !vklr_pool_late(1, G8, 512 * MIB) && !vklr_pool_late(2, G12, 512 * MIB), "only Strong on 8 GB leaves a large pool unplaced for its address");
+    CHECK(vklr_prewarm_max(2, G8, 2800 * MIB) == 700 && vklr_prewarm_max(2, G8, 600 * MIB) == 512, "pipelines made ahead by what is available, 512 at least");
+    CHECK(vklr_prewarm_max(2, G8, 3584 * MIB) == UINT32_MAX && vklr_prewarm_max(2, G12, 1000 * MIB) == UINT32_MAX && vklr_prewarm_max(2, G8, 0) == UINT32_MAX && vklr_prewarm_max(2, 0, 1000 * MIB) == UINT32_MAX,
           "room, a larger device or a reading that failed: all of them");
     CHECK(vklr_prewarm_max(1, G8, 1000 * MIB) == UINT32_MAX && vklr_prewarm_max(0, G8, 1000 * MIB) == UINT32_MAX, "only with RAM saver Strong");
     CHECK(vklr_soft_array(2, G8, 586 * MIB, 26 * MIB) && vklr_soft_array(2, G8, 720 * MIB, 26 * MIB) && !vklr_soft_array(2, G8, 726 * MIB, 26 * MIB), "a large array starts softer only with RAM nearly gone");

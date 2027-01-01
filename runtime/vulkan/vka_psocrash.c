@@ -44,6 +44,16 @@ static void build_crashed(void) {
     atomic_store(&g_crash_key, key);
     if (g_sv_up) vka_save_crash(&g_save_queue, 5000);
 }
+// exit() from inside a compile: Turnip ends the process with status 1 over a compute shader whose workgroup waits at a barrier with more waves than the chip can hold at once (ir3.c).
+// Taken for a normal end, the busy file was dropped too, and the preparation came back to the same shader 25 times. 1: this thread was compiling, and the shader is noted as after a crash
+int build_exited(void) {
+    pid_t me = gettid();
+    for (int i = 0; i < NBUILD; i++) if (atomic_load(&g_build[i].tid) == me) {
+        VRED("the driver ended the process while it compiled shaders %016llx / %016llx", (unsigned long long)atomic_load(&g_build[i].vs), (unsigned long long)atomic_load(&g_build[i].fs));
+        build_crashed(); return 1;
+    }
+    return 0;
+}
 // The import's process has no crash.c handler: one of its own, which hands the fault on to the one before it (the tombstone)
 static struct sigaction g_import_prev[NSIG];
 static void import_fault(int sig, siginfo_t *si, void *uc) { (void)si; (void)uc; int e = errno; build_crashed(); errno = e; sigaction(sig, &g_import_prev[sig], NULL); if (sig == SIGABRT) raise(sig); }   // (returns: the instruction faults again; an abort is sent again)

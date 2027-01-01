@@ -1365,6 +1365,7 @@
     <string name="prepare_some_shaders_could_not_be">描画データの変換に一部失敗しました。「このまま試す」では表示が欠けることがあります。</string>
     <string name="prepare_the_storage_is_full_free">" ストレージがいっぱいです。空き容量を確保して「再試行」をタップしてください。"</string>
     <string name="prepare_your_game_file_is_damaged">ファイルが破損しています。コピーし直して「再試行」をタップするか、「このまま試す」で破損箇所を飛ばせます。ゲームが終了する恐れがあります。</string>
+    <string name="prepare_your_game_code_is_damaged">ファイルが破損しています。ゲームをコピーし直して「再試行」をタップしてください。</string>
     <string name="prepare_some_files_of_your_game">一部のファイルを読み取れません。「このまま試す」で飛ばすと、表示が欠けることがあります。</string>
     <string name="prepare_the_game_s_decoder_stopped">ファイルを展開できません。「再試行」を押すか、「このまま試す」でスキップしてください。表示が欠けることがあります。</string>
     <string name="prepare_the_phone_ran_out_of">" 端末のメモリが不足しました。他のアプリを閉じて「再試行」をタップしてください。"</string>

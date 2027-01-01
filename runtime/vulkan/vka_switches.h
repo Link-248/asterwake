@@ -417,6 +417,7 @@
     X(DM_VK_BIG_AHEAD,           0, live, mem, "", 0, "1: a texture of 64 MiB or more gets its memory on a thread of its own as soon as the game creates it, not at its first draw...") \
     X(DM_VK_BIG_AHEAD_MB,        1536, live, mem, "", 0, "=<MiB>: the most memory got ahead for large textures at a time; 0 none") \
     X(DM_VK_PLACE_SOON,          0, live, mem, "", 0, "1: a memory pool whose address the game takes is placed on a thread of its own; the replay waits for it before the next submission...") \
+    X(DM_VK_PLACE_LATE,          1, restart, mem, "", 0, "0: with RAM saver Strong on a device of 8 GB or less, a large memory pool is placed as soon as the game asks for its address.") \
     X(DM_VK_PLACE_LAZY,          1, restart, mem, "", 0, "0: every memory pool is placed when it is made, instead of when the GPU is first given an address in it...") \
     X(DM_VK_PLACE_PART_MB,       VKS_AT_USE, restart, mem, "", 0, "=<MB>: memory pools of at least this size are placed by parts of DM_VK_PLACE_GRANULE_MB instead of whole...") \
     X(DM_VK_PLACE_TOUCHED,       1, live, mem, "", 0, "0: placing a pool of 8 MiB or more reads all its pages, also those the game never touched (default 1: those are zeroed instead)") \

@@ -1354,6 +1354,7 @@
     <string name="prepare_some_shaders_could_not_be">Konwersja części grafiki nie powiodła się. Po wybraniu „Spróbuj mimo to” może jej brakować.</string>
     <string name="prepare_the_storage_is_full_free">" Pamięć jest pełna. Zwolnij miejsce, potem dotknij Ponów."</string>
     <string name="prepare_your_game_file_is_damaged">Plik uszkodzony. Skopiuj go ponownie i wybierz „Ponów” lub pomiń uszkodzenia przez „Spróbuj mimo to”. Gra może się zawiesić.</string>
+    <string name="prepare_your_game_code_is_damaged">Plik uszkodzony. Skopiuj grę ponownie i wybierz „Ponów”.</string>
     <string name="prepare_some_files_of_your_game">Nie można odczytać części plików. „Spróbuj mimo to” je pominie. Może brakować grafiki.</string>
     <string name="prepare_the_game_s_decoder_stopped">Nie udało się rozpakować pliku. Wybierz „Ponów” lub pomiń go przez „Spróbuj mimo to”. Może brakować grafiki.</string>
     <string name="prepare_the_phone_ran_out_of">" Telefonowi zabrakło pamięci. Zamknij inne aplikacje, potem dotknij Ponów."</string>

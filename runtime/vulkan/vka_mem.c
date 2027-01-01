@@ -826,6 +826,7 @@ static uint64_t part_min_now(uint64_t size) {
     if (v != def) VLOGQ(mem, "memory pool of %.0f MiB placed by parts: %.0f of %.0f MiB free", size / 1048576.0, avail / 1048576.0, total / 1048576.0);
     return v;
 }
+int vka_pool_late(uint64_t size) { return lazy_on() && VKA_ENV("DM_VK_PLACE_LATE", 1) && vklr_pool_late(VKA_ENV("DM_VK_RAM_SAVER", 0), vka_mem_total(), size); }
 uint64_t part_gran(void) {
     static int64_t v = -1;
     if (v < 0) { int64_t m = VKA_ENV("DM_VK_PLACE_GRANULE_MB", 16); if (m < 1) m = 1; v = m << 20; uintptr_t al = pg_align(); v = (v + (int64_t)al - 1) & ~(int64_t)(al - 1); }

@@ -1365,6 +1365,7 @@
     <string name="prepare_some_shaders_could_not_be">Không chuyển đổi được một số đồ họa. Chọn Vẫn thử có thể khiến hình ảnh bị thiếu.</string>
     <string name="prepare_the_storage_is_full_free">" Bộ nhớ đã đầy. Hãy giải phóng dung lượng rồi chạm Thử lại."</string>
     <string name="prepare_your_game_file_is_damaged">Tệp bị hỏng. Chép lại và nhấn Thử lại hoặc chọn Vẫn thử để bỏ qua phần hỏng. Trò chơi có thể bị lỗi.</string>
+    <string name="prepare_your_game_code_is_damaged">Tệp bị hỏng. Chép lại trò chơi và nhấn Thử lại.</string>
     <string name="prepare_some_files_of_your_game">Không đọc được một số tệp. Chọn Vẫn thử để bỏ qua. Có thể thiếu đồ họa.</string>
     <string name="prepare_the_game_s_decoder_stopped">Không giải nén được tệp. Nhấn Thử lại hoặc chọn Vẫn thử để bỏ qua. Có thể thiếu đồ họa.</string>
     <string name="prepare_the_phone_ran_out_of">" Điện thoại đã hết bộ nhớ. Đóng các ứng dụng khác rồi chạm Thử lại."</string>

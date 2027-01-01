@@ -1448,6 +1448,7 @@
     <string name="prepare_some_shaders_could_not_be">Some graphics failed to convert. With Try anyway, they may be missing.</string>
     <string name="prepare_the_storage_is_full_free">" The storage is full. Free some space, then tap Retry."</string>
     <string name="prepare_your_game_file_is_damaged">Game file damaged. Copy it again and tap Retry, or use Try anyway to skip damaged parts. The game may crash.</string>
+    <string name="prepare_your_game_code_is_damaged">Game file damaged. Make a fresh copy of the game and tap Retry.</string>
     <string name="prepare_some_files_of_your_game">Some files could not be read. Use Try anyway to skip them. Graphics may be missing.</string>
     <string name="prepare_the_game_s_decoder_stopped">The game couldn’t unpack a file. Tap Retry, or skip it with Try anyway. Graphics may be missing.</string>
     <string name="prepare_the_phone_ran_out_of">" The phone ran out of memory. Close other apps, then tap Retry."</string>

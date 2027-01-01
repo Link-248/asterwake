@@ -1365,6 +1365,7 @@
     <string name="prepare_some_shaders_could_not_be">Beberapa grafis gagal dikonversi dan mungkin hilang jika memilih Tetap coba.</string>
     <string name="prepare_the_storage_is_full_free">" Penyimpanan penuh. Kosongkan ruang lalu ketuk Coba lagi."</string>
     <string name="prepare_your_game_file_is_damaged">Berkas rusak. Salin ulang dan ketuk Coba lagi, atau pilih Tetap coba untuk melewati bagian rusak. Game bisa macet.</string>
+    <string name="prepare_your_game_code_is_damaged">Berkas rusak. Salin ulang game lalu ketuk Coba lagi.</string>
     <string name="prepare_some_files_of_your_game">Sebagian berkas tidak terbaca. Tetap coba akan melewatinya. Grafis mungkin tidak lengkap.</string>
     <string name="prepare_the_game_s_decoder_stopped">Berkas gagal diekstrak. Ketuk Coba lagi atau lewati dengan Tetap coba. Grafis mungkin tidak lengkap.</string>
     <string name="prepare_the_phone_ran_out_of">" Ponsel kehabisan memori. Tutup aplikasi lain lalu ketuk Coba lagi."</string>

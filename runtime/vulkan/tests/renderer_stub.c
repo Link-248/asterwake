@@ -78,6 +78,7 @@ WEAK void mtl_pool_add(const void *mem, uint64_t size) {}
 WEAK void mtl_pool_del(const void *mem) {}
 WEAK void mtl_pool_need(const void *addr, uint64_t len, const char *why) {}
 WEAK void vka_pool_need_virtual(const void *addr, uint64_t len, const char *why) {}
+WEAK int vka_pool_late(uint64_t size) { return 0; }
 WEAK void vka_pool_need_soon(const void *addr, uint64_t len, const char *why) {}
 WEAK void mtl_alias_drop_pool(const void *pool) {}
 WEAK int mtl_addr(uint64_t addr, uint64_t len, void **buf, uint64_t *off) {

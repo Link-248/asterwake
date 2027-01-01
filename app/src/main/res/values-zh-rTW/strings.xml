@@ -1328,6 +1328,7 @@
     <string name="prepare_some_shaders_could_not_be">部分圖形轉換失敗。選「仍然嘗試」後畫面可能不完整。</string>
     <string name="prepare_the_storage_is_full_free">" 儲存空間已滿。請釋放一些空間，然後點按“重試”。"</string>
     <string name="prepare_your_game_file_is_damaged">遊戲檔案已損毀。請重新複製後輕觸「重試」，或選「仍然嘗試」略過損毀部分。遊戲可能會閃退。</string>
+    <string name="prepare_your_game_code_is_damaged">遊戲檔案已損毀。請重新複製遊戲並輕觸「重試」。</string>
     <string name="prepare_some_files_of_your_game">部分檔案無法讀取。選「仍然嘗試」可略過，畫面可能不完整。</string>
     <string name="prepare_the_game_s_decoder_stopped">檔案解壓縮失敗。請輕觸「重試」，或選「仍然嘗試」略過。畫面可能不完整。</string>
     <string name="prepare_the_phone_ran_out_of">" 手機記憶體不足。請關閉其他應用程式，然後點按“重試”。"</string>

@@ -1338,6 +1338,7 @@
     <string name="prepare_some_shaders_could_not_be">Bazı grafikler dönüştürülemedi. “Yine de dene” ile eksik görünebilir.</string>
     <string name="prepare_the_storage_is_full_free">" Depolama dolu. Biraz yer açın, sonra Yeniden dene'ye dokunun."</string>
     <string name="prepare_your_game_file_is_damaged">Dosya bozuk. Yeniden kopyalayıp “Yeniden dene”ye dokun veya “Yine de dene” ile bozuk kısımları atla. Oyun çökebilir.</string>
+    <string name="prepare_your_game_code_is_damaged">Dosya bozuk. Oyunu yeniden kopyalayıp “Yeniden dene”ye dokun.</string>
     <string name="prepare_some_files_of_your_game">Bazı dosyalar okunamadı. “Yine de dene” bunları atlar. Grafikler eksik olabilir.</string>
     <string name="prepare_the_game_s_decoder_stopped">Dosya açılamadı. “Yeniden dene”ye dokun veya “Yine de dene” ile atla. Grafikler eksik olabilir.</string>
     <string name="prepare_the_phone_ran_out_of">" Telefonun belleği doldu. Diğer uygulamaları kapatın, sonra Yeniden dene'ye dokunun."</string>

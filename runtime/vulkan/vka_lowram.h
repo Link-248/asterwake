@@ -83,11 +83,11 @@ static inline int vklr_half_map(int saver, int gpu_depth, uint32_t w, uint32_t h
 // most 9 GiB, as Prefs' start rule). ponytail: a guess at who is short of memory; what the pipelines take on the Thor is not measured yet, a small cost makes this Strong's alone
 static inline int vklr_prewarm_pick(int saver, uint64_t mem_total) { return saver > 0 || vktl_8gb(mem_total); }
 // The most pipelines made ahead at a start with this much RAM left (8 GB class, RAM saver Strong): each keeps about 150 KB of driver memory that Android cannot take back, 350 MiB for the 2,648
-// of a whole playthrough of Ocarina of Time, on a device whose 2 GB have to hold the game too. The rest come from the driver's cache at their first use, a few ms each
-#define VKLR_PREWARM_ROOM (2560 * VKTL_MIB)
+// of a whole playthrough of Ocarina of Time. It was closed after 72 s with 2.8 GB left here, and ran with 4. The rest come from the driver's cache at their first use, a few ms each
+#define VKLR_PREWARM_ROOM (3584 * VKTL_MIB)
 static inline uint32_t vklr_prewarm_max(int saver, uint64_t mem_total, uint64_t avail) {
     if (!vklr_strong(saver) || !vktl_8gb(mem_total) || !avail || avail >= VKLR_PREWARM_ROOM) return UINT32_MAX;
-    uint64_t n = avail / VKTL_MIB / 2;
+    uint64_t n = avail / VKTL_MIB / 4;
     return n > 512 ? (uint32_t)n : 512;
 }
 static inline int vklr_prewarm_pct(int saver) { return vklr_strong(saver) ? VKLR_STRONG_PREWARM_PCT : 12; }
@@ -96,6 +96,8 @@ static inline int vklr_place_part_mb(int profile_mb, int saver) {
     int s = vklr_strong(saver) ? VKLR_STRONG_PLACE_PART_MB : 0;
     return profile_mb > 0 && (!s || profile_mb < s) ? profile_mb : s;
 }
+// Whether a pool's own address alone does not place it (hle_nvnpool.c late_use): RAM saver Strong on the 8 GB class, pools of the size it places by parts
+static inline int vklr_pool_late(int saver, uint64_t mem_total, uint64_t size) { return vklr_strong(saver) && vktl_8gb(mem_total) && size >= VKLR_STRONG_PLACE_PART_MB * VKTL_MIB; }
 // The same for one pool with neither: on the 12 GB class, a pool of VKLR_TIGHT_PLACE_PART_MB or more that would leave less than a quarter of RAM if it were placed whole is placed by
 // parts, so only what the GPU is given is taken. With more room nothing changes. def_mb: what applies otherwise
 #define VKLR_TIGHT_PLACE_PART_MB 256

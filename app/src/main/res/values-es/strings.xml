@@ -1346,6 +1346,7 @@
     <string name="prepare_some_shaders_could_not_be">Algunos gráficos no se convirtieron. Con «Probar de todos modos» podrían faltar.</string>
     <string name="prepare_the_storage_is_full_free">" El almacenamiento está lleno. Libera espacio y toca Reintentar."</string>
     <string name="prepare_your_game_file_is_damaged">Archivo dañado. Vuelve a copiarlo y pulsa «Reintentar» o usa «Probar de todos modos» para omitir las partes dañadas. El juego podría cerrarse.</string>
+    <string name="prepare_your_game_code_is_damaged">Archivo dañado. Copia el juego de nuevo y pulsa «Reintentar».</string>
     <string name="prepare_some_files_of_your_game">No se pudieron leer algunos archivos. «Probar de todos modos» los omite. Podrían faltar gráficos.</string>
     <string name="prepare_the_game_s_decoder_stopped">No se pudo descomprimir un archivo. Pulsa «Reintentar» o sáltalo con «Probar de todos modos». Podrían faltar gráficos.</string>
     <string name="prepare_the_phone_ran_out_of">" El móvil se quedó sin memoria. Cierra otras apps y toca Reintentar."</string>

@@ -1346,6 +1346,7 @@
     <string name="prepare_some_shaders_could_not_be">Certains graphismes n’ont pas été convertis. Ils peuvent manquer avec « Essayer quand même ».</string>
     <string name="prepare_the_storage_is_full_free">" Le stockage est plein. Libérez de l'espace, puis touchez Réessayer."</string>
     <string name="prepare_your_game_file_is_damaged">Fichier endommagé. Recopiez-le et appuyez sur « Réessayer » ou ignorez les parties endommagées avec « Essayer quand même ». Le jeu risque de planter.</string>
+    <string name="prepare_your_game_code_is_damaged">Fichier endommagé. Recopiez le jeu et appuyez sur « Réessayer ».</string>
     <string name="prepare_some_files_of_your_game">Certains fichiers sont illisibles. « Essayer quand même » les ignore. Des graphismes peuvent manquer.</string>
     <string name="prepare_the_game_s_decoder_stopped">Décompression impossible. Appuyez sur « Réessayer » ou ignorez le fichier avec « Essayer quand même ». Des graphismes peuvent manquer.</string>
     <string name="prepare_the_phone_ran_out_of">" Le téléphone a manqué de mémoire. Fermez d'autres apps, puis touchez Réessayer."</string>
