@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Asterwake: live code map and health</title>
+<meta name="description" content="Architecture and health of the Asterwake code, made from the newest commit on main: modules and every link between them, rule checks, sizes, repeated code, trends and the latest changes.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f7f7f5,#141414);--card:light-dark(#fff,#1e1e1e);--ink:light-dark(#191919,#efefef);--soft:light-dark(#5f5f5f,#a8a8a8);--line:light-dark(#deded9,#353535);--accent:light-dark(#1b64be,#84b9f3);--tint:light-dark(#eaf2fc,#1a2a3d);--bad:light-dark(#c62f30,#ff8a86);--badtint:light-dark(#fcebea,#3a1f1f);--ok:light-dark(#00725c,#4fd1b5);--oktint:light-dark(#e4f5f0,#17302a);--bar:light-dark(#257de0,#338ced);--edge:light-dark(#bdbdb6,#555)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:40px 24px 96px}
+h1{font-size:32px;line-height:1.2;margin:0 0 6px;letter-spacing:-.01em}h2{font-size:23px;margin:64px 0 8px;letter-spacing:-.01em}h3{font-size:17px;margin:28px 0 6px}
+p{margin:8px 0;max-width:74ch}.soft{color:var(--soft)}.small{font-size:14px}code{font:13px/1.4 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin:18px 0 0;font-size:14px}a{color:var(--accent)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:18px 0}
+.box ol,.box ul{margin:8px 0;padding-left:22px}.box li{margin:7px 0;max-width:78ch}
+table{border-collapse:collapse;width:100%;font-size:14.5px;background:var(--card)}.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:16px 0}
+th,td{text-align:left;vertical-align:top;padding:11px 14px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}th{font-weight:600;color:var(--soft);font-size:13px}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td:first-child{font-weight:600}
+.lane{margin:20px 0 0}.lane h3{margin:0 0 2px}.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:12px;margin:12px 0 0;padding:0;list-style:none;counter-reset:s}
+.steps li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:14px;line-height:1.45}.steps b{display:block;font-size:15px;margin-bottom:3px}.steps code{display:block;margin-top:7px;color:var(--soft);font-size:11.5px}
+.steps .t{color:var(--soft);font-size:12.5px;display:block;margin-bottom:2px}
+.hand{margin:16px 0 0;padding:9px 14px;border-radius:8px;background:var(--tint);font-size:14px}
+.tag{display:inline-block;font-size:12.5px;padding:1px 8px;border-radius:6px;background:var(--tint);white-space:nowrap}
+.old{background:var(--badtint);border:1px solid var(--bad);border-radius:10px;padding:10px 16px;max-width:none}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}.tile .t{font-size:14px;color:var(--soft);display:block}.tile .v{font-size:25px;font-weight:650;letter-spacing:-.01em;white-space:nowrap}.tile .v s{text-decoration:none;font-weight:500;color:var(--soft);font-size:19px}.tile .v i{font-style:normal;color:var(--soft);font-weight:400;font-size:17px;margin:0 5px}
+.map{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:14px 0}.map .top{padding:12px 14px;border-bottom:1px solid var(--line);font-size:14px}
+.seg{display:inline-flex;border:1px solid var(--edge);border-radius:9px;overflow:hidden}.seg button{font:inherit;color:var(--ink);background:transparent;border:0;padding:0 16px;min-height:44px;cursor:pointer;font-weight:600}.seg button+button{border-left:1px solid var(--edge)}.seg button small{font-size:13px;font-weight:500;margin-left:7px;color:var(--soft)}.seg button small.good{color:var(--ok)}.seg button small.bad{color:var(--bad)}.seg button[aria-pressed=true]{background:var(--tint);box-shadow:inset 0 0 0 2px var(--accent)}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}
+.map .top p{margin:9px 0 0;font-size:13.5px;line-height:1.4;color:var(--soft)}
+.map svg{display:block;width:100%;height:auto}.map text{fill:var(--ink);font-family:inherit}.map .s{fill:var(--soft);font-size:12.5px}.map .nm{font-weight:600}
+.map rect.m{fill:var(--bg);stroke:var(--edge);stroke-width:1.2}.map g.mod{cursor:pointer;-webkit-tap-highlight-color:transparent}.map g.mod:focus{outline:none}.map g.mod:focus-visible rect.m,.map g.mod:hover rect.m{stroke:var(--accent);stroke-width:2}.map g.new rect.m{stroke:var(--ok);fill:var(--oktint)}.map g.sel rect.m{stroke:var(--accent);stroke-width:2.5;fill:var(--tint)}.map g.dim{opacity:.45}
+.map path{fill:none;stroke:var(--soft);opacity:.65;stroke-linecap:round}.map path.on{stroke:var(--accent);opacity:.9}.map path.bad{stroke:var(--bad);opacity:.6}.map path.bad.on{opacity:.95}.map .lb{font-size:12.5px;font-weight:650;fill:var(--bad);paint-order:stroke;stroke:var(--card);stroke-width:5px}
+.det{padding:16px 18px;border-top:1px solid var(--line);font-size:14.5px;overflow-wrap:anywhere}.det p{margin:4px 0 10px}.det .x{float:right;font:inherit;color:var(--accent);background:transparent;border:0;min-height:44px;margin:-10px -8px 0 8px;padding:0 10px;cursor:pointer}.det h4{margin:12px 0 4px;font-size:13px;color:var(--soft);font-weight:600}.cols{display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:4px 28px}.det summary{cursor:pointer;padding:3px 0}.det summary span,.det .f span{color:var(--soft)}.det .names{font:12px/1.55 ui-monospace,Menlo,monospace;color:var(--soft);margin:2px 0 8px 16px;max-height:240px;overflow-y:auto}
+.det .f{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:3px 0}.det .f span{font-variant-numeric:tabular-nums;white-space:nowrap}.det .m{display:grid;grid-template-columns:170px 1fr;gap:2px 12px;padding:4px 0;font-size:14px}.det .m button{all:unset;cursor:pointer;color:var(--accent);font-weight:600}.det .m button:focus-visible{outline:2px solid var(--accent)}
+.bad{color:var(--bad);font-weight:600}.good{color:var(--ok);font-weight:600}th.n{text-align:right}.rules li{margin:9px 0;max-width:78ch}.tag{display:inline-block;font-size:12.5px;padding:1px 8px;border-radius:6px;background:var(--tint);margin:1px 4px 1px 0}td .soft{font-weight:400}code a{color:inherit;text-decoration-color:var(--line);text-underline-offset:3px}
+.bars{margin:16px 0}.bar{display:grid;grid-template-columns:170px 1fr;gap:2px 14px;align-items:center;margin:0 0 12px;font-size:14px}.bar b{grid-row:span 2;font-weight:600;overflow-wrap:anywhere}.bar div{display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:1;font-variant-numeric:tabular-nums}.bar i{display:block;height:11px;border-radius:0 4px 4px 0;background:var(--soft);opacity:.55;min-width:2px;flex:none}.bar .z i{background:var(--bar);opacity:1}
+@media (max-width:760px){main{padding:20px 14px 64px}h1{font-size:25px}h2{margin-top:34px;font-size:21px}h3{margin:22px 0 4px}#asof{font-size:14px;margin:4px 0}nav{flex-wrap:nowrap;overflow-x:auto;gap:18px;margin:4px -14px 0;padding:0 14px;scrollbar-width:none}nav a{flex:none;padding:11px 0}.tiles{grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 0}.tile{padding:8px 12px}.tile .t{font-size:13px}.tile .v{font-size:19px}.tile .v s{font-size:15px}.tile .v i{font-size:14px;margin:0 3px}
+.seg{display:flex}.seg button{flex:1;padding:0 6px}.cols{grid-template-columns:minmax(0,1fr)}.det .f{padding:9px 0}.det summary{padding:10px 0}.det .m{grid-template-columns:minmax(0,1fr);gap:0;padding:7px 0}.det .m button{padding:4px 0}
+.det.open{position:sticky;bottom:0;z-index:2;max-height:48vh;overflow-y:auto;background:var(--card);border-top:2px solid var(--accent);border-radius:12px;box-shadow:0 -6px 24px rgb(0 0 0/.22)}
+.bar{grid-template-columns:132px 1fr;font-size:13px}table{font-size:14px}th,td{padding:9px 8px}.hidep{display:none}#log tr:first-child{display:none}#log td{display:block;border:0;padding:4px 12px}#log td:first-child{padding-top:12px}#log td:nth-child(2){padding-bottom:12px;border-bottom:1px solid var(--line)}}
+.trend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0 0}.trend>div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}.trend .t{font-size:14px;color:var(--soft)}.trend .v{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}.trend .v span{font-size:13px;font-weight:400;color:var(--soft);margin-left:8px}.trend svg{display:block;width:100%;height:84px;overflow:visible;touch-action:pan-y}.trend .x{display:flex;justify-content:space-between;font-size:12.5px;color:var(--soft)}
+#again td{overflow-wrap:anywhere}#again td:first-child{width:45%}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px}.fn{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}.fn>span:first-child{min-width:0;overflow-wrap:anywhere}.fn .n{white-space:nowrap;font-variant-numeric:tabular-nums}.fn b{font-weight:600;margin-right:6px}
+@media (max-width:760px){.trend,.two{grid-template-columns:minmax(0,1fr)}.trend{gap:8px}}
+</style></head><body><main>
+<h1>Asterwake: live code map and health</h1>
+<p id="asof"></p>
+<p id="live" role="status" hidden></p>
+<nav><a href="#maps">Before and now</a><a href="#health">Code health</a><a href="#large">Largest files</a><a href="#changes">Latest changes</a><a href="#rules">Rules</a><a href="#flow">From file to picture</a><a href="#state">All numbers</a><a href="#how">How it is made</a></nav>
+<div class="tiles" id="tiles"></div>
+<h2 id="maps">Before and now</h2>
+<p>Each program in layers. A module may use those below it and beside it, never one above. Red links go the wrong way. Tap a module to see what it does, all its links, and its files on GitHub.</p>
+<h3>The game process</h3><div class="map" id="m-runtime"></div>
+<h3>The launcher</h3><div class="map" id="m-launcher"></div>
+<h3>Preparation</h3><div class="map" id="m-prepare"></div>
+<p class="soft small">These modules did not exist as folders before the refactoring. "Before" sorts the old files into today's modules, so that both can be compared.</p>
+<h2 id="health">Code health</h2>
+<p>What the checks measure on this commit. "Accepted" are older exceptions on a list that may only get shorter: a new one stops the check.</p>
+<div class="wrap"><table id="checks"></table></div>
+<h3>Over the last five weeks</h3>
+<div class="trend" id="trend"></div>
+<div class="two"><div><h3>Functions with the most lines</h3><div id="fnbig"></div></div><div><h3>Functions that grew most since <span id="since"></span></h3><div id="fngrew"></div></div></div>
+<h3>Repeated code</h3>
+<p>Files that share the most lines: blocks of at least eight equal lines, without comments and imports. Some decoders are kept twice on purpose, because an edit would make games prepare again.</p>
+<div class="wrap"><table id="again"></table></div>
+<h3>Variables that several files can change</h3>
+<p>Each one ties the files that use it together, so a change in one can break another. In C these are variables another file takes, in Java fields that are neither final nor private, and in Python variables that another file sets.</p>
+<div class="wrap"><table id="shared"></table></div><p class="soft small" id="few"></p>
+<h2 id="large">Largest files, before and now</h2>
+<p>The nine largest files at the start, and the file of the same name today. What was taken out lives in files of its own.</p>
+<div class="bars" id="bars"></div>
+<details><summary>The largest files today</summary><p>A new file stays under 800 lines and a new function under 60. These are older ones, which may shrink but not grow.</p><div class="wrap"><table id="big"></table></div></details>
+<h2 id="changes">Latest changes on main</h2>
+<div class="wrap"><table id="log"></table></div>
+<h2 id="rules">Rules for every change</h2>
+<p>From <code id="rulesrc"></code>. <code>./check quick</code> holds the ones a machine can check, on the Mac and on GitHub.</p>
+<ol class="rules" id="rulelist"></ol>
+<h2 id="flow">How a game goes from file to picture</h2>
+<p>Three programs do the work, one after the other. They pass files to each other.</p>
+<div class="lane"><h3>1. The launcher finds out what the file is</h3><p class="soft small">Java, in the app's main process</p>
+<ol class="steps"><li><b>Pick a file</b>You choose a game file. Encrypted files become a private copy first.<code>AddGames.addGame, NspImport</code></li>
+<li><b>Recognise it</b>Reads the title, version and updates, and matches them to a card.<code>AddGames.addAll, Pack, DumpLayout</code></li>
+<li><b>Create the job</b>Checks space and file health, then writes down what to do.<code>DumpCheck, Job.create</code></li></ol></div>
+<p class="hand">Passed on: <code>job.json</code> and the game file</p>
+<div class="lane"><h3>2. Preparation turns the game into a pack</h3><p class="soft small">Python and native tools, in their own process on the phone</p>
+<ol class="steps"><li><b>Work out the title</b>A game without a profile gets one made from its own files.<code>android_profile.py, profile_guess.py</code></li>
+<li><b>Rewrite the code</b>The game's program runs directly on the phone's processor. Only the calls to the console are redirected.<code>patch_nso.py</code></li>
+<li><b>Find the shaders</b>Searches the game's archives for its graphics programs.<code>shader_split.py</code></li>
+<li><b>Translate them</b>Console shaders become Vulkan shaders, then small corrections are made.<code>vk_android_build.py, spv_*.py</code></li>
+<li><b>Write the pack</b>Changed code and shader library, swapped in at once.<code>pack_android.py</code></li></ol></div>
+<p class="hand">Passed on: the pack folder, and settings as a list of <code>NAME=value</code> lines</p>
+<div class="lane"><h3>3. The game runs and draws</h3><p class="soft small">C, in a process of its own</p>
+<ol class="steps"><li><span class="t">Game thread</span><b>Start</b>Applies the settings, loads the changed code and jumps into the game.<code>GameActivity.start, nxlaunch.c, loader.c</code></li>
+<li><span class="t">Game threads</span><b>Play</b>The game runs. When it asks the console for something, our host answers.<code>hle_svc.c, hle_*.c</code></li>
+<li><span class="t">Game thread</span><b>Record</b>Graphics calls are written down as commands and handed over.<code>hle_nvn.c</code></li>
+<li><span class="t">Replay thread</span><b>Draw</b>Each command gets its textures, shaders and pipeline, and becomes Vulkan.<code>vka_exec.c, vka_draw.c, vka_tex.c, vka_pso.c</code></li>
+<li><span class="t">Encoder thread</span><b>Send to the driver</b>The driver calls run on their own thread, then the graphics chip draws.<code>vka_enc.c, vka_dev.c</code></li>
+<li><span class="t">Display thread</span><b>Show</b>Upscaling, extra frames, overlay, then the screen.<code>vka_present.c, vka_framegen.c</code></li></ol></div>
+
+<h2 id="state">All numbers</h2>
+<div class="wrap"><table id="nums"></table></div>
+<h2 id="how">How this page is made</h2>
+<p><b>Measured, from the commit named at the top:</b> modules, links, files, sizes, repeated code, shared variables, accepted exceptions, trends and changes. A script makes the page again after every push to main. The C links come from the compiled game process, the others from the source.</p>
+<p><b>Asked from GitHub when you open the page:</b> whether main has moved on, and how the automatic checks and tests of this commit ended. GitHub's tests run without games or a phone, so they say nothing about speed or pictures in a game.</p>
+<p><b>Judged by hand:</b> which modules exist, what each is for and what it may use (<code id="modsrc"></code>), the limits of 800 and 60 lines, the names and layers in the drawing, the picture from before the refactoring, and the description of a game's way from file to picture.</p>
+</main>
+<script>
+const D=/*DATA*/null;
+const P=D.programs,F=n=>n.toLocaleString('en-US'),$=i=>document.getElementById(i),X=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const HUB='https://github.com/Link-248/asterwake/',src=(p,t)=>`<a target="_blank" rel="noopener" href="${HUB}${/\.\w+$/.test(p)?'blob':'tree'}/${D.commit}/${p}">${X(t||p.split('/').pop())}</a>`,com=h=>`<a target="_blank" rel="noopener" href="${HUB}commit/${h}">${h.slice(0,9)}</a>`;
+const FOLDER={runtime:m=>'runtime/'+m,prepare:m=>'prepare/'+m,launcher:m=>'app/src/main/java/dev/nxnative/android/'+m};
+const when=(d,s)=>new Date(d).toLocaleString('en-US',{day:'numeric',month:s?'short':'long',year:s?undefined:'numeric',hour:'numeric',minute:'2-digit'});
+const last=D.changes[0];$('asof').innerHTML=`Main at ${com(D.commit)}, ${when(last[1])} <span class="soft">· map made ${when(D.made,1).split(', ').pop()}</span>`;
+$('modsrc').innerHTML=src('tools/modules.toml','tools/modules.toml');$('rulesrc').innerHTML=src('docs/architecture.md','docs/architecture.md');
+const S=D.start,N=D.now,C=S.counts,names=Object.keys(P),sum=(o,k)=>names.reduce((t,p)=>t+o[p][k],0),mods=names.reduce((t,p)=>t+P[p].order.length,0),wrong=sum(P,'wrong');
+$('tiles').innerHTML=[['Wrong-way links',sum(S,'wrong'),wrong,!wrong],['Modules with rules',0,mods,1],['Largest file, lines',C.largest,N.largest,N.largest<C.largest],['Code and tests, lines',C.ship+C.tests,N.ship+N.tests,N.ship+N.tests<C.ship+C.tests]].map(([t,a,b,g])=>`<div class="tile"><span class="t">${t}</span><span class="v"><s>${F(a)}</s><i>to</i><span class="${g?'good':'bad'}">${F(b)}</span></span></div>`).join('');
+const rows=[['Links the wrong way, game process',S.runtime.wrong,P.runtime.wrong,1],['Links the wrong way, launcher',S.launcher.wrong,P.launcher.wrong,1],['Links the wrong way, preparation',S.prepare.wrong,P.prepare.wrong,1],['Places outside the extras that name one game',null,N.single],['Files over 800 lines',C.big,N.big],['Functions over 60 lines',C.functions,N.functions],['Lines in the largest file',C.largest,N.largest],['Lines of code in the app',C.ship,N.ship],['Lines of tests',C.tests,N.tests],['Developer switches',C.switches,N.switches],['Repeated lines',null,N.repeated],['Games with a profile of their own',null,N.profiles]];
+$('nums').innerHTML='<tr><th>Measure</th><th class="n">Before the refactoring</th><th class="n">Now</th></tr>'+rows.map(([t,a,b,g])=>`<tr><td>${t}</td><td class="n">${a===null?'not counted':F(a)}</td><td class="n">${g?`<span class="${b?'bad':'good'}">${b?F(b):'✓ 0'}</span>`:F(b)}</td></tr>`).join('');
+$('log').innerHTML='<tr><th>Change</th><th>Where</th><th class="n hidep">Lines</th></tr>'+D.changes.map(([h,w,t,a,c,m])=>`<tr><td>${X(t)}<br><span class="soft small">${when(w,1)} · ${com(h)}</span></td><td>${m.slice(0,6).map(x=>`<span class="tag">${X(x)}</span>`).join('')}${m.length>6?` and ${m.length-6} more`:''}</td><td class="n hidep">+${F(a)} −${F(c)}</td></tr>`).join('');
+const all=Object.entries(P).flatMap(([p,v])=>Object.entries(v.files).flatMap(([m,f])=>f.map(x=>[p,m,...x]))).sort((a,b)=>b[3]-a[3]);
+$('big').innerHTML='<tr><th>File</th><th>Module</th><th class="n">Lines</th><th class="n hidep">Longest function</th></tr>'+all.slice(0,12).map(([p,m,f,l,n])=>`<tr><td>${src(f)}</td><td>${p} ${m}</td><td class="n">${F(l)}</td><td class="n hidep">${n?F(n):''}</td></tr>`).join('');
+{const H=D.health,W=H.days.find(d=>d.day===H.since)||{},sign=(n,w)=>n===w?'no change':`${n>w?'+':'−'}${F(Math.abs(n-w))}`,wk=(n,w,l)=>w==null?'<span class="soft">not counted then</span>':`<span class="${n===w||/no limit/.test(l)?'soft':n>w?'bad':'good'}">${sign(n,w)}</span>`;
+ const list=[['Links between modules the wrong way',wrong,null,'tools/arch.py','None allowed'],['Places outside the extras that name one game',N.single,W.single,'tools/known_links.txt','Accepted'],['Files over 800 lines',N.big,W.files,'tools/large.txt','Accepted'],['Functions over 60 lines',N.functions,W.functions,'tools/large.txt','Accepted'],['Findings of the Python lint',N.lint,W.lint,'tools/lint_python_baseline.tsv','Accepted'],['Repeated lines',N.repeated,W.repeated,'tools/map/health.py',`${(N.repeated/N.ship*100).toFixed(1)} % of the code, no limit`],['Lines of tests',N.tests,W.tests,'tools/map/health.py',`${(N.tests/N.ship*100).toFixed(0)} for 100 lines of code, no limit`],['Games with a profile of their own',N.profiles,W.profiles,'titles','The goal is that no game needs one']];
+ $('checks').innerHTML=`<tr><th>Measure</th><th class="n">Now</th><th class="n">Since ${new Date(H.since+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})}</th><th class="hidep">Limit</th></tr>`+list.map(([t,n,w,f,l],i)=>`<tr><td>${t}</td><td class="n">${i?F(n):`<span class="${n?'bad':'good'}">${n?F(n):'✓ 0'}</span>`}</td><td class="n">${i?wk(n,w,l):''}</td><td class="hidep">${l}<br><span class="soft small">${src(f,f)}</span></td></tr>`).join('');
+ const two=p=>p.split('/').slice(-2).join('/');$('again').innerHTML='<tr><th>File</th><th>Shares with</th><th class="n">Lines</th></tr>'+H.now.pairs.map(([a,b,n])=>`<tr><td>${src(a,two(a))}</td><td>${a===b?'itself':src(b,two(b))}</td><td class="n">${F(n)}</td></tr>`).join('');
+ const day=d=>new Date(d+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}),fn=(x,n)=>`<div class="fn"><span><b>${X(x[0])}</b> ${src(x[1])}</span><span class="n">${n}</span></div>`;
+ $('since').textContent=day(H.since);$('fnbig').innerHTML=H.largest.slice(0,8).map(x=>fn(x,F(x[2])+' lines')).join('');$('fngrew').innerHTML=H.grew.slice(0,8).map(x=>fn(x,`${F(x[2])} to ${F(x[3])}`)).join('')||'<p class="soft">None.</p>';
+ [['Lines of code, without tests','lines'],['Lines of tests','tests'],['Functions over 60 lines','functions'],['Files over 800 lines','files'],['Repeated lines','repeated'],['Lines in the largest file','largest']].forEach(([t,k])=>{const L=H.days.map(d=>[Date.parse(d.day),d[k],d.day]),v=L.map(p=>p[1]),lo=Math.min(...v),hi=Math.max(...v),a=L[0][0],z=L[L.length-1][0],x=p=>(p[0]-a)/(z-a||1)*300,y=p=>74-(p[1]-lo)/(hi-lo||1)*64,box=document.createElement('div');
+  box.innerHTML=`<div class="t">${t}</div><div class="v"></div><svg viewBox="0 0 300 84" preserveAspectRatio="none" role="img" aria-label="${t}: ${F(v[0])} on ${day(L[0][2])}, ${F(v[v.length-1])} on ${day(L[L.length-1][2])}"><path d="${L.map((p,i)=>(i?'L':'M')+x(p).toFixed(1)+','+y(p).toFixed(1)).join('')}" fill="none" stroke="var(--bar)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path class="c" stroke="var(--ink)" stroke-width="9" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg><div class="x"><span>${day(L[0][2])}: ${F(v[0])}</span><span>${day(L[L.length-1][2])}</span></div>`;
+  const at=p=>{box.querySelector('.v').innerHTML=F(p[1])+`<span>${day(p[2])}</span>`;box.querySelector('.c').setAttribute('d',`M${x(p)},${y(p)}h.01`)},g=box.querySelector('svg');at(L[L.length-1]);
+  g.onpointermove=e=>{const b=g.getBoundingClientRect(),q=(e.clientX-b.left)/b.width*300;at(L.reduce((m,p)=>Math.abs(x(p)-q)<Math.abs(x(m)-q)?p:m))};g.onpointerleave=()=>at(L[L.length-1]);$('trend').append(box)});
+ const tied=[].concat(...['runtime','launcher','prepare'].map(p=>Object.entries(H.shared[p]).map(([m,v])=>[p,m,v]))).sort((a,b)=>b[2][0]-a[2][0]),many=tied.filter(x=>x[2][0]>=5);$('few').textContent=`${tied.length-many.length} more modules have fewer than 5 each.`;
+ $('shared').innerHTML='<tr><th>Module</th><th class="n">Variables</th><th class="n hidep">Used by other modules</th><th>Most used</th></tr>'+many.map(([p,m,[n,o,top]])=>`<tr><td>${X(P[p].names[m]||m)}</td><td class="n">${F(n)}</td><td class="n hidep">${F(o)}</td><td>${top.slice(0,3).map(t=>`<code>${X(t[0])}</code> in ${F(t[2])} other file${t[2]===1?'':'s'}`).join(', ')}</td></tr>`).join('')}
+$('bars').innerHTML=D.big.map(([f,a,b])=>`<div class="bar"><b>${X(f)}</b><div><i style="width:${a/D.big[0][1]*72}%"></i>${F(a)}</div><div class="z">${b?`<i style="width:${b/D.big[0][1]*72}%"></i>${F(b)} now`:'<span class="good">gone, divided into smaller files</span>'}</div></div>`).join('');
+$('rulelist').innerHTML=D.rules.map(r=>`<li>${r}</li>`).join('');
+const el=(t,a,p)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const k in a)e.setAttribute(k,a[k]);p&&p.append(e);return e},phone=matchMedia('(max-width:760px)');
+const pen=document.createElement('canvas').getContext('2d'),wide=(t,f)=>{pen.font=`600 ${f}px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif`;return pen.measureText(t).width};
+function map(name){
+ const root=$('m-'+name),d=P[name],old=S[name],txt=S.texts[name];let view='now',sel=null,drawn=0;
+ const nm=m=>d.names[m]||m[0].toUpperCase()+m.slice(1),byUse=(a,b)=>d.order.indexOf(a)-d.order.indexOf(b);
+ const now=Object.keys({...d.links,...d.bad}).map(k=>{const[a,b]=k.split('>'),names=d.links[k]||d.bad[k];return{a,b,names,n:names.length,bad:(d.bad[k]||[]).length}}),before=Object.entries(old.edges).map(([k,n])=>{const[a,b]=k.split('>');return{a,b,n,bad:d.uses[a]&&!d.uses[a].includes(b)?n:0}});
+ // a link is drawn without a selection when no way over another module says the same
+ const next={};for(const e of now)if(e.a!==e.b)(next[e.a]=next[e.a]||new Set).add(e.b);const reach=(m,t,seen=new Set)=>{if(m===t)return true;if(seen.has(m))return false;seen.add(m);return[...next[m]||[]].some(x=>reach(x,t,seen))};for(const e of now)e.main=e.a!==e.b&&![...next[e.a]].some(x=>x!==e.b&&reach(x,e.b));
+ // the layers in real pixels: a layer that is too wide for the screen goes on in a second row, users first
+ function place(W,lines){
+  const small=W<600,side=small?14:20,least=98,box={},rows=[];
+  for(const layer of d.rows.map(r=>r.filter(m=>m in lines)).filter(r=>r.length)){const g=small?10:16,k=Math.max(1,Math.floor((W-2*side+g)/(least+g))),r=layer.length>k?[...layer].sort(byUse):layer;for(let i=0;i<r.length;i+=k)rows.push(r.slice(i,i+k))}
+  let y=16;rows.forEach((r,i)=>{const n=r.length,room=W-2*side,g=n<2?0:small?(n>2?10:16):n>4?16:n>2?Math.min(70,room*.06):Math.min(150,room*.15),w=Math.min(n>4?182:n>2?200:n>1?220:small?210:220,(room-(n-1)*g)/n),f=w<130?13:14.5,pad=w<130?9:12,x0=(W-(n*w+(n-1)*g))/2;
+   const names=r.map(m=>{const t=nm(m);if(wide(t,f)<=w-2*pad)return[t];const a=t.split(' ');let k=1;while(k<a.length-1&&wide(a.slice(0,k+1).join(' '),f)<=w-2*pad)k++;return[a.slice(0,k).join(' '),a.slice(k).join(' ')]}),h=names.some(t=>t[1])?68:54;
+   r.forEach((m,k)=>box[m]={x:x0+k*(w+g),y,w,h,row:i,f,pad,t:names[k]});y+=h+(small?40:50)});
+  return{box,rows,small,h:y-(small?40:50)+16}}
+ function draw(){
+  const N=view==='now',W=drawn=Math.round(root.clientWidth),E=(N?now:before).filter(e=>e.a!==e.b),lines=N?d.lines:old.lines,{box,rows,small,h}=place(W,lines),G=small?40:50;
+  root.innerHTML='';const top=document.createElement('div');top.className='top';root.append(top);const seg=document.createElement('div');seg.className='seg';top.append(seg);
+  for(const[k,t,w]of[['before','Before',old.wrong],['now','Now',d.wrong]]){const b=document.createElement('button');b.className='v';b.dataset.view=k;b.innerHTML=`${t}<small class="${w?'bad':'good'}">${w?F(w)+' wrong':'✓ 0 wrong'}</small>`;b.setAttribute('aria-pressed',view===k);b.onclick=()=>{view=k;draw()};seg.append(b)}
+  top.insertAdjacentHTML('beforeend','<p></p>');
+  const s=el('svg',{viewBox:`0 0 ${W} ${h}`,role:'group','aria-label':'Module map'},root),wires=el('g',{},s),gs={};root.dataset.up=N?E.filter(e=>!e.bad&&box[e.a].row>box[e.b].row).length:0;
+  const E2=E.filter(e=>box[e.a]&&box[e.b]);if(sel&&!box[sel])sel=null;
+  // lines leave a box at its edge, go around the boxes between, and arrive at an edge: never behind a box
+  function wire(){
+   wires.replaceChildren();const show=E2.filter(e=>sel?e.a===sel||e.b===sel:e.bad||N&&e.main),lane={l:0,r:0},ends={},mid=m=>box[m].x+box[m].w/2,step=small?4.5:7;
+   for(const e of[...show].sort((x,y)=>Math.abs(box[x.a].row-box[x.b].row)-Math.abs(box[y.a].row-box[y.b].row))){
+    const a=box[e.a],b=box[e.b],dn=a.row<b.row?1:-1,via=[],goal=mid(e.b);let x=mid(e.a),mine={};
+    if(a.row!==b.row)for(let i=a.row+dn;i!==b.row;i+=dn){const r=rows[i].map(m=>box[m]).sort((p,q)=>p.x-q.x),holes=[[0,r[0].x,'l'],...r.slice(1).map((o,k)=>[r[k].x+r[k].w,o.x,'m']),[r[r.length-1].x+r[r.length-1].w,W,'r']];let best=null;
+     for(const[l,q,kind]of holes){const at=Math.max(l+5,Math.min(q-5,(x+goal)/2)),cost=Math.abs(at-x)+Math.abs(at-goal)+(kind!=='m'&&lane.l>lane.r===(kind==='l')?3:0);if(!best||cost<best.cost)best={l,q,kind,cost}}
+     const{l,q,kind}=best;if(kind!=='m'&&!(kind in mine))mine[kind]=lane[kind]++;
+     x=kind==='l'?Math.max(l+4,q-8-mine.l*step):kind==='r'?Math.min(q-4,l+8+mine.r*step):(l+q)/2;via.push([x,r[0].y,r[0].y+r[0].h])}
+    e.via=dn<0?via.map(([x,t,u])=>[x,u,t]):via;const out=a.row===b.row?'b':dn>0?'b':'t',inn=a.row===b.row?'b':dn>0?'t':'b';
+    (ends[e.a+out]=ends[e.a+out]||[]).push({e,k:'x1',to:via.length?via[0][0]:goal});(ends[e.b+inn]=ends[e.b+inn]||[]).push({e,k:'x2',to:via.length?via[via.length-1][0]:mid(e.a)})}
+   for(const key in ends){const o=box[key.slice(0,-1)],L=ends[key].sort((p,q)=>p.to-q.to),gap=Math.min(13,(o.w-26)/Math.max(1,L.length-1));L.forEach((q,i)=>q.e[q.k]=o.x+o.w/2+(i-(L.length-1)/2)*gap)}
+   const boxes=Object.values(box).map(o=>[o.x,o.y,o.x+o.w,o.y+o.h]),labs=[];
+   for(const e of show){const a=box[e.a],b=box[e.b],same=a.row===b.row,dn=a.row<b.row;let p;
+    if(same){const y=Math.max(a.y+a.h,b.y+b.h),c=y+Math.min(G*.95,20+Math.abs(e.x1-e.x2)*.09);p=`M${e.x1},${a.y+a.h}C${e.x1},${c} ${e.x2},${c} ${e.x2},${b.y+b.h}`}
+    else{let x=e.x1,y=dn?a.y+a.h:a.y;p=`M${x},${y}`;for(const[u,v,w]of[...e.via,[e.x2,dn?b.y:b.y+b.h,null]]){const c=(y+v)/2;p+=`C${x},${c} ${u},${c} ${u},${v}`;if(w!==null){p+=`L${u},${w}`;y=w}x=u}}
+    const q=el('path',{d:p,'stroke-width':Math.max(1.4,Math.min(small?6:8,Math.sqrt(e.n)*.85))},wires);if(e.bad)q.classList.add('bad');if(sel)q.classList.add('on');
+    if(e.bad&&(sel||e.n>=(name==='prepare'?1:9)))labs.push({q,n:e.n})}
+   for(const{q,n}of labs.sort((x,y)=>y.n-x.n)){const L=q.getTotalLength();for(const f of[.5,.4,.6,.3,.7,.2,.8,.12,.88]){const c=q.getPointAtLength(L*f),z=[c.x-12,c.y-9,c.x+12,c.y+9];if(z[0]<0||z[2]>W||boxes.some(o=>z[0]<o[2]&&z[2]>o[0]&&z[1]<o[3]&&z[3]>o[1]))continue;boxes.push(z);el('text',{x:c.x,y:c.y+4,'text-anchor':'middle','class':'lb'},wires).textContent=n;break}}}
+  const codes=N&&!small&&Object.entries(box).every(([m,o])=>wide(m+' · '+F(lines[m])+' lines',12)<=o.w-2*o.pad);
+  for(const m in box){const o=box[m],g=el('g',{'class':'mod'+(N&&!(m in old.lines)?' new':''),tabindex:0,role:'button','aria-label':nm(m)},s);gs[m]=g;
+   el('rect',{'class':'m',x:o.x,y:o.y,width:o.w,height:o.h,rx:9},g);const y=o.y+(o.h-(o.t.length*18+16))/2+14;o.t.forEach((t,i)=>el('text',{'class':'nm',x:o.x+o.pad,y:y+i*17,'font-size':o.f},g).textContent=t);
+   const n=F(lines[m])+' lines';el('text',{'class':'s',x:o.x+o.pad,y:y+o.t.length*18},g).textContent=codes?m+' · '+n:n;
+   const pick=()=>{sel=sel===m?null:m;show();if(sel&&phone.matches){const b=g.getBoundingClientRect(),end=Math.min(det.getBoundingClientRect().top,innerHeight*.52);if(b.bottom>end-12||b.top<0)scrollBy(0,b.top-end*.4)}};g.onclick=pick;g.onkeydown=v=>{if(v.key==='Enter'||v.key===' '){v.preventDefault();pick()}}}
+  const det=document.createElement('div');det.setAttribute('aria-live','polite');root.append(det);
+  const list=(L,k)=>L.length?L.sort((x,y)=>y.n-x.n).map(e=>{const t=`${e.bad?`<b class="bad">${nm(e[k])}, the wrong way</b>`:nm(e[k])} <span>${F(e.n)}</span>`;return e.names?`<details><summary>${t}</summary><div class="names">${e.names.map(X).join('<br>')}</div></details>`:`<div>${t}</div>`}).join(''):'<div class="soft">nothing</div>';
+  function show(){
+   top.querySelector('p').textContent=sel?`All links of ${nm(sel)}${N?'':'. Red goes the wrong way'}.`:N?`Grey: the main links of ${F(d.total)}. Thicker means more.`:`Red: ${F(old.wrong)} of ${F(old.links)} links go the wrong way.`;wire();const near=new Set([sel]);if(sel)for(const e of E2)if(e.a===sel||e.b===sel){near.add(e.a);near.add(e.b)}
+   for(const m in gs){gs[m].classList.toggle('sel',m===sel);gs[m].classList.toggle('dim',!!sel&&!near.has(m));gs[m].setAttribute('aria-pressed',m===sel)}
+   det.className=sel?'det open':'det';det.scrollTop=0;
+   if(!sel){det.innerHTML=`<details><summary>What each module is for</summary>${rows.flat().map(m=>`<div class="m"><button data-m="${m}">${nm(m)}</button><span>${X(d.about[m])}</span></div>`).join('')}</details>`;for(const b of det.querySelectorAll('button'))b.onclick=()=>{sel=b.dataset.m;show();gs[sel].scrollIntoView({block:'center'})};return}
+   const f=N?d.files[sel]:[],row=x=>`<div class="f">${src(x[0])}<span>${F(x[1])} lines</span></div>`,t=txt[sel]||[],uses=`<div><h4>Uses</h4>${list(E2.filter(e=>e.a===sel),'b')}</div><div><h4>Used by</h4>${list(E2.filter(e=>e.b===sel),'a')}</div>`,x='<button class="x">Close</button>';
+   det.innerHTML=N?`${x}<p><b>${nm(sel)}</b><br><code>${src(FOLDER[name](sel),FOLDER[name](sel))}</code></p><p>${X(d.about[sel])}</p><div class="cols">${uses}<div><h4>${f.length} files, ${F(d.lines[sel])} lines</h4>${f.slice(0,8).map(row).join('')}${f.length>8?`<details><summary>${f.length-8} more</summary>${f.slice(8).map(row).join('')}</details>`:''}</div></div>`
+    :`${x}<p><b>${nm(sel)}</b></p><p>${X(t[0]||d.about[sel])}</p>${t[1]?`<p class="soft"><code>${X(t[1])}</code></p>`:''}${t[2]?`<p>${X(t[2])}</p>`:''}<div class="cols">${uses}</div>`;
+   det.querySelector('.x').onclick=()=>{sel=null;show()}}
+  show()}
+ new ResizeObserver(()=>{if(Math.round(root.clientWidth)!==drawn)draw()}).observe(root);draw()}
+for(const p in P)map(p);
+// GitHub knows what this page cannot: whether main has moved on since, and how the checks of this commit ended
+const ask=p=>fetch('https://api.github.com/repos/Link-248/asterwake/'+p).then(r=>{if(!r.ok)throw r.status;return r.json()});
+async function live(){const b=$('live'),runs=ask(`actions/runs?head_sha=${D.commit}&per_page=30`).then(r=>{const seen=new Set;return r.workflow_runs.filter(w=>(w.path||'').match(/\/(check|tests)\.yml/)&&!seen.has(w.name)&&seen.add(w.name)).map(w=>{const s=w.status!=='completed'?'still running':w.conclusion==='success'?'passed':w.conclusion==='failure'?'failed':w.conclusion;return`<a target="_blank" rel="noopener" href="${X(w.html_url)}">${w.name==='check'?'Rules and compile':'Tests'}</a>: <span class="${s==='passed'?'good':s==='failed'?'bad':''}">${X(s)}</span>`}).join(', ')}).catch(()=>'');
+ let old=false,t;try{const c=await ask(`compare/${D.commit}...main?per_page=1&page=2`);old=c.status!=='identical';t=old?`<b>This page is behind main</b> by <a target="_blank" rel="noopener" href="${HUB}compare/${D.commit}...main">${c.ahead_by===1?'1 commit':F(c.ahead_by)+' commits'}</a>. It usually catches up within a few minutes.`:'<span class="good">✓ Up to date with main.</span>'}catch{t='Could not ask GitHub whether main has moved on. <a target="_blank" rel="noopener" href="'+HUB+'commits/main">See main</a>.'}
+ const r=await runs;b.className=old?'old':'';b.innerHTML=t+(r?` On GitHub, this commit: ${r}.`:'');b.hidden=false}
+if(location.protocol!=='file:'){live();setInterval(live,600000)}
+setInterval(()=>{const s=document.createElement('script');s.src='map-now.js?'+Date.now();s.onload=()=>{s.remove();if(window.MAP_NOW&&window.MAP_NOW!==D.made)location.reload()};s.onerror=()=>s.remove();document.head.append(s)},location.protocol==='file:'?60000:300000);
+</script></body></html>

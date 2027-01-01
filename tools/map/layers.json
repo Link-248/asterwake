@@ -1,0 +1,27 @@
+{
+ "runtime": [
+  {"shell": "Start and app link"},
+  {"extras": "Extras"},
+  {"nvn": "Graphics API", "services": "System services", "media": "Sound and movies", "input": "Controls", "files": "Files and saves"},
+  {"vulkan": "Renderer"},
+  {"gpu": "Shared graphics data"},
+  {"guest": "Game code and threads"},
+  {"base": "Base"}
+ ],
+ "launcher": [
+  {"home": "Home and pages"},
+  {"play": "Playing", "options": "Settings pages"},
+  {"prepare": "Preparation", "updates": "Updates and reports"},
+  {"devices": "Drivers and device", "controllers": "Controllers", "saves": "Saves and users"},
+  {"library": "Library data"},
+  {"settings": "Saved settings"},
+  {"formats": "File formats", "ui": "Look and controls"},
+  {"base": "Base"}
+ ],
+ "prepare": [
+  {"pack": "Packing"},
+  {"rewrite": "Code rewriting", "shaders": "Shaders"},
+  {"survey": "Game survey"},
+  {"formats": "File formats"}
+ ]
+}
