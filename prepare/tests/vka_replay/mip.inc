@@ -89,7 +89,11 @@ static void restore_current(void) {
     g_gml_none = 1;
     assert(!mip_restore(&im, vka_rp_cb()) && !copies && !im.gw_seen);
     g_gml_none = 0;
-    assert(mip_restore(&im, vka_rp_cb()) && copies == 1 && im.gw_seen == 8);
+    im.edged = EDGE_WHOLE;
+    mip_moves = 1;
+    tex_t t = {.mem=(uint8_t *)im.mem, .d=im.d, .L=im.L};
+    assert(upload_tracked_sync(&im, &t, vka_rp_cb(), 1));
+    assert(copies == 1 && im.gw_seen == 8 && !im.edged);
 }
 
 static vka_img producer(uint8_t *buffer) {

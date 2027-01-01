@@ -38,6 +38,5 @@ runtime/tests/test_vka_pool_release.py
 runtime/tests/test_vka_pre_exposure.py
 runtime/tests/test_vka_reconstruction.py
 runtime/tests/test_vka_sparse_events.py
-runtime/tests/test_vka_texture_replay.py
 runtime/tests/test_vka_unplace.py
 runtime/tests/test_vka_virtual_placement.py

@@ -156,9 +156,14 @@ static uint64_t frame = 42, fence = 100, test_time = 20;
 static uint64_t physical, split, finish_on_read;
 static const uint64_t alias = 0x810ffc;
 static int runs, copies, reading_uniforms;
+static uint8_t *landing;
 static uint64_t done, pool_generation = 1;
 static int done_queries;
-uint64_t vka_done(void) { done_queries++; return done; }
+uint64_t vka_done(void) {
+    if (landing) { memcpy(landing, &g_gw[0].value, 4); landing = NULL; done = 2; }
+    done_queries++;
+    return done;
+}
 size_t nvn_dirty_block_bytes(void) { return block_size; }
 uint64_t nvn_dirty_now(void) { return generation; }
 int nvn_dirty_since_span(const void *span, const void *p, size_t len, uint64_t stamp) { return nvn_dirty_since(p, len, stamp); }
@@ -185,7 +190,11 @@ uint64_t vka_fileback_bytes(void) { return 0; }
 void vka_scratch_pressure(int pressed, uint64_t quiet_frame) {}
 uint64_t vka_fp_host(const char *who) { return 0; }
 void nvn_dirty_protect(const void *p, size_t len) { protections++; if (protect_race) generation++; }
-uint64_t dm_guest_unmapped(uintptr_t addr, size_t len) { return unmapped; }
+static uintptr_t gap_start;
+static size_t gap_bytes, row_bytes;
+uint64_t dm_guest_unmapped(uintptr_t addr, size_t len) {
+    return unmapped || (gap_start && addr < gap_start + getpagesize() && addr + len > gap_start);
+}
 static const void *published_range;
 static VkImageView buffer_view;
 VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64_t last_read) { (void)id; (void)cb; (void)prep; (void)last_read; return buffer_view; }
@@ -213,6 +222,17 @@ int nvn_dirty_since(const void *addr, size_t len, uint64_t stamp) {
 }
 uint64_t dm_guest_read_mapped(void *dst, uintptr_t addr, size_t len) {
     reads++;
+    if (gap_start && !dm_guest_unmapped(addr, len)) gap_bytes += len;
+    if (gap_start && dm_guest_unmapped(addr, len)) {
+        size_t first = addr < gap_start ? gap_start - addr : 0;
+        uintptr_t next = gap_start + getpagesize();
+        size_t last = addr + len > next ? addr + len - next : 0;
+        memcpy(dst, (const void *)addr, first);
+        memset((uint8_t *)dst + first, 0, len - first - last);
+        if (last) memcpy((uint8_t *)dst + len - last, (const void *)next, last);
+        gap_bytes += first + last;
+        return 1;
+    }
     if (finish_on_read) { done = finish_on_read; finish_on_read = 0; }
     if (unmapped || addr + len > placed) { memset(dst, 0, len); return (len + 4095) / 4096; }
     memcpy(dst, (const void *)addr, len);
@@ -260,6 +280,7 @@ static VkResult format_dense(VkPhysicalDevice pd, VkFormat fmt, VkImageType type
 #include "uniforms.inc"
 #include "rotating.inc"
 #include "raw.inc"
+#include "partial.inc"
 
 int main(int argc, char **argv) {
     assert(argc >= 2);
@@ -269,6 +290,8 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "storage")) { assert(argc == 3); storage_test(atoi(argv[2])); }
     else if (!strcmp(argv[1], "sparse_policy")) sparse_policy();
     else if (!strcmp(argv[1], "region_order")) region_order();
+    else if (!strcmp(argv[1], "partial")) partial_pages(argc > 2);
+    else if (!strcmp(argv[1], "restore")) restore_cpu(argv[2]);
     else if (!strcmp(argv[1], "raw")) raw_logs();
     else if (!strcmp(argv[1], "views")) views();
     else if (!strcmp(argv[1], "flush")) flush_test();

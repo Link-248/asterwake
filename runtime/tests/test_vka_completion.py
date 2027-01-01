@@ -51,6 +51,9 @@ class CompletionOrder(unittest.TestCase):
             with self.subTest(args=args):
                 completion("retirement", *args)
 
+    def test_quiet_staging(self):
+        completion("scratch")
+
     def test_staging(self):
         for event in ("event", "parked", "learned"):
             for mode in (("1",) if event == "parked" else ("1", "2")):

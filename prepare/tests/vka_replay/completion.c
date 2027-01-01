@@ -349,12 +349,15 @@ static void retirement(int hot, int worker_up) {
 
 }
 
+#include "scratch.inc"
+
 int main(int argc, char **argv) {
     if (!strcmp(argv[1], "affinity")) { vka_env_gen = 0; affinity(); return 0; }
     if (!strcmp(argv[1], "staging")) { staging(argv[2], argv[3]); return 0; }
     set_number("DM_VK_HANG_EXIT", 0);
     vk.vkWaitSemaphores = wait_gpu;
     vk.vkSignalSemaphore = signal_gate;
+    if (!strcmp(argv[1], "scratch")) { scratch(); return 0; }
     if (!strcmp(argv[1], "shutdown")) {
         set_number("DM_VK_HANG_EXIT", 1);
         expect_exit = argc > 2;
