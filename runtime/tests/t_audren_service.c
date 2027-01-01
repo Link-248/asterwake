@@ -181,6 +181,12 @@ static float pitched(const int16_t *x, int n, int j) {
     return y / 32768;
 }
 static int near(float want, int got) { return fabsf(want - got) <= 1.01f; }
+// A 32-bit client sends offsets from the base of its window, including inside the update.
+static uintptr_t client_addr(const void *p) {
+    if (!g_is_arm32) return (uintptr_t)p;
+    assert(arm32_ptr(arm32_addr(p)) == p);
+    return arm32_addr(p);
+}
 static void fixture(int format) {
     memset(input, 0, sizeof input);
     uint32_t header[16] = {0x32564552, 16, POOLS*0x20, 2*0x170, 2*0x70, 0xc0, 3*0x930, 0x140, 16};
@@ -192,11 +198,11 @@ static void fixture(int format) {
     f32(v+0x1c, 1); f32(v+0x20, 0.5f); u32(v+0x3c, 1); u32(v+0x58, 2);
     void *samples = format == 2 ? (void *)pcm : adpcm;
     size_t bytes = format == 2 ? sizeof pcm : sizeof adpcm;
-    u64(input+0x50, (uintptr_t)samples); u64(input+0x58, bytes); u32(input+0x60, 4);
-    u64(w, (uintptr_t)samples); u64(w+8, bytes); u32(w+0x14, format == 2 ? FRAME : 14);
+    u64(input+0x50, client_addr(samples)); u64(input+0x58, bytes); u32(input+0x60, 4);
+    u64(w, client_addr(samples)); u64(w+8, bytes); u32(w+0x14, format == 2 ? FRAME : 14);
     if (format == 6) {
-        u64(v+0x48, (uintptr_t)coef); u64(v+0x50, sizeof coef);
-        u64(input+0x70, (uintptr_t)coef); u64(input+0x78, sizeof coef); u32(input+0x80, 4);
+        u64(v+0x48, client_addr(coef)); u64(v+0x50, sizeof coef);
+        u64(input+0x70, client_addr(coef)); u64(input+0x78, sizeof coef); u32(input+0x80, 4);
     }
     for (int i = 0; i < 3; i++) {
         uint8_t *m = input+MIX+i*0x930;
@@ -217,14 +223,20 @@ static void malformed(void) {
     u32(v+0x18, 0x80000000); assert(update() == AUD_BAD_UPDATE); u32(v+0x18, 1);
     f32(v+0x1c, NAN); assert(update() == AUD_BAD_UPDATE); f32(v+0x1c, 1);
     u32(w+0x14, 241); assert(update() == AUD_BAD_ADDRESS); u32(w+0x14, FRAME);
-    u64(w, 1); assert(update() == AUD_BAD_ADDRESS); u64(w, (uintptr_t)pcm);
+    if (g_is_arm32) {
+        input[0x48] = 1;  // no pool check, but the entire range still has to fit in the window
+        u64(w, client_addr(pcm) + (1ull << 32)); assert(update() == AUD_BAD_ADDRESS);
+        u64(w, client_addr(pcm)); u64(w+8, 1ull << 32); assert(update() == AUD_BAD_ADDRESS);
+        u64(w+8, sizeof pcm); input[0x48] = 0;
+    }
+    u64(w, 1); assert(update() == AUD_BAD_ADDRESS); u64(w, client_addr(pcm));
     input[EFFECT] = input[EFFECT+2] = 1; u32(input+EFFECT+0xb0, 25);
     assert(update() == AUD_BAD_UPDATE); input[EFFECT] = 0;
     u32(input+MIX+0x930+0x924, 2); assert(update() == AUD_BAD_GRAPH); u32(input+MIX+0x930+0x924, 0);
     input[SINK+0x124] = 2; assert(update() == AUD_BAD_UPDATE); input[SINK+0x124] = 0;
     ib.size--; assert(update() == AUD_BAD_UPDATE); ib.size++;
     ob.size--; assert(update() == AUD_BAD_UPDATE); ob.size++;
-    ob.addr = 1; assert(update() == AUD_BAD_ADDRESS); ob.addr = (uintptr_t)status;
+    ob.addr = 1; assert(update() == AUD_BAD_ADDRESS); ob.addr = client_addr(status);
     module_t *out = module_of(status), *in = module_of(input), *samples = module_of(pcm);
     forbidden_prepare = status;
     out->size--; assert(update() == AUD_BAD_ADDRESS); out->size++;
@@ -285,7 +297,7 @@ static void effects(aud_renderer *r) {
     static struct { uint8_t head[0x80]; int32_t pcm[3*FRAME]; } send, back;
     register_buffer(&send, sizeof send, 1); register_buffer(&back, sizeof back, 1);
     for (int j = 0; j < 3*FRAME; j++) back.pcm[j] = 100 + j;
-    fx_aux_in a = {.channels = 1, .rate = 48000, .storage = 3*FRAME, .max_channels = 1, .send_info = (uintptr_t)&send, .return_info = (uintptr_t)&back};
+    fx_aux_in a = {.channels = 1, .rate = 48000, .storage = 3*FRAME, .max_channels = 1, .send_info = client_addr(&send), .return_info = client_addr(&back)};
     click(r, FX_AUX, &a, sizeof a, y, 2);
     assert(near(15937, send.pcm[AT]) && get32(send.head+0x44) == 2*FRAME && get32(back.head+0x40) == 2*FRAME);
     assert(y[0] == 100 && y[2*FRAME-1] == 99 + 2*FRAME);
@@ -348,9 +360,9 @@ static void play(aud_renderer *r) {
     f32(input+VOICE+0x20, 1); f32(input+RESOURCE+4, 1);
     module_t *coefficients = module_of(coef);
     coefficients->size--; assert(update() == AUD_BAD_ADDRESS); coefficients->size++;
-    int16_t context[3] = {0};
+    static int16_t context[3];
     register_buffer(context, sizeof context - 1, 0);
-    u64(input+VOICE+0x60+0x20, (uintptr_t)context);
+    u64(input+VOICE+0x60+0x20, client_addr(context));
     u64(input+VOICE+0x60+0x28, 6);
     input[0x48] = 1; // bypassing pool membership still requires readable context bytes
     assert(update() == AUD_BAD_ADDRESS);
@@ -422,6 +434,7 @@ static void bad_ipc(uint32_t h) {
     g_nmod--; dm_guest_local.tlr.size = sizeof msg;
 }
 static void session(int domain) {
+    int before = atomic_load(&outputs);
     uint32_t manager, root = 0, dup;
     assert(!h_sf_Connect(&manager, "audren:u"));
     bad_ipc(manager);
@@ -430,7 +443,7 @@ static void session(int domain) {
     raw[12] = 0x32564552;
     assert(!call(manager, root, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}));
     uint64_t work = value(root);
-    assert(work && !(work & 4095) && atomic_load(&outputs) == domain);
+    assert(work && !(work & 4095) && atomic_load(&outputs) == before);
     assert(call(manager, root, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}) == AUD_SMALL_WORK);
     memcpy(raw+14, &work, 8);
     events_full = 1;
@@ -595,7 +608,7 @@ int main(void) {
     register_buffer(pcm, sizeof pcm, 0);
     register_buffer(adpcm, sizeof adpcm, 0);
     register_buffer(coef, sizeof coef, 0);
-    ib = (aud_buffer){(uintptr_t)input, sizeof input}; ob = (aud_buffer){(uintptr_t)status, sizeof status};
+    ib = (aud_buffer){client_addr(input), sizeof input}; ob = (aud_buffer){client_addr(status), sizeof status};
     sdk = 1; detect_sdk_renderer(); assert(sdk_renderer_present);
     sdk = 2; detect_sdk_renderer(); assert(sdk_renderer_present);
     sdk = 0; assert(!sdk_has_renderer());
@@ -605,5 +618,9 @@ int main(void) {
     assert(!h_ar_Open(NULL, NULL, original_param, NULL, 4096));
     h_ar_Close(NULL, NULL); assert(client_calls == 4 && !atomic_load(&outputs));
     devices(); device(); session(0); session(1); lower_rate(); rev2_startup();
-    puts("audren service: IPC sessions and domains, output and events, PCM16, ADPCM, pitch and other filters, echo and reverb, the game's own effect, submixes and rejected updates passed");
+    g_is_arm32 = 1;
+    g_guest32_base = (uint8_t *)((uintptr_t)input - 0x70000000);
+    ib.addr = client_addr(input); ob.addr = client_addr(status);
+    session(0); session(1);
+    puts("audren service: 32-bit and 64-bit IPC sessions and domains, output and events, PCM16, ADPCM, pitch and other filters, echo and reverb, the game's own effect, submixes and rejected updates passed");
 }

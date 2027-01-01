@@ -1,76 +1,14 @@
 // Client-side audio libraries send a complete renderer configuration each update.
 // Only the wave queue, decoder/filter histories and playback counters persist between them.
 #include "audren_service.h"
+#include "audren_update.h"
+#include "guest/arm32.h"
 #include "audren_fx.h"
 #include "audren_pitch.h"
 #include <math.h>
 #include <time.h>
 
-enum { REV1 = 0x31564552, REV4 = 0x34564552, NO_MIX = 0x7fffffff,
-       LANES = 24, CHANNELS = 6, WAVES = 4, FRAME = 240, BLOCKS = 8,
-       KERNEL_OUT_OF_RESOURCE = 0xce01 };
-typedef struct {
-    uint32_t rate, samples, buffers, submixes, voices, sinks, effects, perf;
-    uint8_t voice_drop, pad[3];
-    uint32_t splitters, destinations, mode, revision;
-} renderer_param;
-typedef struct {
-    uint32_t revision, behavior, pools, voices, resources, effects, mixes, sinks, perf, splitter, reserved[5], total;
-} update_header;
-typedef struct { uint64_t addr, size; uint32_t state, pad[3]; } pool_in;
-typedef struct { uint32_t id; float gain[LANES]; uint8_t used, pad[11]; } resource_in;
-typedef struct { uint8_t on, pad; int16_t k[5]; } biquad;
-typedef struct {
-    uint64_t addr, size;
-    int32_t start, end;
-    uint8_t loop, eos, sent, pad[5];
-    uint64_t context, context_size, reserved;
-} wave_in;
-typedef struct {
-    uint32_t id, node;
-    uint8_t fresh, used, play, format;
-    uint32_t rate, priority, order, channels;
-    float pitch, volume;
-    biquad filters[2];
-    uint32_t count;
-    uint16_t head, pad;
-    uint32_t reserved;
-    uint64_t coef, coef_size;
-    uint32_t dest, splitter;
-    wave_in wave[WAVES];
-    uint32_t resource[CHANNELS], tail[6];
-} voice_in;
-typedef struct {
-    float volume;
-    uint32_t rate, count;
-    uint8_t used, pad[3];
-    uint32_t id, reserved[4];
-    float gain[LANES][LANES];
-    uint32_t dest, splitter, tail;
-} mix_in;
-typedef struct {
-    uint8_t type, fresh, enabled, pad;
-    uint32_t mix;
-    uint64_t work, work_size;
-    uint32_t order, node;
-    uint8_t source[LANES], dest[LANES];
-    float gain[LANES];
-    uint32_t count, tail[3];
-} effect_in;
-typedef struct {
-    uint8_t type, used, reserved[30];
-    char name[256];
-    uint32_t count;
-    uint8_t lane[CHANNELS], pad, custom;
-    float downmix[4];
-    uint8_t tail[4];
-} sink_in;
-_Static_assert(sizeof(renderer_param) == 0x34 && sizeof(update_header) == 0x40, "renderer header layout");
-_Static_assert(sizeof(pool_in) == 0x20 && sizeof(resource_in) == 0x70, "renderer resource layout");
-_Static_assert(sizeof(voice_in) == 0x170 && sizeof(wave_in) == 0x38, "renderer voice layout");
-_Static_assert(sizeof(effect_in) == 0xc0, "renderer effect layout");
-_Static_assert(sizeof(mix_in) == 0x930 && sizeof(sink_in) == 0x140, "renderer mix layout");
-
+enum { BLOCKS = 8, KERNEL_OUT_OF_RESOURCE = 0xce01 };
 typedef struct {
     update_header *header;
     uint8_t *behavior;
@@ -245,14 +183,22 @@ static Result validate_mix(aud_renderer *r, render_config *c) {
 static void wave_free(aud_renderer *r, wave **slot) {
     if (*slot) { r->wave_bytes -= (*slot)->bytes; free(*slot); *slot = NULL; }
 }
-static int sample_range(const aud_renderer *r, aud_buffer b, size_t used) {
-    if (!buffer_fits(b, used)) return 0;
+// HIPC has converted the addresses of the update buffers. Inside them, compare
+// ranges in client coordinates and translate only the addresses we actually use.
+static uint64_t client_address(uint64_t addr, uint64_t size) {
+    if (!g_is_arm32) return size <= UINTPTR_MAX - addr ? addr : 0;
+    if (addr > UINT32_MAX || size > (1ull << 32) - addr) return 0;
+    return (uintptr_t)arm32_ptr((uint32_t)addr);
+}
+static uint64_t sample_address(const aud_renderer *r, aud_buffer b, size_t used) {
+    uint64_t addr = client_address(b.addr, b.size);
+    if (!addr || b.size < used) return 0;
     const render_config *c = r->next;
-    if (c->behavior[8] & 1) return 1;  // client permits mapping waves without an attached pool
+    if (c->behavior[8] & 1) return addr;  // client permits mapping waves without an attached pool
     for (unsigned i = 0; i < r->input.pools / sizeof(pool_in); i++) {
         const pool_in *p = &c->pool[i];
         if ((p->state == 4 || p->state == 5) && b.size <= p->size &&
-            b.addr >= p->addr && b.addr - p->addr <= p->size - b.size) return 1;
+            b.addr >= p->addr && b.addr - p->addr <= p->size - b.size) return addr;
     }
     return 0;
 }
@@ -262,7 +208,8 @@ static Result load_wave(aud_renderer *r, const voice_in *v, const wave_in *in, w
     uint64_t stride = 2 * v->channels;
     uint64_t first = v->format == 6 ? start / 14 * 8 : start * stride;
     uint64_t after = v->format == 6 ? (end + 13) / 14 * 8 : end * stride;
-    if (!sample_range(r, (aud_buffer){in->addr, in->size}, after)) return AUD_BAD_ADDRESS;
+    uint64_t addr = sample_address(r, (aud_buffer){in->addr, in->size}, after);
+    if (!addr) return AUD_BAD_ADDRESS;
     size_t bytes = after - first;
     // Bound private copies across all live and incoming buffers before allocating.
     if (bytes > (128u << 20) - r->wave_bytes) return AUD_FAILED;
@@ -271,15 +218,15 @@ static Result load_wave(aud_renderer *r, const voice_in *v, const wave_in *in, w
     *slot = w;
     w->bytes = bytes;
     r->wave_bytes += bytes;
-    if (dm_guest_read_checked(in->addr + first, w->data, bytes)) return AUD_BAD_ADDRESS;
+    if (dm_guest_read_checked(addr + first, w->data, bytes)) return AUD_BAD_ADDRESS;
     w->length = end - start;
     w->loop = in->loop; w->eos = in->eos;
     if (v->format == 6) {
         w->skip = start % 14; w->midstream = start > 0;
         for (size_t i = 0; i < bytes; i += 8) if ((w->data[i] >> 4) >= 8) return AUD_BAD_UPDATE;
         if (in->context || in->context_size) {
-            if (!sample_range(r, (aud_buffer){in->context, in->context_size}, 6) ||
-                dm_guest_read_checked(in->context, w->context, 6)) return AUD_BAD_ADDRESS;
+            uint64_t context = sample_address(r, (aud_buffer){in->context, in->context_size}, 6);
+            if (!context || dm_guest_read_checked(context, w->context, 6)) return AUD_BAD_ADDRESS;
             if ((uint16_t)w->context[0] > 0x7f) return AUD_BAD_UPDATE;
             w->has_context = 1;
         }
@@ -298,7 +245,8 @@ static Result stage_voice(aud_renderer *r, unsigned i) {
     for (unsigned j = 0; j < v->channels; j++) if (v->resource[j] >= r->p.voices) return AUD_BAD_UPDATE;
     if (v->format == 6 && (v->coef || v->coef_size) &&
         (v->fresh || !old->used || v->coef != old->coef || v->coef_size != old->coef_size)) {
-        if (!sample_range(r, (aud_buffer){v->coef, v->coef_size}, 32) || dm_guest_read_checked(v->coef, r->coef[i], 32)) return AUD_BAD_ADDRESS;
+        uint64_t coef = sample_address(r, (aud_buffer){v->coef, v->coef_size}, 32);
+        if (!coef || dm_guest_read_checked(coef, r->coef[i], 32)) return AUD_BAD_ADDRESS;
     } else memcpy(r->coef[i], r->voice[i].coef, 32);
     for (unsigned n = 0; n < v->count; n++) {
         unsigned k = (v->head + n) % WAVES;
@@ -332,7 +280,14 @@ static int effect_fits(const render_config *c, unsigned submixes, const effect_i
 }
 // Echo and reverb keep their delay lines here. The console uses the memory the game hands over for that; nothing else reads it.
 static void commit_effect(aud_renderer *r, unsigned i) {
-    const effect_in *e = &r->next->effect[i];
+    effect_in *e = &r->next->effect[i];
+    if (e->type == FX_AUX && g_is_arm32) {
+        // The render thread uses the two rings in place until the next update.
+        fx_aux_in *a = (void *)e->source;
+        uint64_t size = e->enabled ? 0x80 + 4ull * a->storage : 0x50;
+        a->send_info = client_address(a->send_info, size);
+        a->return_info = client_address(a->return_info, size);
+    }
     const void *p = e->source;
     int type = e->type >= FX_DELAY && e->type <= FX_BIQUAD && effect_fits(r->next, r->p.submixes, e) ? e->type : 0;
     uint32_t shape = type == FX_DELAY ? ((const fx_delay_in *)p)->io.channels << 16 | ((const fx_delay_in *)p)->max_ms : 0;
@@ -361,7 +316,7 @@ static Result stage_update(aud_renderer *r) {
         pool_in *p = &c->pool[i];
         if (p->state > 6) return AUD_BAD_UPDATE;
         if (!p->state) { *p = r->active->pool[i]; memset(status, 0, 4); continue; }
-        if ((p->state == 4 || p->state == 5) && (!p->size || !buffer_fits((aud_buffer){p->addr, p->size}, 1))) return AUD_BAD_ADDRESS;
+        if ((p->state == 4 || p->state == 5) && (!p->size || !client_address(p->addr, p->size))) return AUD_BAD_ADDRESS;
         uint32_t state = p->state == 4 ? 5 : p->state == 2 ? 3 : 0;
         memcpy(status, &state, 4);
         if (state) p->state = state;

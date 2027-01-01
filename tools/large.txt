@@ -170,7 +170,6 @@ runtime/media/hle_audio.c 980
 runtime/media/hle_audren.c ar_open 71
 runtime/media/hle_audren.c capture 97
 runtime/media/hle_audren.c render_main 61
-runtime/media/hle_audren_svc.c 845
 runtime/media/hle_audren_svc.c stage_update 70
 runtime/media/hle_codec_video.c 1167
 runtime/media/hle_movie.c 1149  # a few lines from the joined area branches

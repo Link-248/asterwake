@@ -19,6 +19,13 @@ SDK 1.3.1 ships the audio IPC client alone. LEGO City Undercover queried its wor
 
 The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU mixer decodes interleaved PCM16 and mono DSP-ADPCM, applies the voice pitch, volume and two biquads, routes channels through submix matrices and buffer-mixer effects, and downmixes device sinks to stereo. Each 5 ms frame advances the wave queue and signals the renderer event. Unsupported active effects report a behavior error and disabled status. Splitters, circular sinks and other sample formats return an audio error. Performance status reports zero bytes. An invalid update leaves the previous mix playing. The host test `make -C runtime/tests GAME=<id> audren-service` exercises the IPC, mixer and output queue.
 
+### Sample addresses inside a 32-bit renderer update
+
+- **Symptom:** a 32-bit game runs silently. The renderer opens and accepts the empty update, then returns `0x5499` when the first voice supplies a wave.
+- **Cause:** HIPC translates the addresses of the input and output buffers. Inside the input, the pool, wave, ADPCM coefficient and context addresses and the auxiliary effect rings are still offsets in the game's 4 GiB window. The checked copy needs host addresses. It refused the first wave and the renderer kept its previous mix.
+- **Fix:** keep the fixed-width records and compare sample ranges with their pools in the client's address space. Check the whole range before converting the address. Convert the rings in the renderer's private copy before its thread uses them.
+- **Check:** `t_audren_service` runs the same PCM, ADPCM, auxiliary ring, event and AudioOut checks through sessions and domains for both client widths. It also rejects high bits and a range crossing the end of the window.
+
 ### SDK 8's longer `AudioRendererParameter`
 
 - **Symptom:** abort with Result 0x499 in `audio::GetAudioRendererWorkBufferSize`.
