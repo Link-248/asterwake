@@ -33,7 +33,7 @@ static void destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks 
 
 static tb_t list(int id, uint64_t addr, uint32_t elems) { return (tb_t){id, 11, addr, 4ull * elems, elems, {.vk = VK_FORMAT_R32_UINT, .view = VK_FORMAT_R32_UINT, .bpb = 4}}; }
 int main(void) {
-    V.driver_id = VK_DRIVER_ID_MESA_TURNIP; set_number("DM_VK_TBUF_DIRECT", 1);
+    V.driver_id = VK_DRIVER_ID_MESA_TURNIP;   // (on by itself there)
     vk.vkGetPhysicalDeviceImageFormatProperties = props; vk.vkCreateImage = create; vk.vkDestroyImage = destroy; vk.vkGetImageMemoryRequirements = needs;
     vk.vkGetImageSubresourceLayout = layout; vk.vkBindImageMemory = bind; vk.vkCreateImageView = create_view; vk.vkDestroyImageView = destroy_view; vk.vkCmdPipelineBarrier = barrier;
     VkCommandBuffer cb = (VkCommandBuffer)&V; int ids[2];

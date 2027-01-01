@@ -18,12 +18,12 @@ typedef struct { int id, format, refused, whole; uint32_t elems, start, segments
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static direct_t **g_by_id, **g_all; static int g_n, g_cap;   // (g_mu held) one entry an ID, kept for its next registration
 
-int vka_tbuf_direct_on(void) {
+static int turnip(void) { return V.driver_id == VK_DRIVER_ID_MESA_TURNIP; }
+int vka_tbuf_direct_on(void) {   // (no other driver gets such an image, so its shaders stay as they are)
     static int v = -1;
-    if (v < 0) v = VKA_ENV("DM_VK_TBUF_DIRECT", 0) != 0;
+    if (v < 0) v = VKA_ENV("DM_VK_TBUF_DIRECT", turnip()) != 0;
     return v;
 }
-static int turnip(void) { return V.driver_id == VK_DRIVER_ID_MESA_TURNIP; }
 static int placed(uint64_t addr, uint64_t bytes, place_t *p) {
     VkBuffer b; VkDeviceSize o; uint64_t at;
     if (vka_buffer_run(addr, bytes, &b, &o, &at) < bytes) return 0;
