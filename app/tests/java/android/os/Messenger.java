@@ -23,7 +23,8 @@ public class Messenger implements Parcelable {
         };
     }
     public IBinder getBinder() { return binder; }
-    public void send(Message m) throws RemoteException { binder.send(m); }
+    public static java.util.function.Consumer<Message> sent = m -> {};
+    public void send(Message m) throws RemoteException { sent.accept(m); binder.send(m); }
     public boolean equals(Object other) { return other instanceof Messenger m && m.binder == binder; }
     public int hashCode() { return binder.hashCode(); }
     public int describeContents() { return 0; }

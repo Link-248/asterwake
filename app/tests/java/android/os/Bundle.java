@@ -9,4 +9,5 @@ public class Bundle {
     public void putString(String k, String v) { data.put(k, v); }
     public String getString(String k) { return (String) data.get(k); }
     public void putParcelable(String k, Parcelable v) { data.put(k, v); }
+    public Parcelable getParcelable(String key) { return (Parcelable) data.get(key); }
 }

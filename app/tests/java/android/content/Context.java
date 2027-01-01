@@ -25,4 +25,6 @@ public class Context {
         }
         public boolean commit() { return true; }
     }
+    public ComponentName startService(Intent i) { throw new AssertionError(); }
+    public boolean stopService(Intent i) { throw new AssertionError(); }
 }
