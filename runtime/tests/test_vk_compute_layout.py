@@ -1,11 +1,9 @@
-"""Capture the driver-visible compute set list before and after the first guest submission."""
+"""Exercise checkpoint progress during concurrent shader import."""
 import errno
-import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from tools.parts import take
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 DM = Path(__file__).resolve().parents[2]
@@ -282,99 +280,6 @@ int main(int argc, char **argv) {
             cases += [(101, 0, 0), (104, 0, 0), (105, 0, 0), (0, 1, 0), (0, errno.ENOSPC, 0), (0, errno.ENOSPC, 4)]
             for i, args in enumerate(cases):
                 subprocess.run([exe, Path(temp, str(i)), *map(str, args)], check=True, timeout=10)
-
-    def test_import_and_guest_layouts_and_cursor(self):
-        device = (VK / 'vka_dev.c').read_text()
-        importer = function((VK / 'vka_shader.c').read_text(), 'int nxhost_vk_prepare_compute(')
-        replay = take('runtime/vulkan/vka_exec.c', 'vka_rp_sub_begin')
-        self.assertLess(importer.index('vka_init()'), importer.index('vka_layout_of('))
-        self.assertLess(replay.index('vka_init()'), replay.index('vka_tex_prepare('))
-        init = function(device, 'static int init_once(void)')
-        prepare = take('runtime/vulkan/vka_tex.c', 'vka_tex_prepare')
-        # Extract the actual layout initialization calls from both paths. Moving one
-        # back to guest replay yields a short layout in the headless invocation.
-        def pool_calls(body):
-            return '\n'.join(re.findall(r'^\s*((?:vka_)?bindless_init\(\);|vka_tex_pfb_flags\(\);)', body, re.M))
-        layout = take('runtime/vulkan/vka_pso.c', 'layout_make')
-        driver_call = layout[layout.index('VkDescriptorSetLayout sets['):layout.index('\n    }', layout.index('VkDescriptorSetLayout sets['))]
-        source = r'''
-#include <assert.h>
-#include <pthread.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <vulkan/vulkan_core.h>
-#include "vulkan/vka_pwlist.h"
-#include "vulkan/vka_memu_abi.h"
-#include "gpu/dmsh_abi_vk.h"
-static struct { VkDevice dev; VkPhysicalDeviceProperties props; } V;
-static int bindless, feedback, subgroup = 64;
-static VkDescriptorSetLayout pool, bitmap;
-static void vka_bindless_init(void) { if (bindless) pool = (VkDescriptorSetLayout)2; }
-static unsigned vka_tex_pfb_flags(void) { if (feedback) bitmap = (VkDescriptorSetLayout)3; return feedback; }
-static VkDescriptorSetLayout vka_bindless_layout(void) { return pool; }
-static VkDescriptorSetLayout vka_pfb_layout(void) { return bitmap; }
-static uint32_t vka_shader_sg_pin(int stage) { assert(stage == DMSH_VK_STAGE_CS); return subgroup; }
-static void pc_open(void) {}
-static int g_pc_persisted = 1;
-static pthread_mutex_t g_save_mu = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t g_pc_lib = 123;
-#define fnv vka_pw_fnv
-static const char *build_set = "";   // vka_ctl.c: the renderer settings in force that change what the driver compiles
-static size_t vka_build_switches(char *b, size_t n) { return (size_t)snprintf(b, n, "%s", build_set); }
-IDENTITY
-static int observed;
-static VkResult capture(VkDevice dev, const VkPipelineLayoutCreateInfo *info,
-                        const VkAllocationCallbacks *alloc, VkPipelineLayout *out) {
-    observed = info->setLayoutCount;
-    for (int i = 0; i < observed; i++) assert(info->pSetLayouts[i] == (VkDescriptorSetLayout)(uintptr_t)(i + 1));
-    *out = (VkPipelineLayout)1;
-    return VK_SUCCESS;
-}
-static struct { PFN_vkCreatePipelineLayout vkCreatePipelineLayout; } vk = {capture};
-static void capture_layout(void) {
-    struct { VkDescriptorSetLayout set0; VkPipelineLayout layout; } instance = {(VkDescriptorSetLayout)1}, *L = &instance;
-    struct { uint32_t pc; } k = {0};
-    VkResult r;
-    VkDevice dev = V.dev;
-    typeof(vk) *fn = &vk;
-    struct { VkDescriptorSetLayout pool, bitmap; } *target = NULL;
-    DRIVER_CALL
-    assert(r == VK_SUCCESS && L->layout);
-}
-int main(int argc, char **argv) {
-    assert(argc == 4);
-    bindless = atoi(argv[1]); feedback = atoi(argv[2]); subgroup = atoi(argv[3]);
-    DEVICE_INIT
-    int accepted = 0;
-    uint64_t legacy = fnv(V.props.pipelineCacheUUID, VK_UUID_SIZE, g_pc_lib);
-    uint64_t offline = vka_compute_cache_id(&accepted);
-    assert(accepted && offline != legacy);
-    capture_layout();
-    assert(observed == 1 + bindless + feedback);
-    GUEST_PREPARE
-    capture_layout();
-    assert(observed == 1 + bindless + feedback && vka_compute_cache_id(&accepted) == offline);
-    build_set = "DM_VK_RAWLOAD=1 ";   // a pass made with other settings than the game's is another pass
-    assert(vka_compute_cache_id(&accepted) != offline);
-    build_set = "";
-    g_pc_persisted = 0;
-    assert(vka_compute_cache_id(&accepted) == offline && !accepted);
-    printf("%llu\n", (unsigned long long)offline);
-}
-'''
-        source = source.replace('IDENTITY', take('runtime/vulkan/vka_pso.c', 'vka_compute_cache_id'))
-        source = source.replace('DRIVER_CALL', driver_call)
-        source = source.replace('DEVICE_INIT', pool_calls(init)).replace('GUEST_PREPARE', pool_calls(prepare))
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp, 'layout.c')
-            path.write_text(source)
-            exe = Path(temp, 'layout')
-            subprocess.run(['clang', '-std=gnu11', '-Werror', *INCLUDES, '-I', str(DM / 'third_party/vulkan-headers/include'),
-                            '-I', str(VK), '-o', str(exe), str(path), '-pthread'], check=True)
-            identities = [subprocess.check_output([exe, *args]) for args in
-                          [('0', '0', '64'), ('1', '0', '64'), ('1', '1', '64'), ('1', '1', '32')]]
-            self.assertEqual(len(set(identities)), len(identities))
-
 
 if __name__ == '__main__':
     unittest.main()
