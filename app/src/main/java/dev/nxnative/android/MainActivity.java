@@ -143,8 +143,7 @@ public final class MainActivity extends HomeScreen {
         if (saved != null) {
             settingsPage = saved.getBoolean("settings");
             nx.restore(saved);
-            pendingSave = saved.getBundle("save_pick");
-            pendingMod = saved.getBundle("mod_pick");
+            restorePicks(saved);
         }
         if (saved != null && saved.getString("game_settings") != null)   // a fold or unfold makes the activity again: the game's settings page stays open
             for (Game g : Game.load(this)) if (g.gameDir.equals(saved.getString("game_settings"))) { settingsGame = g; break; }
@@ -182,8 +181,7 @@ public final class MainActivity extends HomeScreen {
         out.putBoolean("settings", settingsPage);
         addGames.save(out);
         nx.save(out);
-        if (pendingSave != null) out.putBundle("save_pick", pendingSave);
-        if (pendingMod != null) out.putBundle("mod_pick", pendingMod);
+        savePicks(out);
         if (settingsGame != null) out.putString("game_settings", settingsGame.gameDir);
     }
 

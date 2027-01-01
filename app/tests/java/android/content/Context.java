@@ -5,6 +5,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class Context {
+    public ContentResolver resolver = new ContentResolver();
+    public ContentResolver getContentResolver() { return resolver; }
     private static final Map<File,SharedPreferences> files = new HashMap<>();
     public final android.os.PowerManager power = new android.os.PowerManager();
     public final android.app.ActivityManager processes = new android.app.ActivityManager();
@@ -28,6 +30,7 @@ public class Context {
     public SharedPreferences getSharedPreferences(String name, int mode) {
         return files.computeIfAbsent(new File(getFilesDir(), "prefs/" + name), Preferences::new);
     }
+    public void failCommits(String name) { ((Preferences) getSharedPreferences(name, 0)).fail = true; }
     public void afterCommit(String name, Runnable listener) {
         ((Preferences) getSharedPreferences(name, 0)).afterCommit = listener;
     }

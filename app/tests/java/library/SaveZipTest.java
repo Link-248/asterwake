@@ -1,4 +1,7 @@
-package dev.nxnative.android;
+package dev.nxnative.android.library;
+
+import dev.nxnative.android.BuildConfig;
+import dev.nxnative.android.formats.*;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -15,9 +18,9 @@ import java.util.zip.ZipOutputStream;
 /**
  * Saves without All files access (SaveZip) and a game whose file is gone (GameFile), on the JVM: where a backup goes, a backup written as a zip and read back, a
  * changed zip caught, Import's unpacking (zip slip and limits refused) and what it restores from, then a restore from an imported zip through SaveStore. Compiled
- * with SaveZip, SaveStore, PackZip, CopyPlan, GameFile, GameList and their dependencies. Argument: a scratch folder. Prints "ok &lt;n&gt;".
+ * with SaveZip, SaveStore, PackZip, CopyPlan, GameFile, GameList and their dependencies. Prints "ok &lt;n&gt;".
  */
-public final class SaveZipJvmTest {
+public final class SaveZipTest {
     private static int n;
 
     static void check(boolean ok, String what) {
@@ -54,7 +57,8 @@ public final class SaveZipJvmTest {
     }
 
     public static void main(String[] args) throws Exception {
-        File t = new File(args[0]);
+        BuildConfig.NX_PROFILES = "040074A01BF12000\tDonkey Kong Bananza\t22852\tabcdef012345\t458752 main=aa";
+        File t = new File(".").getAbsoluteFile();
         where(t);
         roundTrip(t);
         direct(new File(t, "direct"));

@@ -1,8 +1,8 @@
 app/src/main/cpp/nxlaunch.c 873
 app/src/main/java/dev/nxnative/android/GameActivity.java 942  # four lines call the new screen recording and focus log; the work is in ScreenRecording.java
-app/src/main/java/dev/nxnative/android/MainActivity.java 833
+app/src/main/java/dev/nxnative/android/MainActivity.java 831
 app/src/main/java/dev/nxnative/android/MainActivity.java manage 88
-app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 64
+app/src/main/java/dev/nxnative/android/MainActivity.java onCreate 63
 app/src/main/java/dev/nxnative/android/NxPlayback.java publish 71
 app/src/main/java/dev/nxnative/android/base/LogDigest.java render 66
 app/src/main/java/dev/nxnative/android/devices/NpuSetup.java refresh 87
@@ -146,7 +146,7 @@ runtime/extras/pkp_aspect.c pane_rules 89
 runtime/extras/pkp_aspect.c proj_done 66
 runtime/extras/pkp_ui43.c 830
 runtime/extras/pkp_ui43.c ext2 226
-runtime/files/hle_fs.c 2434  # its size on 2026-12-30, when the limits became exact
+runtime/files/hle_fs.c 2383  # its size on 2026-12-30, when the limits became exact
 runtime/files/hle_fs.c HLE_FORCE 72
 runtime/files/hle_fs.c mount_ex 101
 runtime/files/nsp_toc.h nsp_toc_build 75

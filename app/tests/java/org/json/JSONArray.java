@@ -15,6 +15,7 @@ public class JSONArray {
         } catch (IllegalArgumentException e) { throw new JSONException(e.getMessage()); }
     }
     public JSONArray put(Object value) { values.add(value); return this; }
+    public JSONObject getJSONObject(int i) { return (JSONObject)get(i); }
     public Object get(int i) { return values.get(i); }
     public int length() { return values.size(); }
     public String optString(int i) { return i < values.size() ? String.valueOf(values.get(i)) : ""; }

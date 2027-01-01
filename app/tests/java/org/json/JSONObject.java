@@ -33,6 +33,7 @@ public class JSONObject {
         return fields.get(key) instanceof JSONArray a ? a : null;
     }
     public Object opt(String key) { return fields.get(key); }
+    public String getString(String key) { return (String)fields.get(key); }
     public boolean has(String key) { return fields.containsKey(key); }
     public String optString(String key) { return optString(key, ""); }
     public String optString(String key, String fallback) {

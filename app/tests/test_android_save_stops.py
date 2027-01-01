@@ -5,340 +5,18 @@ Run from source with python3 app/tests/test_android_save_stops.py.
 from pathlib import Path
 import itertools
 import os
-import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
-import launcher_src
+from test_launcher import compile_launcher
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'app/tests'))
-import javatext  # noqa: E402
-
-SRC = launcher_src.APP / 'main/java/dev/nxnative/android'
 UID = '0' * 31 + '2'
 ID = '040074A01BF12000'
 APP = 'files/saves/' + ID
 PRIV = 'files/save/' + ID
 U = '_user_' + UID
 D = '_device'
-
-
-def read(name):
-    return (SRC / (name + '.java')).read_text(encoding='utf8')
-
-
-def section(name, start, end):
-    s = read(name)
-    a = s.index(start)
-    return s[a:s.index(end, a)]
-
-
-def instrument(name, src, offset=0):
-    # Preserve short circuiting and the original return values.
-    calls = (
-        r'(?:new File\(backups, n \+ MANIFEST\)'
-        r'|marker\(b, [12]\)|setFile\(save\)|\b\w+)'
-        r'\.(?:mkdirs?|delete|renameTo)\(\w*\)'
-    )
-    out = []
-    for i, line in enumerate(src.splitlines(), offset + 1):
-        label = name + ':' + str(i)
-
-        def hook(m, label=label):
-            op = m[0]
-            receiver = op.rsplit('.', 1)[0]
-            return ('Cut.hit(' + op + ', "' + label + ' '
-                    + op + ' " + ' + receiver + ')')
-
-        changes = re.findall(r'\.(?:mkdirs?|delete|renameTo)\(', line)
-        line, count = re.subn(calls, hook, line)
-        if len(changes) != count:
-            raise AssertionError(f'uninstrumented file change at {label}')
-        line = re.sub(r'new FileOutputStream\((\w+)\)',
-                      r'new Cut.Out(\1)', line)
-        for op in ('c = new RandomAccessFile(f, "rw").getChannel();',
-                   'out.getFD().sync();', 'c.force(true);'):
-            line = line.replace(
-                op, op + ' Cut.tick("' + label + ' sync/open");')
-        line = line.replace('dirSync(to);', 'Cut.sync(to);').replace('SaveStore.dirSync(app);', 'Cut.sync(app);')
-        line = line.replace('String[] names = dir.list();', 'String[] names = Cut.list(dir);')
-        out.append(line)
-    return '\n'.join(out)
-
-
-JAVA = r'''
-package dev.nxnative.android;
-
-import java.io.*;
-import java.nio.file.Files;
-
-class Context {}
-
-class Tx {
-    static String s(String format, Object... args) { return String.format(format, args); }
-}
-class BuildConfig { static final boolean NX_PLAY = false; }
-
-class Game {
-    String gameDir = new File("games/dump").getAbsolutePath();
-    String titleId = "@ID@";
-    String currentSaveId() { return titleId; }  // The fixture has one standalone application.
-}
-
-class Prefs {
-    static File done = new File("done");
-    static String user = Users.FIRST;
-    static Prefs of(Context c) { return new Prefs(); }
-
-    String getString(String k, String d) {
-        if (k.equals("users"))
-            return Users.FIRST+"\tA\n@UID@\tB\n";
-        return k.equals("user_default") ? user : d;
-    }
-
-    int getInt(String k,int d) { return d; }
-    Prefs edit() { return this; }
-    Prefs putString(String k,String v) { return this; }
-    Prefs putInt(String k,int v) { return this; }
-    void apply() {}
-
-    static String folder(Context c,String k) { return null; }
-
-    static boolean saveInitialized(Context c, String id) {
-        return new File("initialized").isFile() || migratedFrom(c, id) != null;
-    }
-
-    static boolean markSaveInitialized(Context c, String id) {
-        try {
-            Files.writeString(new File("initialized").toPath(), id);
-            Cut.tick("save preference");
-            return true;
-        } catch (IOException e) { return false; }
-    }
-
-    @old@
-
-    static String migratedFrom(Context c,String id) {
-        try {
-            return done.isFile() ? Files.readString(done.toPath()) : null;
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-
-    static void migratedFrom(Context c,String id,String path) {
-        try {
-            Files.writeString(done.toPath(),path);
-            Cut.tick("migration preference");
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-}
-
-class AppStorage {
-    static File root(Context c) {
-        return new File("files").getAbsoluteFile();
-    }
-    @storage@
-}
-
-class GameFile {
-    @errors@
-}
-
-class Folders {
-    @folders@
-}
-
-public class Cut extends Context {
-    static int at, count;
-
-    static void tick(String op) {
-        if (at > 0 && ++count == at) {
-            System.out.println(op);
-            System.out.flush();
-            Runtime.getRuntime().halt(73);
-        }
-    }
-
-    static boolean hit(boolean ok,String op) {
-        if (ok) tick(op);
-        return ok;
-    }
-
-    static class Out extends FileOutputStream {
-        final File f;
-        boolean closed;
-
-        Out(File file) throws IOException {
-            super(file);
-            f=file;
-            tick("open "+f);
-        }
-
-        @Override public void write(byte[] b) throws IOException {
-            write(b,0,b.length);
-        }
-
-        @Override public void write(byte[] b,int i,int n)
-                throws IOException {
-            super.write(b,i,n);
-            tick("write "+f);
-        }
-
-        @Override public void close() throws IOException {
-            if (!closed) {
-                closed=true;
-                super.close();
-                tick("close "+f);
-            }
-        }
-    }
-
-    static File failSync, failList;
-    static String fault;
-    static String[] list(File dir) {
-        if (!dir.equals(failList)) return dir.list();
-        failList = null;
-        if (fault.equals("failVerify")) at = count + 1;  // stop at the next file change after readback failed
-        return null;
-    }
-
-    static void sync(File f) throws IOException {
-        SaveStore.dirSync(f);
-        if (!f.equals(failSync) || !SaveMigrate.hasSave(f)) return;
-        if (fault.equals("failVerify")) {
-            failList = f;    // cannot read back the published main save
-            return;
-        }
-        if (fault.equals("failParent")) failList = f.getParentFile();
-        throw new IOException("storage error after move");
-    }
-
-    Context act = this;
-    static SaveStore.Lock saveLock;
-
-    @lock@
-    @mkdir@
-    @start@
-    @hasSave@
-
-    public static void main(String[] args) throws Exception {
-        Cut c = new Cut();
-        Game g = new Game();
-        File app = AppStorage.save(c,g.titleId);
-        File dump = new File(g.gameDir);
-        File bk = new File("bk");
-        File from = new File("input");
-        String mode = args[0];
-        at = Integer.parseInt(args[1]);
-        if (args.length > 2 && args[2].startsWith("fail")) {
-            failSync = app;
-            fault = args[2];
-        }
-        if ((args.length > 2 ? args[2] : mode).startsWith("user"))
-            Prefs.user="@UID@";
-
-        if (mode.equals("moved")) {
-            if (SaveMigrate.migrate(Prefs.oldSaveDefault(dump,g.titleId),app).state != SaveMigrate.State.COPIED)
-                throw new AssertionError("move failed");
-            return;  // last rename, before remembering the copy
-        }
-        if (mode.equals("boot") || mode.startsWith("copy") || mode.startsWith("recover")) {
-            File base = c.saveDir(
-                dump,g.titleId,null);
-
-            if (mode.equals("boot")) {
-                File u = Users.saveDir(base,"@UID@");
-
-                // hle_fs.c mounts the selected user and shared device.
-                // It keeps .new until the journal has been recovered.
-                for (File p : new File[] {Users.activeSave(c,base), SaveStore.device(base)}) {
-                    SaveStore.recoverPart(p);
-                    if (SaveStore.marker(p,1).exists() || SaveStore.marker(p,2).exists())
-                        throw new AssertionError("unfinished mount");
-                    SaveStore.deleteTree(new File(p+".work"));
-                    SaveStore.deleteTree(new File(p+".new"));
-                }
-
-                if (SaveStore.pending(base) || SaveStore.pending(u)
-                        || SaveStore.pending(AppStorage.firstSave(c,g.titleId)))
-                    throw new AssertionError("pending journal");
-
-                if (!Folders.save(c,g).equals(base))
-                    throw new AssertionError("different folders");
-
-                // A backup visible to the player must verify.
-                int verified = 0;
-                for (SaveStore.Backup b : SaveStore.list(bk)) {
-                    SaveStore.source(b.dir);
-                    verified++;
-                }
-                if (verified == 0 && (new File(bk,"manual").exists()
-                        || new File(bk,"one-before-restore").exists()))
-                    throw new AssertionError("unreadable backup");
-
-                System.out.println(base);
-            }
-        } else if (mode.equals("swap")) {
-            try (SaveStore.Lock l = SaveStore.lock(app)) {
-                File next = new File(app + ".new");
-                SaveStore.copyTree(from,next);
-                SaveStore.swap(next,app);
-            }
-        } else if (mode.startsWith("backup")) {
-            if (!hasSave(Folders.userSave(c,g)))
-                throw new AssertionError("no save to back up");
-            SaveStore.backup(Folders.userSave(c,g),bk,"manual");
-        } else {
-            SaveStore.restore(
-                from,Folders.userSave(c,g),bk,"one");
-        }
-    }
-}
-'''
-
-
-def sources():
-    j = JAVA.replace('@ID@', ID).replace('@UID@', UID)
-    pieces = [
-        ('old', 'Prefs',
-         'static java.io.File oldSaveDefault(', '/** The old default save folder whose'),
-        ('hasSave', 'SaveUi',
-         'private static boolean hasSave(', 'static void backup('),
-        ('storage', 'AppStorage',
-         'static File save(', '/** The folder that holds'),
-        ('errors', 'GameFile',
-         'static boolean saveLocked(', '/** The index'),
-        ('folders', 'Folders',
-         'static File save(', '/** The default save folder'),
-        ('lock', 'SaveChoice',
-         'private static File saveLocked;', '\n}'),
-        ('mkdir', 'GameEnv',
-         'static File mkdirs(', '/**'),
-        ('start', 'SaveChoice',
-         'private String saveHow', 'void note(File save)'),
-    ]
-    for key, name, start, end in pieces:
-        code = section(name, start, end).replace('GameEnv.mkdirs(', 'mkdirs(')
-        # Remove only the Android notification calls.
-        code = re.sub(r'(?m)^ *act\.showStartupWarning.*$', '', code)
-        offset = read(name).split(start, 1)[0].count('\n')
-        j = j.replace('@' + key + '@',
-                      instrument(name, code, offset))
-
-    yield 'Cut', javatext.inline(j)
-    yield 'Users', read('Users').replace(
-        'import android.content.Context;', '')
-
-    for name in ('SaveMigrate', 'SaveStore'):
-        s = read(name).replace(
-            'private static boolean recoverPart(',
-            'static boolean recoverPart(')
-        yield name, instrument(name, s)
 
 
 def tree(p):
@@ -474,19 +152,15 @@ class SaveStops(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.classes = t = Path(tmp.name).resolve()
-        files = []
-
-        for name, s in sources():
-            f = t/(name+'.java')
-            f.write_text(s, encoding='utf8')
-            files.append(str(f))
-
-        subprocess.run(
-            ['javac', '-encoding', 'UTF-8', '-d', str(t), *files],
-            check=True)
+        classpath, _ = compile_launcher(t)
+        export = '--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED'
+        subprocess.run(['javac', export, '-d', t, Path(__file__).with_name('SaveFaults.java')], check=True)
+        subprocess.run(['java', export, '-cp', t, 'SaveFaults', t / 'product'], check=True)
+        cls.command = ['java', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1',
+                       '-cp', classpath, 'dev.nxnative.android.library.SaveProbe']
 
     def test_clear_with_seed(self):
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut']
+        cmd = self.command
         for n in itertools.count(1):
             with tempfile.TemporaryDirectory(dir=self.classes) as wd:
                 r = Path(wd)
@@ -506,7 +180,7 @@ class SaveStops(unittest.TestCase):
                     break
 
     def test_unrecorded_clear(self):
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut', 'boot', '0']
+        cmd = self.command + ['boot', '0']
         with tempfile.TemporaryDirectory(dir=self.classes) as wd:
             r = Path(wd)
             fill(r/APP, {'slot': b'played'})
@@ -525,7 +199,7 @@ class SaveStops(unittest.TestCase):
             self.assertEqual(tree(r/APP), {})
 
     def test_unrecorded_seed(self):
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut', 'boot', '0']
+        cmd = self.command + ['boot', '0']
         with tempfile.TemporaryDirectory(dir=self.classes) as wd:
             r = Path(wd)
             fill(r/('games/save-seed/'+ID), {'slot': b'seed'})
@@ -537,7 +211,7 @@ class SaveStops(unittest.TestCase):
             self.assertFalse((r/PRIV).exists())
 
     def test_after_clear(self):
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut', 'boot', '0']
+        cmd = self.command + ['boot', '0']
         for start in ('private', 'seed', 'existing', 'previous', 'interrupted'):
             with self.subTest(start=start), tempfile.TemporaryDirectory(dir=self.classes) as wd:
                 r = Path(wd)
@@ -569,7 +243,7 @@ class SaveStops(unittest.TestCase):
                     self.assertEqual(tree(r/PRIV), {'slot': b'private'})
 
     def test_two_players_after_move(self):
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut']
+        cmd = self.command
         old_default = 'games/saves-test/'+ID
         parts = ('', U, D)
 
@@ -610,7 +284,7 @@ class SaveStops(unittest.TestCase):
 
     def test_late_source(self):
         # An empty first start cannot retire an earlier save that was offline.
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut', 'boot', '0']
+        cmd = self.command + ['boot', '0']
         for path in (PRIV, 'games/saves-test/'+ID):
             with self.subTest(path=path), tempfile.TemporaryDirectory(dir=self.classes) as wd:
                 r = Path(wd)
@@ -620,7 +294,7 @@ class SaveStops(unittest.TestCase):
                 self.assertEqual(tree(r/APP), {'slot': b'earlier'})
 
     def test_failure_before_move(self):
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut', 'boot', '0']
+        cmd = self.command + ['boot', '0']
         with tempfile.TemporaryDirectory(dir=self.classes) as wd:
             r = Path(wd)
             old = r/('games/saves-test/'+ID)
@@ -636,7 +310,7 @@ class SaveStops(unittest.TestCase):
             self.assertEqual(tree(r/APP), {'slot': b'new progress'})
 
     def test_sync_after_move(self):
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut', 'boot', '0']
+        cmd = self.command + ['boot', '0']
         for source, suffix, fault in ((PRIV, '', 'failSync'), ('games/save-seed/'+ID, '', 'failSync'),
                                       (PRIV, D, 'failSync'), (PRIV, U, 'failSync'), (PRIV, U, 'failParent')):
             with self.subTest(source=source, part=suffix, fault=fault), tempfile.TemporaryDirectory(dir=self.classes) as wd:
@@ -650,7 +324,7 @@ class SaveStops(unittest.TestCase):
                 self.assertEqual(tree(r/(APP+suffix)), tree(r/(source+suffix)))
 
     def test_interrupted_verification(self):
-        cmd = ['java', '-cp', str(self.classes), 'dev.nxnative.android.Cut', 'boot', '0']
+        cmd = self.command + ['boot', '0']
         for parts in (('',), ('', U, D)):
             with self.subTest(parts=parts), tempfile.TemporaryDirectory(dir=self.classes) as wd:
                 r = Path(wd)
@@ -686,8 +360,7 @@ class SaveStops(unittest.TestCase):
     def check(self, *cases):
         t = self.classes
         # Two short-lived JVMs per step. Keep their compiler threads small.
-        cmd = ['java', '-XX:ActiveProcessorCount=2', '-XX:TieredStopAtLevel=1',
-               '-cp', str(t), 'dev.nxnative.android.Cut']
+        cmd = self.command
         for mode in cases:
             for n in itertools.count(1):
                 with tempfile.TemporaryDirectory(dir=t) as wd:

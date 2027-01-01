@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  * The words of Prepare (the on-device job's card and Home's game cards) for the player: what happened and what to do, in one or two short sentences, with the
  * technical part (file paths, a tool's last [RED] line, exit codes, build IDs) kept apart for the card's Details, which the player can open and copy. Also what a
  * failure offers: Retry when running the step again can help, Try anyway when the job can go on with a check relaxed (with an honest warning), nothing when this app
- * version does not include the game, and an update when this app build itself is broken (its files do not match each other). No Android classes: LauncherJvmTest
+ * version does not include the game, and an update when this app build itself is broken (its files do not match each other). No Android classes: LauncherProbe
  * runs it on the Mac.
  */
 public final class PrepareText {

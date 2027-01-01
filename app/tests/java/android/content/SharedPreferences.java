@@ -56,9 +56,10 @@ class Preferences implements SharedPreferences {
                 pending.clear();
                 afterCommit.run();
             }
-            public boolean commit() { apply(); return true; }
+            public boolean commit() { if (fail) return false; apply(); return true; }
         };
     }
 
+    boolean fail;
     Runnable afterCommit = () -> {};
 }

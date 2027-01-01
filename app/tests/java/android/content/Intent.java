@@ -1,6 +1,7 @@
 package android.content;
 
 import android.os.Parcelable;
+import android.net.Uri;
 import java.util.HashMap;
 
 public class Intent {
@@ -8,6 +9,12 @@ public class Intent {
     public Class<?> target;
     private String action, identifier;
     private int flags;
+    private Uri data;
+    public String type;
+    public Uri getData() { return data; }
+    public Intent setData(Uri uri) { data = uri; return this; }
+    public Intent setType(String mime) { type = mime; return this; }
+    public Intent addCategory(String category) { return this; }
     public Intent() {}
     public Intent(String action) { this.action = action; }
     public Intent(Context c, Class<?> cls) { target = cls; }
