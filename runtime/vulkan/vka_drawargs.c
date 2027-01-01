@@ -153,11 +153,13 @@ static void mdx_scan(const uint8_t *p) {
     g_mdx_scan_ep = g_mdx_ep;
     if (nq) { g_mdx_scans++; mdx_copy(q, nq); }
 }
-// Before a draw record: the look-ahead when a pass is about to open, a pass split for an indirect mesh draw it did not cover
+// Before a draw record: the look-ahead when a pass is about to open, a pass split for an indirect mesh draw it did not cover. It looks for a kind of draw only once the game
+// has made one: walking every record ahead of every pass for indirect quads, which hardly a game draws, was 5 % of the recording in Mario Kart World. The first is a split
 void mdx_before_draw(const uint8_t *p, const p_draw *d) {
     if (!mdx_on()) return;
     mdx_sub();
-    int ind_mesh = d && d->prim == NVN_PRIM_MESH && d->ind;
+    static int used; int ind_mesh = d && d->prim == NVN_PRIM_MESH && d->ind;
+    if (!(used |= ind_mesh)) return;
     if (!vka_rp_on()) { if (g_mdx_scan_ep != g_mdx_ep || (ind_mesh && mdx_find(d->ind) < 0)) mdx_scan(p); return; }
     if (ind_mesh && mdx_find(d->ind) < 0) { vka_rp_end(); g_mdx_splits++; mdx_scan(p); }
 }
@@ -269,7 +271,8 @@ static void qdx_scan(const uint8_t *p) {
 void qdx_before_draw(const uint8_t *p, const p_draw *d) {
     if (!qdx_on()) return;
     qdx_sub();
-    int ind_quad = d && d->prim == NVN_DRAW_PRIMITIVE_QUADS && d->ind && !d->mdi_cnt;
+    static int used; int ind_quad = d && d->prim == NVN_DRAW_PRIMITIVE_QUADS && d->ind && !d->mdi_cnt;
+    if (!(used |= ind_quad)) return;
     if (!vka_rp_on()) { if (g_qdx_scan_ep != g_qdx_ep || (ind_quad && qdx_find(d->ind) < 0)) qdx_scan(p); return; }
     if (ind_quad && qdx_find(d->ind) < 0) { vka_rp_end(); g_qdx_splits++; qdx_scan(p); }
 }
@@ -380,12 +383,12 @@ static int memu_walk(const uint8_t *p, int phase) {
         if (h.op == OP_DRAW) { p_draw t; const p_draw *d = draw_rec(a, h.size, &t);
             if (d->prim == NVN_PRIM_MESH) {
                 if (cond == VKA_MEMU_COND_SKIP) { p += h.size; continue; }   // (the replay skips it: no entry, in every walk alike)
-                if (n >= (phase == MEMU_TASK || phase == MEMU_MESH ? g_memu_take : vka_memu_batch_cap())) { stop = MEMU_STOP_LIMIT; break; }
+                if (phase < MEMU_TASK && n >= vka_memu_batch_cap()) { stop = MEMU_STOP_LIMIT; break; }
                 if (phase < 0) return 1;
                 vka_draw_words(&g_memu_st.b, d, NULL);
                 int r = vka_memu_batch(phase, &g_memu_st, d, p, n, bars, cond == VKA_MEMU_COND_MAYBE);
                 if (r <= 0) { stop = r < 0 ? MEMU_STOP_CWRITE : MEMU_STOP_HOIST; break; }
-                n++; } }
+                if (++n == g_memu_take && (phase == MEMU_TASK || phase == MEMU_MESH)) break; } }   // (the last one MEMU_ADD took)
         if (phase == MEMU_ADD && cross && !wr && cond == VKA_MEMU_COND_DRAW && (h.op == OP_DRAW || h.op == OP_DRAW_IDX)) {
             p_draw t; wr = vka_memu_writer(&g_memu_st, h.op == OP_DRAW && draw_rec(a, h.size, &t)->prim == NVN_PRIM_MESH);
         }
@@ -418,7 +421,8 @@ void memu_cond_skip(const uint8_t *p, const void *a, uint32_t size) {
 void memu_before_draw(const uint8_t *p, const p_draw *d) {
     if (!vka_memu_on()) return;
     if (g_memu_sub != g_n_sub) { g_memu_sub = g_n_sub; g_memu_cover = 0; }
-    int mesh = d && d->prim == NVN_PRIM_MESH;
+    static int used; int mesh = d && d->prim == NVN_PRIM_MESH;
+    if (!(used |= mesh)) return;
     if (!vka_rp_on()) { if (!g_memu_cover || (mesh && !vka_memu_has(p))) memu_scan(p); }
     else if (mesh && !vka_memu_has(p)) { vka_rp_end(); vka_memu_n_splits++; memu_scan(p); }
     vka_memu_cur(p);   // (after the look-ahead: the next entry of this record in the batch, which moves past it; a record met twice in one look-ahead has an entry per meeting)

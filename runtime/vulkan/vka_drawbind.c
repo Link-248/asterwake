@@ -399,7 +399,7 @@ static void ub_peek_note(uint64_t key, int st, const vka_res *r) {
 // image, the view made or none), and the render targets of every pass that opens (rt_peek), to follow which textures share an image (a cube probe's faces and the lighting
 // that samples it). The first DM_VK_TEX_PEEK_LINES (default 400) lines from frame DM_VK_TEX_PEEK_FROM (default 0)
 static _Atomic int g_tpeek_lines;
-static int tex_peek_on(uint64_t key) {
+int tex_peek_on(uint64_t key) {
     static uint64_t keys[64]; static int nk = -1, all;
     if (nk < 0) { int n = 0; const char *q = getenv("DM_VK_TEX_PEEK");
         if (q && !strcmp(q, "all")) all = 1;
@@ -994,10 +994,9 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
     VkDescriptorBufferInfo map = {0};
     const uint8_t *table = NULL;
     int count = -1;   // first raw-memory binding has yet to resolve this stage's table
-    VkFormat paired = VK_FORMAT_UNDEFINED;
-    VkFormat view_formats[512];
-    int mixed = 0, separate = n;
-    uint32_t start = g_w.n;
+    VkFormat paired = VK_FORMAT_UNDEFINED, view_formats[512];
+    int mixed = 0, separate = n; uint32_t start = g_w.n;
+    int drawn = vka_texkeep_on && !meta && st != 5 && r == g_wk.r[st]; const texkeep *keep = drawn ? vka_texkeep(st) : NULL; const texkeep_one *kept = keep ? keep->t : NULL;   // the textures an earlier draw had (a mesh draw's compute form walks its stages elsewhere)
     for (int i = 0; i < n; i++) {
         if (g_w.n == 512) { VRED_ONCE("more than 512 descriptors in one draw"); return 0; }
         uint32_t k = g_w.n;
@@ -1057,6 +1056,7 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
             w->pBufferInfo = bi;
             break; }
         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: case VK_DESCRIPTOR_TYPE_SAMPLER: case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: {
+            if (keep) { *ii = kept++->ii; w->pImageInfo = ii; break; }
             int storage = r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; uint64_t ti_ = g_prof ? cntvct() : 0;
             int filter = filter_enabled && !storage;
             VkFormat fmt = VK_FORMAT_UNDEFINED;
@@ -1064,11 +1064,10 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
             if (r[i].desc != VK_DESCRIPTOR_TYPE_SAMPLER) {
                 int tid = r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG ? r[i].tid : 0;
                 if (vka_grid_enabled) vka_grid_tag=(struct grid_tag){sh->key,tid,r[i].binding,st};
-                int kept;
-                if (V.descriptor_join && r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && (kept =
-                    vka_slot_img_samp(VKA_SLOT(st, i), tid, r[i].sid, r[i].dim, filter, &g_bind_frame, &g_bind_fence, &v, &s))) {
+                if (V.descriptor_join && r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER &&
+                    vka_tex_img_samp(tid, r[i].sid, r[i].dim, filter, &g_bind_frame, &g_bind_fence, &v, &s)) {
                     if (vka_grid_enabled) vka_grid_tag.tid=0;
-                    if (kept < 2 || vka_atlas_on()) class_note(sh, st, &r[i], tid, 0, v);   // (the same texture read as the same class: noted when the slot took it)
+                    class_note(sh, st, &r[i], tid, 0, v);
                     tex_peek(sh->key, st, &r[i], v, 0);
                     *ii = (VkDescriptorImageInfo){s, v, lay};
                     w->pImageInfo = ii;
@@ -1147,6 +1146,7 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
         VkSampler s = count ? vka_samp_view_rec(r[i].sid, formats, count) : vka_samp_id_rec(r[i].sid);
         g_w.ii[start + i].sampler = s ? s : vka_samp_default();
     }
+    if (keep) g_texkeep_kept += keep->nt != 0; else if (drawn) vka_texkeep_fill(st, sh, r, n, pool, g_w.ii + start);
     return 1;
 }
 // Specialize the loop at compile time. Device initialization fixes the sampler policy for both paths.
@@ -1181,69 +1181,6 @@ static inline __attribute__((always_inline)) void walk_bindings(const vka_dstate
 }
 void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) { walk_bindings(d, sh, rd_cb); }
 void walk_compute(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) { walk_bindings(d, sh, rd_compute); }
-// A graphics stage's float textures and images bound to texture views of an integer format (an R16G16_UINT, R32_UINT or RGBA8_UINT view): on the Switch the shader gets the
-// integers' bits in its registers; the translator types them float (no shader facts), and a float view of the same size in their place (vka_tex.c class_twin) converts
-// them (as half floats, as normalized bytes; an R32 float view may flush denormal or NaN patterns). So the draw's pipeline takes the stage's module with those bindings
-// retyped (vka_shader_tex_module, vka_pso.c pstate_fill) and their records ask for views of the integer class. From the walk (walk_all, just before); a stage whose module
-// the rewrite refuses keeps the class twins. DM_VK_TEX_RETYPE=0 (live): never, as before
-// With V.tex_raw (DM_VK_TEX_RAW, off: PRAGMATA is drawn wrong with it on an Adreno 740) no module changes: the chip hands a shader the view's own words whatever type its instruction names, so only the records ask for integer views (raw_classes).
-// The one exception is an image the shader writes in 16-bit integers: a store of floats converts them to halves on the way (seen on the Thor's Adreno 740, 2026-12-25; every read, and stores of 8, 10 and 32 bits, give the same words), so it keeps the retype
-static int res_view_class(int st, int i) {   // binding i of stage st's walk as raw_classes binds it: 1 uint, 2 sint, 0 the shader's own type
-    const vka_res *r = &g_wk.r[st][i];
-    if (!r->tid || (r->dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT | DMSH_VK_DIM_DEPTH))) return 0;
-    switch (r->desc) {
-    case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: break;
-    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: if (!vka_tex_id_is_buffer(r->tid)) return 0; break;
-    default: return 0;
-    }
-    int c = vka_slot_class(VKA_SLOT(st, i), r->tid, r->dim);
-    if (!c || !vka_bind_writes(r->desc, r->flags)) return c;
-    for (int j = 0; j < g_wk.n[st]; j++) if (g_wk.r[st][j].binding == r->binding && g_wk.r[st][j].elem) return 0;   // (an array the shader writes: one type for all its elements, the retype's to judge)
-    return vka_tex_id_bits16(r->tid) ? 0 : c;
-}
-int raw_classes(int st) {   // 1 = a binding got one
-    int any = 0;
-    for (int i = 0; i < g_wk.n[st]; i++) {
-        int c = res_view_class(st, i);
-        if (c) { g_wk.r[st][i].dim |= c == 1 ? DMSH_VK_DIM_UINT : DMSH_VK_DIM_SINT; any = 1; }
-    }
-    return any;
-}
-void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t ts[5]) {
-    if (!VKA_ENV("DM_VK_TEX_RETYPE", 1)) return;
-    static const int st_of[] = {0, 1, 2, 3, 4, 6, 7};
-    for (size_t j = 0; j < sizeof st_of / sizeof *st_of; j++) {
-        int st = st_of[j]; vka_shader *s = sh[st]; if (!s) continue;
-        if (V.tex_raw) raw_classes(st);   // (those it marks are passed over below)
-        int rg = vka_shader_tex_range(s); if (rg < 0 || rg >= 5) continue;
-        vka_res *r = g_wk.r[st]; uint64_t um = 0, sm = 0, fm = 0, lo = vka_shader_bind_base(s);
-        for (int i = 0; i < g_wk.n[st]; i++) {
-            if (!r[i].tid || (r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) continue;
-            if (r[i].binding < lo || r[i].binding >= lo + 64) continue;
-            uint64_t bit = 1ull << (r[i].binding - lo);
-            switch (r[i].desc) {
-            case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
-                if (r[i].elem) fm |= bit;
-                break;
-            case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
-                if (!vka_tex_id_is_buffer(r[i].tid)) continue;   // an unbound array element has no numeric class
-                break;
-            default: continue;
-            }
-            int c = vka_slot_class(VKA_SLOT(st, i), r[i].tid, r[i].dim);
-            if (c == 1) um |= bit; else if (c == 2) sm |= bit; else fm |= bit;
-        }
-        uint64_t mixed = (um & sm) | ((um | sm) & fm); um &= ~mixed; sm &= ~mixed;
-        if (!(um | sm)) continue;
-        vka_texmod_key tk = {.variant = DMSH_VK_MOD_BASE, .frz = -1, .tex_u = um, .tex_s = sm};   // (the rewrite's check on the base module; the pipeline's own module is made in pstate_fill)
-        if (!vka_shader_tex_ok(s, &tk)) continue;
-        tu[rg] |= um; ts[rg] |= sm;
-        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].binding >= lo && r[i].binding < lo + 64 && ((um | sm) >> (r[i].binding - lo) & 1))
-            r[i].dim |= um >> (r[i].binding - lo) & 1 ? DMSH_VK_DIM_UINT : DMSH_VK_DIM_SINT;
-    }
-}
 // Writes set 0 from the walk (walk_all, just before) and binds it (and set 1 for shaders that read the pools). c0: where the compute stage's c0 went (an indirect dispatch copies its counts there)
 // The last push descriptor set per bind point, as the words that decide it (layout, each write's binding, type and count, each descriptor's info): a draw whose writes
 // are the same word for word skips its push (DM_VK_PUSH_DEDUP=0: every draw pushes). Pushed descriptors stay bound across draws and pipeline binds while the layout stays
@@ -1451,9 +1388,10 @@ int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry) 
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st]) continue;
         if (g_wk.pool[st] && !R.on && vka_tbuf_pool_stale()) { any = 1; if (dry) return 1; vka_tbuf_pool_refresh(g_draw_cb); }
+        if (g_texkeep[st].same) continue;
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) {
-            if (!r[i].tid || (r[i].what == VKA_R_TEX && vka_slot_ready(VKA_SLOT(st, i), r[i].tid, r[i].dim))) continue;
+            if (!r[i].tid) continue;
             if (vka_tex_id_pending_rec(r[i].tid, r[i].dim, r[i].what == VKA_R_TEX)) {
                 any = 1; if (dry) return 1;
                 vka_tex_id_view(r[i].tid, g_draw_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);
@@ -1490,16 +1428,17 @@ int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     for (int st = 0; st < VKA_NSTAGE; st++) {
         if (!sh[st] || (st == 1 && d->rast_discard)) continue;
         if (g_wk.pool[st] || g_wk.n[st] < 0) { g_pw[PW_POOL]++; return 1; }
+        if (vka_texkeep(st)) continue;
         const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_TEX && r[i].tid && !vka_slot_ready(VKA_SLOT(st, i), r[i].tid, r[i].dim) && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim)) { g_pw[PW_TARGET]++; return 1; }
+        for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_TEX && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim)) { g_pw[PW_TARGET]++; return 1; }
     }
     return 0;
 }
 int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
+        if (!sh[st] || (st == 1 && d->rast_discard) || vka_texkeep(st)) continue;
         const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_TEX && r[i].tid && !vka_slot_ready(VKA_SLOT(st, i), r[i].tid, r[i].dim) && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) == 2) return 1;
+        for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_TEX && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) == 2) return 1;
     }
     return 0;
 }

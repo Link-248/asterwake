@@ -413,7 +413,6 @@ DM_VK_BIG_AHEAD	developer	Graphics			text			both
 DM_VK_BIG_AHEAD_MB	developer	Graphics			text			both							
 DM_VK_BIND_LOG	developer	Diagnostics			text			both							
 DM_VK_BIND_LOG_ALL	developer	Diagnostics			text			both							
-DM_VK_BIND_SLOTS	developer	Graphics			text			both							
 DM_VK_BISECT	developer	Diagnostics			text			both							
 DM_VK_BISECT_KEYS	developer	Diagnostics			text			both							
 DM_VK_CB_RELEASE	developer	Diagnostics			text			both							
@@ -921,6 +920,7 @@ DM_VK_TESS	developer	Diagnostics			text			both
 DM_VK_TEST_HANG	developer	Diagnostics			text			both							
 DM_VK_TEXU_ELEM	developer	Diagnostics			text			both							
 DM_VK_TEX_AHEAD	developer	Graphics			text			both							
+DM_VK_TEX_KEEP	developer	Graphics			text			both							
 DM_VK_TEX_MEMO	developer	Memory			text			both							
 DM_VK_TEX_PEEK	developer	Diagnostics			text			both							
 DM_VK_TEX_PEEK_FROM	developer	Diagnostics			text			both							

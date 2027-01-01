@@ -25,7 +25,9 @@ class MipViews(unittest.TestCase):
             take('runtime/vulkan/vka_tex.c', 'swz1 g_fb_im g_fb_sub g_nfb g_fb_reads g_fb_bits fb_bit vka_tex_feedback feedback_levels view_aspect view_of'),
             take('runtime/vulkan/vka_tex.c', 'in_fb_image in_fb'),
             take('runtime/vulkan/vka_tex.c', 'vmemo g_vm g_sm vm_slot vm_current vm_hit'),
-            take('runtime/vulkan/vka_tex.c', 'isamp img_samp g_slots g_slot_hit slot_of vka_slot_ready vka_slot_class vka_slot_img_samp vka_slot_stats'),
+            take('runtime/vulkan/vka_tex.c', 'isamp img_samp vka_tex_img_samp vka_tex_memo_stamp vka_tex_read'),
+            (VK / 'vka_texkeep.h').read_text().split('#include "vka.h"', 1)[1],
+            (VK / 'vka_texkeep.c').read_text().split('uint64_t vka_frame(void);', 1)[1].rsplit('#endif', 1)[0],
             take('runtime/vulkan/vka_tex.c', 'vka_tex_drop_pool'),
             take('runtime/vulkan/vka_tex.c', 'redirty_id redirty_ids sparse_redirty'),
         ]
@@ -72,11 +74,11 @@ static void redirty_id(int id);
 enum { TEX_IDS = 4, SAMP_IDS = 4 };
 static _Atomic uint32_t samp_versions[SAMP_IDS], *g_sver=samp_versions;
 static unsigned sampler_calls, fence_calls;
-enum { VKA_SLOTS = 512 };
-static int vka_tex_id_class_rec(int id) { return 1; }
+#include "vulkan/vka_bind.h"
+typedef struct vka_shader vka_shader;
 static int buffer_id = -1, sampler_missing;
 static uint64_t recording_fence = 20;
-#define VKA_ENV(k, d) (!strcmp(k, "DM_VK_BIND_SLOTS") || (d))
+#define VKA_ENV(k, d) (d)
 static int vka_tex_id_is_buffer(int id) { return id == buffer_id; }
 static uint64_t vka_frame(void) { return 12; }
 static int reads, vka_grid_enabled;
@@ -84,6 +86,7 @@ static vka_img *grid_image;
 static void grid_bound(vka_img *im) { grid_image = im; }
 static void gpu_read(vka_img *im, uint64_t frame, uint64_t fence) { assert(im && frame == 12 && !fence); reads++; }
 static uint64_t vka_rp_fence(void) { ++fence_calls; return recording_fence; }
+static void img_used(vka_img *im) { if (im->last_fence < recording_fence) im->last_fence = recording_fence; }
 static VkSampler vka_samp_id_rec(int id) { ++sampler_calls; return sampler_missing ? VK_NULL_HANDLE : (VkSampler)(uintptr_t)2; }
 static VkSampler vka_samp_view_rec(int id, const VkFormat *fmt, int count) {
     assert(count == 1 && *fmt == VK_FORMAT_R8_UINT);
@@ -450,75 +453,77 @@ int main(void) {
     VkSampler sampler;
     uint64_t frame = 0, fence = UINT64_MAX;
     vmemo *slot = vm_slot(3, 1);
-    assert(!vka_slot_img_samp(0, 3, 1, 1, 1, &frame, &fence, &view, &sampler) && !fence_calls);
+    assert(!vka_tex_img_samp(3, 1, 1, 1, &frame, &fence, &view, &sampler) && !fence_calls);
     *slot = (vmemo){.id=3,.dim=1,.im=&c,.v=(VkImageView)(uintptr_t)5,.fmt=VK_FORMAT_R8_UINT,
                     .bucket=vksm_epoch_bucket(3),.epoch=vksm_stamp_of(g_map_epochs,3).value};
     c.last_fence = 21;
-    assert(vka_slot_img_samp(0, 3, 1, 1, 1, &frame, &fence, &view, &sampler));
+    assert(vka_tex_img_samp(3, 1, 1, 1, &frame, &fence, &view, &sampler));
     assert(sampler == (VkSampler)(uintptr_t)3 && view == slot->v && fence_calls == 1);
     assert(c.last_frame == 12 && c.last_fence == 21 && reads == 1 && !grid_image);
     slot->id = 0;
-    assert(vka_slot_img_samp(0, 3, 1, 1, 1, &frame, &fence, &view, &sampler));
+    assert(vka_tex_img_samp(3, 1, 1, 1, &frame, &fence, &view, &sampler));
     assert(sampler_calls == 1 && fence_calls == 1);
     ++samp_versions[1];
-    assert(!vka_slot_img_samp(0, 3, 1, 1, 1, &frame, &fence, &view, &sampler));
+    assert(!vka_tex_img_samp(3, 1, 1, 1, &frame, &fence, &view, &sampler));
     slot->id = 3;
     vka_grid_enabled = 1;
-    assert(vka_slot_img_samp(0, 3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
     assert(sampler_calls == 2 && sampler == (VkSampler)(uintptr_t)2);
     assert(grid_image == &c);
     vka_grid_enabled = 0;
-    assert(vka_slot_img_samp(0, 3, 0, 1, 0, &frame, &fence, &view, &sampler));
+    assert(vka_tex_img_samp(3, 0, 1, 0, &frame, &fence, &view, &sampler));
     assert(sampler == (VkSampler)(uintptr_t)4);
     attachment = &p;
     vka_tex_feedback(&attachment,&sub,1);
-    assert(!vka_slot_img_samp(0, 3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(!vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
     vka_tex_feedback(NULL,NULL,0);
     assert(vksm_put(&map,3,&c));
     vksm_del(&map,3);
-    assert(!vka_slot_img_samp(0, 3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(!vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
     slot->epoch = vksm_stamp_of(g_map_epochs,3).value;
     buffer_id = 3;
-    assert(!vka_slot_img_samp(0, 3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(!vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
     buffer_id = -1;
-    assert(vka_slot_img_samp(0, 3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
     sampler_missing = 1;
-    assert(!vka_slot_img_samp(0, 3, 2, 1, 0, &frame, &fence, &view, &sampler));
+    assert(!vka_tex_img_samp(3, 2, 1, 0, &frame, &fence, &view, &sampler));
     sampler_missing = 0;
     recording_fence = 22; fence = UINT64_MAX;
-    assert(vka_slot_img_samp(0, 3, 2, 1, 0, &frame, &fence, &view, &sampler));
+    assert(vka_tex_img_samp(3, 2, 1, 0, &frame, &fence, &view, &sampler));
     assert(sampler == (VkSampler)(uintptr_t)2 && c.last_fence == recording_fence);
-    // Whatever changes between two draws, a kept slot answers as the tables alone do, and it is really used
+    // Whatever changes between two draws, a stage's kept textures are what the lookups alone give, and they are really kept
     *slot = (vmemo){.id=3,.dim=1,.im=&c,.v=(VkImageView)(uintptr_t)5,.fmt=VK_FORMAT_R8_UINT,.ver=atomic_load(&g_tver[3]),.gen=atomic_load(&g_tgen),
                     .bucket=vksm_epoch_bucket(3),.epoch=vksm_stamp_of(g_map_epochs,3).value};
-    uint64_t hit, miss; vka_slot_stats(&hit, &miss); srand(789);
+    int kept = 0; srand(789);
     for (int i = 0; i < 200000; i++) {
-        switch (rand() % 40) {
+        switch (rand() % 60) {
         case 0: atomic_fetch_add(&g_tver[3], 1); break;
         case 1: atomic_fetch_add(&g_tgen, 1); break;
         case 2: ++samp_versions[1 + rand() % 2]; break;
         case 3: assert(vksm_put(&map, 3, &c)); vksm_del(&map, 3); break;
-        case 4: attachment = &p; vka_tex_feedback(&attachment, &sub, 1); break;
-        case 5: vka_tex_feedback(NULL, NULL, 0); break;
-        case 6: recording_fence++; break;
-        case 7: case 8: slot->ver = atomic_load(&g_tver[3]); slot->gen = atomic_load(&g_tgen); slot->epoch = vksm_stamp_of(g_map_epochs, 3).value; break;   // resolved again
+        case 4: attachment = &c; vka_tex_feedback(&attachment, &sub, 1); break;
+        case 5: case 6: vka_tex_feedback(NULL, NULL, 0); break;
+        case 7: case 11: recording_fence++; break;
+        case 8: case 9: case 10: slot->ver = atomic_load(&g_tver[3]); slot->gen = atomic_load(&g_tgen); slot->epoch = vksm_stamp_of(g_map_epochs, 3).value; break;   // resolved again
         }
-        int sid = rand() % 8 ? 1 : rand() % 3, filter = !(rand() % 8);
-        isamp kept = g_slots[0]; VkImageView v0 = 0, v1 = 0; VkSampler s0 = 0, s1 = 0; uint64_t f0 = 0, f1 = 0, e0 = UINT64_MAX, e1 = UINT64_MAX;
-        int ready = vka_slot_ready(0, 3, 1);
-        assert(!ready || (vm_current(&kept.image, 3, 1) && !in_fb(&c)));
-        c.last_fence = 0; int got = vka_slot_img_samp(0, 3, sid, 1, filter, &f1, &e1, &v1, &s1);
-        g_slots[1] = (isamp){0};
-        int want = vka_slot_img_samp(1, 3, sid, 1, filter, &f0, &e0, &v0, &s0);
-        assert(!got == !want && v0 == v1 && s0 == s1 && (!got || (f0 == f1 && e0 == e1)));
-        assert(!vka_slot_ready(2, 3, 1));
+        const vka_shader *sh = (const vka_shader *)(uintptr_t)(16 + 16 * !(rand() % 8));
+        vka_res r[2] = {{.what = VKA_R_BUF, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER},
+                        {.what = VKA_R_TEX, .desc = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .dim = 1, .tid = 3, .sid = rand() % 8 ? 1 : rand() % 3}};
+        if (!(rand() % 50)) r[0].desc = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        vka_texkeep_check(1, sh, r, 2, 0); const texkeep *k = vka_texkeep(1);
+        assert(!k || c.last_fence >= recording_fence);
+        uint64_t f = 0, e = UINT64_MAX; VkDescriptorImageInfo ii[2] = {{0}};
+        int got = vka_tex_img_samp(3, r[1].sid, 1, 0, &f, &e, &ii[1].imageView, &ii[1].sampler);
+        if (k) { assert(got && k->nt == 1 && k->t[0].ii.imageView == ii[1].imageView && k->t[0].ii.sampler == ii[1].sampler); kept++; }
+        else vka_texkeep_fill(1, sh, r, 2, 0, ii);
     }
-    vka_slot_stats(&hit, &miss); assert(hit > 20000);
+    assert(kept > 20000);
     vka_tex_feedback(NULL, NULL, 0); recording_fence = 22;
     c.pool = &c; g_live[0] = &c; g_nlive = 1;
+    V.descriptor_join = 1;   // (the joined image and sampler memo goes with the pool)
     vka_tex_drop_pool(c.pool);
     assert(c.pdead && !g_nlive);
-    assert(!vka_slot_img_samp(0, 3, 1, 1, 0, &frame, &fence, &view, &sampler));
+    assert(!vka_tex_img_samp(3, 1, 1, 0, &frame, &fence, &view, &sampler));
     free(map.e);
 }
 '''

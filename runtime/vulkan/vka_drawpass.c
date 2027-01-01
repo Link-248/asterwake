@@ -42,7 +42,7 @@ int draw_images(draw_ctx *x) {
     const p_draw_idx *di = x->di;
     if (!draw_layout(x)) return 0;
     // Images first used by this draw are made (cleared or uploaded) outside the render pass, then the pass opens over the bound targets
-    walk_all(d, sh);
+    walk_all(d, sh); tex_keep_check(sh);
     {   // DM_VK_BIND_LOG: a draw whose vertex or pixel shader is one of those keys logs its stages' bindings too, as a dispatch does (the first 12 draws in all)
         static _Atomic int nb; int hit = bind_log_hit(sh[0] ? sh[0]->key : 0, sh[1] ? sh[1]->key : 0);
         if (hit && atomic_fetch_add(&nb, 1) < 12)
@@ -53,7 +53,7 @@ int draw_images(draw_ctx *x) {
     }
     if (make_images(d, sh, 1)) {
         int group = VKA_ENV("DM_VK_AHEAD_GROUP", 1) && ahead_images(sh);
-        vka_rp_end(); make_images(d, sh, 0);
+        vka_rp_end(); make_images(d, sh, 0); tex_keep_check(sh);
         if (group) vka_tex_ahead_end();
     }
     if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
@@ -94,7 +94,8 @@ int draw_open_pass(draw_ctx *x) {
     // for a game that sets more than one)
     const vka_shader *last_vp = x->last_vp = draw_last_stage(mesh, sh);
     d->vp_many = last_vp->multi_vp == 1 || ((d->scx_mask | (d->vp_mask & ~1u)) && vka_shader_multi_vp((vka_shader *)last_vp));
-    int pass = rp_begin(rt, has_rt && !capture, sc, has_sc, d, capture, sh);
+    uint64_t passes = vka_n_rp; int pass = rp_begin(rt, has_rt && !capture, sc, has_sc, d, capture, sh);
+    if (vka_n_rp != passes) tex_keep_check(sh);
     if (!pass) { DRAW_COUNT_SKIP(VKS_PASS); return 0; }
     if (pass < 0) return 0;
     if (x->mdi_step && x->src.ind) R.mdi = x->src;

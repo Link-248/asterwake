@@ -74,10 +74,8 @@ void vka_tex_feedback(vka_img *const *ims, const VkImageSubresourceLayers *range
     g_fb_reads = 0;
     g_nfb = n > 9 ? 9 : n;
     for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]->img; g_fb_sub[i] = ranges[i]; }
-    if (V.replay_hot && g_nfb > 1) {
-        g_fb_bits = 0;
-        for (int i = 0; i < g_nfb; i++) g_fb_bits |= fb_bit(g_fb_im[i]);
-    }
+    g_fb_bits = 0;   // (always: the kept textures ask it too, vka_texkeep.c drawn_into)
+    for (int i = 0; i < g_nfb; i++) g_fb_bits |= fb_bit(g_fb_im[i]);
 }
 // Called only at a clear after an ordering barrier. The direct view lookup
 // already checked overlap with the attachment. Match the clear to that range.
@@ -94,7 +92,6 @@ int vka_tex_clear_read(const vka_pclear *c) {
 static int in_fb_image(VkImage img) {
     if (V.replay_hot) {
         if (!g_nfb) return 0;
-        if (g_nfb == 1) return g_fb_im[0] == img;
         if (!(g_fb_bits & fb_bit(img))) return 0;
     }
     for (int i = 0; i < g_nfb; i++) if (g_fb_im[i] == img) return 1;
@@ -134,12 +131,13 @@ int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     }
     return vka_tex_id_in_pass(id);
 }
+void vka_tex_read(vka_img *im) { im->last_frame = vka_frame(); img_used(im); gpu_read(im, im->last_frame, 0); }   // a draw being recorded samples it
 // vka_tex_id_view for the recording thread (one thread at a time: the replay worker, or the submitting thread inline), with the memo; storage images take the full path
 static VkImageView id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {
     if (storage || id <= 0 || id >= (1 << 20) || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL);
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim) && (!actual || m->fmt != VK_FORMAT_UNDEFINED)) {
-        if (m->im) { m->im->last_frame = vka_frame(); img_used(m->im); gpu_read(m->im, m->im->last_frame, 0); if (vka_grid_enabled) grid_bound(m->im); }
+        if (m->im) { vka_tex_read(m->im); if (vka_grid_enabled) grid_bound(m->im); }
         if (actual) *actual = m->fmt;
         return m->v;
     }
@@ -252,7 +250,7 @@ static VkFormat storage_format(const vka_fmt *f, int want) {
     return want ? raw_words(f, want) : class_twin(f->vk, 0);
 }
 // Only registered low IDs have versions. A pass attachment always resolves its view again.
-typedef struct { vmemo image; int sid, filter; uint32_t sver; int cls; VkSampler sampler; VkImage handle; uint64_t frame, fence; } isamp;   // cls: vka_tex_id_class, in a slot only
+typedef struct { vmemo image; int sid, filter; uint32_t sver; VkSampler sampler; VkImage handle; uint64_t frame, fence; } isamp;
 static const isamp *img_samp(int tid, int sid, uint8_t dim, int filter, uint64_t *frame, uint64_t *fence) {
     static isamp memo[4096];
     if (tid <= 0 || tid >= TEX_IDS || sid < 0 || sid >= SAMP_IDS || (sid && !g_sver) || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return NULL;
@@ -283,40 +281,20 @@ static const isamp *img_samp(int tid, int sid, uint8_t dim, int filter, uint64_t
     }
     return m;
 }
-// What each binding of a stage held at the last draw, by its place in the walk (VKA_SLOT). Most bindings of a draw are the ones of the draw before, and each was looked up
-// again in four tables too large for the cache: pending, in the pass, its format's class, view and sampler. A slot answers them all, and only while everything the tables
-// check still stands: the ID's and the sampler's version, the registry's generation, the mapping's epoch, the pass's attachments. Its image was touched in this frame and
-// fence or the full path does it. Filled only from a combined image and sampler, so its ID is no buffer texture. Recording thread only. DM_VK_BIND_SLOTS=1 (live): on; by default the tables, as before
-static isamp g_slots[VKA_SLOTS];
-static uint64_t g_slot_hit, g_slot_miss;
-static inline const isamp *slot_of(int at, int tid, uint8_t dim) {
-    const isamp *s = &g_slots[at];
-    return vm_current(&s->image, tid, dim) && VKA_ENV("DM_VK_BIND_SLOTS", 0) && VKA_ENV("DM_VK_TEX_MEMO", 1) ? s : NULL;
+int vka_tex_img_samp(int tid, int sid, uint8_t dim, int filter, uint64_t *frame, uint64_t *fence, VkImageView *view, VkSampler *sampler) {
+    const isamp *s = img_samp(tid, sid, dim, filter, frame, fence);
+    if (!s) return 0;
+    *view = s->image.v; *sampler = s->sampler;
+    return 1;
 }
-int vka_slot_ready(int at, int tid, uint8_t dim) {   // the image is made and no attachment of the open pass: nothing to prepare. 0: ask the tables
-    const isamp *s = slot_of(at, tid, dim);
-    return s && !in_fb_image(s->handle);
+// What a texture's view v, just looked up, stands on (vka_texkeep.c). 0: it is not remembered here, or the open pass draws into it
+int vka_tex_memo_stamp(int id, uint8_t dim, VkImageView v, vka_img **im, uint32_t *ver, uint16_t *bucket, uint32_t *epoch) {
+    if (id <= 0 || id >= TEX_IDS) return 0;
+    const vmemo *m = vm_slot(id, dim);
+    if (!v || m->v != v || !m->im || !vm_hit(m, id, dim)) return 0;
+    *im = m->im; *ver = m->ver; *bucket = m->bucket; *epoch = m->epoch;
+    return 1;
 }
-int vka_slot_class(int at, int tid, uint8_t dim) {   // vka_tex_id_class_rec
-    const isamp *s = slot_of(at, tid, dim);
-    return s ? s->cls : vka_tex_id_class_rec(tid);
-}
-int vka_slot_img_samp(int at, int tid, int sid, uint8_t dim, int filter, uint64_t *frame, uint64_t *fence, VkImageView *view, VkSampler *sampler) {
-    int got = 1;
-    const isamp *s = slot_of(at, tid, dim);
-    if (s && *fence == UINT64_MAX) { *frame = vka_frame(); *fence = vka_rp_fence(); }
-    if (s && s->sid == sid && s->filter == filter && s->frame == *frame && s->fence == *fence
-        && (!sid || s->sver == atomic_load_explicit(&g_sver[sid], memory_order_acquire)) && !in_fb_image(s->handle)) { g_slot_hit++; got = 2; }
-    else {
-        g_slot_miss++;
-        if (!(s = img_samp(tid, sid, dim, filter, frame, fence))) return 0;
-        g_slots[at] = *s; g_slots[at].cls = vka_tex_id_class_rec(tid);
-    }
-    *view = s->image.v;
-    *sampler = s->sampler;
-    return got;
-}
-void vka_slot_stats(uint64_t *hit, uint64_t *miss) { *hit = g_slot_hit; *miss = g_slot_miss; g_slot_hit = g_slot_miss = 0; }
 // The Vulkan format texture ID id is viewed in (its texture view's, else its own), UNDEFINED for none. Not its image's: textures of one memory and shape share an image made in
 // the first one's format, so an image's own format can be another texture's (Ocarina of Time's RGB9E5 upscaler input lives in a B10G11R11 image; vka_draw.c NDSR)
 VkFormat vka_tex_id_vkfmt(int id) {
