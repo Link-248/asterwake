@@ -13,3 +13,10 @@ int plat_load_fault(void *addr, int write, void *context);
 #ifdef __APPLE__
 #define pthread_setname_np(thread, name) (pthread_setname_np)(name)
 #endif
+
+typedef struct plat_sem plat_sem_t;
+plat_sem_t *plat_sem_create(long value);
+void plat_sem_signal(plat_sem_t *s);
+int plat_sem_wait_ns(plat_sem_t *s, int64_t ns);
+void plat_sem_destroy(plat_sem_t *s);
+void plat_sha256(const void *p, size_t n, uint8_t out[32]);

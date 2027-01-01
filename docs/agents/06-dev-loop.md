@@ -18,6 +18,10 @@ If a failure takes a long session, save the first bad event and the last good on
 4. **Test a competing explanation.** For example, omitting setup writes and clearing their results after setup can leave identical dispatch dimensions. If both match, log progress on either side of the disputed operation. Treat data read after GPU recovery as a snapshot. It cannot establish which commands ran.
 5. **Fix the earliest broken rule.** Keep the smallest regression test. Verify the same case fails on the original code and passes with the change. Keep the healthy path covered. Repeat the [Android checks](#checking-a-change-for-android) and the original scenario with matched settings. Report the host defect and the device symptom separately until evidence connects them.
 
+For a pure decision, include the product header directly in a `runtime/tests/t_*.c` test or extend [draw_rules.c](../../prepare/tests/vka_replay/draw_rules.c).
+For renderer state, extend a [replay](../../prepare/tests/vka_replay/) and use `run_replay` with whole source files. Include a whole C unit in the fixture when private state matters.
+Use a temporary working directory for disk records and a fresh process for each start, as in [the parts test](../../runtime/tests/test_vka_parts_queue.py). Never extract functions or match source text.
+
 ### Example of a batch ordering test
 
 A shader can write an indirect draw count. A later draw reads the count after a game barrier. Start with 0, have the writer produce 3, then record what the copy reads. Batching across that barrier can capture 0 before the writer runs. Check that the copy sees 3 for both task and mesh writers. A read-only pair should still batch. Also check that a skipped writer does not affect the next draw.
