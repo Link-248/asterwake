@@ -11,7 +11,14 @@ static int draw_layout(draw_ctx *x) {
     // The last draw's shaders' layout (layouts live as long as the device): the layout table's lock and hash a draw
     static vka_shader *lsh[VKA_NSTAGE]; static vka_layout llay; static int lok;
     if (lok && !memcmp(lsh, sh, sizeof lsh)) x->lay = llay;
-    else { lok = 0; if (!vka_layout_of(sh, 0, &x->lay)) DRAW_SKIP("draw skipped: no pipeline layout"); memcpy(lsh, sh, sizeof lsh); llay = x->lay; lok = 1; }
+    else {
+        lok = 0;
+        if (!vka_layout_of(sh, 0, &x->lay)) {
+            if (x->lay.refused) { DRAW_COUNT_SKIP(VKS_REFUSED); g_skip_dev[VKS_SHADER]++; return 0; }
+            DRAW_SKIP("draw skipped: no pipeline layout");
+        }
+        memcpy(lsh, sh, sizeof lsh); llay = x->lay; lok = 1;
+    }
 #if defined(DM_VK_GEOM_TRIAL) && DM_VK_GEOM_TRIAL
     x->gathered_index = (vka_span){0};
     if (di && !x->capture && !x->expand && (di->itype != 0 || V.idx8) &&

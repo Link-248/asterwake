@@ -180,6 +180,11 @@ static void infl_dump(uint64_t addr, uint64_t n, int binding, uint64_t key) {
     for (uint64_t i = 0; i < (n + 3) / 4; i++) o += snprintf(line + o, sizeof line - o, " %08x", w[i]);
     VLOG("%s", line);
 }
+static void dispatch_no_layout(int refused) {
+    enum { skip_dispatch = 1 };
+    if (refused) { COUNT_SKIP(VKS_REFUSED); g_skip_dev[VKS_SHADER]++; return; }
+    SKIP("dispatch skipped: no pipeline layout");
+}
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     enum { skip_dispatch = 1 };
     if (!g_draw_cb || vka_hung() || !draws_on() || !statics()) { COUNT_SKIP(VKS_STATE); return; }
@@ -195,7 +200,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         g_dispatches++;
         return;
     }
-    vka_layout lay; if (!vka_layout_of(sh, 1, &lay)) SKIP("dispatch skipped: no pipeline layout");
+    vka_layout lay; if (!vka_layout_of(sh, 1, &lay)) { dispatch_no_layout(lay.refused); return; }
     if (vka_nan_on()) vka_tex_watch_dispatch(sh[5]->key);
     d->b.dispatch[0] = (uint32_t)dp->x; d->b.dispatch[1] = (uint32_t)dp->y; d->b.dispatch[2] = (uint32_t)dp->z; d->b.nvn2 = (uint32_t)vka_nvn2();
     VkBuffer ib = VK_NULL_HANDLE; VkDeviceSize io = 0;

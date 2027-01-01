@@ -1182,6 +1182,27 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 
 - **Note:** the layout of NVN's driver segments `c0` and `c2` (the handle tables, the storage and uniform buffer tables, the words the host fills) and the binding kinds of the reflection JSON have one definition, `runtime/gpu/dmsh_abi.h`. The host includes it (`nvn_obj.h`). The build reads it through `prepare/shaders/dmsh_abi.py`, which stops on any line it cannot read. Both files are part of the chain version. `prepare/tests/test_dmsh_abi.py` checks that the tables fit together, that the host converts every kind the build may write, that the translator's own copy of the `c2` layout (`Program.cs`) agrees, and that the values do not come back as literals in the host or the build. The entries below cite the offsets.
 
+### A stage runs out of set 0 bindings
+
+- **Symptom:** a draw is missing, or a dispatch leaves no result. An older converter lists the shader in `failed.tsv` with `more than 64 bindings in one stage`.
+- **Cause:** `place` in `prepare/shaders/vk_layout.py` stopped at the end of a stage's range. Continuing into the next range would give two stages the same binding. Vulkan requires a unique number for each binding in the set. The limits on descriptor counts come from the device.
+- **Fix:** `runtime/gpu/dmsh_abi_vk.h` keeps the original numbers through 64 set 0 variables per stage. Set 1 never takes a slot. Each extra variable takes the next number in its stage's row below, in steps of five. The replay can still add 320 to every vertex binding. It leaves 381–384 to mesh emulation in pipelines without a guest vertex shader, 384–388 to transform feedback in other pipelines and 389 to a geometry writer using 255.
+
+| Stage | First 64 | Next bindings |
+|---|---|---|
+| Vertex, compute or mesh | 0–63 | 390, 395, 400, … |
+| Tessellation control or task | 64–127 | 391, 396, 401, … |
+| Tessellation evaluation | 128–191 | 392, 397, 402, … |
+| Geometry | 192–255 | 393, 398, 403, … |
+| Fragment | 256–319 | 394, 399, 404, … |
+| Vertex moved behind fragment | 320–383 | 710, 715, 720, … |
+
+- **Types:** only a stage with overflow changes order. Float textures and images get the first slots, then fixed types, separate samplers and buffers. Extra textures work with their declared types. The two integer-view masks in a saved pipeline have one bit per primary binding. A float texture beyond those 64 cannot be retyped for an integer view and keeps the usual float view of the same size. That conversion can change the bits.
+- **Replay:** `vka_set_layout.h` sorts the complete layout. On Turnip the extra bindings can follow a partner's descriptors, so both shader parts use their joined layout. Ordinary layouts keep the old hash over 384 zero-padded records. A draw or dispatch has room for 512 writes including array elements and host buffers. A set above `maxPushDescriptors` comes from a descriptor pool. A layout with over 256 texel buffers of one type needs a larger pool.
+- **Limits:** on a layout miss `vka_set_limits.h` checks both stage and set limits, including the pool tables and bitmap when needed. It records how many color attachments still fit beside the fragment resources. Pipeline creation checks the active attachments for that pass. A device limit is logged once and counts as a refusal in play and in the compute checkpoints. A driver error still leaves the checkpoint incomplete.
+- **Update:** the change to `vk_layout.py` changes the [converter stamp](../../platform/android/SHADERS.md#failed-shaders-and-a-newer-converter). Prepare keeps verified entries. It tries missing shaders again and pads a vertex shader again when its pixel partner failed. Both library versions and saved pipeline formats stay the same.
+- **Check:** `test_vk_android_abi.py` checks all stage ranges. `test_vka_tess.py` checks the layout hash, independent parts and limits. `test_vk_large_bindings.py` adds missing shaders to a library. With `SWIFTSHADER` naming a software Vulkan driver it checks a 70-binding pixel draw, a 100-binding dispatch and reads from 69 and 257 unsigned texel buffers. With `DMSH_TEST_XLATE` as well it translates synthetic Ampere programs and checks each of their 68 and 98 image writes.
+
 ### Scaled shared memory addresses
 
 - **Symptom:** a compute shader's results in shared memory land in the wrong elements, or only part of its memory is cleared. An exposure histogram came back with its bins at about four times their index, the scene several stops too dark.

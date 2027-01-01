@@ -71,6 +71,40 @@ class Abi(unittest.TestCase):
         v = vk_values()
         self.assertLessEqual(max(v['STAGE_VS'], v['STAGE_TCS'], v['STAGE_TES'], v['STAGE_GS'], v['STAGE_FS']) * v['STAGE_BINDINGS'] + v['STAGE_BINDINGS'], 0x10000)
 
+    def test_large_stages(self):
+        class Module:
+            ins = ()
+            def set_binding(self, i, set_, binding): self.decorated[i] = (set_, binding)
+
+        def layout(st, kinds):
+            m = Module()
+            m.decorated = {}
+            records = [dict(id=i, kind=kind, tbind=i, desc=d, dim=dim, reg=0, flags=0) for i, (kind, d, dim) in enumerate(kinds)]
+            place(st, records[::-1], m)
+            self.assertEqual(m.decorated, {e['id']: (e['set'], e['binding']) for e in records})
+            return [e['binding'] for e in records if not e['set']]
+
+        buf = (abi.KIND_CBUF, VK_UNIFORM_BUFFER, None)
+        pool = (abi.KIND_TEX_POOL, VK_SAMPLED_IMAGE, None)
+        tex = (abi.KIND_TEX, VK_SAMPLED_IMAGE, {'type': None})
+        typed = (abi.KIND_TEX, VK_SAMPLED_IMAGE, {'type': (32, 0)})
+        samp = (abi.KIND_SAMP, VK_SAMPLER, None)
+        # A pool beside 64 variables does not change any of their old binding numbers.
+        self.assertEqual(layout('ps', [buf, pool, samp, typed] + [tex] * 61), list(range(256, 320)))
+        wide = layout('ps', [buf, pool, samp, typed] + [tex] * 67)
+        self.assertEqual(wide[3:67], list(range(256, 320)))
+        self.assertEqual(set(wide[:3] + wide[67:]), set(range(394, 424, 5)))
+        self.assertEqual(layout('cs', [buf] * 100), list(range(64)) + list(range(390, 570, 5)))
+        all_stages = {st: layout(st, [buf] * 512) for st in ('vs', 'hs', 'ds', 'gs', 'ps', 'cs', 'ts', 'ms')}
+        self.assertEqual(all_stages['cs'], all_stages['vs'])
+        self.assertEqual(all_stages['ms'], all_stages['vs'])
+        self.assertEqual(all_stages['ts'], all_stages['hs'])
+        for move in (0, 320):
+            slots = [x + (move if st == 'vs' else 0) for st in ('vs', 'hs', 'ds', 'gs', 'ps') for x in all_stages[st]]
+            self.assertEqual(len(set(slots)), len(slots))
+            self.assertTrue(all(b < 384 or 390 <= b <= 65535 for b in slots))
+        with self.assertRaisesRegex(ValueError, '512'): layout('ps', [buf] * 513)
+
 
 # A vertex shader as the translator writes one: a position in gl_PerVertex, one vec4 output at location 1, FMax of two floats, no GLSL import, an unused Float64 capability
 VS = '''OpCapability Shader

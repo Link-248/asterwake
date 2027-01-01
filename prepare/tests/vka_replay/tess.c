@@ -158,9 +158,10 @@ static void masks(vka_shader **sh, vka_layout *layout) {
 }
 static void destroy(VkDevice d, VkShaderModule m, const VkAllocationCallbacks *a) {}
 #include "part_layout.inc"
+#include "wide_layout.inc"
 void layouts_init(void);
 int main(int argc, char **argv) {
-    if (argc > 1) { layouts_init(); part_layouts(); return 0; }
+    if (argc > 1) { layouts_init(); part_layouts(); wide_layouts(); return 0; }
     dmsh_vk_header hdr = {0};
     memcpy(hdr.abi, "0123456789ab", sizeof hdr.abi);
     vka_shlib lib = {.h = &hdr};

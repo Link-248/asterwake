@@ -191,11 +191,12 @@ The alpha test uses specialization constant `DMSH_VK_SPEC_ALPHA_FUNC`. The refer
 
 ## Descriptor ABI
 
-`runtime/gpu/dmsh_abi_vk.h` holds the numbers; `runtime/gpu/dmsh_abi.h` still defines the driver segments (`c0`, `c2` tables) and what each kind means. Every pipeline has the same layout shape:
+`runtime/gpu/dmsh_abi_vk.h` holds the binding numbers. `runtime/gpu/dmsh_abi.h` defines the driver segments (`c0`, `c2` tables) and what each kind means. A pipeline with overflow bindings can omit sets 1 and 2 when no stage needs them.
 
 | Set | Binding | Holds |
 |---|---|---|
-| 0 | stage × 64 + n | the per-draw resources of each stage: n in the translator's order. Stages numbered as NVN does: vertex 0, tess control 1, tess evaluation 2, geometry 3, fragment 4. A compute pipeline uses range 0 |
+| 0 | stage × 64 + n | the first 64 per-draw bindings. Vertex, compute and mesh use range 0, tessellation control and task 1, tessellation evaluation 2, geometry 3, fragment 4 |
+| 0 | 390 + stage + 5 × (n − 64) | additional bindings of a stage. Only a stage with more than 64 changes the translator's order, keeping textures and images before buffers. See [stage ranges and limits](../../docs/reference/shaders.md#a-stage-runs-out-of-set-0-bindings) |
 | 1 | 0 | `SAMPLED_IMAGE[2^20]`: the NVN texture pool by texture ID. Update-after-bind, partially bound |
 | 1 | 1 | `SAMPLER[4096]`: the NVN sampler pool by sampler ID |
 | 2 | 0 | `STORAGE_BUFFER`, 128 KiB, a set of its own (Qualcomm's driver never wrote it as set 1 binding 3), bound with set 1 when pool reads are reported: the bitmap of the texture IDs shaders read through the texture pool. Not in the library: the replay adds the code that writes it to every module it makes (`vka_spv_poolfb.c vka_spv_pool_fb`; [Textures read only through the pool](../../docs/reference/rendering.md#textures-read-only-through-the-pool-were-never-made-android)). With `DM_VK_TBUF_DIRECT` (on with Turnip) 4 MiB follow at byte 196608 (`VKA_LIST_AT`): for each texture ID that names a buffer texture, where it starts in its image and how long it is. The replay adds the code that reads it (`vka_spv_poollist.c`) |

@@ -152,7 +152,7 @@ def publish(results, REUSED, checkpoint, resuming, written, LIVE, found, release
         print('capabilities: ' + ', '.join(f'{c} {n}' for c, n in caps.most_common()))
         print('extensions: ' + (', '.join(f'{c} {n}' for c, n in exts.most_common()) or 'none'))
         print('binding kinds: ' + ', '.join(f'{k.lower()} {n}' for k, n in kinds.most_common()))
-        print('most set-0 bindings in one shader: ' + ', '.join(f'{s} {n}' for s, n in sorted(mx.items())) + f' (range {VK["STAGE_BINDINGS"]} a stage)')
+        print('most set-0 bindings in one shader: ' + ', '.join(f'{s} {n}' for s, n in sorted(mx.items())) + f' (first {VK["STAGE_BINDINGS"]} in the stage range)')
         print(f'shaders with a binding whose slot was not decoded {S["noreg"]}, with an unrecognized binding kind {S["unk"]}')
         for e, n in (bad_nr + bad_uk).most_common(8): print(f'  {n:5d}  {e}')
         if gaps: print(f'shaders the translator left something out of, they may draw wrongly: {len(set().union(*gaps.values()))}')   # (no [RED]: the app shows the last such line as why a step stopped)

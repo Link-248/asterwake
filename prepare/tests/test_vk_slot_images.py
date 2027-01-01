@@ -41,19 +41,23 @@ def store(dim, register=12): return inst(0x99c, 0, 2, ((32, 8, 4), (64, 8, regis
 def atomic(dim, result=8): return inst(0x394, result, 2, ((32, 8, 4), (64, 8, 12), (61, 3, dim), (81, 3, 7)))
 
 
+def image_program(code):
+    constants = struct.pack('<2I', 0x40, 0)   # c[1]
+    ctl = bytearray(0xd8)
+    struct.pack_into('<II', ctl, 0, dmsh_ampere.CTL_MAGIC, dmsh_ampere.CTL_VERSION)
+    struct.pack_into('<I', ctl, 0x38, len(code))
+    struct.pack_into('<II', ctl, 0x40, len(code), len(code) + len(constants))
+    ctl[0xb1], ctl[0xba] = 2, 0x30   # two uniform slots
+    return bytes(0x38) + code + constants + ctl
+
+
 @unittest.skipUnless(XLATE, 'set DMSH_TEST_XLATE')
 class SlotImages(unittest.TestCase):
     def images(self, body):
         """(kind, uniform slot, byte offset, atomic or not) of the shader's images"""
-        code = ENTRY + body + EXIT
-        constants = struct.pack('<2I', 0x40, 0)   # c[1]
-        ctl = bytearray(0xd8)
-        struct.pack_into('<II', ctl, 0, dmsh_ampere.CTL_MAGIC, dmsh_ampere.CTL_VERSION)
-        struct.pack_into('<I', ctl, 0x38, len(code))
-        struct.pack_into('<II', ctl, 0x40, len(code), len(code) + len(constants))
-        ctl[0xb1], ctl[0xba] = 2, 0x30   # two uniform slots
+        rec = image_program(ENTRY + body + EXIT)
         with tempfile.TemporaryDirectory() as work:
-            job, _ = shader_job.job_for('k', 'cs', bytes(0x38) + code + constants + ctl, work, {})
+            job, _ = shader_job.job_for('k', 'cs', rec, work, {})
             job.update(ssbo_align=64, local=[8, 8, 1], shared=64)
             (Path(work) / 'job.json').write_text(json.dumps([job]))
             run = subprocess.run([XLATE, f'{work}/job.json', work], capture_output=True, text=True)

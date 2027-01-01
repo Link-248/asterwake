@@ -1971,7 +1971,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_compute(int (*limit
                 vka_shader *sh[VKA_NSTAGE] = {0};
                 sh[5] = vka_shader_make(&g_lib, e->key);
                 job->cs = sh[5] && vka_layout_of(sh, 1, &job->layout) ? sh[5] : NULL;
-                job->result = job->cs || (!sh[5] && vka_shader_refused(e->key)) ? 0 : -1;   // (a refused one, named in the log, is left out in play too)
+                job->result = job->cs || job->layout.refused || (!sh[5] && vka_shader_refused(e->key)) ? 0 : -1;   // a permanent shader or layout refusal also applies in play
                 if (!job->cs && !job->result && it->form == FORM_CS) job->why = VKLO_REFUSED;
                 if (job->cs && (vka_pso_prep_skip(key) || vka_pso_prep_skip(e->key) || vka_pso_crash_skip(job->cs))) { job->cs = NULL; job->why = VKLO_CRASHED; }
                 uint64_t buf; if (job->cs && it->form == FORM_INT && !vka_shader_int_uses(job->cs, &job->umask, &buf)) job->cs = NULL;

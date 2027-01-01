@@ -259,6 +259,10 @@ VkImageView placeholder(uint8_t dim, int storage);
 extern uint64_t g_prof_last, g_prof_t[9], g_prof_s[6], g_prof_n, g_prof_tot;
 static inline uint64_t cntvct(void) { uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
 // ---------- Set 0 from the walk ----------
+// The walk has the final set-0 binding, including the vertex move and the overflow slots.
+static inline __attribute__((always_inline)) void vka_descriptor_write(VkWriteDescriptorSet *w, unsigned binding, unsigned elem, unsigned desc) {
+    *w = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = binding, .dstArrayElement = elem, .descriptorCount = 1, .descriptorType = (VkDescriptorType)desc};
+}
 typedef struct { VkWriteDescriptorSet w[512]; VkDescriptorBufferInfo bi[512]; VkDescriptorImageInfo ii[512]; VkBufferView bv[512]; uint64_t ad[512]; uint8_t dim[512]; uint32_t n; } writes_t;   // ad: a guest buffer's address (0 = other); dim: the shape the shader declares (set_no_nulls)
 extern writes_t g_w;
 extern unsigned g_pending_count;
@@ -285,6 +289,8 @@ __attribute__((cold, noinline)) int cs_meta_writer(const vka_dstate *d, int st, 
 extern __typeof__(&stage_write_plain) stage_writes;
 static inline void stage_writer_init(void) { stage_writes = vka_samp_filter ? stage_write_filtered : stage_write_plain; }
 extern struct wk_state { int n[VKA_NSTAGE], pool[VKA_NSTAGE]; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][512]; } g_wk;
+_Static_assert(DMSH_VK_MAX_DESCRIPTORS == sizeof g_w.w / sizeof g_w.w[0] &&
+               DMSH_VK_MAX_DESCRIPTORS == sizeof g_wk.r[0] / sizeof g_wk.r[0][0], "layout, walk and descriptor writes must have the same capacity");
 int vka_walk_stage(const vka_bstate *, int, const dmsh_vk_entry *, const dmsh_vk_bind *, uint32_t, uint64_t, vka_read_fn, void *,
                    vka_res *, int, int *, char *, size_t, uint64_t, int);
 int draw_walk(const vka_dstate *d, int st, const dmsh_vk_entry *e, const dmsh_vk_bind *b, uint32_t align, uint64_t dev_align, vka_read_fn rd, void *ctx, vka_res *out, int max, int *pool, char *why, size_t whyn);

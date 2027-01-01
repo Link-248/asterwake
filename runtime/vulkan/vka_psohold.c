@@ -235,7 +235,7 @@ static int hc_one(unsigned i) {   // HC_*, -1 failed or deferred, -2 the hold st
     if (!hold_live()) return -2;
     uint64_t key = g_hc_keys[i];
     if (!g_hc_private && !(sh[5] = vka_shader_by_key(key))) return vka_shader_refused(key) ? HC_SKIPPED : -1;   // (as the import counts it)
-    if (!g_hc_private && !vka_layout_of(sh, 1, &lay)) return -1;
+    if (!g_hc_private && !vka_layout_of(sh, 1, &lay)) return lay.refused ? HC_SKIPPED : -1;
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(key)) return 0;
     g_gate_cs = 1;
     // Large first-time Turnip builds can consume the remaining mappings between

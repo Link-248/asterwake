@@ -134,18 +134,35 @@ def dim_byte(d):
     return v
 
 
+def _spill_order(e):
+    # Only the first 64 bindings have bits in the saved integer-view masks. Keep float textures
+    # and images there first, then those with a fixed type. A separate sampler has no image type.
+    if e['desc'] in (VK_UNIFORM_BUFFER, VK_STORAGE_BUFFER): return 3
+    if e['desc'] == VK_SAMPLER: return 2
+    d = e.get('dim') or {}
+    return int(bool(d.get('type') or d.get('depth')))
+
+
 def place(stage, binds, m):
     """Set and binding of each record in the Vulkan ABI, written into the module"""
-    base = BIND_RANGE[stage] * VK['STAGE_BINDINGS']; n = 0
+    width = VK['STAGE_BINDINGS']
+    base = BIND_RANGE[stage] * width
+    ordered = sorted(binds, key=lambda e: e['tbind'])
+    pools = (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL)
+    if len(ordered) > width and sum(e['kind'] not in pools for e in ordered) > width:
+        ordered.sort(key=_spill_order)
+    n = 0
     images = {}
-    for e in sorted(binds, key=lambda e: e['tbind']):
-        if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL):
+    for e in ordered:
+        if e['kind'] in pools:
             e['set'] = VK['SET_POOL']
             e['binding'] = VK['POOL_TEX_BINDING'] if e['kind'] == abi.KIND_TEX_POOL else VK['POOL_SAMP_BINDING']
             e['count'] = VK['POOL_TEX_COUNT'] if e['kind'] == abi.KIND_TEX_POOL else VK['POOL_SAMP_COUNT']
         else:
-            if n >= VK['STAGE_BINDINGS']: raise ValueError(f'more than {VK["STAGE_BINDINGS"]} bindings in one stage')
-            e['set'], e['binding'] = VK['SET_DRAW'], base + n; n += 1
+            if n == VK['MAX_DESCRIPTORS']: raise ValueError(f'more than {n} set-0 bindings in one stage')
+            e['set'] = VK['SET_DRAW']
+            e['binding'] = base + n if n < width else VK['OVERFLOW_BASE'] + BIND_RANGE[stage] + (n - width) * VK['OVERFLOW_STEP']
+            n += 1
         m.set_binding(e['id'], e['set'], e['binding'])
         if e['kind'] in SLOT_KINDS and e.get('reg') is None: e['flags'] |= VK['BF_NOSLOT']
         if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO): images[e['id']] = e

@@ -21,7 +21,7 @@ class Hold(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             for mode in ('50', '900', 'forced', 'list', 'all', 'filtered', 'fail', 'mergefail',
                          'savefail', 'stop_save', 'stop', 'floor', 'resume', 'reuse', 'lowmem',
-                         'interrupted', 'upgrade'):
+                         'interrupted', 'upgrade', 'limit'):
                 with self.subTest(mode=mode):
                     args = [] if mode in ('50', '900', 'forced') else [mode + '.progress']
                     run_replay('hold', mode, *args, cwd=td, sources=shader_sources)

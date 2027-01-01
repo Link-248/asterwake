@@ -444,7 +444,7 @@ int hc_build(unsigned i) {
             h->fn.vkDestroyShaderModule(h->dev, mod, NULL);
         }
         h->fn.vkDestroyPipelineLayout(h->dev, lay.layout, NULL);
-    }
+    } else if (lay.refused) made = HC_SKIPPED;
     if (lay.set0) h->fn.vkDestroyDescriptorSetLayout(h->dev, lay.set0, NULL);
     if (made == HC_MADE) h->stamp[i] = (vka_pck_ent){cs->key, vka_shader_content(cs->key)};
     free(cs);

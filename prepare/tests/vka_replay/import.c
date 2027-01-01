@@ -87,6 +87,7 @@ void vka_pso_prep_end(const uint64_t *keys, int n) {
 }
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int cs, vka_layout *out) {
     assert(!active);
+    if (scenario == REJECTED && sh[5]->key == 102) { out->refused = 1; return 0; }
     out->layout = (VkPipelineLayout)sh[5]->key;
     return 1;
 }
@@ -130,7 +131,7 @@ int vka_prepare_mesh_pipeline(uint64_t key, int form) {
 int vka_pso_checkpoint(void) {
     assert(!active);
     saved = 0;
-    for (int k = 1; k <= 109 && (seen[k] || k == 22 || (scenario == REJECTED && k == 15)); k++) saved++;
+    for (int k = 1; k <= 109 && (seen[k] || k == 22 || (scenario == REJECTED && (k == 15 || k == 102))); k++) saved++;
     if (saved == 109 && second[30] && second[31]) saved = 112;
     if (write_error == ENOSPC) { errno = ENOSPC; vka_cache_io(-1); return 1; }   // delayed error closing a published snapshot
     return !write_error;
@@ -184,8 +185,9 @@ int main(int argc, char **argv) {
     if (write_error) assert(rc == (write_error == ENOSPC ? -ENOSPC : -3) && cursor == 11 && saved == 100);
     else if (fail) assert(rc == -2 && cursor == 100);
     else if (scenario == REJECTED) {
-        assert(rc == 0 && cursor == 109 && skipped == 5 && seen[39] && seen[40] && seen[41] && !seen[15] && seen[16]);
-        left_out(argv[1], "000000000000000f -1 r\n0000000000000016 -1 c\n0000000000000027 -1 d\n0000000000000028 -1 d\n");   // and 1 of the 5 not needed: a mesh shader without that form
+        assert(rc == 0 && cursor == 109 && skipped == 6 && seen[39] && seen[40] && seen[41] && !seen[15] && seen[16]);
+        left_out(argv[1], "000000000000000f -1 r\n0000000000000016 -1 c\n0000000000000027 -1 d\n0000000000000028 -1 d\n0000000000000066 -1 r\n");   // and 1 of the 6 not needed: a mesh shader without that form
+        assert(!seen[102] && seen[103]);
         int before = samples;
         assert(nxhost_vk_prepare_compute(limit, NULL) == 0 && samples == before);
     }

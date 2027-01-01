@@ -361,14 +361,20 @@ int statics(void) {
 }
 
 // ---------- Descriptor sets that do not fit a push (per submission slot) ----------
-enum { NSLOT = VKA_NSLOT, MAXPOOLS = 64 };
+enum { NSLOT = VKA_NSLOT, MAXPOOLS = 64, POOL_CAP = NSLOT * MAXPOOLS };
 static VkDescriptorPool g_dp[NSLOT][MAXPOOLS];
 static int g_ndp[NSLOT];   // the pools a submission took, the last one in use
-static uint64_t g_dp_freev[NSLOT * MAXPOOLS];
-static vksh_list g_dp_free = {.v = g_dp_freev, .cap = NSLOT * MAXPOOLS};   // those of finished submissions (vka_share.h)
+// A set with more than 256 texel buffers cannot fit even an empty ordinary pool. Only when
+// taking another pool, choose one large enough for the pending writes. Reuse like sizes.
+static uint8_t g_dp_large[NSLOT][MAXPOOLS];
+static uint64_t g_dp_freev[2][POOL_CAP];
+static vksh_list g_dp_free[2] = {{.v = g_dp_freev[0], .cap = POOL_CAP}, {.v = g_dp_freev[1], .cap = POOL_CAP}};
 _Static_assert(sizeof(VkDescriptorPool) == sizeof(uint64_t), "vka_share.h keeps handles as 64 bits");
 void vka_draw_slot_done(unsigned slot) {   // recording thread; the GPU is done with the slot's submission
-    for (int i = 0; i < g_ndp[slot]; i++) { vk.vkResetDescriptorPool(V.dev, g_dp[slot][i], 0); vksh_give(&g_dp_free, (uint64_t)g_dp[slot][i]); }   // (as many places as pools there can be)
+    for (int i = 0; i < g_ndp[slot]; i++) {
+        vk.vkResetDescriptorPool(V.dev, g_dp[slot][i], 0);
+        vksh_give(&g_dp_free[g_dp_large[slot][i]], (uint64_t)g_dp[slot][i]);
+    }
     g_ndp[slot] = 0;
 }
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
@@ -388,7 +394,10 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     }
     g_vin_skip = VKA_ENV("DM_VK_VIN_SKIP", 1);
     g_vattr_clear = VKA_ENV("DM_VK_VATTR_CLEAR", 1);
-    { uint64_t p = vksh_surplus(&g_dp_free, now_ns()); if (p && vk.vkDestroyDescriptorPool) vk.vkDestroyDescriptorPool(V.dev, (VkDescriptorPool)p, NULL); }
+    for (unsigned i = 0; i < 2; i++) if (g_dp_free[i].n) {
+        uint64_t p = vksh_surplus(&g_dp_free[i], now_ns());
+        if (p && vk.vkDestroyDescriptorPool) vk.vkDestroyDescriptorPool(V.dev, (VkDescriptorPool)p, NULL);
+    }
     vka_pso_save(0);
     static int ph;
     if (!ph && statics()) {   // the placeholders are made here, outside any pass (their first use records a clear): for a device without null descriptors, and for sets (set_no_nulls)
@@ -396,18 +405,26 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
         for (size_t i = 0; i < sizeof dims; i++) for (int c = 0; c < 3; c++) { VkImageView v = placeholder(dims[i] | (c == 1 ? DMSH_VK_DIM_SINT : c == 2 ? DMSH_VK_DIM_UINT : 0), 0); if (!i) vka_pool_zero[c] = v; }
     }
 }
+// Keep the pool sizes and their stack frame off the path that allocates from the current pool.
+static __attribute__((noinline)) int new_descriptor_pool(int i) {
+    if (i == MAXPOOLS) { VRED_ONCE("descriptor pools exhausted in one submission"); return 0; }
+    int large = g_w.n > VKA_POOL_TEXELS && atomic_load_explicit(&V.pool.large_texels, memory_order_relaxed);
+    uint32_t texels = large ? DMSH_VK_MAX_DESCRIPTORS : VKA_POOL_TEXELS;
+    VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8192}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8192},
+                                 {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024},
+                                 {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, texels}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, texels}};
+    VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1024, .poolSizeCount = sizeof ps / sizeof *ps, .pPoolSizes = ps};
+    if (!(g_dp[g_slot][i] = (VkDescriptorPool)vksh_take(&g_dp_free[large])) && vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dp[g_slot][i])) { VRED_ONCE("descriptor pool not made"); return 0; }
+    g_dp_large[g_slot][i] = large;
+    g_ndp[g_slot]++;
+    return 1;
+}
 VkDescriptorSet vka_set_alloc(VkDescriptorSetLayout l) {
     for (int next = 0;;) {
         int i = g_ndp[g_slot] - 1;
         if (i < 0 || next) {
             next = 0; i++;
-            if (i == MAXPOOLS) { VRED_ONCE("descriptor pools exhausted in one submission"); return VK_NULL_HANDLE; }
-            VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8192}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8192},
-                                         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024},
-                                         {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 256}};
-            VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1024, .poolSizeCount = sizeof ps / sizeof *ps, .pPoolSizes = ps};
-            if (!(g_dp[g_slot][i] = (VkDescriptorPool)vksh_take(&g_dp_free)) && vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dp[g_slot][i])) { VRED_ONCE("descriptor pool not made"); return VK_NULL_HANDLE; }
-            g_ndp[g_slot]++;
+            if (!new_descriptor_pool(i)) return VK_NULL_HANDLE;
         }
         VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_dp[g_slot][i], .descriptorSetCount = 1, .pSetLayouts = &l};
         VkDescriptorSet s; VkResult r = vk.vkAllocateDescriptorSets(V.dev, &ai, &s);

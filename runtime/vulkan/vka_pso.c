@@ -31,9 +31,8 @@ static VkShaderStageFlags stage_bit(int vks) {
                                             VK_SHADER_STAGE_GEOMETRY_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_COMPUTE_BIT, VK_SHADER_STAGE_TASK_BIT_EXT, VK_SHADER_STAGE_MESH_BIT_EXT};
     return vks >= 0 && vks < 8 ? b[vks] : 0;
 }
-enum { MAXB = 6 * DMSH_VK_STAGE_BINDINGS };   // (task and mesh shaders take the tess control and vertex ranges: dmsh_abi_vk.h)
-typedef struct { uint32_t n, pc; struct { uint16_t binding; uint8_t desc, pad; uint16_t count; uint16_t stages; } b[MAXB]; } lkey;   // pc: the push constant's stages (a task / mesh shader's compute form, vka_memu.c)
-static kmap g_layouts = {.klen = sizeof(lkey)};
+#include "vka_set_layout.h"
+#include "vka_set_limits.h"
 uint64_t g_nlayouts;
 kmap g_lshort = {.klen = sizeof(skey)};
 static int layout_pad(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out);   // pad: the pixel shader's bindings start there, whoever its partner is (0: as these stages need)
@@ -70,78 +69,47 @@ static uint32_t binding_units(const vka_shader *s) {
 }
 static uint32_t pad_units(const vka_shader *vs) { return vka_pad_start(binding_units(vs)); }   // where the pixel shader's bindings start behind vs alone
 // Which start (pad_units / VKA_PAD_UNITS) vs can stand for in the pixel shaders' parts: 0 = none, as its pipelines keep the pair's layout (vs_units) or it is left out of the preparation
-uint32_t pad_start_of(const vka_shader *vs) { return vs && vs->chash && !vka_tf_shader(vs) && !vka_pso_prep_skip(vs->key) ? pad_units(vs) / VKA_PAD_UNITS : 0; }
+uint32_t pad_start_of(const vka_shader *vs) { return vs && vs->chash && !stage_overflow(vs) && !vka_tf_shader(vs) && !vka_pso_prep_skip(vs->key) ? pad_units(vs) / VKA_PAD_UNITS : 0; }
 uint32_t vs_units(vka_shader *const sh[VKA_NSTAGE]) {   // the start in the layout of these stages, 0 = no padding
-    if (!vka_free_parts || !sh[0] || !sh[1] || vka_tf_shader(sh[0])) return 0;
+    if (!vka_free_parts || !sh[0] || !sh[1] || vka_tf_shader(sh[0]) || stage_overflow(sh[0]) || stage_overflow(sh[1])) return 0;
     uint32_t n = binding_units(sh[0]);
     for (int i = 2; i < VKA_NSTAGE; i++) if (sh[i]) {   // geometry and tessellation: their bindings lie before the pixel shader's too, so its part fits behind them as well
-        if (i > 4 || vka_tf_shader(sh[i]) || sh[i]->gs_fx > 0) return 0;   // (gs_fx: either the claim or the shader occupies the padding slot)
+        if (i > 4 || vka_tf_shader(sh[i]) || sh[i]->gs_fx > 0 || stage_overflow(sh[i])) return 0;   // (gs_fx: either the claim or the shader occupies the padding slot)
         for (unsigned j = 0; j < sh[i]->e->bind_count; j++) if (sh[i]->b[j].binding == VKA_PAD_BINDING) return 0;   // (its place is taken)
         n += binding_units(sh[i]);
     }
     return vka_pad_start(n);
 }
 int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out, int keep_fail, const hc_device *target) {
-    lkey k; memset(&k, 0, sizeof k);
+    lkey k = {0};
     uint32_t ndesc = 0;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        const vka_shader *s = sh[st];
-        if (!s || (st == 5) != (compute != 0)) continue;
-        for (unsigned i = 0; i < s->e->bind_count; i++) {
-            const dmsh_vk_bind *b = &s->b[i];
-            if (b->set != DMSH_VK_SET_DRAW || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL) continue;
-            if (k.n == MAXB) { VRED_ONCE("more than %d set-0 bindings in one pipeline", MAXB); return 0; }
-            k.b[k.n].binding = b->binding; k.b[k.n].desc = b->desc; k.b[k.n].count = b->count ? b->count : 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage);
-            ndesc += k.b[k.n].count; k.n++;
-        }
-        if (vka_tf_shader(s)) {
-            uint32_t mask = vka_tf_bindings(s);
-            if (k.n + __builtin_popcount(mask) > MAXB) return 0;
-            for (unsigned i = 0; i < 5; i++) if (mask & (1u << i)) {
-                k.b[k.n++] = (typeof(k.b[0])){.binding = TF_JOB_BINDING + i, .desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                              .count = 1, .stages = (uint16_t)stage_bit(s->e->stage)};
-                ndesc++;
-            }
-        }
-        if (s->memu && k.n + (s->memu == 3 ? 4 : 3) <= MAXB) {   // a task / mesh shader drawn through compute (vka_memu.c): the arena, and for its compute form the control words, the records and the push constant
-            int cf = s->memu == 1 || s->memu == 3;   // (3: a task shader's, which also binds the occlusion test's buffer)
-            if (cf) { k.b[k.n].binding = VKA_MEMU_CTL_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++; }
-            k.b[k.n].binding = VKA_MEMU_ARENA_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++;
-            if (cf) { k.b[k.n].binding = VKA_MEMU_REC_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++;
-                      k.pc |= (uint32_t)stage_bit(s->e->stage); }
-            if (s->memu == 3) { k.b[k.n].binding = VKA_MEMU_OCC_BINDING; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++; }
-        }
-        if (s->gs_fx > 0 && k.n < MAXB) {   // the claim words of a geometry shader that writes memory (vka_spv_gs_claim)
-            k.b[k.n].binding = s->gs_binding; k.b[k.n].desc = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; k.b[k.n].count = 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage); ndesc++; k.n++;
-        }
-    }
-    if (!compute && sh[4] && !sh[3]) {
-        if (k.pc || sh[7]) return 0;
-        k.pc = VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
-    }
-    if (!compute) {   // (not counted as descriptors: none is written, and Turnip takes push sets of any size)
-        uint32_t used = 0, start = pad ? pad : vs_units(sh);
-        for (uint32_t i = 0; i < k.n; i++) if (k.b[i].binding < VKA_PAD_BINDING) used += vka_pad_size(k.b[i].desc, V.ssbo_units) * k.b[i].count;
-        if (start > used) {
-            if (k.n == MAXB) return 0;
-            k.b[k.n++] = (typeof(k.b[0])){.binding = VKA_PAD_BINDING, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .count = (uint16_t)(start - used), .stages = VK_SHADER_STAGE_FRAGMENT_BIT};
-        }
-    }
-    // Sorted by binding, so the same set of records gives the same key whatever the order of stages
-    for (uint32_t i = 1; i < k.n; i++) for (uint32_t j = i; j > 0 && k.b[j - 1].binding > k.b[j].binding; j--) { typeof(k.b[0]) t = k.b[j]; k.b[j] = k.b[j - 1]; k.b[j - 1] = t; }
+    int made = layout_key(&k, sh, compute, pad, &ndesc);
+    if (made <= 0) { *out = (vka_layout){.refused = made < 0}; return 0; }
+    int large = k.n && k.b[k.n - 1].binding >= DMSH_VK_OVERFLOW_BASE;
+    kmap *map = large || k.n > 6 * DMSH_VK_STAGE_BINDINGS ? &g_large_layouts : &g_layouts;
     VkDevice dev = target ? target->dev : V.dev;
     const vka_fns *fn = target ? &target->fn : &vk;
     vka_layout *L = out;
     uint64_t h = 0;
     if (!target) {
-        h = fnv(&k, sizeof k, 1469598103934665603ull);
+        h = fnv(&k, map->klen, 1469598103934665603ull);
         pthread_mutex_lock(&g_mu);
-        L = km_get(&g_layouts, &k, h);
+        L = km_get(map, &k, h);
         if (L) { *out = *L; pthread_mutex_unlock(&g_mu); return out->layout != VK_NULL_HANDLE; }
         L = calloc(1, sizeof *L);
         if (!L) { pthread_mutex_unlock(&g_mu); return 0; }
     }
-    L->ndesc = ndesc; L->push = V.push_desc && ndesc <= V.max_push; L->id = h;
+    VkDescriptorSetLayout sets[3] = {0};
+    if (!k.set0_only) {
+        sets[1] = target ? target->pool : vka_bindless_layout();
+        sets[2] = target ? target->bitmap : vka_pfb_layout();
+    }
+    *L = (vka_layout){.ndesc = ndesc, .push = V.push_desc && ndesc <= V.max_push, .id = h};
+    if (large && !layout_fits(sh, compute, &k, L, sets[1] != VK_NULL_HANDLE, sets[1] && sets[2])) {
+        *L = (vka_layout){.refused = 1};   // a device limit holds for every use, including import and prewarming
+        if (!target) { km_put(map, &k, h, L); *out = *L; pthread_mutex_unlock(&g_mu); }
+        return 0;
+    }
     VkDescriptorSetLayoutBinding *lb = calloc(k.n ? k.n : 1, sizeof *lb);
     if (!lb) {
         if (!target) { free(L); pthread_mutex_unlock(&g_mu); }
@@ -154,7 +122,7 @@ int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka
     if (r) L->set0 = VK_NULL_HANDLE;
     if (!r) {
         // set 1 the pool (bindless tables), set 2 the pool reads' bitmap when they are reported (vka_tex.c "Texture pool reads")
-        VkDescriptorSetLayout sets[3] = {L->set0, target ? target->pool : vka_bindless_layout(), target ? target->bitmap : vka_pfb_layout()};
+        sets[0] = L->set0;
         VkPushConstantRange pr = {(VkShaderStageFlags)k.pc, 0, k.pc == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT ? 24 : VKA_MEMU_PUSH_BYTES};
         VkPipelineLayoutCreateInfo pi = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = !sets[1] ? 1 : sets[2] ? 3 : 2, .pSetLayouts = sets, .pushConstantRangeCount = k.pc ? 1 : 0, .pPushConstantRanges = &pr};
         r = fn->vkCreatePipelineLayout(dev, &pi, NULL, &L->layout);
@@ -162,7 +130,7 @@ int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("pipeline layout of %u bindings (%u descriptors): %d", k.n, ndesc, r); L->layout = VK_NULL_HANDLE; }
     if (target) return !r;
     if (r && !keep_fail) { if (L->set0) vk.vkDestroyDescriptorSetLayout(V.dev, L->set0, NULL); free(L); pthread_mutex_unlock(&g_mu); return 0; }
-    km_put(&g_layouts, &k, h, L); g_nlayouts++;
+    km_put(map, &k, h, L); g_nlayouts++;
     *out = *L;
     pthread_mutex_unlock(&g_mu);
     return out->layout != VK_NULL_HANDLE;
@@ -246,6 +214,8 @@ int pre_layout_on(void) {
 // a new store of parts they come first: the vertex shaders' bindings lie behind them (vka_vs_base). DM_VK_PIXEL_FIRST=0 / 1 (restart) says which; unset, a store that holds
 // parts keeps the order it was made in (vka_psoparts.c vka_parts_options), so no prepared game is prepared again for this. The codes differ in descriptor numbers alone
 vka_layout part_layout_of(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, int fs) {
+    // Overflow bindings sort behind the partner's primary range. Parts need the joined offsets.
+    if (stage_overflow(sh[0]) || stage_overflow(sh[1])) return *lay;
     if (sh[4] && !sh[3]) return *lay;   // both libraries keep the generated control stage's 24-byte push range
     const uint32_t start = vs_units(sh);   // (0: no fixed place)
     for (int i = 2; i < VKA_NSTAGE; i++) if (sh[i] && !(fs && start)) return *lay;   // (with more stages than two only the pixel shader's part has a layout of its own)
@@ -262,10 +232,10 @@ _Thread_local const void *t_known;
 // for keys and interfaces, but fetch modules only for the requested parts (1 pre, 2 fragment).
 int pstate_fill_parts(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, unsigned parts) {
     memset(P, 0, sizeof *P);
+    if ((parts & 2) && !colors_fit(sh[1], lay, k)) return 0;
     memcpy(P->sh, sh, sizeof P->sh); P->lay_id = lay->id; P->pre_lay = part_layout_of(sh, lay, 0); P->fs_lay = part_layout_of(sh, lay, 1);
     vka_shader_pin(P->sh, VKA_NSTAGE); P->pinned = 1;
-    // Stages: vertex, tess control, tess evaluation, geometry, fragment; the GL depth constant on the last of the first four. A mesh pipeline (NVN2 task and mesh programs,
-    // nvnCommandBufferDrawMeshTasks): task (optional), mesh, fragment, the GL depth constant on the mesh stage; it has no vertex input or input assembly state
+    // Vertex, tess control, tess evaluation, geometry, fragment, or optional task, mesh, fragment. GL depth goes on the last pre-raster stage.
     static const int ovtx[5] = {0, 3, 4, 2, 1}, omesh[5] = {6, 7, 1, -1, -1};
     const int mesh = sh[7] != NULL, *order = mesh ? omesh : ovtx, nord = mesh ? 3 : 5;
     int last_pre = -1;

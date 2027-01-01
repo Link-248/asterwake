@@ -31,8 +31,13 @@
 #define DMSH_VK_SET_DRAW 0
 #define DMSH_VK_SET_POOL 1
 #define DMSH_VK_SETS 2
-// Set 0: stage s's resources have bindings s * DMSH_VK_STAGE_BINDINGS + n, n in the translator's order. Stages are numbered as NVN does: compute pipelines use stage 0's range
+// Set 0: the first 64 bindings of stage s are s * 64 + n. Stages are numbered as NVN does: compute pipelines use stage 0's range.
+// The replay may move vertex bindings by 320. Leave 381..389 for host uses. From 390 each stage has every fifth binding
+// (390 + s + 5 * (n - 64)), so adding 320 to all the vertex bindings still leaves them in their own slots.
 #define DMSH_VK_STAGE_BINDINGS 64
+#define DMSH_VK_OVERFLOW_BASE 390
+#define DMSH_VK_OVERFLOW_STEP 5
+#define DMSH_VK_MAX_DESCRIPTORS 512     // per draw or dispatch, counting array elements and host writes
 #define DMSH_VK_STAGE_VS 0
 #define DMSH_VK_STAGE_TCS 1              // NVN tess control (hull)
 #define DMSH_VK_STAGE_TES 2              // NVN tess evaluation (domain)

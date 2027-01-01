@@ -27,7 +27,11 @@ static void VKAPI_CALL end_cache(VkDevice d, VkPipelineCache c, const VkAllocati
 static void VKAPI_CALL end_pipe(VkDevice d, VkPipeline p, const VkAllocationCallbacks *a) { (void)d; (void)p; (void)a; }
 static void VKAPI_CALL end_mod(VkDevice d, VkShaderModule p, const VkAllocationCallbacks *a) { (void)d; (void)p; (void)a; }
 static void VKAPI_CALL end_layout(VkDevice d, VkPipelineLayout p, const VkAllocationCallbacks *a) { (void)d; (void)p; (void)a; }
-int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out, int keep, const hc_device *h) { (void)sh; (void)compute; (void)pad; (void)out; (void)keep; (void)h; return 1; }
+static int layout_error;
+int layout_make(vka_shader *const sh[VKA_NSTAGE], int compute, uint32_t pad, vka_layout *out, int keep, const hc_device *h) {
+    out->refused = layout_error == 1;
+    return !layout_error;
+}
 
 static VkResult create(VkDevice dev, VkPipelineCache cache, uint32_t count, const VkComputePipelineCreateInfo *ci,
                        const VkAllocationCallbacks *a, VkPipeline *out) {
@@ -59,5 +63,7 @@ int main(void) {
     honours = 1; hc_saved(&g_hc); assert(g_hc.saved && dropped == 1);
     assert(hc_build(0) == HC_PRESENT && !compiled && !st[0].hash);
     assert(hc_build(1) == HC_MADE && compiled == 1 && st[1].key == 8);
+    layout_error = 1; assert(hc_build(0) == HC_SKIPPED && compiled == 1);
+    layout_error = 2; assert(hc_build(0) == -1 && compiled == 1);
     return 0;
 }

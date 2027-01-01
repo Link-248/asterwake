@@ -246,10 +246,9 @@ runtime/vulkan/vka_present.c fsr_copy 76
 runtime/vulkan/vka_present.c ovl_draw 70
 runtime/vulkan/vka_present.c present_one 213
 runtime/vulkan/vka_present.c swap_create 67
-runtime/vulkan/vka_pso.c 984
+runtime/vulkan/vka_pso.c 954
 runtime/vulkan/vka_pso.c gfx_build 64
 runtime/vulkan/vka_pso.c gfx_obtain 75
-runtime/vulkan/vka_pso.c layout_make 86
 runtime/vulkan/vka_pso.c pstate_fill_parts 182
 runtime/vulkan/vka_psocache.c pc_open_once 90
 runtime/vulkan/vka_psocache.c save_now 76

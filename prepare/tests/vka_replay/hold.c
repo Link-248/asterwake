@@ -69,7 +69,9 @@ static pid_t reniced;
 #define prep_low_memory(mb) (g_prep_low = (mb) < g_prep_floor || (floor_stop && built))
 #define vka_shader_refused(k) 0
 #define vka_is_ndve_key(k) ((k) == 4)
-#define vka_layout_of(...) 1
+static int limited;
+#undef vka_layout_of
+#define vka_layout_of(sh,cs,out) (limited && (sh)[5]->key == 3 ? ((out)->refused = 1, 0) : 1)
 #define vka_pso_save(...) ((void)0)
 #define pc_open() ((void)0)
 static vka_shader shaders[8];
@@ -269,6 +271,7 @@ int main(int argc, char **argv) {
     }
     use_private = !checkpoint_ok || stop_save || mergefail || floor_stop || reuse || resumed || !strcmp(mode, "filtered") || !strcmp(mode, "stop");
     if (!strcmp(mode, "fail")) fail_key = 6;
+    limited = !strcmp(mode, "limit");
     if (!strcmp(mode, "stop")) stop_key = 3;
     g_prep_t0 = now_ns(); g_prep = g_prep_decided = 1;
     g_pw_load_n = 1; g_pw_target = strcmp(mode, "filtered") != 0;   // RAM saver can defer every recipe
@@ -279,6 +282,7 @@ int main(int argc, char **argv) {
     printf("%s: %d built, %u of %u checked\n", mode, built, atomic_load(&g_hc_checked), atomic_load(&g_hc_total));
     assert(atomic_load(&g_hc_total) == atomic_load(&g_hc_checked) && atomic_load(&g_hc_total) <= remaining && g_gate.busy == 0 && !atomic_load(&g_hold_busy));
     if (!strcmp(mode, "all") || !strcmp(mode, "filtered")) assert(built == 3 && has("1 1234567890abcdef 4 4 1\n") && atomic_load(&g_prep));   // NDVE skipped, the rest made
+    else if (limited) assert(built == 2 && has("1 1234567890abcdef 4 4 2\n"));
     else if (upgrade) assert(built == 1 && has("1 1234567890abcdef 4 4 1\nlanes32\n"));
     else if (low_mem) assert(!built && !has("1 1234567890abcdef 4 4 1\n"));
     else if (interrupted) assert(built == 2 && has("1 1234567890abcdef 1 4 0\n"));   // success beyond the hole does not count

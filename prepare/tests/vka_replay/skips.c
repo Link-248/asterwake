@@ -21,7 +21,8 @@ static vka_shader shader;
 #define vka_rp_end() ((void)0)
 #define vka_is_ndve_key(k) 0
 #define vka_nan_on() 0
-#define vka_layout_of(...) 1
+static int limited;
+#define vka_layout_of(sh,cs,lay) (limited ? ((lay)->refused = 1, 0) : 1)
 #define single_indirect(...) 0
 #define vka_nvn2() 0
 #define spill_bytes(cs) 0
@@ -48,4 +49,7 @@ int main(void) {
     cap_skips(127);
     assert(vka_draw_skip_counts(&g_reasons[129 % NREC]) == 6);
     cap_skips(128);  // No new skips after wrapping the history ring.
+    limited = 1;
+    compute(0);
+    assert(g_skipped == 7 && g_skip_dev[VKS_SHADER] == 2);
 }

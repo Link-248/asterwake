@@ -11,6 +11,7 @@
 #include "gpu/nvn_obj.h"
 #include "base/dm.h"
 #include "vka_fmtlist.h"
+#include "vka_pools.h"
 #include "vka_soft.h"
 
 #define VLOG(...) LOG("[vk] " __VA_ARGS__)
@@ -180,6 +181,7 @@ typedef struct {
     uint64_t tl_queued;                             // the highest timeline value (tick) a vkQueueSubmit so far signals (under qmu): what a later submission on the queue may wait for
     int tl_host;                                    // the GPU signals no timeline: submissions get fences and the host signals their values (vka_dev.c "Host-signalled timelines")
     int cube_views, image_cube_array;   // sampled single-cube views (DM_VK_CUBE_VIEWS, default 1) and the enabled Vulkan feature
+    vka_pool_limits pool;
 } vka_dev;
 extern vka_dev V;
 
@@ -595,26 +597,10 @@ void vka_tex_diag_frame(void);
 void vka_tex_kind_log(void);                          // log lines: the live images by content and by why the cache keeps them, and the largest (the ctl stats)
 int vka_rp_is_open(void);                            // a render pass is open in the replay's command buffer (vka_draw.c)
 void vka_tex_writeback(VkCommandBuffer cb, uint64_t fence);   // mtl_sub_commit, after the last pass
-// Texture pool reads (vka_tex.c, DM_VK_POOL_FB): the texture IDs shaders read through the pool, reported by the GPU, so their images are made and kept while read
-// The 2^20-bit storage buffer has its own set. See docs/reference/rendering.md "Texture pool reads report nothing on Qualcomm's driver".
-#define VKA_POOL_FB_SET 2
-#define VKA_POOL_FB_BINDING 0
-extern uint32_t *vka_list_word;   // (with DM_VK_TBUF_DIRECT, on with Turnip) the lists' starts and lengths by ID, at VKA_LIST_AT of the same binding (vka_spv_poollist.c). NULL: none, and no module reads it
-VkDescriptorSetLayout vka_pfb_layout(void);   // the bitmap's set layout (set VKA_POOL_FB_SET of every pipeline layout), VK_NULL_HANDLE when pool reads are not reported
-VkDescriptorSet vka_pfb_set(void);            // the bitmap's set, bound with the pool's set (vka_draw.c sets_push)
-unsigned vka_tex_pfb_flags(void);              // 0: off; else the VKA_PFB_* flags of vka_spv_pool_fb for every module made (vka_shader.c's vkCreateShaderModule hook)
-void vka_tex_null_flush(VkCommandBuffer cb);   // before a draw or dispatch binds the pool (vka_draw.c): slots written with the null view whose storage now has an image (vka_tex.c)
-void vka_tex_pfb_draw(void);                   // the draw or dispatch being recorded reads the pool (vka_draw.c): this submission copies the bitmap out
-int vka_tex_pfb_capture(VkCommandBuffer cb, uint64_t fence, int tag);
-void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence);   // the submission's end (vka_exec.c): the bitmap copied to a host slot and cleared
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);
 VkImageView vka_attachment_view(vka_img *im, VkFormat *fmt, int kind, uint32_t lv, uint32_t layer, uint32_t count);
 void vka_tex_prepare(VkCommandBuffer cb);           // at submit begin: dirty CPU textures re-uploaded, registered descriptors written
 void vka_tex_uploads(VkCommandBuffer cb);
-void vka_bindless_init(void);   // once at device initialization, before shader or layout creation
-VkDescriptorSet vka_bindless_set(void);
-VkDescriptorSetLayout vka_bindless_layout(void);
-VkResult vka_pool_layouts(VkDevice dev, PFN_vkCreateDescriptorSetLayout create, VkDescriptorSetLayout *pool, VkDescriptorSetLayout *bitmap);
 int vka_kgsl_counter(const char *counter, uint64_t *bytes);
 VkResult vka_hold_device(VkDevice *dev);
 void vka_barrier_at(VkCommandBuffer cb, const char *file, int line);   // a full memory barrier (the replay orders every transfer op after the previous one)
@@ -732,6 +718,7 @@ typedef struct vka_shader {
     vka_span c1; VkDeviceSize c1_len;   // the c1 bytes in static memory (none when c1_len is 0)
     int bad;                            // refused: no module, an unknown binding, an NV-only capability (logged once with its key)
     int8_t stores;                      // vka_drawmesh.c memu_stores: 1 it can write memory, -1 not, 0 not looked at yet (replay thread)
+    _Atomic uint8_t limit_logged;       // reported a descriptor limit for this shader, across all its pipeline partners
     uint16_t gs_binding;                // set 0 binding of the claim buffer, chosen once with the shader
     int gs_fx;                          // a geometry shader's memory writes (vka_spv_gs_claim): above 0, its draws bind the claim buffer
     VkShaderModule gs_claim;            // its module with those writes under the per-primitive claim, made when a pipeline first asks
@@ -857,7 +844,7 @@ VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t sm
 typedef struct { uint16_t variant, id_slot; uint32_t vin_u, vin_s, fout_u, fout_s; int frz; uint64_t tex_u, tex_s; } vka_texmod_key;   // variant: DMSH_VK_MOD_*; id_slot: flat mesh PrimitiveId location + 1 or 0; frz: -1 or the folded GL depth
 int vka_shader_tex_ok(vka_shader *s, const vka_texmod_key *k);   // 1 = vka_shader_tex_module has a module for the key (asked without holding one)
 VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *k);   // that stage module (vin / fout retypes, the fold) with its textures at tex_u / tex_s retyped; VK_NULL_HANDLE = refused (logged)
-int vka_shader_tex_range(const vka_shader *s);   // the stage's binding range, as the library numbers them (range * DMSH_VK_STAGE_BINDINGS + n)
+int vka_shader_tex_range(const vka_shader *s);   // the primary binding range, as numbered in the library (also the range of the integer-view masks)
 uint32_t vka_shader_bind_base(const vka_shader *s);   // the first set-0 binding of that range as this run numbers them (vka_vs_base: a vertex shader's may lie behind the others)
 extern int vka_importing;   // set by the import's passes (nxhost_vk_prepare_*) before vka_init: this process prepares a game and never plays one
 // DM_VK_LOAD_SINK (vka_spv_sink): made for Adreno's registers. Off on PanVK, whose compiler crashes on its result (libvulkan_panfrost.so+0x16b711c, Ocarina on a Pixel 9 Pro, 2026-12-25)
@@ -893,7 +880,14 @@ enum { TYPED_ASK, TYPED_PASS, TYPED_PLAY };
 int vka_pass_typed(int who);
 #define vka_vin_plain(k) do { if (V.vin_raw) (k)->vin_u = (k)->vin_s = (k)->vin_u & (k)->vin_s; \
                               if (V.tex_raw) { memset((k)->tex_u, 0, sizeof (k)->tex_u); memset((k)->tex_s, 0, sizeof (k)->tex_s); } } while (0)
-typedef struct { VkPipelineLayout layout; VkDescriptorSetLayout set0; int push; uint32_t ndesc; uint64_t id; } vka_layout;   // id: its bindings as a hash, the same in every run
+typedef struct {
+    VkPipelineLayout layout;
+    VkDescriptorSetLayout set0;
+    uint8_t push, refused;             // refused: permanent device limit
+    uint8_t color_cap, color_limit;    // when color_limit is set, color_cap attachments still fit beside this set (vka_set_limits.h)
+    uint32_t ndesc;
+    uint64_t id;                       // its bindings as a hash, the same in every run
+} vka_layout;
 int vka_layout_of(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout *out);   // the set-0 layout of these stages' records with the pools' set 1
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k);
 extern _Thread_local int vka_pso_wait;   // after vka_gfx_pipeline / vka_cs_pipeline_frame returned NULL: 1 when the pipeline is still being made in the background (the draw waits, no failure), 0 when it was refused
