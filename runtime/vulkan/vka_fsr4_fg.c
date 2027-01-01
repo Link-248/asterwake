@@ -7,6 +7,7 @@
 #include "vka_fsr4_qnn.h"
 #include "vka_fsr4_fg_spv.h"
 #include "vka_fsr4_fg_hud.h"
+#include "vka_pace.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -989,9 +990,7 @@ int vka_mlfg_frame(vka_img *window, uint64_t serial, const int *crop, double per
     G.interval = !pair ? 0 : G.interval > 0 ? 0.875 * G.interval + 0.125 * dt : dt;
     double spacing = fmax(period, G.interval) * 0.5;
     uint64_t refresh = VKA_ENV("DM_VK_FG_REFRESH_CAP", 1) ? vka_refresh_ns() : 0;
-    // Ask for the doubled rate even while a slower panel still caps generation.
-    double requested = period > 0 ? period * 0.5 : spacing;
-    if (refresh && spacing * 1e9 < 0.95 * (double)refresh) pair = 0;
+    double requested = vkpace_request(period, spacing, refresh, &pair);
     if (!prepare(window, cur, pair)) goto failed;
     // Reject reuse between pinning the ticket and finishing the window copy.
     // After that point G.real and the replay snapshots are independent.

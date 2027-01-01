@@ -213,11 +213,11 @@ runtime/vulkan/vka_exec.c dlss_eval 138
 runtime/vulkan/vka_exec.c exec 216
 runtime/vulkan/vka_exec.c sub_commit 101  # its size on 2026-12-30, when the limits became exact
 runtime/vulkan/vka_exec.c vka_rp_sub_begin 73
-runtime/vulkan/vka_framegen.c lsfg_frame 276
+runtime/vulkan/vka_framegen.c lsfg_frame 260
 runtime/vulkan/vka_fsr3.c vka_dlss_fsr3 156
-runtime/vulkan/vka_fsr4_fg.c 1028
+runtime/vulkan/vka_fsr4_fg.c 1027
 runtime/vulkan/vka_fsr4_fg.c init_now 142
-runtime/vulkan/vka_fsr4_fg.c vka_mlfg_frame 67
+runtime/vulkan/vka_fsr4_fg.c vka_mlfg_frame 65
 runtime/vulkan/vka_fsr4_qnn.c apply_power_profile 63
 runtime/vulkan/vka_fsr4_qnn.c graph_load_locked 129
 runtime/vulkan/vka_fsr4_qnn.c rt_acquire_locked 81

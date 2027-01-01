@@ -9,6 +9,12 @@
 #include <stdio.h>
 #include <string.h>
 
+// Ask for the doubled rate even while a slower panel still caps generation.
+static inline double vkpace_request(double period, double spacing, uint64_t refresh, int *pair) {
+    if (refresh && spacing * 1e9 < 0.95 * (double)refresh) *pair = 0;
+    return period > 0 ? period * 0.5 : spacing;
+}
+
 enum { VKP_MAXITV = 6, VKP_N = 1024 };
 typedef struct {
     uint64_t t0;                    // window start (ns, 0 = not started)

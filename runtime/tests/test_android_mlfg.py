@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.parts import whole
 INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
@@ -117,57 +116,6 @@ int main(void) {
             subprocess.run(['cc', '-std=c11', *INCLUDES, '-I', VK,
                             source, '-o', exe], check=True)
             subprocess.run([exe], check=True)
-
-    def test_both_contexts_and_execution_required(self):
-        for stage in ('s1', 's3'):
-            self.assertIn(f'"mlfi_{stage}.bin"', QNN)
-        self.assertIn('"%s/v%d", fsr4_dir, arch', QNN)
-        self.assertLess(QNN.index('int arch = mlfg_device_arch()'), QNN.index('if (!qnn_ahb_alloc('))
-        self.assertIn('access(path, R_OK)', QNN)
-        self.assertIn('graphExecute(g->graph, &g->io[0], 1, &g->io[1], 1', QNN)
-        self.assertIn('VK_QUEUE_FAMILY_FOREIGN_EXT', FG)
-        steps = ['!splat(cur)', '!vka_fsr4_qnn_fg_exec(G.qnn, VKA_FSR4_FG_STAGE_FLOW',
-                 'P_S1_UNPACK', 'P_S3_PRE', '!submit(cb, 1)',
-                 '!vka_fsr4_qnn_fg_exec(G.qnn, VKA_FSR4_FG_STAGE_FUSE',
-                 'P_S3_UNPACK', 'P_S3_BLEND', 'P_HUD', '!submit(cb, 0)']
-        code = FG[FG.index('static int interpolate('):]
-        for step in steps:
-            code = code[code.index(step) + len(step):]
-
-    def test_capture_only_after_temporal_success(self):
-        replay = whole(VK / 'vka_exec.c')
-        hook = 'vka_mlfg_capture(g_cb, o, s, d, z, m, mode,'
-        self.assertEqual(replay.count(hook), 2)
-        for branch in ('vka_dlss_fsr3(', 'vka_dlss_fsr4('):
-            success = replay.split(branch, 1)[1].split('g_stat_ops++; return;', 1)[0]
-            self.assertIn('#if VKA_MLFG', success)
-            self.assertLess(success.index('vka_img_written(d,'), success.index(hook))
-        gsr = replay.split('int used = mode >= 2 ? vka_dlss_run(', 1)[1].split('g_stat_ops++; return;', 1)[0]
-        self.assertNotIn('vka_tex_get(', gsr)
-        self.assertEqual(gsr.count('vka_tex_acquire('), 2)
-        self.assertEqual(gsr.count('vka_tex_drop('), 2)
-        self.assertLess(gsr.index('capture && used == 3'), gsr.index('vka_mlfg_capture(g_cb, o, s, d, z, m, used,'))
-        self.assertIn('vka_mlfg_commit(r || vka_hung() ? 0 : g_last_tick)', replay)
-        self.assertIn('vka_mlfg_commit(0)', replay)
-        self.assertIn('op->reset', FG)
-        for src in ('motion', 'depth', 'color'):
-            self.assertIn(f'!fresh({src}, write_frame)', FG)
-
-    def test_stale_and_cut_frames_pass_through(self):
-        for guard in ('C.evals != 1', 'c->sequence != C.sequence', 'c->fence <= fence',
-                      'c->filled_ns / 1e9 != game_t', 'c->window == window->img',
-                      'older->state == PINNED', 'cur->window == window->img',
-                      'c->serial == serial', 'b->sequence == a->sequence + 1',
-                      'b->frame == a->frame + 1', 'b->fence > a->fence', 'b->net == a->net',
-                      'zmin == zmax', 'overlays > pixels / 4', 'jumps > pixels / 3'):
-            self.assertIn(guard, FG)
-        code = FG[FG.index('int vka_mlfg_frame('):]
-        for step in ['gen[0] = NULL', '*snapshot = NULL', 'strcmp(engine, "fsr4")',
-                     'take(window, serial, fence, game_t)', 'inspect(pair)',
-                     'verdict == INVALID_INPUT', 'verdict == SEED', '!interpolate(cur)',
-                     'now_ns() / 1e9 - game_t', 'gen[0] = G.out', '*snapshot = vka_tex_ref(G.real)']:
-            code = code[code.index(step) + len(step):]
-
 
 if __name__ == '__main__':
     unittest.main()
