@@ -53,8 +53,6 @@ runtime/tests/test_vka_gmem_kept.py
 runtime/tests/test_vka_gs_input.py
 runtime/tests/test_vka_joins.py
 runtime/tests/test_vka_kept_pipeline.py
-runtime/tests/test_vka_layer_bind.py
-runtime/tests/test_vka_layer_refresh.py
 runtime/tests/test_vka_memu.py
 runtime/tests/test_vka_opt_calm.py
 runtime/tests/test_vka_part_layout.py

@@ -1,49 +1,12 @@
-"""Publish equal-sized libraries and exercise the present path's real layer loader."""
-from pathlib import Path
-import shutil
-import subprocess
-import sys
-import tempfile
-import unittest
-INCLUDES = [f'-I{Path(__file__).resolve().parents[2] / d}' for d in ('runtime', '.')]   # where the C sources' includes start
-
-
-VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
-
-
-@unittest.skipUnless(shutil.which("cc"), "C compiler required")
-class LayerRefresh(unittest.TestCase):
-    def test_replace_and_retry(self):
-        code = (VK / "vka_shader.c").read_text()
-        state = code[code.index("static void layer_drop("):code.index("static char g_lib_path")]
-        loader = code[code.index("static unsigned g_layer_retry;"):code.index("// Requests the queue refused")]
-        with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "refresh.c"
-            src.write_text(PRE + state + loader + RUN)
-            dead = "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections"
-            subprocess.run(["cc", "-std=gnu11", "-pthread", "-ffunction-sections", dead,
-                            *INCLUDES, "-I", VK, src, VK / "vka_shlib.c", "-o", "refresh"], cwd=tmp, check=True)
-            for case in ("rename", "allocation", "publish", "reject", "invalid", "race", "backoff"):
-                with self.subTest(case=case):
-                    subprocess.run(["./refresh", case], cwd=tmp, check=True)
-
-
-PRE = r"""
-#include "vulkan/vka_shlib.h"
-#include "vulkan/vka_layerreq.h"
-#include "versions.h"
-#include <stdatomic.h>
-#include <assert.h>
+#include "fixture.h"
+#include "vka_layerreq.h"
 #include <utime.h>
+#undef DM_GAME_ID
+#undef VRED
 #define DM_GAME_ID "0000000000000001"
-#define VKA_BAD_MISSING 1
-#define VLOGQ(...)
 #define VRED(...) (++errors)
 static unsigned errors, attempts, fail_alloc, fail_set, race;
-static struct { unsigned sb_align; } V = {16};
 static dmsh_vk_header main_header;
-static vka_shlib g_lib = {.h=&main_header};
-static int g_lib_state = 1;
 static void publish(unsigned key, unsigned sg);
 static void *try_alloc(size_t n, size_t b) {
     attempts++;
@@ -52,9 +15,8 @@ static void *try_alloc(size_t n, size_t b) {
 }
 #define calloc try_alloc
 #define vka_ly_set(l,n) (!fail_set && vka_ly_set(l,n))
-"""
 
-RUN = r"""
+#include "vka_shader.c"
 #undef calloc
 #define DIR "lib/" DMSH_VK_DIR_PREFIX DM_SHADERS_VERSION
 static void publish(unsigned key, unsigned sg) {
@@ -71,6 +33,9 @@ static void publish(unsigned key, unsigned sg) {
     assert(!utime("new", &t) && !rename("new", DIR "/" DMSH_VK_LIB_FILE));
 }
 int main(int argc, char **argv) {
+    V.sb_align = 16;
+    g_lib.h = &main_header;
+    g_lib_state = 1;
     mkdir("lib", 0700); mkdir(DIR, 0700);
     publish(1, 32);
     layer_map(".");
@@ -122,4 +87,3 @@ int main(int argc, char **argv) {
     vka_ly_put(&g_ly, g_ly.cur);
     return 0;
 }
-"""

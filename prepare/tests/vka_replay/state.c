@@ -33,7 +33,16 @@ static void replay(int base, int texture, int sampler) {
     assert(out.sid == (sampler ? sampler + base / 2 : 0));
 }
 
-int main(void) {
+#include "programs.inc"
+
+int main(int argc, char **argv) {
+    if (argc > 1) {
+        if (!strcmp(argv[1], "vertex")) return vertex();
+        if (!strcmp(argv[1], "programs")) programs();
+        else if (!strcmp(argv[1], "invalid")) invalid_stage();
+        else abort();
+        return 0;
+    }
     NVNtextureHandle handles[] = {1 | (2u << 20), 9};
     record_handles(handles);
     assert(record.header.op == OP_BIND_TEX);
