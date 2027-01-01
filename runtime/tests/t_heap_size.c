@@ -17,6 +17,7 @@ static _Noreturn void heap_abort(void);
 #ifndef HLE_SVC_SOURCE
 #define HLE_SVC_SOURCE "guest/hle_svc.c"
 #endif
+#include "guest/handle_table.h"
 #include HLE_SVC_SOURCE
 #undef abort
 #undef mprotect

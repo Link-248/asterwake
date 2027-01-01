@@ -388,6 +388,13 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 
 ## Mapping SVCs
 
+### A transfer memory handle returned as the address of the work buffer
+
+- **Symptom:** a service client creates transfer memory successfully but has no valid handle to send or close. On a 32-bit client the handle can equal the work buffer's address.
+- **Cause:** the default SVC answer cleared just the result register. The next register still held the address passed to `CreateTransferMemory`. The owner could also shrink the heap or release the pages during the loan.
+- **Fix:** SVC 0x15 borrows the writable heap or committed alias range and publishes a transfer memory object in the kernel handle table. The owner sees the loan and its permissions in `QueryMemory`. A service can keep a reference after the handle closes. The last release returns the pages, including on failure to publish a handle. The permissions apply to memory queries and checked copies. As with other loans the host leaves native page protections alone.
+- **Check:** `t_svc_memory` exercises range overlap, permissions, rollback on a full table, reuse of a closed handle slot and the last release. `arm32-program` creates, queries and closes a loan from ARM and Thumb code.
+
 ### `svcQueryMemory` must report each module's real layout
 
 - **Symptom:** C++ exception aborts in `nn::ro::detail::GetExceptionInfo`.

@@ -1,6 +1,7 @@
 // Horizon kernel system calls (triggered by the SDK runtime once the SDK is loaded). Only what the P1 boot chain needs is implemented: memory layout + heap + query + debug output + timing.
 // Register convention: inputs w1.. / outputs w0=Result, x1=value (GetInfo / SetHeapSize), consistent with the public Horizon ABI.
 #include "hle.h"
+#include "handles.h"
 #include "arm32_hooks.h"
 #include <sys/mman.h>
 #include "base/plat_guestmap.h"
@@ -257,13 +258,13 @@ enum { I_CoreMask=0, I_PriorityMask=1, I_AliasAddr=2, I_AliasSize=3, I_HeapAddr=
 
 static uint8_t g_seen[256];
 
-// Stack destinations and their borrowed sources. Physical alias commits live in
+// Stack destinations and their borrowed sources. Transfer memory stays at its source, with the given owner permissions. Physical alias commits live in
 // g_alias_bits. One lock covers memory validation, protections, copying, budgets
 // and publication; QueryMemory and used-memory queries take the same snapshot.
 // g_map_lock is held over a whole lookup + check + change (and over QueryMemory's reads): map_find's index is only valid under it, since map_del moves the last entry into the freed slot.
 // The lock used to cover only the add and the delete, so two threads unmapping at once (stacks of exiting threads) could delete through a stale index and drop another live mapping
 #define MAX_MAP 4096
-static struct { uint64_t base, size, src; uint32_t state; } g_map[MAX_MAP];
+static struct { uint64_t base, size, src; uint32_t state, src_perm; } g_map[MAX_MAP];
 static int g_nmap;
 // A hole-free read / write of guest heap bytes for the cheat VM (hle_cheats.c): under g_map_lock no concurrent SetHeapSize
 // can mprotect the span away between the bounds check and the copy (both hold this same lock), so a live heap address cannot
@@ -289,7 +290,7 @@ static int map_find(uint64_t a, uint64_t n) {       // returns a 1-based index, 
 }
 static void map_add(uint64_t b, uint64_t n, uint64_t src, uint32_t st) {   // caller holds g_map_lock
     if (g_nmap >= MAX_MAP) die("mapping table full");
-    g_map[g_nmap++] = (typeof(g_map[0])){b, n, src, st};
+    g_map[g_nmap++] = (typeof(g_map[0])){b, n, src, st, 0};
 }
 static void map_del(int i) { g_map[i] = g_map[--g_nmap]; }   // caller holds g_map_lock
 // The lowest address the host may use below a thread's stack at dst: STACK_ROOM lower, not past another stack or the region's start. A game's thread can have a stack of one page,
@@ -495,11 +496,14 @@ static uint32_t map_arguments(uint64_t dst, uint64_t src, uint64_t size) {
     if (size > UINT64_MAX - src || size > UINT64_MAX - dst) return 0xD401;
     return memory_contains((uintptr_t)g_stack, g_stack_cap, dst, size) ? 0 : 0xDC01;
 }
-static int map_source_busy(uint64_t addr, uint64_t size) { // g_map_lock held; nonwrapping ranges
+// g_map_lock held, nonwrapping ranges. A checked copy can still read a
+// readable loan. Moving or releasing pages needs them free of all loans.
+static int map_source_blocks(uint64_t addr, uint64_t size, unsigned access) {
     for (int i = 0; i < g_nmap; ++i)
-        if (addr < g_map[i].src + g_map[i].size && g_map[i].src < addr + size) return 1;
+        if (addr < g_map[i].src + g_map[i].size && g_map[i].src < addr + size && !(g_map[i].src_perm & access)) return 1;
     return 0;
 }
+static int map_source_busy(uint64_t addr, uint64_t size) { return map_source_blocks(addr, size, 0); }
 // Diagnostic (hle_uemalloc.c, DM_UE_FREE_CHECK): [addr, addr+size) overlaps the source of a live MapMemory (a moved thread stack); its source's base and size in *s, *n
 int dm_map_source_overlap(uint64_t addr, uint64_t size, uint64_t *s, uint64_t *n) {
     pthread_mutex_lock(&g_map_lock);
@@ -572,7 +576,7 @@ static int copy_checked(uint64_t addr, void *local, size_t len, int write, const
     if (!nowait) pthread_mutex_lock(&g_map_lock);
     else if (pthread_mutex_trylock(&g_map_lock)) return -1;
     int rc = -1;
-    if (map_source_busy(addr, len)) goto done;
+    if (map_source_blocks(addr, len, write ? 2 : 1)) goto done;
     for (uint64_t p = addr, end = addr + len; p < end;) {
         uint64_t next = guest_access_end(p, end, write, thread);
         if (next <= p) goto done;
@@ -605,7 +609,7 @@ static void map_source_query(uint64_t addr, uint64_t *base, uint64_t *size, uint
         if (addr >= src && addr < end) {
             if (src > lower) lower = src;
             if (end - lo < upper) upper = end - lo;
-            *attr = 1; *perm = 0; // Locked / IsBorrowed, not PermissionLocked (bit 4)
+            *attr = 1; *perm = g_map[i].src_perm; // Locked / IsBorrowed, not PermissionLocked (bit 4)
         } else if (end <= addr && end > lower) lower = end;
         else if (src > addr && src - lo < upper) upper = src - lo;
         remaining = upper - (lower - lo); lo = lower;
@@ -777,7 +781,7 @@ static uint64_t program_id(void) { static uint64_t pid; if (!pid) { const char *
 // The calls a program may make and the host does not answer, by name for the log (switchbrew.org/wiki/SVC)
 static const char *svc_name(int num) {
     static const struct { uint8_t num; const char *name; } k[] = {
-        {0x13, "MapSharedMemory"}, {0x14, "UnmapSharedMemory"}, {0x15, "CreateTransferMemory"}, {0x1F, "ConnectToNamedPort"}, {0x20, "SendSyncRequestLight"},
+        {0x13, "MapSharedMemory"}, {0x14, "UnmapSharedMemory"}, {0x1F, "ConnectToNamedPort"}, {0x20, "SendSyncRequestLight"},
         {0x23, "SendAsyncRequestWithUserBuffer"}, {0x28, "ReturnFromException"}, {0x2A, "FlushEntireDataCache"}, {0x2B, "FlushDataCache"},
         {0x2E, "GetDebugFutureThreadInfo"}, {0x2F, "GetLastThreadInfo"}, {0x30, "GetResourceLimitLimitValue"}, {0x31, "GetResourceLimitCurrentValue"}, {0x36, "SynchronizePreemptionState"},
         {0x37, "GetResourceLimitPeakValue"}, {0x40, "CreateSession"}, {0x41, "AcceptSession"}, {0x43, "ReplyAndReceive"}, {0x44, "ReplyAndReceiveWithUserBuffer"},
@@ -904,51 +908,7 @@ static void outside_gap(uint64_t addr, uint64_t b, uint64_t e, uint64_t *lo, uin
     if (b > addr && b < *hi) *hi = b;
 }
 
-// SetMemoryPermission changes only QueryMemory's account of the heap. Host access and the protections of borrowed pages stay as they are.
-// Under g_map_lock, keep just the addresses where the answer changes, in order. Before the first change and after the last the heap is RW.
-enum { MEM_STATE = 0xD401, MEM_RESOURCE = 0xCE01 };   // svc::ResultInvalidCurrentMemory, ResultOutOfResource
-typedef struct { uint64_t addr; uint32_t perm; } heap_change;
-static heap_change *g_heap_changes;
-static size_t g_heap_count, g_heap_capacity;
-static size_t heap_after(uint64_t addr) {
-    size_t l = 0, r = g_heap_count;
-    while (l < r) {
-        size_t m = (l + r) / 2;
-        if (g_heap_changes[m].addr <= addr) l = m + 1; else r = m;
-    }
-    return l;
-}
-static uint32_t heap_change_perm(uint64_t lo, uint64_t hi, uint32_t perm) {
-    // Replace all changes in [lo, hi], putting back an edge only where the new answer differs from the neighbour.
-    size_t i = heap_after(lo - 1), j = heap_after(hi);
-    uint32_t left = i ? g_heap_changes[i - 1].perm : 3, right = j ? g_heap_changes[j - 1].perm : 3;
-    size_t tail = i + (left != perm) + (right != perm), n = tail + (g_heap_count - j);
-    if (!n) {
-        free(g_heap_changes); g_heap_changes = NULL; g_heap_count = g_heap_capacity = 0;
-        return 0;
-    }
-    if (n > g_heap_capacity) {
-        size_t cap = g_heap_capacity ? g_heap_capacity * 2 : 8;
-        heap_change *p = realloc(g_heap_changes, cap * sizeof *p);
-        if (!p) return MEM_RESOURCE;
-        g_heap_changes = p; g_heap_capacity = cap;
-    }
-    if (tail != j) memmove(g_heap_changes + tail, g_heap_changes + j, (g_heap_count - j) * sizeof *g_heap_changes);
-    if (left != perm) g_heap_changes[i++] = (heap_change){lo, perm};
-    if (right != perm) g_heap_changes[i] = (heap_change){hi, right};
-    g_heap_count = n;
-    return 0;
-}
-static uint32_t set_permission(uint64_t addr, uint64_t size, uint32_t perm) {
-    uint64_t end = addr + size, heap = (uintptr_t)g_heap;
-    if (g_is_arm32) {
-        if (!memory_contains((uintptr_t)g_guest32_base, 1ull << 32, addr, size)) return MEM_STATE;
-    } else if (!addr || (end > (uintptr_t)g_as + g_reserve && end > outside_end())) return MEM_STATE;
-    if (map_source_busy(addr, size)) return MEM_STATE;
-    if (end <= heap || addr >= heap + g_heap_cap) return 0;   // keep the existing answer outside the heap
-    if (!memory_contains(heap, g_heap_cur, addr, size)) return MEM_STATE;
-    return heap_change_perm(addr, end, perm);
-}
+#include "mem_permissions.h"
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     { void hlecount_svc(int); hlecount_svc(num); }   // DM_HLECOUNT: svc counts by number
     mem_init();
@@ -990,16 +950,11 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         pthread_mutex_unlock(&g_map_lock);
         regs[0] = 0; regs[1] = (uint64_t)g_heap; return 0;
     }
-    case 0x02: case 0x03: { // SetMemoryPermission / SetMemoryAttribute
-        uint64_t addr = regs[0], size = regs[1]; uint32_t w2 = (uint32_t)regs[2], w3 = (uint32_t)regs[3];
-        // Arguments in the kernel's order (Atmosphère kern_svc_memory.cpp). Unknown attribute bits pass: a Switch 2 may define more
-        uint32_t bad = addr & 0xfff ? 0xCC01 : !size || size & 0xfff ? 0xCA01 : size > UINT64_MAX - addr ? 0xD401
-                     : num == 0x02 ? (w2 == 0 || w2 == 1 || w2 == 3 ? 0 : 0xD801) : (w2 | w3) != w2 ? 0xE801 : 0;
-        if (bad) { static _Atomic int nl; if (atomic_fetch_add(&nl, 1) < 8) LOG("SetMemory%s refused as Horizon does (%#x): %#llx +%#llx, %#x %#x", num == 2 ? "Permission" : "Attribute", bad, (unsigned long long)addr, (unsigned long long)size, w2, w3); regs[0] = bad; return 0; }
-        pthread_mutex_lock(&g_map_lock);
-        if (num == 0x02) regs[0] = set_permission(addr, size, w2);
-        else regs[0] = map_source_busy(addr, size) ? MEM_STATE : 0;
-        pthread_mutex_unlock(&g_map_lock);
+    case 0x02: case 0x03: regs[0] = set_memory_rights(num, regs); return 0;
+    case 0x15: {
+        uint64_t addr = regs[1];
+        regs[0] = create_transfer(regs);
+        if (regs[0] || g_flag.svc) LOG("svc: CreateTransferMemory(%#llx, %#llx, %#x) → %#x handle %#x", (unsigned long long)addr, (unsigned long long)regs[2], (uint32_t)regs[3], (uint32_t)regs[0], regs[0] ? 0 : (uint32_t)regs[1]);
         return 0;
     }
     case 0x04: {  // MapMemory(dst, src, size): when creating a thread the SDK moves the stack on the heap into the stack region
