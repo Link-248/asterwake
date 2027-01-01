@@ -29,8 +29,12 @@ def resources(out):
             kind = 'array' if row.tag == 'string-array' else row.tag
             if row.tag == 'string-array':
                 arrays[row.attrib['name']] = [(item.text or '').replace("\\'", "'") for item in row]
+            if kind == 'plurals':
+                for item in row:
+                    if item.get('quantity') == 'other':
+                        strings['plurals.' + row.attrib['name']] = item.text or ''
             if kind == 'string':
-                strings[row.attrib['name']] = (row.text or '').replace("\\'", "'").replace('\\n', '\n')
+                strings['string.' + row.attrib['name']] = (row.text or '').replace("\\'", "'").replace('\\n', '\n')
             groups.setdefault(kind, []).append(row.attrib['name'].replace('.', '_'))
     for folder in sorted(RES.glob('drawable*')) + [RES / 'font']:
         groups.setdefault(folder.name.split('-')[0], []).extend(sorted(f.stem for f in folder.glob('*.*')))
@@ -45,7 +49,7 @@ def resources(out):
             print('}', file=f)
         print('public static String text(int id) { switch (id) {', file=f)
         for name, value in strings.items():
-            print(f'case string.{name}: return {json.dumps(value)};', file=f)
+            print(f'case {name}: return {json.dumps(value)};', file=f)
         print('default: throw new AssertionError(id); } }', file=f)
         print('public static String[] array(int id) { switch (id) {', file=f)
         for name, values in arrays.items():

@@ -4,7 +4,13 @@ import android.os.Parcelable;
 import android.net.Uri;
 import java.util.HashMap;
 
-public class Intent {
+public class Intent implements Parcelable {
+    public static final String EXTRA_INTENT = "android.intent.extra.INTENT";
+    public int describeContents() { return 0; }
+    public void writeToParcel(android.os.Parcel out, int flags) { throw new AssertionError(); }
+    public String pkg;
+    public Intent setPackage(String pkg) { this.pkg = pkg; return this; }
+    public Intent(String action, Uri data) { this.action = action; this.data = data; }
     private final HashMap<String,Object> extras = new HashMap<>();
     public Class<?> target;
     private String action, identifier;

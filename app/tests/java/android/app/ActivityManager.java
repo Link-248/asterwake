@@ -8,5 +8,9 @@ public class ActivityManager {
         public int uid, pid, importance;
     }
     public final RunningAppProcessInfo process = new RunningAppProcessInfo();
-    public List<RunningAppProcessInfo> getRunningAppProcesses() { return List.of(process); }
+    public boolean unavailable, denied;
+    public List<RunningAppProcessInfo> getRunningAppProcesses() {
+        if (denied) throw new SecurityException();
+        return unavailable ? null : List.of(process);
+    }
 }
