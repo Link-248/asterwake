@@ -15,6 +15,13 @@ public class JSONObject {
             map.forEach((key, value) -> fields.put((String) key, value));
         } catch (IllegalArgumentException e) { throw new JSONException(e.getMessage()); }
     }
+    public boolean optBoolean(String key) { return Boolean.TRUE.equals(fields.get(key)); }
+    public JSONObject optJSONObject(String key) {
+        if (!(fields.get(key) instanceof Map<?,?> map)) return null;
+        JSONObject child = new JSONObject();
+        map.forEach((k, v) -> child.fields.put((String) k, v));
+        return child;
+    }
     public boolean has(String key) { return fields.containsKey(key); }
     public String optString(String key) { return optString(key, ""); }
     public String optString(String key, String fallback) {

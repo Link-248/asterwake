@@ -20,6 +20,9 @@ import java.io.File;
 public final class ShaderStateJvmTest {
     public static void main(String[] a) {
         switch (a[0]) {
+            case "rule":
+                System.out.println(ShaderLibs.PAIRS_RULE);
+                break;
             case "pairs":
                 System.out.println(ShaderLibs.pairsOld(new File(a[1])));
                 break;

@@ -6,6 +6,7 @@ import java.util.Map;
 
 public class Context {
     private final Map<String,SharedPreferences> files = new HashMap<>();
+    public File getExternalFilesDir(String type) { return new File("external"); }
     public File getNoBackupFilesDir() { return getFilesDir(); }
     public Object getSystemService(String name) { throw new AssertionError(name); }
     public String getPackageName() { return "test"; }
