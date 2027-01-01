@@ -5,6 +5,15 @@
 // Expand fixed-size vertex input arrays. Also collect declared vertex outputs and pixel inputs (vka_spv_fout_comps)
 // during reflection, so a draw can recognize a new pairing with missing locations. Unknown layouts keep the original pair.
 void vka_spv_vin_arrays(const uint32_t *w, size_t nw, uint32_t *mask, uint64_t *types, uint32_t *outputs);
+// Parts pass only. The locations and components actually exchanged by translated vec4 stages.
+typedef struct { uint32_t loc, lane[4]; } vka_spv_slots;
+typedef struct vka_stage_io {
+    vka_spv_slots in, out;
+    int8_t valid;   // 0 unread, 1 usable, -1 unknown
+    uint8_t position, layer, depth, colour;   // position written by VS or read by GS, layer written by GS or read by FS
+    uint8_t builtin;   // the fragment reads a system input such as FragCoord
+} vka_stage_io;
+void vka_spv_stage(const uint32_t *w, size_t nw, unsigned stage, vka_stage_io *io);
 // The vertex module w (nw words) with the vec4 float Input variables at the locations of umask retyped as uvec4 and those of smask as ivec4, every load of them bit-cast back
 // to float: the shader then sees the integer register bits Maxwell's fetch gives an integer format. A malloc'd copy (*out_nw words), or NULL with the reason in err
 int vka_spv_gs_vertices(const uint32_t *w, size_t nw);   // the vertices of a geometry shader's input primitive as its module declares it (1, 2, 3; 4 and 6 with adjacency), 0 none

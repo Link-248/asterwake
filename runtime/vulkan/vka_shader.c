@@ -803,8 +803,9 @@ static int wide_fit(uint32_t **w, size_t *nb) {
     if (o) { free(*w); *w = o; *nb = n * 4; }
     return o != NULL;
 }
-static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
+static uint32_t *read_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn, vka_stage_io *io) {
     uint32_t *w = vka_shlib_spirv(L, e, m, nb, err, errn);
+    if (w && io) vka_spv_stage(w, *nb / 4, e->stage, io);   // survey before any device rewrites, while the base module is unpacked
     if (w && e && (e->stage == DMSH_VK_STAGE_FS || e->stage == DMSH_VK_STAGE_VS)) {   // a pixel shader's inputs from the triangle's corners, and the vertex modules' padding for them
         vka_corner c[VKA_CORNERS]; size_t n = *nb / 4; int k = vka_spv_corners(w, &n, c); *nb = n * 4; if (k < 0) VRED_ONCE("pixel shader %016llx reads more of its triangle's corners than there are locations: left as translated", (unsigned long long)e->key);
     }
@@ -826,6 +827,7 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
     }
     return w;
 }
+static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) { return read_words(L, e, m, nb, err, errn, NULL); }
 // Remember the answer while the import is reading the output components. Most modules have no mark and need no second unpack.
 static uint8_t part_centroid(const uint32_t *w, size_t nb) {
     size_t on; uint32_t *o = vka_spv_centroid(w, nb / 4, &on);
@@ -834,7 +836,8 @@ static uint8_t part_centroid(const uint32_t *w, size_t nb) {
 }
 static VkShaderModule spv_module_(VkDevice dev, const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, dmsh_vk_bind *legacy, dmsh_vk_entry *vin, vka_shader *inspect, int deferred) {
     if (deferred && !legacy && !fcomp && !vin) return VK_NULL_HANDLE;
-    size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
+    vka_stage_io *io = inspect && vka_importing && L->interfaces && (vin || fcomp) ? L->interfaces + (e - L->ent) : NULL;
+    size_t nb = 0; uint32_t *w = read_words(L, e, m, &nb, err, errn, io);
     if (!w) { *why = err; return VK_NULL_HANDLE; }
     if (legacy) {
         int fixed = vka_mixed_bindings(w, nb / sizeof *w, legacy, e->bind_count);
@@ -1656,29 +1659,26 @@ int vka_prepare_source_pair(uint64_t vertex, uint64_t fragment) {
     vka_layout layout;
     return s && sh[1] && vka_layout_of(sh, 0, &layout);
 }
-
-// The pipeline cache's stamp (vka_pso.c, vka_pckeep.h): key's entry in the game's library as a hash of its bytes (vka_shlib_entry_hash); with no library (the empty one),
-// its entry in the run-time layer mapped now (lib_load maps an earlier run's before the cache opens). 0 = not there, or no library. With a real library the layer's
-// shaders are not counted, as before (its layer is mapped only at the first poll, after the cache opened)
 void vka_shader_same(uint64_t *key, uint64_t *content) {
     const dmsh_vk_entry *e = lib_ready() && g_lib.same ? vka_shlib_find(&g_lib, *key) : NULL, *o = e ? vka_shlib_same(&g_lib, e) : NULL;
     if (o == e || (content && *content != vka_shlib_entry_hash(&g_lib, e))) return;   // (another shader under this key: a run-time layer's, a generated one)
     *key = o->key; if (content) *content = vka_shlib_entry_hash(&g_lib, o);
 }
+vka_shlib *vka_shader_geometry(void) { return vka_importing && V.geom && lib_ready() && g_lib.geometry ? &g_lib : NULL; }
 uint32_t vka_shader_lib_graphics(uint64_t **vs, uint32_t *nvs, uint64_t **fs) {
     uint32_t n = 0; *nvs = 0; *vs = *fs = NULL;
     if (!lib_ready() || g_lib_empty) return 0;
     *vs = malloc(g_lib.h->entry_count * sizeof **vs); *fs = malloc(g_lib.h->entry_count * sizeof **fs);
     if (!*vs || !*fs) { free(*vs); free(*fs); *vs = *fs = NULL; return UINT32_MAX; }
     for (unsigned i = 0; i < g_lib.h->entry_count; i++) {
-        const dmsh_vk_entry *e = &g_lib.ent[i]; uint64_t key = e->key;
-        if (e->stage != DMSH_VK_STAGE_VS && e->stage != DMSH_VK_STAGE_FS) continue;
-        vka_shader_same(&key, NULL); if (key != e->key) continue;
-        if (e->stage == DMSH_VK_STAGE_VS) (*vs)[(*nvs)++] = key; else (*fs)[n++] = key;
+        const dmsh_vk_entry *e = &g_lib.ent[i];
+        if ((e->stage != DMSH_VK_STAGE_VS && e->stage != DMSH_VK_STAGE_FS) || vka_shlib_same(&g_lib, e) != e) continue;
+        if (e->stage == DMSH_VK_STAGE_VS) (*vs)[(*nvs)++] = e->key; else (*fs)[n++] = e->key;
     }
     if (!n && !*nvs) { free(*vs); free(*fs); *vs = *fs = NULL; }
     return n;
 }
+// The pipeline cache's stamp counts layer entries only in the absence of a library. An earlier layer is mapped before the cache opens.
 uint64_t vka_shader_content(uint64_t key) {
     int ok = lib_ready();
     const dmsh_vk_entry *e = ok ? vka_shlib_find(&g_lib, key) : NULL;

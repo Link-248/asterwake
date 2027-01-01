@@ -11,6 +11,8 @@ typedef struct {
     const dmsh_vk_entry *ent; const dmsh_vk_bind *bind; const dmsh_vk_module *mod; const uint8_t *blob;
     _Atomic uint64_t *hash;   // one cached content hash per entry in an immutable file mapping
     uint32_t *same;   // per entry the first one that is the same shader under another key (vka_shlib_same); NULL: every entry is its own
+    uint32_t geometry;
+    struct vka_stage_io *interfaces;   // optional, only during the parts pass on a library with unlisted geometry programs
     int mapped;   // 1: base is a mapping of the file (vka_shlib_open); 2: base is a malloc'd image of one entry (vka_shlib_extract); vka_shlib_close undoes either
     int by_abi;   // of another shaders version, taken by its library version (an older library played while its update runs)
 } vka_shlib;

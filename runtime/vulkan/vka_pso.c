@@ -193,12 +193,12 @@ vka_layout part_layout_of(vka_shader *const sh[VKA_NSTAGE], const vka_layout *la
     if (stage_overflow(sh[0]) || stage_overflow(sh[1])) return *lay;
     if (sh[4] && !sh[3]) return *lay;   // both libraries keep the generated control stage's 24-byte push range
     const uint32_t start = vs_units(sh);   // (0: no fixed place)
-    for (int i = 2; i < VKA_NSTAGE; i++) if (sh[i] && !(fs && start)) return *lay;   // (with more stages than two only the pixel shader's part has a layout of its own)
+    for (int i = 2; i < VKA_NSTAGE; i++) if (sh[i] && !(start && (fs || i == 2))) return *lay;   // (geometry lies before the pixel shader (vs_units): its part fits every one. Tessellation: the pixel part alone)
     if (!sh[0] || !sh[1] || !pre_layout_on() || (!vka_free_parts && fs != (vka_vs_base != 0)) || vka_tf_shader(sh[0])) return *lay;
     if (!fs && sh[0]->memu) return *lay;   // a mesh draw's generated vertex shader reads the arena at VKA_MEMU_ARENA_BINDING, behind the pixel shader's bindings in every order
     const int last = binds_last(sh[0]);
     if (!fs && last && !start) return *lay;   // its place depends on all of the pair
-    vka_shader *own[VKA_NSTAGE] = {0}; vka_layout o; own[fs] = sh[fs];
+    vka_shader *own[VKA_NSTAGE] = {0}; vka_layout o; own[fs] = sh[fs]; if (!fs) own[2] = sh[2];
     return layout_pad(own, 0, fs ? start : last ? start + fs_end(sh[1]) : 0, &o) ? o : *lay;
 }
 

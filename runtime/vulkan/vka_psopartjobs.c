@@ -2,7 +2,7 @@
 #if defined(__ANDROID__)
 #include "vka_pso_parts.h"
 // The large ordinary lists and jobs keep their sizes. Only the parts pass needs the extra stages.
-enum { PT_STAGE_LIMIT = 4096 };
+enum { PT_STAGE_LIMIT = 4096 };   // (and PT_GEO_LIMIT for the programs vka_psogeo.c finds)
 #include "vka_partid.h"
 // The parts pass's queue (vka_psoparts.c). One visit per pair or recipe, one request per distinct stored name.
 // A job keeps a pointer into the immutable recipe list or the masks of one inferred form, never a whole graphics key.
@@ -276,8 +276,8 @@ static void pt_share(ptplan *a, const vkla_last *last, const vkla_tally *modes) 
     a->n = kept;
 }
 // Count names already on disk too, so resuming always stops at the same place.
-static int pt_program(ptplan *a, uint64_t vs, uint64_t fs, const uint64_t stages[3], uint8_t vertices, const uint8_t *recipe) {
-    if (!g_pt_stage && !(g_pt_stage = calloc(PT_STAGE_LIMIT + 1, sizeof *g_pt_stage))) return 0;
+int pt_program(ptplan *a, uint64_t vs, uint64_t fs, const uint64_t stages[3], uint8_t vertices, const uint8_t *recipe) {
+    if (!g_pt_stage && !(g_pt_stage = calloc(PT_STAGE_LIMIT + PT_GEO_LIMIT + 1, sizeof *g_pt_stage))) return 0;
     uint16_t row = a->programs + 1;   // each retained row owns at least one distinct name
     uint32_t before = a->total;
     memcpy(g_pt_stage[row].key, stages, sizeof g_pt_stage[row].key);
@@ -318,6 +318,40 @@ static int pt_ordinary(ptplan *a, const ptpair *all, uint32_t n) {
     pt_warm_end();
     return ok;
 }
+static int pt_primitives(ptplan *a, int begin) {
+    for (int i = begin, end = a->programs; i <= end && a->total < a->limit; i++) {
+        const ptstage *s = g_pt_stage + i;
+        for (int v = s->p.minimum; v && a->total < a->limit; v = v == 1 ? 2 : 0)
+            if (!pt_program(a, s->p.vs, s->p.fs, s->key, v, NULL)) return 0;
+    }
+    return 1;
+}
+static int pt_stages(ptplan *a, int more) {
+    // Preserve the order and budget of named and recorded programs, including their inferred forms.
+    int plain = 0, ok; pwrec r; const uint8_t *kb;
+    a->limit = a->total + PT_STAGE_LIMIT;
+    if (!pt_stage_list(a)) return 0;
+    for (int pass = 0; pass < 2 && a->total < a->limit; pass++) {
+        size_t o = 0;
+        while (more && a->total < a->limit && vka_pw_next(g_pw_load, g_pw_load_len, &o, &r, &kb, &ok)) {
+            if (!ok || r.kind != VKA_PW_GFX || r.inst[0] || r.inst[1] || !(r.key[2] || r.key[3] || r.key[4]) || kb[offsetof(vka_gkey, gs_fx)]) continue;
+            uint8_t topo = kb[offsetof(vka_gkey, topo)];
+            if (r.key[4] && topo != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) continue;
+            for (int i = 0; i < 5; i++) if (r.key[i]) vka_shader_same(&r.key[i], NULL);
+            static const uint8_t nv[] = {1, 2, 2, 3, 3, 3, 4, 4, 6, 6};   // as in vka_draw.c
+            int vertices = pass && r.key[2] && !r.key[4] && topo < sizeof nv ? nv[topo] : 0;
+            if (!pt_program(a, r.key[0], r.key[1], r.key + 2, vertices, pass ? kb : NULL)) return 0;
+        }
+        if (pass) break;
+        if (!pt_primitives(a, 1)) return 0;
+        plain = a->programs;
+    }
+    for (int i = 1; i <= plain && a->total < a->limit; i++) if (!pt_forms(a, g_pt_stage[i].p, NULL)) return 0;
+    int begin = a->programs + 1;
+    if (!pt_geo_programs(a) || !pt_primitives(a, begin)) return 0;
+    for (int i = begin; i <= a->programs && a->total < a->limit; i++) if (!pt_forms(a, g_pt_stage[i].p, NULL)) return 0;
+    return 1;
+}
 int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen) {
     *a = (ptplan){.had = g_pt_n, .retry = retry, .renew = renew, .seen = seen, .typed = vka_pass_typed(TYPED_ASK)};
     if (!pt_ordinary(a, all, n)) return 0;
@@ -347,31 +381,7 @@ int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint
         if (r.key[2] || r.key[3] || r.key[4]) { more = 1; continue; }
         if (!pt_forms(a, (ptpair){.vs = r.key[0], .fs = r.key[1]}, kb)) goto fail;
     }
-    // The old requests come first. Budget up to four plain names per geometry program
-    // (library, point, line and pixel) before recorded and inferred variants.
-    int plain = 0;
-    a->limit = a->total + PT_STAGE_LIMIT;
-    if (!pt_stage_list(a)) goto fail;
-    for (int pass = 0; pass < 2 && a->total < a->limit; pass++) {
-        o = 0;
-        while (more && a->total < a->limit && vka_pw_next(g_pw_load, g_pw_load_len, &o, &r, &kb, &ok)) {
-            if (!ok || r.kind != VKA_PW_GFX || r.inst[0] || r.inst[1] || !(r.key[2] || r.key[3] || r.key[4]) || kb[offsetof(vka_gkey, gs_fx)]) continue;
-            uint8_t topo = kb[offsetof(vka_gkey, topo)];
-            if (r.key[4] && topo != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) continue;
-            for (int i = 0; i < 5; i++) if (r.key[i]) vka_shader_same(&r.key[i], NULL);
-            static const uint8_t nv[] = {1, 2, 2, 3, 3, 3, 4, 4, 6, 6};   // as in vka_draw.c
-            int vertices = pass && r.key[2] && !r.key[4] && topo < sizeof nv ? nv[topo] : 0;
-            if (!pt_program(a, r.key[0], r.key[1], r.key + 2, vertices, pass ? kb : NULL)) goto fail;
-        }
-        if (pass) break;
-        for (int i = 1, nbase = a->programs; i <= nbase && a->total < a->limit; i++) {
-            const ptstage *s = g_pt_stage + i;
-            for (int v = s->p.minimum; v && a->total < a->limit; v = v == 1 ? 2 : 0)
-                if (!pt_program(a, s->p.vs, s->p.fs, s->key, v, NULL)) goto fail;
-        }
-        plain = a->programs;
-    }
-    for (int i = 1; i <= plain && a->total < a->limit; i++) if (!pt_forms(a, g_pt_stage[i].p, NULL)) goto fail;
+    if (!pt_stages(a, more)) goto fail;
     if (a->programs) {
         for (uint32_t i = 0; i < a->total; i++) a->staged = vka_pw_fnv(&g_pt[a->names[i].slot - 1].id, sizeof(uint64_t), a->staged);
         a->staged |= UINT64_C(1) << 63;
@@ -459,5 +469,9 @@ uint32_t pt_any(ptpair **list, uint32_t n) {
     return o;
 }
 // The pairs the game's files name, or where they name none every pair that fits; UINT32_MAX = out of memory
-uint32_t pt_pairs(ptpair **out) { uint32_t n = pt_named(out); return vka_free_parts && n != UINT32_MAX ? pt_any(out, n) : n; }
+uint32_t pt_pairs(ptpair **out) {
+    if (!pt_geo_begin()) return UINT32_MAX;
+    uint32_t n = pt_named(out);
+    return vka_free_parts && n != UINT32_MAX ? pt_any(out, n) : n;
+}
 #endif

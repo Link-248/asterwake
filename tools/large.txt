@@ -255,7 +255,6 @@ runtime/vulkan/vka_psocache.c save_now 76
 runtime/vulkan/vka_psohold.c pw_main 159
 runtime/vulkan/vka_psolib.c 882
 runtime/vulkan/vka_psolib.c lib_make 69
-runtime/vulkan/vka_psopartjobs.c pt_jobs 65
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
 runtime/vulkan/vka_shader.c 2704  # the reason an item is left out is noted where it arises; the list itself is vka_leftout.h

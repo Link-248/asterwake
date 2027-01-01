@@ -698,8 +698,7 @@ VkSampler vka_samp_id(int id);                      // sampler ID id; VK_NULL_HA
 VkSampler vka_samp_default(void);                   // the sampler an unbound sampler slot reads with (nearest, clamp to edge)
 
 // ---------- Shaders (vka_shader.c) ----------
-// The game's Vulkan shader library, <pack>/shaders/v-<DM_SHADERS_VERSION>/dmsh_vk.lib (DM_VK_SHLIB overrides the path), loaded at the first program the replay resolves.
-// A shader describes one library entry and lives as long as the process
+// The first program loads <pack>/shaders/v-<DM_SHADERS_VERSION>/dmsh_vk.lib (or DM_VK_SHLIB). Each shader describes one entry and lives for the process.
 #include "vka_shlib.h"
 #include "vka_bind.h"
 int vka_tex_img_samp(int tid, int sid, uint8_t dim, int filter, uint64_t *frame, uint64_t *fence, VkImageView *view, VkSampler *sampler);   // a combined binding from the memo, 0 = ask the tables
@@ -797,6 +796,7 @@ uint64_t vka_shader_lib_id(void);        // the library played, as a hash of its
 uint64_t vka_shader_content(uint64_t key);           // key's entry in the game's library as a hash of its bytes (vka_shlib_entry_hash), 0 = not there (the cache stamp, vka_pckeep.h)
 vka_pck_ent *vka_shader_made(size_t *n);             // the game library's shaders this run made, with their entry hashes (malloc'd; the cache stamp)
 uint32_t vka_shader_lib_graphics(uint64_t **vs, uint32_t *nvs, uint64_t **fs);   // the vertex and pixel shaders of the game's library, each program once: malloc'd, returns the pixel count or UINT32_MAX on allocation failure. Free both lists even with only vertex shaders
+vka_shlib *vka_shader_geometry(void);   // only during import, with geometry shaders in the library and supported by the device
 int vka_shader_lib_has(uint64_t key);       // key is an entry of the game's library
 int vka_shader_from_layer(const vka_shader *s);   // s came from the run-time layer (vka_shader.c layer_make), not the game's library
 int vka_shader_memu_key(uint64_t key);      // key is no library entry but a task / mesh shader's compute form or vertex shader (vka_memu.h VKA_MEMU_KEY_*: a run through compute)

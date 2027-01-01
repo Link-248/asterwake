@@ -5,16 +5,20 @@
 #include "gpu/dmsh_abi_vk.h"
 #include "vulkan/vka_partid.h"
 #include "vulkan/vka_libsahead.h"
+#include "vulkan/vka_shlib.h"
+#include "vulkan/vka_selftest_spv.h"
 #include "vulkan/vka_spvpatch.h"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "forms line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
-enum { VKA_NSTAGE = 8, TYPED_ASK, VK_POLYGON_MODE_FILL = 0, VKA_PAD_UNITS = 16, PT_STARTS = 32 };
+enum { VKA_NSTAGE = 8, TYPED_ASK, VK_POLYGON_MODE_FILL = 0, PT_STARTS = 32 };
 typedef struct { uint64_t id; } vka_layout;
 typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed; dmsh_vk_entry *e; int lib, twins, int_optional; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
 static struct { int dev, cache_ctl, ssbo_units, memu, clip_ctl, vin_raw, vin_dyn, tex_raw, sample_shading, dual_src, raw_pages, paired_fs, twin_fs;
                 struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t framebufferColorSampleCounts, framebufferDepthSampleCounts; } limits; } props; } V;
 enum { FIRST = 100, MANY = 720, OVER = 4097 };
 static vka_shader shs[FIRST + OVER]; static dmsh_vk_entry ent[FIRST + OVER];
-static int vka_free_parts = 1, depth_only, typed, vin_reads, equal_modules, probes, change_module; static uint32_t g_pw_load_n;
+static int depth_only, typed, vin_reads, equal_modules, probes, change_module; static uint32_t g_pw_load_n;
+static vka_shlib discovery;
+static vka_shlib *vka_shader_geometry(void) { return discovery.geometry ? &discovery : NULL; }
 static uint8_t *g_pw_load; static size_t g_pw_load_len;
 static int vka_pass_typed(int who) { (void)who; return typed; }
 static int vka_pso_prep_skip(uint64_t k) { return k == 5; }
@@ -32,10 +36,10 @@ static uint32_t vka_shader_lib_graphics(uint64_t **vs, uint32_t *nv, uint64_t **
     *vs = malloc(2 * sizeof **vs); *fs = malloc(2 * sizeof **fs);
     (*vs)[0] = 2; (*vs)[1] = 1; (*fs)[0] = 3; (*fs)[1] = 4; *nv = 2; return depth_only ? 0 : 2;
 }
-static uint32_t vka_large_last;   // vertex shader 2 binds behind the pixel shader, and 4 is the larger of the pixel shaders
+// Vertex shader 2 binds behind the pixel shader, and 4 is the larger of the pixel shaders.
 static int binds_last(const vka_shader *s) { return vka_large_last && s->key == 2; }
 static uint32_t fs_end(const vka_shader *s) { return (s && s->key == 4 ? 2 : 1) * VKA_PAD_UNITS; }
-static uint32_t pad_start_of(const vka_shader *s) { return !s ? 0 : binds_last(s) ? 1 : (uint32_t)s->key; }
+static uint32_t pad_start_of(const vka_shader *s) { return !s ? 0 : binds_last(s) ? 1 : discovery.h && s->key >= FIRST ? 1 + s->key % 2 : (uint32_t)s->key; }
 static uint32_t vs_units(vka_shader *const *sh) { return (pad_start_of(sh[0]) + !!sh[2] + !!sh[3] + !!sh[4]) * VKA_PAD_UNITS; }
 static vka_layout part_layout_of(vka_shader *const *sh, const vka_layout *lay, int fs) { return fs ? *lay : (vka_layout){binds_last(sh[0]) ? 1 + fs_end(sh[1]) : 1}; }
 static int held;
@@ -46,7 +50,7 @@ static int vka_shader_vin_uses(vka_shader *v, uint32_t *u, uint32_t *s) { vin_re
 static int vka_shader_int_uses(vka_shader *s, uint64_t *all, uint64_t *buf) { *all = s->tex; *buf = s->buf; s->int_unmixed = s->tex & ~s->joined; return *all != 0; }
 static int vka_shader_tex_range(const vka_shader *s) { return s->e->stage; }
 static uint64_t vka_shader_writes(vka_shader *s) { (void)s; return 1; }
-static const dmsh_vk_module *vka_shlib_module(int lib, const dmsh_vk_entry *e, int v) {
+static const dmsh_vk_module *mock_module(int lib, const dmsh_vk_entry *e, int v) {
     static const dmsh_vk_module m = {.size = 64}; (void)e; return lib >> v & 1 ? &m : NULL;
 }
 static int vka_shader_dual(vka_shader *s) { return !!(s->lib & 8); }
@@ -89,7 +93,7 @@ typedef struct { const void *pNext; } VkGraphicsPipelineCreateInfo;
 extern _Thread_local vka_part_twin *t_part_twin;
 static int twinned, no_twin;   // made with another's compile; the driver makes only the first no_twin - 1 of each
 #define vka_shader_bind_base(s) 32
-static int t_part_alone, t_part_try, t_part_wait, vka_importing, vka_vs_base, g_pre_adapt, g_unf_blocked, reads, builds, refuse;
+static int t_part_alone, t_part_try, t_part_wait, vka_importing, g_pre_adapt, g_unf_blocked, reads, builds, refuse;
 static _Atomic int g_late[LATE_N];
 static int page_revision;
 static VkPipelineCache t_part_pc[2]; static uint32_t t_part_raw[2];
@@ -267,6 +271,8 @@ static void *allocate(size_t n, size_t size) {
 int g_pt_workers;   // (vka_partwarm.c only makes modules earlier)
 void pt_warm(const ptpair *p, uint32_t n) { CHECK(n && n <= PT_WARM && p->vs); }
 void pt_warm_end(void) {}
+#include "vulkan/vka_psogeo.c"
+#define vka_shlib_module mock_module
 #include "vulkan/vka_psopartjobs.c"
 #include "vulkan/vka_psotwins.c"
 #include "vulkan/vka_psoparts.c"
@@ -649,6 +655,89 @@ static void paired_fragment(void) {
     pt_close();
     CHECK(!unlink("cache.parts") && !unlink("cache.parts.idx") && !unlink("cache.parts.set"));
     CHECK(!unlink("source-programs.tsv") && !unlink("stage-programs.tsv") && !unlink("cursor.parts") && !unlink("cursor.parts.forms"));
+}
+// An update of a complete ordinary store. No named stages or draw history.
+static void unnamed_geometry(void) {
+    reset(); vka_free_parts = 1; V.paired_fs = 1;
+    FILE *f = fopen("stage-programs.tsv", "w"); CHECK(f && !fclose(f));
+    CHECK(!prepare(5) && builds == 6 && g_pt_n == 6);
+    ptrec old[6]; memcpy(old, g_pt, sizeof old);
+    // A real geometry module that passes the selftest vertex shader's colour through to the fragment shader.
+    uint32_t copied, nulled; size_t n; char err[128];
+    uint32_t *g = vka_spv_gs_link(SPV_PASS_GEOM, sizeof SPV_PASS_GEOM / 4, SPV_TRI_VERT, sizeof SPV_TRI_VERT / 4,
+                                  SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, &copied, &nulled, &n, err, sizeof err);
+    CHECK(g && copied == 1 && !nulled);
+    const dmsh_vk_header header = {.entry_count = 3};
+    const dmsh_vk_entry entries[] = {{.key = 1, .mod_count = 1}, {.key = 3, .stage = DMSH_VK_STAGE_FS, .mod_count = 1, .mod = 1},
+                                     {.key = 6, .stage = DMSH_VK_STAGE_GS, .mod_count = 1, .mod = 2}};
+    const dmsh_vk_module mods[] = {{.size = sizeof SPV_TRI_VERT}, {.off = sizeof SPV_TRI_VERT, .size = sizeof SPV_TRI_FRAG},
+                                   {.off = sizeof SPV_TRI_VERT + sizeof SPV_TRI_FRAG, .size = n * 4}};
+    uint8_t *blob = malloc(mods[2].off + n * 4); CHECK(blob);
+    memcpy(blob, SPV_TRI_VERT, mods[0].size); memcpy(blob + mods[1].off, SPV_TRI_FRAG, mods[1].size); memcpy(blob + mods[2].off, g, n * 4); free(g);
+    discovery = (vka_shlib){.h = &header, .ent = entries, .geometry = 1, .mod = mods, .blob = blob};
+    CHECK(prepare(0) == 1 && !builds && !reads && g_pt_n == 6 && pt_forms_done(0) >> 63 && !discovery.interfaces);
+    CHECK(!prepare(5) && builds == 2 && !reads && g_pt_n == 8);
+    uint64_t done = pt_forms_done(0);
+    CHECK(!memcmp(old, g_pt, sizeof old) && done >> 63 && !discovery.interfaces);
+    vka_gkey plain = {.gl_depth = 1, .samples = 1, .topo = 3};
+    draw(plain); draw_program(6, 0, plain);
+    CHECK(!prepare(0) && !builds && !reads && g_pt_n == 8 && pt_forms_done(0) == done);
+    // The search also runs without ordinary pairs, and retains the smaller input primitives.
+    vka_free_parts = 0; shs[6].gs_min = 1;
+    CHECK(!prepare(5) && builds == 2 && g_pt_n == 10 && !memcmp(old, g_pt, sizeof old));
+    f = fopen("stage-programs.tsv", "w"); CHECK(f && fputs("1\t6\t0\t0\t3\t1\n", f) >= 0 && !fclose(f));
+    CHECK(pt_geo_begin() && !discovery.interfaces);   // named programs take precedence
+    vka_shlib_close(&discovery); free(blob); vka_free_parts = 1;
+    pt_close();
+    CHECK(!unlink("cache.parts") && !unlink("cache.parts.idx") && !unlink("cache.parts.set"));
+    CHECK(!unlink("stage-programs.tsv") && !unlink("cursor.parts") && !unlink("cursor.parts.forms"));
+}
+// Every vertex shader that feeds the geometry shader gets its part, and every pixel shader that follows one at each
+// descriptor start, without a part for each vertex shader with each pixel shader.
+static void crowded_geometry(void) {
+    reset();
+    enum { VERTICES = 32, PIXELS = 160, N = 1 + VERTICES + PIXELS + 1 };
+    const dmsh_vk_header h = {.entry_count = N};
+    vka_stage_io *io = calloc(N, sizeof *io); CHECK(io);
+    discovery = (vka_shlib){.h = &h, .ent = ent + FIRST, .geometry = 1, .interfaces = io};
+    vka_spv_slots out = {.loc = 1, .lane = {1}};
+    io[0] = (vka_stage_io){.in = {.loc = 2, .lane = {2, 2, 2, 2}}, .out = out, .valid = 1, .layer = 1};
+    for (int i = 0; i < N; i++) {
+        int k = FIRST + i;
+        ent[k] = (dmsh_vk_entry){.key = k, .stage = i ? i <= VERTICES ? DMSH_VK_STAGE_VS : DMSH_VK_STAGE_FS : DMSH_VK_STAGE_GS};
+        shs[k] = (vka_shader){.key = k, .chash = 100 + k, .e = ent + k, .lib = 1};
+        if (i > VERTICES) io[i] = (vka_stage_io){.in = out, .valid = 1, .colour = 1, .layer = i == N - 1};
+        // Geometry loads the middle vec4. The vertex writes xyz there and has another output on each side.
+        else if (i) io[i] = (vka_stage_io){.out = {.loc = 7, .lane = {7, 2, 2}}, .valid = 1};
+    }
+    CHECK(!feeds(&(vka_stage_io){.position = 1, .out = io[1].out}, io));
+    CHECK(!feeds(&(vka_stage_io){.out = out}, io));
+    CHECK(!feeds(&(vka_stage_io){.out = {.loc = 2, .lane = {2, 2}}}, io));   // two missing components
+    CHECK(!follows(io, &(vka_stage_io){.in = {.loc = 1, .lane = {0, 1}}}));
+    CHECK(!follows(io, &(vka_stage_io){.layer = 1}));
+    CHECK(!follows(io, &(vka_stage_io){.depth = 1}));
+    vka_stage_io layer = {.layer = 1, .position = 1, .out = out};
+    CHECK(follows(&layer, &(vka_stage_io){.colour = 1}));
+    CHECK(!follows(&layer, &(vka_stage_io){.colour = 1, .builtin = 1}));
+    add(1, 3, (vka_gkey){.gl_depth = 1, .samples = 1, .topo = 3});
+    ((pwrec *)g_pw_load)->key[2] = 6;
+    ptplan a; CHECK(pt_jobs(&a, NULL, 0, 0, 0, NULL));
+    CHECK(a.total == 2 + VERTICES + 2 * (PIXELS + 1) && a.left == a.total && a.job[0].p.vs == 1 && a.job[0].p.extra);
+    int layers = 0;
+    for (uint32_t i = 0; i < a.n; i++) layers += a.job[i].p.fs == FIRST + N - 1 && a.job[i].need[1];
+    CHECK(layers == 2);
+    uint64_t stamp = a.staged; free(a.names); free(a.job);
+    uint8_t *seen = calloc(g_pt_n, 1); CHECK(seen && pt_jobs(&a, NULL, 0, 0, 0, seen));
+    CHECK(!a.left && a.staged == stamp && a.total == 2 + VERTICES + 2 * (PIXELS + 1));
+    free(a.names); free(a.job); free(seen);
+    // Geometry with no user outputs can draw without a pixel shader. The
+    // vertex still writes a trailing varying unused by this pass.
+    pt_close(); g_pt_cap = 4; g_pt = calloc(2, sizeof *g_pt); g_pt_slot = calloc(g_pt_cap, sizeof *g_pt_slot);
+    g_pw_load_len = g_pw_load_n = 0;
+    io[0].out = (vka_spv_slots){0};
+    CHECK(pt_jobs(&a, NULL, 0, 0, 0, NULL) && a.total == VERTICES && a.n == VERTICES);
+    for (uint32_t i = 0; i < a.n; i++) CHECK(a.job[i].need[0] && !a.job[i].p.fs);
+    free(a.names); free(a.job); vka_shlib_close(&discovery); pt_close();
 }
 static void stages(void) {
     reset(); vka_free_parts = 1;
@@ -1113,7 +1202,7 @@ static void files(void) {
     pt_close();
     CHECK(!unlink("cache.parts") && !unlink("cache.parts.idx") && !unlink("cache.parts.set"));
     CHECK(!unlink("cursor.parts") && !unlink("cursor.parts.forms"));
-    page_lookups(); paired_fragment(); stages(); stage_forms(); replaced(); bounded(); overflow(); shorter_pairs();
+    page_lookups(); paired_fragment(); unnamed_geometry(); crowded_geometry(); stages(); stage_forms(); replaced(); bounded(); overflow(); shorter_pairs();
     CHECK(!fchdir(cwd) && !close(cwd) && !rmdir(dir));
 }
 // One compile gives the plain pixel part and its two texture forms, each stored as if it had been compiled. What the driver does not make is compiled.
@@ -1137,6 +1226,7 @@ static void twin_forms(void) {
     vka_free_parts = 1; CHECK(!fchdir(cwd) && !close(cwd) && !rmdir(dir));
 }
 int main(void) {
+    vka_free_parts = 1;
     borrowed_stages(); reassigned_texels(); optional_texel(); cases(); inputs(); files(); twin_forms(); free(g_pt); free(g_pt_slot); free(g_pw_load);
     puts("android part forms: ok");
     return 0;

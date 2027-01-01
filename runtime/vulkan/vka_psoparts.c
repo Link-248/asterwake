@@ -6,17 +6,13 @@ int plat_maps_count(int *max);
 // DM_VK_PARTS=1 (restart, 0; the app sets it with Turnip, RendererEnv.java): both shader parts (graphics pipeline libraries) of every vertex and fragment pair the game's files name are compiled
 // before the first play and kept on disk, and a draw whose pipeline is new takes them from there: read, unpacked and joined, no shader compiled. A part does not depend on
 // target formats, blending, depth or culling, so a pair needs one set of parts however many pipelines the game makes from it.
-//   Pairs: source-programs.tsv beside the shader library (shader_split.py: the pairs of the game's shader files; where the files name none, every pair that fits,
-//   that is, whose pixel shader reads only what the vertex shader writes: fitting_pairs, at most 20,000).
-//   stage-programs.tsv adds vertex, geometry, hull, domain, pixel and file count. Zero means no shader in that slot.
-//   State: always the plain one, with both depth conventions where they change the vertex shader. The forms the modules themselves tell us about
-//   and the actual states of the pairs named in earlier runs and delivered recipes are added beside it (vka_psopartjobs.c).
-//   Parts, not pairs, are stored: the part of the stage whose bindings come first depends on its own bindings alone, the other's on the pair's binding layout, and most pairs of one shader have the
-//   same (part_layout_of; both on the pair's with another driver than Turnip). A pair whose parts other pairs have
-//   costs nothing, listed or not (Monster Hunter Rise: 102,345 pairs of 20,617 vertex and 21,475 fragment shaders).
+//   source-programs.tsv holds the pairs the files name or up to 20,000 guesses (fitting_pairs). stage-programs.tsv adds vertex, geometry, hull, domain, pixel, file count (0: no such shader).
+//   State: always the plain one, with both depth conventions where they change the vertex shader, the forms the modules tell us about and the states of recorded draws (vka_psopartjobs.c).
+//   Parts, not pairs, are stored: the part of the stage whose bindings come first depends on its own bindings alone, the other's on the pair's binding layout, the
+//   same for most pairs of one shader (part_layout_of; both on the pair's with another driver than Turnip). A pair whose parts other pairs have costs nothing (Monster Hunter Rise: 102,345 pairs).
 //   Files: <cache>.parts holds the blobs (vkGetPipelineCacheData of a cache with that part alone, deflated), <cache>.parts.idx one ptrec a part, written after its
-//   blob: a stop at any moment loses only the parts in work, and the next pass goes on after them. The id is only where to look: the driver takes a blob by its own key, so a
-//   wrong one is a miss, never a wrong shader. A start reads the index only (40 bytes a part).
+//   blob: a stop at any moment loses only the parts in work, and the next pass goes on after them. The id is only where to look: the driver takes a blob by its own key, so a wrong one is a miss,
+//   never a wrong shader. A start reads the index only (40 bytes a part).
 //   <cache>.parts.set: the switches they were made with that change what the driver compiles (vka_buildset.h), and which parts have their own layout. A start with others says so and marks the parts' record open, so the
 //   pass runs again; it then tries each stored part in the driver, compiling nothing, and makes only those that no longer fit. A part made anew leaves the one before it in both
 //   files until pt_compact, and the pass tries those too: a setting that is switched back finds what was made with it.
@@ -666,6 +662,9 @@ static int pt_compact(const uint8_t *used, uint32_t more) {
     // On either failure pt_open_index opens the matching pair.
     return pt_open(more);
 }
+static int pt_stop_planning(ptpair *all, int rc) {
+    pt_geo_end(); free(all); return rc;
+}
 // 0 = all there is to make is made (or the store is full), 1 = the memory or map limit: go on in a new process, -3 = not saved, -ENOSPC = wait for space
 __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(void *), void *arg) {
     if (!parts_on()) return 0;
@@ -676,11 +675,11 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     vka_pass_typed(TYPED_PASS);
     pt_layouts();
     ptpair *all = NULL; uint32_t n = pt_pairs(&all), todo = 0, at = 0, total = 0, left = 0, made = 0, none = 0, twins = 0, full = 0; int rc = 0, last = 0;
-    if (n == UINT32_MAX) { VLOG("prepare limit: phase=parts reason=allocation object=pairs"); free(all); return 1; }
-    int opened = (n || g_pw_load_n || pt_stage_list(NULL)) && gpl_on() && !g_pre_adapt ? pt_open(1) : 0;
-    if (vka_cache_full) { free(all); return -ENOSPC; }
-    if (opened < 0) { VLOG("prepare limit: phase=parts reason=allocation object=index"); free(all); return 1; }
-    if (!opened) { VLOGQ(pso, "shader parts before play: none (%u pairs in the game's list, pipeline libraries %s)", n, gpl_on() ? "on" : "off"); free(all); return vka_cache_result(pt_progress(0, 0, 0) ? 0 : -3); }
+    if (n == UINT32_MAX) { VLOG("prepare limit: phase=parts reason=allocation object=pairs"); return pt_stop_planning(all, 1); }
+    int opened = (n || g_pw_load_n || pt_stage_list(NULL) || vka_shader_geometry()) && gpl_on() && !g_pre_adapt ? pt_open(1) : 0;
+    if (vka_cache_full) return pt_stop_planning(all, -ENOSPC);
+    if (opened < 0) { VLOG("prepare limit: phase=parts reason=allocation object=index"); return pt_stop_planning(all, 1); }
+    if (!opened) { VLOGQ(pso, "shader parts before play: none (%u pairs in the game's list, pipeline libraries %s)", n, gpl_on() ? "on" : "off"); return pt_stop_planning(all, vka_cache_result(pt_progress(0, 0, 0) ? 0 : -3)); }
     pt_short(0);
     uint64_t t0 = now_ns(), noted = t0; uint32_t kept = 0;
     char set[2048], set_now[2048]; int same = pt_set_same(set, sizeof set, set_now, sizeof set_now), retry = g_pt_n && !same;
@@ -689,7 +688,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     const int page_change = retry && !strstr(set, pt_pages) != !V.raw_pages;
     const int older = page_change || (retry && (!strstr(set, pt_free) != !vka_free_parts || !strstr(set, pt_large) != !vka_large_last));
     // An empty store has no old ids, even if this process stops halfway through its first pass.
-    if (!g_pt_n && (!pt_set_save() || !pt_forms_done(1))) { free(all); return vka_cache_result(-3); }
+    if (!g_pt_n && (!pt_set_save() || !pt_forms_done(1))) return pt_stop_planning(all, vka_cache_result(-3));
     if (retry) { pt_line(set); pt_line(set_now); VLOG("shader parts before play: the %u stored ones were made with other settings (%s; now %s): each is tried in the driver, those that no longer fit are made again", g_pt_n, set[0] ? set : "none", set_now[0] ? set_now : "none"); }
     const uint32_t had = g_pt_n;   // (stored before this pass)
     const uint64_t forms = g_pt_n ? pt_forms_done(0) : 1; int renew = !forms;
@@ -703,15 +702,16 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
         for (uint32_t i = 0; i < had; i++) if (!seen[i] && *pt_find(g_pt[i].id) == i + 1) { next = 2; break; }
     }
     if (planned && !plan.total && had) {   // no usable pairs or recipes: nothing here proves the old store obsolete
-        free(g_pt_stage); g_pt_stage = NULL; free(all); free(seen); pt_tried_close(0); return vka_cache_result(pt_progress(0, 0, 0) ? 0 : -3);
+        free(g_pt_stage); g_pt_stage = NULL; free(seen); pt_tried_close(0); return pt_stop_planning(all, vka_cache_result(pt_progress(0, 0, 0) ? 0 : -3));
     }
     if (planned && plan.listed && !older && g_pt_end > 2 * plan.used && !renew) {   // (no part of any pair known: the list or the library is wrong, not the store)
         g_pt_n = atomic_load(&g_pt_disk); free(plan.job); free(plan.names); plan.job = NULL; plan.names = NULL;
         opened = pt_compact(seen, 1);
-        if (opened <= 0) { free(all); free(seen); pt_tried_close(0); return vka_cache_result(opened < 0 ? 1 : -3); }
+        if (opened <= 0) { free(seen); pt_tried_close(0); return pt_stop_planning(all, vka_cache_result(opened < 0 ? 1 : -3)); }
         if (retry) tried = pt_tried_open(renew);
         free(seen); seen = calloc(g_pt_n + 1, 1); planned = seen && pt_jobs(&plan, all, n, retry, renew, seen);
     }
+    pt_geo_end();
     if (!planned || vka_cache_full || (!renew && forms != next && !pt_forms_done(next))) {
         free(g_pt_stage); g_pt_stage = NULL; free(all); free(plan.job); free(plan.names); free(seen); pt_tried_close(0); return vka_cache_result(planned ? -3 : 1);
     }

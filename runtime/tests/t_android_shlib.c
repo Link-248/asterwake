@@ -85,8 +85,10 @@ static void test_made(void) {
     dmsh_vk_entry *e = (dmsh_vk_entry *)(I.p + 128); uint64_t k = e[0].key; e[0].key = e[1].key + 1;
     CHECK(!vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, err, sizeof err) && strstr(err, "order"), "order: %s", err);
     e[0].key = k;
+    e[0].stage = DMSH_VK_STAGE_GS;
+    CHECK(vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, err, sizeof err) && L.geometry == 1 && !L.interfaces, "geometry entry");
     // NVN2 task and mesh entries (stages 6 and 7) are accepted; a stage past them is refused
-    e[0].stage = DMSH_VK_STAGE_TS; CHECK(vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, err, sizeof err), "task entry refused: %s", err);
+    e[0].stage = DMSH_VK_STAGE_TS; CHECK(vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, err, sizeof err) && !L.geometry, "task entry refused: %s", err);
     e[0].stage = DMSH_VK_STAGE_MS; CHECK(vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, err, sizeof err), "mesh entry refused: %s", err);
     e[0].stage = DMSH_VK_STAGE_MS + 1; CHECK(!vka_shlib_check(&L, I.p, I.n, NULL, NULL, NULL, err, sizeof err) && strstr(err, "stage"), "stage 8 accepted: %s", err);
     e[0].stage = DMSH_VK_STAGE_VS;

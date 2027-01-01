@@ -61,6 +61,7 @@ int vka_shlib_check(vka_shlib *L, const void *base, size_t size, const char *ver
         if ((uint64_t)e->mod + e->mod_count > h->mod_count || !e->mod_count) return fail(err, errn, "entry %016llx: modules past the table", (unsigned long long)e->key);
         if (vka_shlib_c1_off(e) + e->c1_len > h->blob_size) return fail(err, errn, "entry %016llx: c1 bytes past the blob", (unsigned long long)e->key);
         if (e->stage > DMSH_VK_STAGE_MS) return fail(err, errn, "entry %016llx: stage %u", (unsigned long long)e->key, e->stage);
+        if (e->stage == DMSH_VK_STAGE_GS) L->geometry++;
     }
     for (uint32_t i = 0; i < h->mod_count; i++) {
         const dmsh_vk_module *m = &L->mod[i];
@@ -167,7 +168,7 @@ int vka_shlib_extract(vka_shlib *out, const vka_shlib *L, const dmsh_vk_entry *e
     return 1;
 }
 void vka_shlib_close(vka_shlib *L) {
-    free(L->hash); free(L->same);
+    free(L->hash); free(L->same); free(L->interfaces);
     if (L->mapped == 2 && L->base) free((void *)L->base);
     else if (L->mapped && L->base) munmap((void *)L->base, L->size);
     memset(L, 0, sizeof *L);

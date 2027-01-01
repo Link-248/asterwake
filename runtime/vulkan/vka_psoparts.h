@@ -43,6 +43,11 @@ static inline int pt_order(const ptjob *j) {
     return !j->p.extra ? 0 : j->p.first || j->form.kind == PT_RECIPE ? 3 : j->p.vertices ? 2 : 1;
 }
 int pt_stage_list(ptplan *a);
+int pt_program(ptplan *a, uint64_t vs, uint64_t fs, const uint64_t stages[3], uint8_t vertices, const uint8_t *recipe);
+int pt_geo_begin(void);
+void pt_geo_end(void);
+enum { PT_GEO_LIMIT = 24576 };   // names, with their variants. The largest search so far needs 13,815 (docs/reference/rendering.md)
+int pt_geo_programs(ptplan *a);
 int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen);
 uint32_t pt_copies(ptplan *a);
 enum { PT_GUESSED = 20000 };   // as many pairs are guesses, not the files' own (shader_program.py)

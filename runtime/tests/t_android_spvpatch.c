@@ -256,7 +256,61 @@ static const uint32_t SPV_I64_ADD[] = {
 };
 static int has_cap(const uint32_t *w, size_t n, uint32_t cap) { for (size_t i = 5; i < n && (w[i] & 0xffff) == 17; i += w[i] >> 16) if (w[i + 1] == cap) return 1; return 0; }
 static int int_types(const uint32_t *w, size_t n, uint32_t width) { int k = 0; for (size_t i = 5; i < n; i += w[i] >> 16) { if (!(w[i] >> 16)) break; k += (w[i] & 0xffff) == 21 && w[i + 2] == width; } return k; }
+static void stage_interfaces(void) {
+    vka_stage_io v, g, f;
+    vka_spv_stage(SPV_TRI_VERT, sizeof SPV_TRI_VERT / 4, 0, &v);
+    vka_spv_stage(GS_FIRST, sizeof GS_FIRST / 4, 3, &g);
+    vka_spv_stage(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 4, &f);
+    CHECK(v.valid == 1 && g.valid == 1 && f.valid == 1 && v.position && g.position && f.colour, "three ordinary stages");
+    CHECK(v.out.loc == 1 && !memcmp(&v.out, &g.in, sizeof v.out) && !memcmp(&g.out, &f.in, sizeof g.out), "per-vertex input arrays");
+    for (size_t n = 0; n < sizeof GS_FIRST / 4; n++) {
+        vka_spv_stage(GS_FIRST, n, 3, &g);
+        CHECK(g.valid < 0, "partial geometry module at %zu", n);
+    }
+    // Two translated vertex outputs initialized to the hardware defaults. Only
+    // the first receives a component store. Position gets the default and depth edit.
+    uint32_t w[] = {
+        0x07230203, 0x00010300, 0, 24, 0, 0x5000f, 0, 19, 0x6e69616d, 0,
+        0x40047, 8, 30, 31, 0x40047, 9, 30, 3, 0x50048, 10, 0, 11, 0,
+        0x30016, 1, 32, 0x40017, 2, 1, 4, 0x40020, 3, 3, 2,
+        0x4002b, 1, 4, 0, 0x4002b, 1, 5, 0x3f800000, 0x7002c, 2, 6, 4, 4, 4, 5,
+        0x40020, 7, 3, 1, 0x4003b, 3, 8, 3, 0x4003b, 3, 9, 3,
+        0x3001e, 10, 2, 0x40020, 11, 3, 10, 0x4003b, 11, 12, 3,
+        0x40015, 13, 32, 0, 0x4002b, 13, 14, 2, 0x4002b, 13, 15, 0,
+        0x3003e, 8, 6, 0x3003e, 9, 6, 0x50041, 7, 16, 8, 14, 0x3003e, 16, 5,
+        0x60041, 7, 17, 12, 15, 15, 0x3003e, 17, 4,
+        0x50041, 3, 18, 12, 15, 0x60052, 2, 20, 4, 6, 2, 0x3003e, 18, 20, 0x10038
+    };
+    vka_spv_stage(w, sizeof w / 4, 0, &v);
+    CHECK(v.valid == 1 && !v.position && v.out.loc == (1u << 31) && v.out.lane[2] == v.out.loc && !v.out.lane[0], "padding is not a varying");
+    w[25] = 16;
+    vka_spv_stage(w, sizeof w / 4, 0, &v);
+    CHECK(v.valid < 0, "half-width output cannot feed a float input");
+    w[25] = 32; w[13] = 32;
+    vka_spv_stage(w, sizeof w / 4, 0, &v);
+    CHECK(v.valid < 0, "location beyond the mask");
+    w[13] = 31;
+    w[12] = 31;   // Component instead of Location
+    vka_spv_stage(w, sizeof w / 4, 0, &v);
+    CHECK(v.valid < 0, "split components need an explicit program");
+    uint32_t pixel[] = {
+        0x07230203, 0x00010300, 0, 11, 0, 0x5000f, 4, 10, 0x6e69616d, 0,
+        0x40047, 7, 11, 9, 0x40047, 8, 11, 22,   // Layer and FragDepth
+        0x40015, 1, 32, 1, 0x30016, 2, 32, 0x40020, 3, 1, 1, 0x40020, 4, 3, 2, 0x4002b, 2, 5, 0,
+        0x4003b, 3, 7, 1, 0x4003b, 4, 8, 3, 0x4003d, 1, 9, 7, 0x3003e, 8, 5, 0x10038
+    };
+    size_t n = sizeof pixel / 4;
+    vka_spv_stage(pixel, n, 4, &f);
+    CHECK(f.valid == 1 && f.layer && f.depth && !f.colour, "reads Layer and writes depth");
+    pixel[13] = 18;   // SampleId in place of Layer
+    vka_spv_stage(pixel, n, 4, &f);
+    CHECK(f.valid == 1 && f.builtin && !f.layer, "other fragment built-in");
+    pixel[n - 8] = 0x10038;
+    vka_spv_stage(pixel, n - 7, 4, &f);
+    CHECK(f.valid == 1 && !f.builtin && !f.depth, "unused built-ins");
+}
 int main(void) {
+    stage_interfaces();
     int val = have_val();
     size_t n = sizeof SPV_TRI_VERT / 4, on = 0; char err[200] = "";
     {   // A float vec4[16] at location 0 and a nested signed vec4[2][2] at location 28.

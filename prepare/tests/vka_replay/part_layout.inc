@@ -8,6 +8,24 @@ static uint64_t alone(int fs, vka_shader *s, uint32_t pad) {
     return layout.id;
 }
 
+// The part of a vertex and a geometry shader: the same layout with every pixel shader, each descriptor where the whole pipeline has it
+static uint64_t with_geometry(vka_shader *const sh[VKA_NSTAGE], uint32_t pad) {
+    vka_shader *own[VKA_NSTAGE] = {sh[0], NULL, sh[2]};
+    lkey k[2] = {0}; uint32_t n = 0, units[2] = {0}, j = 0;
+    assert(layout_key(&k[0], own, 0, pad, &n) == 1 && layout_key(&k[1], sh, 0, 0, &n) == 1);
+    for (uint32_t i = 0; i < k[0].n; i++) {
+        const lbind *b = &k[0].b[i];
+        if (b->binding != VKA_PAD_BINDING && b->binding != VKA_PAD_LAST) {
+            for (; k[1].b[j].binding != b->binding; j++) { assert(j + 1 < k[1].n); units[1] += vka_pad_size(k[1].b[j].desc, V.ssbo_units) * k[1].b[j].count; }
+            assert(units[0] == units[1]);
+        }
+        units[0] += vka_pad_size(b->desc, V.ssbo_units) * b->count;
+    }
+    vka_layout layout;
+    assert(layout_pad(own, 0, pad, &layout));
+    return layout.id;
+}
+
 static unsigned geometry_count;
 static VkResult geometry_set(VkDevice d, const VkDescriptorSetLayoutCreateInfo *info,
                              const VkAllocationCallbacks *alloc, VkDescriptorSetLayout *out) {
@@ -54,7 +72,7 @@ static void large_vertex(void) {
     pixel.count = 16;
     assert(part_layout_of(sh, &both, 0).id == alone(0, &vs, 16 + 16) && part_layout_of(sh, &both, 1).id == alone(1, &fs, 16));
     pixel.binding = VKA_PAD_LAST; assert(!vs_units(sh) && part_layout_of(sh, &both, 0).id == both.id); pixel.binding = 256;   // the second padding's place is taken
-    sh[2] = &gs; assert(vs_units(sh) == 32 && part_layout_of(sh, &both, 0).id == both.id && part_layout_of(sh, &both, 1).id == alone(1, &fs, 32)); sh[2] = NULL;
+    sh[2] = &gs; assert(vs_units(sh) == 32 && part_layout_of(sh, &both, 0).id == with_geometry(sh, 32 + 16) && part_layout_of(sh, &both, 1).id == alone(1, &fs, 32)); sh[2] = NULL;
     large.binding = 0; assert(vs_units(sh) == 32 && part_layout_of(sh, &both, 0).id == alone(0, &vs, 0));   // not moved: as before
     // Past 64 bindings the records may start with an overflow slot, which says nothing about where the range starts
     dmsh_vk_bind wide[2] = {{.binding=DMSH_VK_OVERFLOW_BASE, .count=1, .desc=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER}, {.binding=3, .count=1, .desc=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER}};
@@ -99,7 +117,7 @@ static void part_layouts(void) {
             assert(part_layout_of(sh, &both, 0).id == both.id && part_layout_of(sh, &both, 1).id == both.id);
             sh[3] = &control_stage;
         }
-        assert(part_layout_of(sh, &both, 0).id == both.id);
+        assert(part_layout_of(sh, &both, 0).id == (fits && st == 2 ? with_geometry(sh, 0) : both.id));
         assert(part_layout_of(sh, &both, 1).id == (fits ? alone(1, &fs, 32) : both.id));
         vka_free_parts = 0;
         assert(!vs_units(sh) && part_layout_of(sh, &both, 1).id == both.id);
@@ -119,7 +137,7 @@ static void part_layouts(void) {
     c.binding = 300; assert(part_layout_of(sh, &both, 0).id == both.id); c.binding = 192;
     sh[3] = sh[4] = NULL;
     c.count = 5;
-    assert(part_layout_of(sh, &both, 0).id == both.id && part_layout_of(sh, &both, 1).id == alone(1, &fs, 16));
+    assert(part_layout_of(sh, &both, 0).id == with_geometry(sh, 0) && part_layout_of(sh, &both, 1).id == alone(1, &fs, 16));
     c.binding = VKA_PAD_BINDING; assert(part_layout_of(sh, &both, 0).id == both.id);
     vka_free_parts = 0; assert(part_layout_of(sh, &both, 0).id == both.id);
     large_vertex();
