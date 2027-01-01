@@ -57,6 +57,20 @@ class LibraryCheck(unittest.TestCase):
         self.assertFalse(heads or kept)
         self.assertLess(peak, 6 << 20)
 
+    def test_an_older_library_gives_no_shader_with_an_unplaced_image(self):
+        import vk_resume, vk_state
+        keys = [f'{i:016x}' for i in range(3)]
+        def entry(i): e = bytearray(64); e[16] = 5; return e, bytes([10, 0, 0, 0, 0, 8 if i == 1 else 0]) + bytes(18), b'', []   # compute, one image; the second has no slot
+        lib = SimpleNamespace(index=dict.fromkeys(keys, 0), version='v', close=lambda: None)
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                patch.multiple(vk_state, create=True, GAME=None, INPUTS='', NJ=2, PAIRS={}, RES=tmp, STAGE_OF=dict.fromkeys(keys, 'cs'), VAL_ID='',
+                               VKV='', _split_scope=None, cache_root=tmp, keys=keys, out=tmp, want=set()), \
+                patch.multiple(vk_resume, stage=lambda _: None, result_file=lambda p, scope: (None, False), result_path=str,
+                               write_result=lambda k, *a, **kw: k, sync_results=lambda _: None, older_libraries=lambda *_: [lib]), \
+                patch.object(delta, 'zeroed', bytes), patch.object(delta, 'find_entry', lambda k, *_: (lib, (k, *entry(int(k, 16))), [])):
+            heads, kept, _, _ = vk_resume.resume(dict.fromkeys(keys, ''), None, None)
+        self.assertEqual((set(heads), kept), ({keys[0], keys[2]}, {keys[0], keys[2]}))
+
     def test_large_check_releases_module_bytes_as_it_goes(self):
         # A finished hash task returns its stored module as well. Only its key and hash belong to the check.
         keys = [f'{i:016x}' for i in range(8192)]

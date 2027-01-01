@@ -29,6 +29,13 @@ def older_libraries(cache_root, out, GAME):
     return sorted(libs, key=lambda L: -os.stat(L.path).st_mtime)
 
 
+def unplaced_image(entry, binds):
+    """A compute shader with an image the translator tied to no slot (vka_shlib.h vka_shlib_unplaced_image): what it writes there is lost. A newer translator may place it, so
+    an older library's is never kept"""
+    size = VK['BIND_SIZE']
+    return entry[16] == VK['STAGE_CS'] and any(binds[i] == VK['KIND_IMG'] and binds[i + 5] & VK['BF_NOSLOT'] for i in range(0, len(binds), size))
+
+
 def resume(_expected, checkpoint, _release_split_result, live=False):
     from vk_state import GAME, INPUTS, NJ, PAIRS, RES, STAGE_OF, VAL_ID, VKV, _split_scope as _scope, cache_root, keys, out, want
     for _n in os.listdir(RES):   # what a killed or stopped build left: unfinished result files (a stop while a delta keeps shaders leaves one per kept shader).
@@ -68,6 +75,7 @@ def resume(_expected, checkpoint, _release_split_result, live=False):
             L, ent, errs = shader_library.find_entry(k, _expected[k], _libs, zstd)
             if L is None: return k, None, '; '.join(errs) or None, None
             _, e, b, c1, mods = ent
+            if unplaced_image(e, b): return k, None, None, None
             refl = {'stage': STAGE_OF[k], 'reused': L.version, 'lib': {'entry': shader_library.zeroed(e).hex(), 'binds': b.hex(), 'c1': c1.hex()}}
             return k, L.version, None, write_result(k, 'ok', '', (refl, [(v, size, bytes(st), codec, None) for v, size, st, codec in mods]), None, sync=False)
         _from, _kc, _tmps = collections.Counter(), [k for k in _cand if any(k in L.index for L in _libs)], []

@@ -97,6 +97,9 @@ def buildsOf = { String game -> tsvRows(game, 'build').collect { c -> def m = (c
 def nameOf = { String game -> tsvRows(game, 'name').collect { it[1] }.find() ?: game }
 // versions.h: what an update makes again
 def versionOf = { String name -> def m = new File(repo, 'versions.h').text =~ /#define DM_${name}_VERSION "([0-9a-f]{12})"/; if (!m.find()) throw new GradleException("versions.h: no DM_${name}_VERSION"); m.group(1) }
+// What the shader converter is made of: the translator's source digest and the passes over its SPIR-V. Another value may convert what an earlier app could not (LayerGuard.retry)
+def nxConverter = { -> def d = java.security.MessageDigest.getInstance('SHA-256'); d.update(new File(repo, 'prepare/shaders/dmsh_chain.lock').readLines().find { it.startsWith('xlate_source\t') }.bytes)
+    new File(repo, 'prepare/shaders').listFiles().findAll { it.name ==~ /(spv_|vk_finish|vk_layout).*\.py/ }.sort { it.name }.each { d.update(it.bytes) }; d.digest().encodeHex().toString().substring(0, 12) }()
 // The shaders Prepare builds: every key of the profile's shader_map.tsv, or for a profile with a selected set (shader_seen.tsv; ShaderLibs.selection, platform/android/SHADERS.md
 // "Selected shaders") the set's keys that the map has, with the pixel shaders paired with them (shader_pairs.tsv, pso_pairs.tsv: shader_job.py build_keys, the tool's total)
 def shaderKeysOf = { String game ->
@@ -312,6 +315,7 @@ android {
         buildConfigField 'String', 'NX_DMSH_VK_CHAIN', "\"${versionOf('SHADERS')}\""
         // A library of another version with this library version plays while the shader update makes this version's (ShaderLibs.playable, as vka_shader.c lib_load)
         buildConfigField 'String', 'NX_DMSH_VK_ABI', "\"${versionOf('LIBRARY')}\""
+        buildConfigField 'String', 'NX_CONVERTER', "\"$nxConverter\""
         buildConfigField 'String', 'NX_CODE_VERSION', "\"${versionOf('CODE')}\""
         buildConfigField 'String', 'NX_SEARCH_VERSION', "\"${versionOf('SEARCH')}\""
         buildConfigField 'String', 'NX_PACK_ENGINE', "\"$nxPackEngine\""
