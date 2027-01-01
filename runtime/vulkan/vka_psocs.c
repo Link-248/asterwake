@@ -514,6 +514,7 @@ int hc_finish(unsigned made) {
 }
 // A deliberate exit can kill a worker inside the driver. Its next prepare may retry the shader.
 void vka_pso_clean_exit(void) {
+    if (build_exited()) return;
     pthread_mutex_lock(&g_unf_mu);
     g_spec_exiting = 1;
     if (g_busy.n) { unlink(g_busy_path); g_busy.n = 0; }

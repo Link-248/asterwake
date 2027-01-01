@@ -1144,6 +1144,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Fix:** `vka_psocrash.c` takes the IDs and busy key together. It checks the slot's owner and start time before using the copy for both files.
 - **Check:** `test_android_psocrash.py` reuses the slot during the map count twice and checks which pipeline the next start leaves out.
 
+### The driver ends the process over one compute shader (Android)
+
+- **Symptom:** the graphics step of the preparation stops at the same percentage after 24 retries. The compiler process ended itself with status 1, without a fault.
+- **Cause:** Turnip calls `exit(1)` for a compute shader with a barrier when its workgroup needs more waves than the chip can hold at once (`ir3.c`). Only faults were remembered (`<cache>.crashed`). The handler for a normal exit deleted the busy file as well, so every retry compiled the same shader again. In play the game would close at it every time.
+- **Fix:** `vka_pso_clean_exit` first asks `build_exited` (`vka_psocrash.c`) whether the thread that exits is compiling. That shader is then noted as after a crash. After two such ends it is left out with its dispatches, and the preparation goes on.
+- **Open:** the shader's work is missing in the picture. A driver that returns an error, or runs such a workgroup, would be better.
+- **Check:** `test_android_psocrash.py`. In a log: `the driver ended the process while it compiled shaders`.
+
 ### A crash during a pipeline cache request hangs the process (Android)
 
 - **Symptom:** near the memory map limit, a crash leaves a shader record on disk but the process hangs before it can finish reporting the fault.
