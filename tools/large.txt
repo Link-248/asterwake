@@ -207,7 +207,7 @@ runtime/vulkan/vka_drawbind.c __attribute__ 159
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 131
 runtime/vulkan/vka_enc.c run 70
-runtime/vulkan/vka_exec.c 1443
+runtime/vulkan/vka_exec.c 1438
 runtime/vulkan/vka_exec.c dlss_eval 138
 runtime/vulkan/vka_exec.c exec 211
 runtime/vulkan/vka_exec.c sub_commit 101  # its size on 2026-12-30, when the limits became exact

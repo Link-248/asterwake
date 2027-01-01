@@ -19,6 +19,7 @@ public class ProfileTest {
     static void profiles() throws IOException {
         List<Profile> l = Profile.parse("040074A01BF12000\tDonkey Kong Bananza\t22852\tabcdef012345\t458752 main=aa sdk=BB;0 main=cc\nbad line\n"
                 + "0400C3F00006E000\t\t0\tunknown\t");
+        check(l.get(0).gpuTs.equals("segment"), "default GPU timing");
         check(l.size() == 2, "two profiles, the bad line skipped");
         check(l.get(0).name.equals("Donkey Kong Bananza") && l.get(0).shaderTotal == 22852 && l.get(0).shaderInputs.equals("abcdef012345"), "the first profile's fields");
         check(l.get(1).name.equals("0400C3F00006E000"), "a profile without a name is named by its title ID");

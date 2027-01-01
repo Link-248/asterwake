@@ -4,4 +4,3 @@ app/tests/test_android_nx_playback.py
 app/tests/test_android_startwork.py
 app/tests/test_android_thor_window.py
 app/tests/test_android_touch_hidden.py
-app/tests/test_console_defaults.py
