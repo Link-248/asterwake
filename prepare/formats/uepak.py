@@ -45,6 +45,7 @@ import bisect, collections, ctypes, errno, functools, hashlib, json, os, posixpa
 import shutil, tempfile
 from contextlib import ExitStack
 from archive_fields import read_window
+from decomp import oodle_stream as oodle_stream
 from iostore import Blocks as _IoBlocks, ChunkIds, ChunkRanges
 from romfs import mapped_bytes, os, open
 
@@ -1401,20 +1402,6 @@ def sage_record(s):
     return bytes(s[:c - 4]).rstrip(b'\0').rsplit(b'\0', 1)[-1].decode('latin1'), s[k:k + nctl], s[c:c + ncode]
 
 OODLE_BLOCK = re.compile(b'\x8c[\x06\x0a\x0b\x0c]')   # the first bytes of a stream: Kraken, Mermaid, Selkie, Leviathan
-def oodle_stream(b, raw):
-    """Whether b can be one whole Oodle stream of raw bytes, by its headers alone (Kraken_ParseHeader and Kraken_ParseQuantumHeader in third_party/ooz/kraken.cpp). Each 256 KiB of the output
-    have a block: {0x0c, bit 6: stored, bit 7: starts afresh, as the first does; decoder type (Unreal writes 6, 10 and 12), bit 7: with checksums}, then, unless stored, a big-endian u24 with the
-    length - 1 in its low 18 bits (all ones: a fill byte follows) and the checksum. The blocks must end where b does. Asked before the game's own decoder is: that one can abort on other bytes"""
-    at = 0
-    while raw > 0:
-        if len(b) - at < 3 or b[at] & 0x3f != 0x0c or not (at or b[at] & 0x80) or b[at + 1] & 0x7f not in (6, 10, 12): return False
-        out = min(raw, 0x40000); size = int.from_bytes(b[at + 2:at + 5], 'big') & 0x3ffff
-        if b[at] & 0x40: at += 2 + out
-        elif size == 0x3ffff: at += 6
-        elif size < out: at += 6 + size + 3 * (b[at + 1] >> 7)
-        else: return False
-        raw -= out
-    return at == len(b)
 # Positive little-endian int32 up to 2**20. Search in C, including unaligned
 # counts. Jump over the code bytes once a complete table has been recognized.
 # The match is the count's top byte, a literal the search skips to. Left out at once:

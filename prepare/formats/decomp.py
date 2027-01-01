@@ -5,6 +5,34 @@ from romfs import open, os
 from sarc import sarc_members
 
 
+_OODLE_HEADER = struct.Struct('>BI')
+
+
+def oodle_stream(b, raw, *, stored=None):
+    """Check a complete Oodle stream before asking a decoder that can abort on other formats.
+    The survey passes the stored length and a b(offset) that reads at most five bytes.
+    See Kraken_ParseHeader and Kraken_ParseQuantumHeader in third_party/ooz/kraken.cpp."""
+    at = 0
+    h = b if stored is None else b(0)
+    while raw > 0:
+        # Each 256 KiB block has a two-byte header. The first starts afresh.
+        if len(h) < 3 or h[0] & 0x3f != 0x0c or not (at or h[0] & 0x80): return False
+        if len(h) >= 5:
+            magic, word = _OODLE_HEADER.unpack_from(h)
+        elif h[0] & 0x40:
+            magic, word = h[0], h[1] << 24   # short stored block, no quantum header
+        else: return False
+        if (word >> 24) & 0x7f not in (6, 10, 12): return False
+        out = raw if raw < 0x40000 else 0x40000
+        if magic & 0x40: at += 2 + out
+        elif (size := word & 0x3ffff) == 0x3ffff: at += 6   # a fill byte
+        elif size < out: at += 6 + size + 3 * (word >> 31)   # 18-bit length - 1, optional checksum
+        else: return False
+        raw -= out
+        if raw: h = b[at:at + 5] if stored is None else b(at)
+    return at == (len(b) if stored is None else stored)
+
+
 def zlib_block(b, k):
     """A Zlib block of k raw bytes: inflated no further than k (a damaged stream could inflate about 1,000 times its size), short when the stream ends early"""
     import zlib

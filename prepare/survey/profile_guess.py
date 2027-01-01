@@ -371,9 +371,6 @@ def romfs_nro_imports(romfs):   # the names the loose NROs in a RomFS import (th
     return out
 
 
-UE3_TAG = bytes.fromhex('c1832a9e')   # an Unreal package's tag (ue3.py ue3_package)
-
-
 def build_sources(exefs, romfs, modules):
     """shader_sources from an extraction (its ExeFS and RomFS folders) and the modules the profile loads"""
     exefs = Path(exefs); main = nso(exefs / 'main')[0]
@@ -412,15 +409,11 @@ def build_sources(exefs, romfs, modules):
                     if h[:8] == b'GFLXPACK':
                         cnt, _, tab = struct.unpack_from('<IIQ', h, 0x10); f.seek(tab); t = f.read(0x18 * cnt)   # the file table: 0x18 bytes per file, u16 compression at +2 (game_freak.py gfpak_members)
                         oodle_gfpak += any(struct.unpack_from('<H', t, 0x18 * i + 2)[0] == 3 for i in range(len(t) // 0x18))
-    oodle_ue3 = 0   # Unreal Engine 3 packages (ue3.py ue3_package) whose first compressed block, found within the first 4 KB, is an Oodle one (8C; Batman: Arkham Knight): decoded with the game's own decoder
+    import ue3
+    oodle_ue3 = 0
     for d, _, names in os.walk(romfs):
         for n in names:
-            with open(os.path.join(d, n), 'rb') as f: h = f.read(0x1000)
-            if h[:4] != UE3_TAG or not 0 < struct.unpack_from('<H', h, 4)[0] < 0x8000: continue
-            i = h.find(UE3_TAG, 4)
-            if 0 < i and i + 16 <= len(h):
-                nb = (struct.unpack_from('<I', h, i + 12)[0] + max(struct.unpack_from('<I', h, i + 4)[0], 1) - 1) // max(struct.unpack_from('<I', h, i + 4)[0], 1)
-                oodle_ue3 += h[i + 16 + 8 * nb:i + 17 + 8 * nb] == b'\x8c'
+            with open(os.path.join(d, n), 'rb', buffering=16) as f: oodle_ue3 += ue3.oodle_package(f)
     import frostbite   # Frostbite's superbundles (EA SPORTS FC 27): every item of the cas files is Oodle Leviathan, decoded with the game's own decoder
     return shader_sources(imports, glsl_src, glslc_mods, spirv, len(uepak.unreal_paks(str(romfs), inline=False)), trinity, len(uepak.unreal_paks(str(romfs), inline=True)), gl_names, gl_src, gl_files, oodle_pkz, nro_imp,
                           oodle_gfpak=oodle_gfpak, oodle_ue3=oodle_ue3, frostbite=frostbite.is_frostbite(str(romfs)), romfs_glsl=romfs_glsl)

@@ -1,4 +1,5 @@
 """Unreal Engine 3 shader caches (Batman: Arkham Knight), without game data: package chunks, shader records and the key mask (shader_key_skip)."""
+import io
 import os
 from pathlib import Path
 import struct
@@ -214,6 +215,65 @@ class Ue3CacheTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'unknown UE3 compression, flags unknown'):
                 ue3.ue3_body(d, 'p.xxx', self.oodle)
         self.assertEqual(self.calls, [])
+
+    def test_survey_counts_oodle_packages_only(self):
+        import profile_guess
+        raw, data = lzo_header(0x8c, b'\x0a\0\0\x7c')
+        fill = b'\x8c\x0a\x07\xff\xffA'
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(profile_guess, 'nso', return_value=(b'',)),
+              patch.object(profile_guess.nso_syms, 'dynsyms', return_value=[])):
+            rom = Path(folder)
+            (rom / 'lzo.xxx').write_bytes(cooked(2, chunk((len(raw), data)))[0])
+            (rom / 'stored.xxx').write_bytes(cooked(0x80, chunk((len(fill), fill)))[0])
+            (rom / 'lzx.xxx').write_bytes(cooked(4, chunk((32, fill)))[0])
+            (rom / 'unknown.xxx').write_bytes(cooked(0x80, chunk((32, b'\x8c?')))[0])
+            (rom / 'no_flags.xxx').write_bytes(package(raw, block=len(raw), compress=lambda _: data)[0])
+            self.assertFalse(profile_guess.build_sources(rom, rom, [])['oodle_packs'][0])
+            with patch.object(ue3.lzo1x, 'decoder', return_value=None):
+                self.assertFalse(profile_guess.build_sources(rom, rom, [])['oodle_packs'][0])
+            (rom / 'oodle.xxx').write_bytes(cooked(0x80, chunk((32, fill)))[0])
+            (rom / 'mixed.xxx').write_bytes(cooked(0x80, chunk((4096, bytes(4096)), (16, fill)))[0])
+            (rom / 'whole.xxx').write_bytes(chunk((32, fill), size=0x20000))
+            present, why = profile_guess.build_sources(rom, rom, [])['oodle_packs']
+            self.assertTrue(present)
+            self.assertTrue(why.startswith('3 Unreal Engine 3 package'), why)
+
+    def test_survey_reads_only_the_oodle_headers(self):
+        class Trace(io.BytesIO):
+            total = 0
+            def read(self, n=-1):
+                data = super().read(n)
+                self.total += len(data)
+                return data
+
+        # One stored Oodle quantum followed by a fill. Its second header is
+        # well outside the survey's prefix and the first UE3 chunk is stored.
+        data = b'\xcc\x06' + bytes(0x40000) + b'\x0c\x0a\x07\xff\xffA'
+        first = chunk((128, bytes(128)))
+        package_data, _ = cooked(0x80, first, chunk((0x40040, data)))
+        stream = Trace(package_data)
+        self.assertTrue(ue3.oodle_package(stream))
+        self.assertLessEqual(stream.total, 0x1000 + 5)
+        self.assertFalse(ue3.oodle_package(Trace(package_data[:-6])))
+        self.assertFalse(ue3.oodle_package(Trace(package_data[:-1])))
+        self.assertFalse(ue3.oodle_package(Trace(ue3.UE3_TAG)))
+        other = Trace(bytes(4096))
+        self.assertFalse(ue3.oodle_package(other))
+        self.assertEqual(other.total, 16)
+
+    def test_survey_uses_the_directory_beyond_the_prefix(self):
+        fill = b'\x8c\x0a\x07\xff\xffA'
+        parts = [chunk((128, fill))] * 260
+        for flags, expected in ((0x80, True), (4, False)):
+            data, summary = cooked(flags, *parts)
+            self.assertGreater(len(summary), 4096)
+            self.assertEqual(ue3.oodle_package(io.BytesIO(data)), expected)
+        self.assertFalse(ue3.oodle_package(io.BytesIO(cooked(0x80, parts[0])[0][:-1])))
+        # A small block size looks like a file version. Only the whole file's
+        # length agrees with the fully compressed wrapper, not the prefix's.
+        whole = chunk((4096, bytes(4096)), (32, fill))
+        self.assertTrue(ue3.oodle_package(io.BytesIO(whole)))
 
     def test_records_of_both_caches(self):
         shaders = [shader(i, 0x100 + 0x80 * (i % 2)) for i in range(4)]

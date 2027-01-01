@@ -535,7 +535,10 @@ class DecoderCheckpoints(PackageCase):
             for b in good:
                 with self.subTest(raw=raw, size=len(b), head=b[:5].hex()):
                     self.assertTrue(uepak.oodle_stream(b, raw))
-                    for bad in (b[:-1], b + b'\0', b'\0' + b, b'\x0c' + b[1:], b[:1] + b'\x0b' + b[2:]): self.assertFalse(uepak.oodle_stream(bad, raw))
+                    self.assertTrue(uepak.oodle_stream(lambda at, data=b: data[at:at + 5], raw, stored=len(b)))
+                    for bad in (b[:-1], b + b'\0', b'\0' + b, b'\x0c' + b[1:], b[:1] + b'\x0b' + b[2:]):
+                        self.assertFalse(uepak.oodle_stream(bad, raw))
+                        self.assertFalse(uepak.oodle_stream(lambda at, data=bad: data[at:at + 5], raw, stored=len(bad)))
         self.assertFalse(uepak.oodle_stream(block(901), 900))
 
 
