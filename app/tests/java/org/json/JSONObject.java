@@ -26,6 +26,7 @@ public class JSONObject {
         return fields.get(key) instanceof Number n ? n.longValue() : fallback;
     }
     public int optInt(String key) { return (int) optLong(key); }
+    public JSONObject put(String key, int value) { fields.put(key, value); return this; }
     public JSONObject put(String key, long value) { fields.put(key, value); return this; }
     public Object remove(String key) { return fields.remove(key); }
     private static String encode(Object v) {
