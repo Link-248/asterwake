@@ -21,7 +21,7 @@ class PakV7(unittest.TestCase):
     def test_streamed_nup_reads_payload_once_in_order_and_stages_only_on_rewind(self):
         from test_nup import have_zstd, write_nup
         if not have_zstd(): self.skipTest('no zstd')
-        from test_split_shared import inline, pixel
+        from split_packages import inline, pixel
         import scan_files, shader_program, shader_unreal, split_config
         from test_uepak_v9 import BLOCK, build_data, legacy_index
         import nup

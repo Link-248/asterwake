@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zlib
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
-from test_split_shared import pixel
+from split_packages import pixel
 import scan_jobs, shader_unreal, split_decoder
 from test_uepak_v7 import fstr
 import uepak

@@ -608,7 +608,7 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Symptom:** players report Prepare "stuck" at "Finding the shaders" with no count, from a `.nup` (The Legend of Zelda: Ocarina of Time update 131072, 186,583 RomFS files). Found by reading the code, not in a log: no player `split.log` of it yet.
 - **Cause:** `shader_zip.py` `zip_jobs` opens each file it is given and reads 4 bytes to find zips. Before the fix of [the entry above](#the-shader-split-prints-nothing-for-minutes-then-scans-every-file) it was given every RomFS file, and the full scan still gives it every file. Through `romfs.py`, a file of a `.nup` stored with zstd is `nup._Zstd`. Its first read of a file up to `SMALL` (64 MiB) decompressed the whole file into memory (`_load`), whatever the read's size. So the 4-byte probe decompressed almost the whole RomFS, one file at a time (`J=1` on the phone), before the split printed its first count.
 - **Fix:** general, for every tool that reads a `.nup` through `romfs.py`. A `_Zstd` read that ends within `PEEK` (1 MiB) of the file's start and before its end decompresses only up to the read's end (`_prefix`: the frame streamed until that many bytes come out). A read past that point, or one that reaches the end, loads the file whole as before, and the prefix is dropped. The full scan's probe also prints `progress: <files>/<all files>` at most twice a second when it is given 1,000 files or more, so the card counts them. The scan's own count then starts again from 0.
-- **Check:** `app/tests/test_nup.py` (`test_magic_read_decodes_a_prefix`: a 4-byte read and a read at offset 100 load nothing whole, a read to the end loads once, chunked reads across `PEEK` give the same bytes); `prepare/tests/test_split_targeted.py` (`test_the_full_zip_probe_prints_progress`). Not timed on the phone or on a real `.nup`.
+- **Check:** `app/tests/test_nup.py` (`test_magic_read_decodes_a_prefix`: a 4-byte read and a read at offset 100 load nothing whole, a read to the end loads once, chunked reads across `PEEK` give the same bytes); `prepare/tests/test_split_targeted.py` (`test_the_archive_probe_prints_progress`). Not timed on the phone or on a real `.nup`.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../titles/0400486024DEC000/README.md#found-on-this-game); applies to every game prepared from a `.nup`.
 
 ### A replaced .nup returns stale zstd data
@@ -745,7 +745,7 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Symptom:** The split finds shaders in original content and add-ons but misses files beside the selected executable. Cinematic compute programs inside ROUL files can also be absent.
 - **Cause:** The split enumerated the original RomFS and add-ons only. The movie reader handled NDVE alone.
 - **Fix:** Include the paired program's own RomFS under a separate path when its main is selected, including in resume and integrity checks. Rescan generated maps after a translator version change. Read a ROUL v1 file's bounded NDSR pack and the compute programs after it.
-- **Check:** `test_split_shared` exercises a folder, a paired NUP and a data-only update. `test_ndve` checks the movie container.
+- **Check:** `test_split_publication` exercises a folder, a paired NUP and a data-only update. `test_ndve` checks the movie container.
 - **Found on:** Metroid Prime 4: Beyond, Switch 2 Edition. The mount and movie cases reproduce with synthetic files.
 
 ### Prepare of a Switch 2 Edition's program 1 splits none of its add-ons (Android)

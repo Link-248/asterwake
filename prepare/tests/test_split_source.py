@@ -19,7 +19,7 @@ import zlib
 
 from prepare.tests.test_android_discovery import REPO, TITLE, module
 from app.tests.test_nsp import romfs as make_romfs
-from prepare.tests.split_samples import nvn2, zstd
+from prepare.tests.split_samples import NVN_PAIR, bnsh, found_keys, keys, nvn2, ps, raw_deflate, record, vs, zstd
 import bundle_members, decomp, kpka, scan_files, scan_windows, shader_capcom, shader_generic, shader_program, split_config
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
 import romfs
@@ -402,35 +402,35 @@ class Source(unittest.TestCase):
         self.assertIn('main.npdm', p.stdout)
         self.assertFalse(self.out.exists())
 
+    def assert_matches_loose(self, name, stages):
+        """Compare the full scan result, including pairs and diagnostics, with a plain file."""
+        loose = self.root / name
+        loose.write_bytes(self.tree[name])
+        expected = scan_files.scan_file((str(loose), name))
+        self.assertEqual(set(expected[1]), keys(stages))
+        self.assertEqual(scan_files.scan_file((str(self.virtual / name), name)), expected)
+
     @unittest.skipUnless(sys.version_info >= (3, 12), 'bounded maps require the Python buffer protocol')
     def test_single_extent_scan(self):
-        from prepare.tests.split_samples import bnsh, vs, ps
         data = b'x' * 65533 + bnsh(vs(1), ps(2))
         name = 'loose.dat'
         self.tree[name] = data
         self.archive()
         path = str(self.virtual / name)
-        loose = self.root / name
-        loose.write_bytes(data)
         with mock.patch.object(split_config, 'LARGE_FILE', 4096), mock.patch.object(scan_windows, 'SCAN_WINDOW', 4096):
             with scan_windows.whole(path) as d:
                 self.assertGreater(d.delta, 0)
                 self.assertEqual((len(d), d[:], d.find(b'BNSH')), (len(data), data, 65533))
             for generic in (False, True):
                 with mock.patch.object(split_config, 'GENERIC', generic), mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
-                    expected = scan_files.scan_file((str(loose), name))
-                    self.assertEqual(len(expected[1]), 2)
-                    self.assertEqual(scan_files.scan_file((path, name)), expected)
+                    self.assert_matches_loose(name, [vs(1), ps(2)])
 
     def test_partition_across_split_ranges(self):
-        from prepare.tests.split_samples import bnsh, vs, ps
         name = 'Physical.ucas'
         # The marker starts in the first volume, continues in the second and ends in the next member.
         data = b'x' * 63 + bnsh(vs(1), ps(2)) + bytes(70000)
         self.tree[name] = data
         self.archive(crossing=name)
-        loose = self.root / name
-        loose.write_bytes(data)
         path = str(self.virtual / name)
         with romfs.open(path, 'rb') as f:
             self.assertEqual([n for _, _, n in f.raw.parts], [65, 1, len(data)-66])
@@ -444,12 +444,9 @@ class Source(unittest.TestCase):
                     mock.patch.object(scan_files.uepak, 'stored_ranges', return_value=[(0, len(data))]), \
                     mock.patch.object(split_romfs.Reader, 'readinto', bounded), \
                     mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
-                expected = scan_files.scan_file((str(loose), name))
-                self.assertEqual(len(expected[1]), 2)
-                self.assertEqual(scan_files.scan_file((path, name)), expected)
+                self.assert_matches_loose(name, [vs(1), ps(2)])
 
     def test_generic_finder_across_split_ranges(self):
-        from prepare.tests.split_samples import record, found_keys, keys
         name = 'material.bin'
         programs = [nvn2('vs', 1), nvn2('ps', 2)]
         self.tree[name] = record(programs)
@@ -543,7 +540,6 @@ class Source(unittest.TestCase):
                 self.assertEqual(scan_files.scan_file((path, name)), (name, {}, set(), {}))
 
     def test_split_stream_scan(self):
-        from prepare.tests.split_samples import bnsh, vs, ps
         with mock.patch.object(split_config, 'GENERIC', False), mock.patch.object(split_config, 'LARGE_FILE', 32), mock.patch.object(scan_windows, 'SCAN_WINDOW', 17):
             path = str(self.virtual / PAK)
             self.tree[PAK] = b'x' * 4096
@@ -552,11 +548,7 @@ class Source(unittest.TestCase):
                 self.assertEqual(scan_files.scan_file((path, PAK)), (PAK, {}, set(), {}))
             self.tree[PAK] = b'x' * 63 + bnsh(vs(1), ps(2))
             self.archive()
-            loose = self.root / 'loose.dat'
-            loose.write_bytes(self.tree[PAK])
-            expected = scan_files.scan_file((str(loose), PAK))
-            self.assertEqual(len(expected[1]), 2)
-            self.assertEqual(scan_files.scan_file((path, PAK)), expected)
+            self.assert_matches_loose(PAK, [vs(1), ps(2)])
 
     def test_stream_scan_boundaries(self):
         path = self.root / 'loose.bin'
@@ -581,8 +573,6 @@ class Source(unittest.TestCase):
                 self.assertFalse(empty(b'\x01' + struct.pack('<HH', 100, 65535-100) + bytes(123)))
 
     def test_generic_split_stream_scan(self):
-        from prepare.tests.split_samples import record
-        from prepare.tests.split_samples import compressible_stage, deflate
         name = 'part.bin'
         path = str(self.virtual / name)
         with mock.patch.object(split_config, 'GENERIC', True), mock.patch.object(split_config, 'LARGE_FILE', 1024):
@@ -590,18 +580,13 @@ class Source(unittest.TestCase):
             self.archive(crossing=name)
             with mock.patch.object(split_romfs.Reader, 'readall', side_effect=AssertionError('read whole')):
                 self.assertEqual(scan_files.scan_file((path, name)), (name, {}, set(), {}))
-            self.tree[name] = bytes(60) + struct.pack('<I', 4096) + bytes(4096-64) + deflate(record([compressible_stage('vs', 1), compressible_stage('ps', 2)]), level=9)
+            self.tree[name] = bytes(60) + struct.pack('<I', 4096) + bytes(4096-64) + raw_deflate(record(NVN_PAIR))
             self.archive(crossing=name)
-            loose = self.root / name
-            loose.write_bytes(self.tree[name])
-            expected = scan_files.scan_file((str(loose), name))
-            self.assertEqual(len(expected[1]), 2)
-            self.assertEqual(scan_files.scan_file((path, name)), expected)
+            self.assert_matches_loose(name, NVN_PAIR)
 
     def test_nup_stream_scan(self):
         import errno
         from app.tests.test_nup import nup, write_nup
-        from prepare.tests.split_samples import bnsh, vs, ps
         src = self.root / 'src'
         files = src / 'base/romfs'
         files.mkdir(parents=True)
