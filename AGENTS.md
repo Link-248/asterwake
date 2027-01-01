@@ -26,6 +26,7 @@ Asterwake runs Switch and Switch 2 games. Android has a Java launcher in `app`, 
 - Language: English in docs, code comments, log messages and script output; the launcher's UI strings are in `res/values*/strings.xml` (platform/android/README.md Languages). Red log lines start with `[RED] `. Text matching a game's Chinese data is written as escapes (`"\xE8\xB5\xB7"`).
 - `versions.h` holds four versions that decide what players' games make again after an update. Raise one only when a tool change alters that output: `tools/prepared.py` with one of your games says which ([Versions](platform/android/SHADERS.md#versions)).
 - Checking a change: `./check` runs the rules, the lint and every C and Python test. Add a short phone run when the change can alter what a device does, on a test package (`dev.nxnative.android` or `-PnxApp=<name>`), never the play app or the release, and never delete or overwrite a save folder. [06-dev-loop.md](docs/agents/06-dev-loop.md#checking-a-change-for-android) has the steps; a change to graphics also runs on a Turnip driver.
+- No new test may cut a function out of a source file as text: put the decision into a small file or header that the code and the test both include. Extend the test that is there before adding another.
 
 - Pull requests bring source only. Keep binaries, game data, keys and vendored changes out. Use the current public branch and follow [07-pr-review.md](docs/agents/07-pr-review.md).
 - Commit with this checkout's git identity.
