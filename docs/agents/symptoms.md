@@ -674,6 +674,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Audio
 
+- the client calls `Break` with `0x40299` while sizing a renderer, before it has opened one. → [An audio work-size query refused by the mixer](../reference/audio.md#an-audio-work-size-query-refused-by-the-mixer)
 - a 32-bit game runs silently. The renderer opens and accepts the empty update, then returns `0x5499` when the first voice supplies a wave. → [Sample addresses inside a 32-bit renderer update](../reference/audio.md#sample-addresses-inside-a-32-bit-renderer-update)
 - `audren:u` opens a renderer with a closed transfer memory handle, or its client can lend the same work pages again while the renderer still owns them. → [Work memory for the renderer service](../reference/audio.md#work-memory-for-the-renderer-service)
 - abort with Result 0x499 in `audio::GetAudioRendererWorkBufferSize`. → [SDK 8's longer `AudioRendererParameter`](../reference/audio.md#sdk-8s-longer-audiorendererparameter)

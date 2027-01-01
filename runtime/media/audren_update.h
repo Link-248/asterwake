@@ -1,11 +1,13 @@
 #pragma once
-// REV1–REV4 renderer parameters and update records. On both client ABIs the addresses
+// Renderer parameters and REV1–REV4 update records. On both client ABIs the addresses
 // occupy eight bytes on the wire. The values are addresses in the client's process.
 #include "guest/arm32.h"
+#include "audren_service.h"
+#include "base/service_log.h"
 #include <stdint.h>
 #include <stddef.h>
 
-enum { REV1 = 0x31564552, REV4 = 0x34564552, NO_MIX = 0x7fffffff,
+enum { REV1 = 0x31564552, REV4 = 0x34564552, REV15 = 0x3f564552, NO_MIX = 0x7fffffff,
        LANES = 24, CHANNELS = 6, WAVES = 4, FRAME = 240 };
 typedef struct {
     uint32_t rate, samples, buffers, submixes, voices, sinks, effects, perf;
@@ -77,4 +79,27 @@ static uint64_t client_address(uint64_t addr, uint64_t size) {
     if (!g_is_arm32) return size <= UINTPTR_MAX - addr ? addr : 0;
     if (addr > UINT32_MAX || size > (1ull << 32) - addr) return 0;
     return (uintptr_t)arm32_ptr((uint32_t)addr);
+}
+
+static Result renderer_parameter(const aud_request *req, int sizing, renderer_param *p, uint64_t *work) {
+    if (req->size < sizeof *p) return AUD_FAILED;
+    memcpy(p, req->raw, sizeof *p);
+    // Sizing uses the service budget, independent of which update records
+    // the host mixer understands. Opening still needs a supported layout.
+    int splits = p->splitters || p->destinations;
+    if ((p->revision & 0xffffff) != (REV1 & 0xffffff) || p->revision < REV1 || p->revision > REV15 ||
+        p->mode || (splits && p->revision == REV1) || (!sizing && (p->revision > REV4 || splits))) {
+        DM_SERVICE_NOTE(0, AUD_UNSUPPORTED, "audren:u %s(revision=%#x rate=%u voices=%u splitters=%u destinations=%u mode=%u)",
+                        sizing ? "GetAudioRendererWorkBufferSize" : "OpenAudioRenderer", p->revision, p->rate, p->voices, p->splitters, p->destinations, p->mode);
+        return AUD_UNSUPPORTED;
+    }
+    if ((p->rate != 48000 && p->rate != 32000) || p->samples != p->rate / 200 ||
+        !p->voices || p->voices > 1024 || !p->buffers || p->buffers > 256 ||
+        p->submixes >= 256 || !p->sinks || p->sinks > 256 || p->effects > 256 || p->perf > 256) return AUD_FAILED;
+    // The public SDK structure has separate device and execution-mode fields.
+    uint32_t sdk[16] = {0};
+    memcpy(sdk, p, 0x2c);
+    sdk[0x34/4] = p->revision;
+    *work = ar_service_work_size((const uint8_t *)sdk);
+    return *work ? RES_OK : AUD_FAILED;
 }

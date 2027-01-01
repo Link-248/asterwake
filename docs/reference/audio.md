@@ -19,6 +19,13 @@ SDK 1.3.1 ships the audio IPC client alone. LEGO City Undercover queried its wor
 
 The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU mixer decodes interleaved PCM16 and mono DSP-ADPCM, applies the voice pitch, volume and two biquads, routes channels through submix matrices and buffer-mixer effects, and downmixes device sinks to stereo. Each 5 ms frame advances the wave queue and signals the renderer event. Unsupported active effects report a behavior error and disabled status. Splitters, circular sinks and other sample formats return an audio error. Performance status reports zero bytes. An invalid update leaves the previous mix playing. The host test `make -C runtime/tests GAME=<id> audren-service` exercises the IPC, mixer and output queue.
 
+### An audio work-size query refused by the mixer
+
+- **Symptom:** the client calls `Break` with `0x40299` while sizing a renderer, before it has opened one.
+- **Cause:** `audren:u` applied the mixer's REV1–REV4 layout and splitter restrictions to `GetAudioRendererWorkBufferSize`. The service budget calculation already handles later revisions and splitter tables.
+- **Fix:** decode the IPC parameters and compute the budget independently of opening a renderer. Keep the revision and mode checks for the actual open. The failure line identifies which operation refused the parameters.
+- **Check:** `t_audren_service` sends the measured sizes from `t_audren_work` through IPC for both client widths. A query allocates no renderer. A later open can still return unsupported for a layout the mixer cannot process.
+
 ### Sample addresses inside a 32-bit renderer update
 
 - **Symptom:** a 32-bit game runs silently. The renderer opens and accepts the empty update, then returns `0x5499` when the first voice supplies a wave.
