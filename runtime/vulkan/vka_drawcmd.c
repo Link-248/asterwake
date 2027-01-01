@@ -74,13 +74,13 @@ static int draw_mesh_command(draw_ctx *x) {
     // count workgroups of the task shader, or of the mesh shader without one (the device's limit per dimension: maxTaskWorkGroupCount / maxMeshWorkGroupCount, 65535 on the Adreno 840)
     if (ind) {
         VkBuffer b; VkDeviceSize o;
-        if (!vka_mdx_args(ind, &b, &o)) DRAW_SKIPD(2301, VKS_GUESTMEM, "indirect mesh draw record at %#llx not in placed guest RAM, or its {count, 1, 1} copy not made: skipped", (unsigned long long)ind);
+        if (!vka_mdx_args(ind, &b, &o)) DRAW_SKIPD(VKS_GUESTMEM, "indirect mesh draw record at %#llx not in placed guest RAM, or its {count, 1, 1} copy not made: skipped", (unsigned long long)ind);
         if (vk.vkCmdDrawMeshTasksIndirectEXT) vk.vkCmdDrawMeshTasksIndirectEXT(g_draw_cb, b, o, 1, 12);
-        else DRAW_SKIPD(2303, VKS_FEATURE, "vkCmdDrawMeshTasksIndirectEXT not available: skipped");
+        else DRAW_SKIPD(VKS_FEATURE, "vkCmdDrawMeshTasksIndirectEXT not available: skipped");
     } else {
         static uint32_t largest; if ((uint32_t)dw->count > largest) { largest = (uint32_t)dw->count; static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOGQ(shader, "mesh draw: largest so far %u workgroups (task %016llx mesh %016llx)", largest, sh[6] ? (unsigned long long)sh[6]->key : 0ull, (unsigned long long)sh[7]->key); }
         uint32_t maxg = sh[6] ? V.task_groups : V.mesh_groups;
-        if ((uint32_t)dw->count > maxg) DRAW_SKIPD(2307, VKS_FEATURE, "mesh draw of %d workgroups: more than the device's %u in one dimension; skipped", dw->count, maxg);
+        if ((uint32_t)dw->count > maxg) DRAW_SKIPD(VKS_FEATURE, "mesh draw of %d workgroups: more than the device's %u in one dimension; skipped", dw->count, maxg);
         vk.vkCmdDrawMeshTasksEXT(g_draw_cb, (uint32_t)dw->count, 1, 1);
     }
     return 1;
@@ -97,13 +97,13 @@ static int draw_expanded(draw_ctx *x) {
     // quads or a line loop: indirect quads converted by compute (qdx), direct on the CPU
     if (expand == 1 && ind && dw && !dw->mdi_cnt) {
         VkBuffer qb; VkDeviceSize qo; VkBuffer qib = vka_qdx_ib();
-        if (!qib || !vka_qdx_args(ind, &qb, &qo)) DRAW_SKIP(2313, "indirect quad draw at %#llx not prepared: skipped", (unsigned long long)ind);
+        if (!qib || !vka_qdx_args(ind, &qb, &qo)) DRAW_SKIP("indirect quad draw at %#llx not prepared: skipped", (unsigned long long)ind);
         ib_bind(qib, 0, VK_INDEX_TYPE_UINT32);
         vk.vkCmdDrawIndexedIndirect(g_draw_cb, qb, qo, 1, 20);
     } else {
         uint32_t count = (uint32_t)(dw ? dw->count : di->count), *src = NULL;
         if (count > INT32_MAX || count < (expand == 2 ? 2u : 4u)) return 0;
-        if (di && !(src = prepared_indices ? prepared_indices : read_indices(di->ibuf, di->itype, count))) DRAW_SKIP(2319, "indices at %#llx are not readable: the draw is skipped", (unsigned long long)di->ibuf);
+        if (di && !(src = prepared_indices ? prepared_indices : read_indices(di->ibuf, di->itype, count))) DRAW_SKIP("indices at %#llx are not readable: the draw is skipped", (unsigned long long)di->ibuf);
         // Upper bounds for all segments together. The source count is a positive signed 32-bit value.
         uint32_t nout = expand == 1 ? count / 4 * 6 : expand == 3 ? count / 2 * 6 : restart ? count * 2 : count + 1; vka_span s;
         if (!nout || !vka_scratch_indices(4 * (VkDeviceSize)nout, 4, &s)) { if (!prepared_indices) free(src); return 0; }
@@ -145,10 +145,10 @@ static int draw_arrays(draw_ctx *x) {
     uint64_t ind = x->ind;
     // (The base instance outside vertex shaders, c0 + 0x644, stays the record's as the CPU read it: gl_BaseInstance exists in vertex shaders only, which read the device's.
     // None of 10,743 collected pixel, geometry, mesh, task and compute shaders reads the word; 1,645 of 2,051 vertex shaders do)
-    if (ind) { if (ind_peek(sh, ind, x->mdi, x->mdi_n, x->mdi_st, 0)) { DRAW_COUNT_SKIP(2354, VKS_OTHER); return 0; }
+    if (ind) { if (ind_peek(sh, ind, x->mdi, x->mdi_n, x->mdi_st, 0)) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }
                if (x->mdi_step || !x->mdi_n) ind_watch(sh, &x->src, ind, x->mdi, x->mdi_n, x->mdi_step, 0, 0, d->vbuf[0].address);
                if (x->mdi_n) { if (x->mdi_step) vk.vkCmdDrawIndirectCount(g_draw_cb, x->src.args, x->src.off, x->src.count, x->src.co, x->mdi_n, x->mdi_step); else x->emitted = mdi_cpu(0, ind, x->mdi, x->mdi_n, x->mdi_st); }
-               else { if (!x->src.args) DRAW_SKIPD(2357, VKS_GUESTMEM, "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
+               else { if (!x->src.args) DRAW_SKIPD(VKS_GUESTMEM, "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                       vk.vkCmdDrawIndirect(g_draw_cb, x->src.args, x->src.off, 1, 16); } }
     else if (x->rc.buf) {
         VkDrawIndirectCommand args = {(uint32_t)dw->count, x->inst, (uint32_t)dw->first, x->binst};
@@ -161,10 +161,10 @@ static int draw_arrays(draw_ctx *x) {
 static int draw_rewrite_indices(draw_ctx *x, VkBuffer *ib, VkDeviceSize *io, VkIndexType *it, uint32_t *index_count) {
     vka_dstate *d = x->d;
     const p_draw_idx *di = x->di;
-    if (x->ind) DRAW_SKIPD(2370, VKS_FEATURE, "an indirect draw of 8-bit indices on a device without them: skipped");
+    if (x->ind) DRAW_SKIPD(VKS_FEATURE, "an indirect draw of 8-bit indices on a device without them: skipped");
     if (di->count <= 0) return 0;
     uint32_t *src = x->prepared_indices ? x->prepared_indices : read_indices(di->ibuf, di->itype, *index_count); vka_span s; const int wide = di->itype != 0;
-    if (!src || !vka_scratch_indices((wide ? 4 : 2) * (VkDeviceSize)di->count + 4, 4, &s)) { if (!x->prepared_indices) free(src); DRAW_SKIP(2373, "indices to rewrite at %#llx not readable: skipped", (unsigned long long)di->ibuf); }
+    if (!src || !vka_scratch_indices((wide ? 4 : 2) * (VkDeviceSize)di->count + 4, 4, &s)) { if (!x->prepared_indices) free(src); DRAW_SKIP("indices to rewrite at %#llx not readable: skipped", (unsigned long long)di->ibuf); }
     // Restart is compared before adding baseVertex. Preserve every ordinary byte, including 0xff.
     uint16_t *out = (uint16_t *)s.ptr; uint32_t *out32 = (uint32_t *)s.ptr;
     if (x->compact_list) {
@@ -211,16 +211,16 @@ static int draw_indexed(draw_ctx *x) {
                       ind || di->count <= 0 ? 0 : isz * (uint64_t)di->count, (unsigned)isz);
         if (sample && VKA_ENV("DM_VK_GEOMETRY_MISS", 0) == 3) geometry_prefix_pair(d, draw_used_streams(), sample, di->ibuf);
         if (sample) geometry_pair(d, draw_used_streams(), sample, !!x->mdi, x->mdi_n ? x->mdi_n : 1, x->mdi_n ? !!x->mdi_step : !!x->src.args);
-        DRAW_SKIPD(2409, VKS_GUESTMEM, "index buffer at %#llx is not in placed guest RAM: skipped", (unsigned long long)di->ibuf);
+        DRAW_SKIPD(VKS_GUESTMEM, "index buffer at %#llx is not in placed guest RAM: skipped", (unsigned long long)di->ibuf);
     }
     ib_bind(ib, io, it);
 #if defined(DM_VK_GEOM_TRIAL) && DM_VK_GEOM_TRIAL
     if (restart && V.set_restart_index) ib_restart(it, di->itype == 0 && !V.idx8 ? UINT16_MAX : d->restart.index);
 #endif
-    if (ind) { if (ind_peek(sh, ind, x->mdi, x->mdi_n, x->mdi_st, 1)) { DRAW_COUNT_SKIP(2415, VKS_OTHER); return 0; }
+    if (ind) { if (ind_peek(sh, ind, x->mdi, x->mdi_n, x->mdi_st, 1)) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }
                if (x->mdi_step || !x->mdi_n) ind_watch(sh, &x->src, ind, x->mdi, x->mdi_n, x->mdi_step, 1, di->ibuf, d->vbuf[0].address);
                if (x->mdi_n) { if (x->mdi_step) vk.vkCmdDrawIndexedIndirectCount(g_draw_cb, x->src.args, x->src.off, x->src.count, x->src.co, x->mdi_n, x->mdi_step); else x->emitted = mdi_cpu(1, ind, x->mdi, x->mdi_n, x->mdi_st); }
-               else { if (!x->src.args) DRAW_SKIPD(2418, VKS_GUESTMEM, "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
+               else { if (!x->src.args) DRAW_SKIPD(VKS_GUESTMEM, "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                       vk.vkCmdDrawIndexedIndirect(g_draw_cb, x->src.args, x->src.off, 1, 20); } }
     else if (x->istart) {   // the run's first draw: indirect, its instance count raised by the draws that join
         draw_run_first(x);

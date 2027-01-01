@@ -432,7 +432,7 @@ int draw_inputs(draw_ctx *x) {
         vin_build_kept(d, sh[0], &x->k);
         if (VI.nb > V.max_vin_bindings) {
             VRED_ONCE("vertex inputs require %u bindings, device allows %u", VI.nb, V.max_vin_bindings);
-            DRAW_COUNT_SKIP(1878, VKS_OTHER); return 0;
+            DRAW_COUNT_SKIP(VKS_OTHER); return 0;
         }
         vertex_gather(d);
     }
@@ -447,7 +447,7 @@ int draw_inputs(draw_ctx *x) {
             // Resolve both inputs again, and decline a draw that still changes after
             // GATHER_TRIES: a game's loading threads change a mapping twice in a row.
             enum { GATHER_TRIES = 8 };
-            if (retry == GATHER_TRIES) { DRAW_COUNT_SKIP(1893, VKS_OTHER); return 0; }
+            if (retry == GATHER_TRIES) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }
             vertex_gather(d);
         }
     }
@@ -499,7 +499,7 @@ static int draw_sets(draw_ctx *x) {
         x->i_d = 0;
         x->i_ta = (vka_span){0}; x->i_aa = (vka_span){0};
         g_sets_dry = 1; int ok = bind_sets(d, sh, &x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL, 0, NULL); g_sets_dry = 0;
-        if (!ok) { if (x->ijoin) inst_close(); DRAW_COUNT_SKIP(2054, VKS_BIND); return 0; }
+        if (!ok) { if (x->ijoin) inst_close(); DRAW_COUNT_SKIP(VKS_BIND); return 0; }
         if (x->ijoin) {
             i_wv = RUN.wv; i_wp = RUN.wp;
             x->ijoin = !g_dry_pool && inst_cmp(&RUN.base, &i_wv, &i_wp, &x->i_d, 1) == 2 && x->i_d >= 0 && !(x->i_d & 15) && RUN.n < INST_CAP
@@ -507,7 +507,7 @@ static int draw_sets(draw_ctx *x) {
             if (!x->ijoin) {   // not the run's draw after all: drawn alone with its own pipeline
                 inst_close(); g_inst_falls++;
                 draw_bind_pipeline(p, d); VB.valid = 0; g_pd[0].n = 0;
-                if (!sets_push(&x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dry_pool)) { DRAW_COUNT_SKIP(2062, VKS_BIND); return 0; }
+                if (!sets_push(&x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dry_pool)) { DRAW_COUNT_SKIP(VKS_BIND); return 0; }
             }
         } else {   // a run from the last draw drawn alone: the same draw with the object block moved
             x->istart = x->same_mask && !g_dry_pool && p == g_ia.p && DY.pipe == p && vka_enc_total() == g_ia.mark && inst_same_draw(&g_ia, x->i_ib, x->i_io, x->i_it, di, d)
@@ -529,9 +529,9 @@ static int draw_sets(draw_ctx *x) {
                 vk.vkCmdPushDescriptorSetKHR(g_draw_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, x->lay.layout, 0, g_w.n, g_w.w); g_pd[0].n = 0;
                 RUN.open = 1; RUN.ipipe = ip; RUN.wv = i_wv; RUN.wp = i_wp; RUN.win_v = wv; RUN.win_p = wp; RUN.n = 1;
                 RUN.table = (uint32_t *)x->i_ta.ptr; RUN.args = (uint32_t *)x->i_aa.ptr; RUN.table[0] = 0;
-            } else if (!sets_push(&x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dry_pool)) { DRAW_COUNT_SKIP(2084, VKS_BIND); return 0; }
+            } else if (!sets_push(&x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dry_pool)) { DRAW_COUNT_SKIP(VKS_BIND); return 0; }
         }
-    } else if (!bind_sets(d, sh, &x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL, x->capture, &x->lighting)) { DRAW_COUNT_SKIP(2086, VKS_BIND); return 0; }
+    } else if (!bind_sets(d, sh, &x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL, x->capture, &x->lighting)) { DRAW_COUNT_SKIP(VKS_BIND); return 0; }
     return 1;
 }
 
@@ -564,7 +564,7 @@ int draw_join_or_fallback(draw_ctx *x) {
     inst_close(); g_inst_falls++;   // (a dynamic state was set for it): drawn alone after all
     draw_bind_pipeline(x->p, d); VB.valid = 0; g_pd[0].n = 0;
     vin_bind(d); VBC.valid = 0;
-    if (!sets_push(&x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, 0)) { DRAW_COUNT_SKIP(2398, VKS_BIND); return 0; }
+    if (!sets_push(&x->lay, VK_PIPELINE_BIND_POINT_GRAPHICS, 0)) { DRAW_COUNT_SKIP(VKS_BIND); return 0; }
     x->ijoin = 0;
     return 1;
 }

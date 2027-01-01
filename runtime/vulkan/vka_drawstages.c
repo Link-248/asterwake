@@ -395,14 +395,14 @@ static int draw_start(draw_ctx *x) {
     int has_sc = x->has_sc;
     const p_draw *dw = x->dw;
     const p_draw_idx *di = x->di;
-    if (!g_draw_cb || vka_hung() || !draws_on() || !statics()) { DRAW_COUNT_AS(1597, VKS_STATE, VKS_N, NULL); return 0; }
+    if (!g_draw_cb || vka_hung() || !draws_on() || !statics()) { DRAW_COUNT_AS(VKS_STATE, VKS_N, NULL); return 0; }
     if (g_inst_on && draw_fast_join(x)) {   // DM_VK_INSTANCE: the run's next object, no walk
         if (VKA_ENV("DM_VK_SHADER_STATS", 0) && g_ss_last >= 0) { ss_ent *e = &g_ss[g_ss_last]; e->draws++; e->joined++; e->inst++; e->verts += di->count > 0 ? di->count : 0; ss_tick(); }
         return 0;
     }
     if (!d->inited) vka_dstate_reset(d);
     if (vka_later_n && has_rt && !g_lt_run) {
-        if (later_can(d, has_rt, dw, di) && later_depth_ok(d, rt) && later_due(d, rt, dw, di) && later_take(d, rt, sc, has_sc, dw, di)) { DRAW_COUNT_AS(1604, VKS_COMPILING, VKS_N, NULL); return 0; }
+        if (later_can(d, has_rt, dw, di) && later_depth_ok(d, rt) && later_due(d, rt, dw, di) && later_take(d, rt, sc, has_sc, dw, di)) { DRAW_COUNT_AS(VKS_COMPILING, VKS_N, NULL); return 0; }
         later_settle_rt(rt); if (vka_later_n && later_kept(rt)) later_settle_reads(d, 1);   // drawn now
     }
     x->mdi = dw ? dw->mdi_cnt : di->mdi_cnt; int mdi_i = dw ? dw->mdi_i : di->mdi_i; x->mdi_n = x->mdi_st = 0;
@@ -426,18 +426,18 @@ static int draw_start(draw_ctx *x) {
 static int draw_emulated_stages(draw_ctx *x) {
     vka_shader **sh = x->sh;
     memu_ent *memu_e = x->memu_e = memu_find();
-    if (!memu_e) { vka_memu_n_skip++; DRAW_SKIP(1662, "mesh draw through compute that the look-ahead did not prepare: skipped"); }
-    if (!memu_e->ok) { DRAW_COUNT_SKIP(1663, VKS_OTHER); g_skip_dev[VKS_SHADER]++; return 0; }   // (logged where its shaders were refused)
+    if (!memu_e) { vka_memu_n_skip++; DRAW_SKIP("mesh draw through compute that the look-ahead did not prepare: skipped"); }
+    if (!memu_e->ok) { DRAW_COUNT_SKIP(VKS_OTHER); g_skip_dev[VKS_SHADER]++; return 0; }   // (logged where its shaders were refused)
     if (MB.guard && !MB.hollow && !memu_draw_ready(MB.setup, memu_e->task, MB.dist, !!memu_e->ts, memu_e->mesh)) {
         VRED_ONCE("Skipped mesh draw with a missing dispatch (setup=%d task=%d dist=%d mesh=%d)", MB.setup, memu_e->task, MB.dist, memu_e->mesh);
-        vka_memu_n_skip++; DRAW_COUNT_SKIP(1666, VKS_OTHER); return 0;
+        vka_memu_n_skip++; DRAW_COUNT_SKIP(VKS_OTHER); return 0;
     }
-    if (MB.hollow) { DRAW_COUNT_SKIP(1668, VKS_OTHER); return 0; }   // (diagnostic: no mesh dispatch wrote its geometry, vka_drawmesh.c)
+    if (MB.hollow) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }   // (diagnostic: no mesh dispatch wrote its geometry, vka_drawmesh.c)
     if (memu_e->ms != sh[7] || memu_e->ts != sh[6]) {   // the look-ahead's state at this draw was not the replay's: its compute work and vertex shader are another program's
         vka_memu_n_skip++;
-        DRAW_SKIP(1671, "mesh draw through compute prepared for mesh %016llx, drawn with mesh %016llx (the look-ahead's state differed): skipped", memu_e->ms ? (unsigned long long)memu_e->ms->key : 0ull, (unsigned long long)sh[7]->key);
+        DRAW_SKIP("mesh draw through compute prepared for mesh %016llx, drawn with mesh %016llx (the look-ahead's state differed): skipped", memu_e->ms ? (unsigned long long)memu_e->ms->key : 0ull, (unsigned long long)sh[7]->key);
     }
-    sh[0] = vka_memu_vs_for(memu_e->vs, sh[1]); if (!sh[0]) { DRAW_COUNT_SKIP(1673, VKS_OTHER); return 0; }   // (logged where it was made)
+    sh[0] = vka_memu_vs_for(memu_e->vs, sh[1]); if (!sh[0]) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }   // (logged where it was made)
     sh[6] = sh[7] = NULL; x->mesh = 0;
     return 1;
 }
@@ -453,14 +453,14 @@ static __attribute__((noinline)) int draw_mesh_stages(draw_ctx *x) {
     const p_draw *dw = x->dw;
     vka_shader **sh = x->sh;
     unsigned bad = 0;
-    if (!V.mesh && !V.memu) DRAW_SKIPD(1627, VKS_MESH, "mesh draw (nvnCommandBufferDrawMeshTasks) on a device without VK_EXT_mesh_shader (or DM_VK_MESH=0): skipped");
+    if (!V.mesh && !V.memu) DRAW_SKIPD(VKS_MESH, "mesh draw (nvnCommandBufferDrawMeshTasks) on a device without VK_EXT_mesh_shader (or DM_VK_MESH=0): skipped");
     // The program whose task and mesh shaders run: the fragment stage's when it has a mesh shader (a program's stages are bound together), else the one bound at the
     // mesh stage bit. Task and mesh come from the same program (a program's task shader feeds its own mesh shader)
     const prog_t *mp = d->bst[7];
     { vka_shader *m = NULL; unsigned b2 = 0; if (d->bst[1] && d->bst[1] != mp && resolve(d->bst[1], 7, &m, &b2) && (m || (b2 & 1u << 7))) mp = d->bst[1]; }
-    if (!resolve(mp, 6, &sh[6], &bad) || !resolve(mp, 7, &sh[7], &bad) || !resolve(d->bst[1], 1, &sh[1], &bad)) DRAW_SKIP(1632, "mesh draw skipped: no shader library");
-    if (bad) { DRAW_BAD(1633, bad); return 0; }   // a refused or missing shader (logged when it was made; a missing one is not the device's: vka_skipwarn.h)
-    if (!sh[7]) DRAW_SKIP_WHY(1634, VKS_UNBOUND, "mesh draw with no mesh shader bound: skipped");
+    if (!resolve(mp, 6, &sh[6], &bad) || !resolve(mp, 7, &sh[7], &bad) || !resolve(d->bst[1], 1, &sh[1], &bad)) DRAW_SKIP("mesh draw skipped: no shader library");
+    if (bad) { DRAW_BAD(bad); return 0; }   // a refused or missing shader (logged when it was made; a missing one is not the device's: vka_skipwarn.h)
+    if (!sh[7]) DRAW_SKIP_WHY(VKS_UNBOUND, "mesh draw with no mesh shader bound: skipped");
     if (vegetation_cut(d, sh)) return 0;
     // Diagnostics: DM_VK_MESH_LOG=1 logs each (task, mesh, pixel) shader triple once with its first draw's workgroups; DM_VK_MESH_SKIP=<mesh key>,... skips the mesh
     // draws of those mesh shaders (a wrong mesh draw found by taking draws away in a replay)
@@ -469,22 +469,22 @@ static __attribute__((noinline)) int draw_mesh_stages(draw_ctx *x) {
         if (k == ns && ns < 256) { seen[ns][0] = a; seen[ns++][1] = b;
             VLOG("mesh draw: task %016llx mesh %016llx pixel %016llx, %s %d workgroups%s", sh[6] ? (unsigned long long)sh[6]->key : 0ull, (unsigned long long)a, (unsigned long long)b,
                  dw->ind ? "indirect" : "direct", dw->count, (sh[7]->e->flags & DMSH_VK_F_MESH_PRIM) ? ", per-primitive outputs" : ""); } }
-    if (mesh_skip(sh[7]->key)) { DRAW_COUNT_SKIP(1643, VKS_OTHER); return 0; }
+    if (mesh_skip(sh[7]->key)) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }
     { int c = mesh_cut(d, rt, has_rt, sh[7]->key, dw->ind, sh[1]);   // profile mesh_prepass_cut (a workaround)
-      if (c < 0) { prepass_side(d, rt, has_rt, sc, has_sc, dw, sh); DRAW_COUNT_SKIP(1645, VKS_OTHER); return 0; }
+      if (c < 0) { prepass_side(d, rt, has_rt, sc, has_sc, dw, sh); DRAW_COUNT_SKIP(VKS_OTHER); return 0; }
       x->eq_relax = c == 1 || (c >= 2 && !prepass_draw(d, rt, has_rt, sc, has_sc, dw, c - 2)); }
     if (g_fs_sub) sh[1] = g_fs_sub;   // prepass_draw's depth: the prepass's pixel shader, its inputs moved for this mesh module
     if (d->bst[6] && d->bst[6] != mp) VRED_ONCE("mesh draw: a program bound at the task stage bit apart from the mesh program; drawn with the mesh program's own task shader, if any");
     // A shared pixel shader has a separate native mesh module. For older libraries without a copy the flags alone cannot tell
     // whether the pixel shader reads the mesh shader's per-primitive outputs.
     if (sh[1] && (sh[1]->e->flags & DMSH_VK_F_MESH_PRIM) && !(sh[7]->e->flags & DMSH_VK_F_MESH_PRIM))
-        DRAW_SKIP(1652, "mesh draw: pixel shader %016llx reads per-primitive inputs that mesh shader %016llx does not write: skipped", (unsigned long long)sh[1]->key, (unsigned long long)sh[7]->key);
+        DRAW_SKIP("mesh draw: pixel shader %016llx reads per-primitive inputs that mesh shader %016llx does not write: skipped", (unsigned long long)sh[1]->key, (unsigned long long)sh[7]->key);
     if (sh[1] && !(sh[1]->e->flags & DMSH_VK_F_MESH_PRIM) && (sh[7]->e->flags & DMSH_VK_F_MESH_PRIM) &&
         (sh[1]->own_mod || !(sh[1]->e->flags & DMSH_VK_F_MESH_SHARED)))
         VRED_ONCE("mesh draw: mesh shader %016llx writes per-primitive outputs and pixel shader %016llx has no per-primitive inputs: any it reads there are undefined", (unsigned long long)sh[7]->key, (unsigned long long)sh[1]->key);
     if (dw->first && !V.memu) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("mesh draw with first workgroup %d (count %d): drawn from 0 (the translated task / mesh shaders read their workgroup index with no base; open)", dw->first, dw->count); }
     if (!dw->ind && dw->count <= 0) return 0;
-    if (dw->instances == NVN_MESH_3D_IND && !V.memu) DRAW_SKIPD(1658, VKS_MESH, "indirect mesh draw in three dimensions on a device with VK_EXT_mesh_shader: skipped (its flat count is only made by the emulation's setup pass)");
+    if (dw->instances == NVN_MESH_3D_IND && !V.memu) DRAW_SKIPD(VKS_MESH, "indirect mesh draw in three dimensions on a device with VK_EXT_mesh_shader: skipped (its flat count is only made by the emulation's setup pass)");
     if (d->tf_on) VRED_ONCE("transform feedback with a mesh draw: drawn without capture");
     // Through compute the mesh work preceded the pass. Draw the arena with the mesh shader's vertex shader.
     return !V.memu || draw_emulated_stages(x);
@@ -502,14 +502,14 @@ static int draw_vertex_stages(draw_ctx *x) {
     unsigned bad = 0;
     static vka_tf_indices tf_indices;   // prepared and bound on the replay thread
     int want_tf = d->tf_on && d->rast_discard && vka_tf_enabled();
-    for (int st = 0; st < 5; st++) if (!(want_tf && st == 1) && !resolve(d->bst[st], st, &sh[st], &bad)) DRAW_SKIP(1678, "draw skipped: no shader library");
-    if ((bad & VKA_BAD_MISSING) && vka_layer_on() && later_can(d, has_rt, dw, di) && later_kept(rt) && later_depth_ok(d, rt) && later_take(d, rt, sc, has_sc, dw, di)) { DRAW_COUNT_SKIP(1679, VKS_COMPILING); return 0; }
-    if (bad) { DRAW_BAD(1680, bad); return 0; }   // a refused or missing shader (logged when it was made; a missing one is not the device's: vka_skipwarn.h)
-    if (!sh[0]) DRAW_SKIP_VERTEX(1681, d->bst[0], d->bst[1]);
+    for (int st = 0; st < 5; st++) if (!(want_tf && st == 1) && !resolve(d->bst[st], st, &sh[st], &bad)) DRAW_SKIP("draw skipped: no shader library");
+    if ((bad & VKA_BAD_MISSING) && vka_layer_on() && later_can(d, has_rt, dw, di) && later_kept(rt) && later_depth_ok(d, rt) && later_take(d, rt, sc, has_sc, dw, di)) { DRAW_COUNT_SKIP(VKS_COMPILING); return 0; }
+    if (bad) { DRAW_BAD(bad); return 0; }   // a refused or missing shader (logged when it was made; a missing one is not the device's: vka_skipwarn.h)
+    if (!sh[0]) DRAW_SKIP_VERTEX(d->bst[0], d->bst[1]);
     if (sh[1] && (d->bst[0] != d->bst[1] || (sh[1]->e->flags & DMSH_VK_F_MESH_PRIM) ||
                   (!sh[2] && !sh[4] && (sh[1]->varyings & ~sh[0]->varyings))))
         vka_layer_pair(d->bst[0], d->bst[1], sh);
-    if (sh[1] && (sh[1]->e->flags & DMSH_VK_F_MESH_PRIM)) DRAW_SKIP(1685, "pixel shader %016llx reads per-primitive mesh outputs and is drawn with a vertex shader: skipped", (unsigned long long)sh[1]->key);
+    if (sh[1] && (sh[1]->e->flags & DMSH_VK_F_MESH_PRIM)) DRAW_SKIP("pixel shader %016llx reads per-primitive mesh outputs and is drawn with a vertex shader: skipped", (unsigned long long)sh[1]->key);
     if (want_tf) {
         unsigned over_limit;
         vka_shader *producer = vka_tf_prepare(d, sh, dw, di, &tf_indices, &over_limit);
@@ -517,10 +517,10 @@ static int draw_vertex_stages(draw_ctx *x) {
             if (over_limit) {
                 VRED_ONCE("transform feedback: VS %016llx needs %u vertex resources, maxPerStageResources is %u: skipped",
                           (unsigned long long)sh[0]->key, over_limit, V.props.limits.maxPerStageResources);
-                DRAW_COUNT_SKIP(1693, VKS_OTHER); return 0;
+                DRAW_COUNT_SKIP(VKS_OTHER); return 0;
             }
             {   // 16 lines rather than SKIP's 4, so a second reason shows
-                DRAW_COUNT_SKIP(1696, VKS_OTHER); static _Atomic int n_;
+                DRAW_COUNT_SKIP(VKS_OTHER); static _Atomic int n_;
                 if (atomic_fetch_add(&n_, 1) < 16) VRED("transform feedback capture unavailable for vertex shader %016llx (%s): the draw is skipped", (unsigned long long)sh[0]->key, vka_tf_why());
                 return 0;
             }
@@ -530,7 +530,7 @@ static int draw_vertex_stages(draw_ctx *x) {
         x->capture = vka_tf_descriptors(g_w.w, g_w.bi);
         memset(g_w.ad, 0, x->capture * sizeof *g_w.ad);
     } else {
-        if (d->rast_discard && d->tf_on) DRAW_SKIP(1705, "transform feedback is off or not on this device: the draw is skipped");
+        if (d->rast_discard && d->tf_on) DRAW_SKIP("transform feedback is off or not on this device: the draw is skipped");
         if (d->tf_on) VRED_ONCE("transform feedback is off or not on this device: the draw is drawn without capture");
     }
     return 1;
@@ -548,7 +548,7 @@ static int draw_primitive(draw_ctx *x) {
     int capture = x->capture;
     // DM_VK_DRAW_SKIP_KEY=<pixel shader key>,... (diagnostic): the draws of those pixel shaders are not drawn (their pass still opens and clears), to see a pass's share of the picture
     { static char sk[1024]; static int got; if (!got) { const char *e = getenv("DM_VK_DRAW_SKIP_KEY"); snprintf(sk, sizeof sk, "%s", e ? e : ""); got = 1; }
-      if (sk[0] && sh[1]) { char hex[17]; snprintf(hex, sizeof hex, "%016llx", (unsigned long long)sh[1]->key); if (strstr(sk, hex)) { DRAW_COUNT_SKIP(1711, VKS_OTHER); return 0; } } }
+      if (sk[0] && sh[1]) { char hex[17]; snprintf(hex, sizeof hex, "%016llx", (unsigned long long)sh[1]->key); if (strstr(sk, hex)) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; } } }
     if (!mesh && !memu_e && dead_draw(d, sh, rt, has_rt)) { g_dead_draws++; vka_rtlog_skip(rt, has_rt, d, "not drawn: it changes nothing"); return 0; }
     if (!g_pp_side && !g_lt_run) rd_run(d);   // rasterizer-discard runs (rd_run)
     x->compact_list = 0; x->recut = 0;
@@ -563,7 +563,7 @@ static int draw_primitive(draw_ctx *x) {
         topo = topology(prim, &expand);
         // Restarted loops become independent edges. No reserved index, even for a custom cut with 0xffffffff as a vertex.
         if (expand == 2 && !capture && cuts) topo = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
-        if (expand < 0) DRAW_SKIP(1729, "primitive type %d not on Vulkan: the draw is skipped", prim);
+        if (expand < 0) DRAW_SKIP("primitive type %d not on Vulkan: the draw is skipped", prim);
 #if defined(DM_VK_GEOM_TRIAL) && DM_VK_GEOM_TRIAL
         if (prim == NVN_DRAW_PRIMITIVE_QUAD_STRIP && !capture && !(dw ? dw->ind : di->ind)) {   // (an indirect draw's count is the GPU's: still the plain strip)
             if (dw) { x->even_dw = *dw; x->even_dw.count = quad_strip_count(dw->count); dw = x->dw = &x->even_dw; }
@@ -571,9 +571,9 @@ static int draw_primitive(draw_ctx *x) {
             else if (quad_strip_unpaired(di, d->restart.index)) { expand = 3; topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; }
         }
         if (!capture && !expand && cuts && !index_restart_ok(topo, di->itype, d->restart.index, !!di->ind, &x->compact_list, &x->recut))
-            DRAW_SKIPD(1737, VKS_FEATURE, "indexed draw needs unavailable restart support (topology %d, type %d, index %#x)", topo, di->itype, d->restart.index);
+            DRAW_SKIPD(VKS_FEATURE, "indexed draw needs unavailable restart support (topology %d, type %d, index %#x)", topo, di->itype, d->restart.index);
 #endif
-        if (topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && !patch_draw_ok(d, sh, di != NULL)) { DRAW_COUNT_SKIP(1739, VKS_OTHER); return 0; }
+        if (topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && !patch_draw_ok(d, sh, di != NULL)) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }
         if (sh[2] && !sh[4] && !capture) {   // the library's geometry modules take triangles: the draw's primitive decides
             static const uint8_t nv[] = {1, 2, 2, 3, 3, 3, 4, 4, 6, 6};   // (by VkPrimitiveTopology)
             vka_shader *g = topo < sizeof nv ? vka_shader_gs_input(sh[2], nv[topo]) : sh[2];
@@ -616,10 +616,10 @@ static int draw_source(draw_ctx *x) {
         else VRED_ONCE("geometry shader %016llx writes memory in an %s draw: drawn without the claim, its writes repeated by the device's runs of each primitive", (unsigned long long)sh[2]->key, ind ? "indirect" : "instanced");
     }
     if (expand && ind && !(expand == 1 && dw && !dw->mdi_cnt && vka_qdx_args(ind, NULL, NULL)))
-        DRAW_SKIP(1767, "an indirect draw of %s is not on Vulkan yet: skipped", expand == 1 ? (di ? "indexed quads" : dw->mdi_cnt ? "multi-draw quads" : "quads (conversion unavailable)") : "a line loop");
-    if (!mesh && sh[1] && skip_fs(sh[1]->key)) { DRAW_COUNT_SKIP(1768, VKS_OTHER); return 0; }
+        DRAW_SKIP("an indirect draw of %s is not on Vulkan yet: skipped", expand == 1 ? (di ? "indexed quads" : dw->mdi_cnt ? "multi-draw quads" : "quads (conversion unavailable)") : "a line loop");
+    if (!mesh && sh[1] && skip_fs(sh[1]->key)) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }
     if (sh[1] && tint_fs(sh[1]->key)) tint_apply(&x->tint, d);
-    if (bisect_drop(sh) || vka_cap_dry()) { DRAW_COUNT_SKIP(1771, VKS_OTHER); return 0; }   // (a dry capture: nothing more goes to the GPU, vka_capture.c)
+    if (bisect_drop(sh) || vka_cap_dry()) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }   // (a dry capture: nothing more goes to the GPU, vka_capture.c)
     x->mdi_step = x->mdi_n && ind && !mesh ? mdi_prepare(ind, x->mdi, x->mdi_n, x->mdi_st, di ? 20 : 16, &x->src) : 0;
     if (ind && !x->mdi_n && !mesh && !expand) {
         uint32_t bytes = di ? 20 : 16;

@@ -153,14 +153,14 @@ int draw_pipeline(draw_ctx *x) {
     if (later) {
         vka_pso_defer = 0;
         if (!p && vka_pso_wait) {
-            if (later_take(d, rt, sc, has_sc, x->dw0, x->di0)) { DRAW_COUNT_SKIP(2017, VKS_COMPILING); return 0; }
-            DRAW_SKIP(2018, "a draw into a kept picture could not be made up later: left out");
+            if (later_take(d, rt, sc, has_sc, x->dw0, x->di0)) { DRAW_COUNT_SKIP(VKS_COMPILING); return 0; }
+            DRAW_SKIP("a draw into a kept picture could not be made up later: left out");
         }
     }
     if (!p && vka_pso_wait && g_lt_run) { g_lt_wait = 1; return 0; }
     if (vka_hung()) return 0;   // another thread can report loss during a frame-path compile
     if (!p && R.grid_slots) grid_draw_note(d, sh, &x->k, dw, di, 0, vka_pso_wait ? "async_skip" : "pipeline_refused");
-    if (!p) { DRAW_NO_PIPELINE(2024, vka_pso_wait); return 0; }   // the driver refused it (logged when it was made); one still being made in the background is not the driver's (vka_skipwarn.h)
+    if (!p) { DRAW_NO_PIPELINE(vka_pso_wait); return 0; }   // the driver refused it (logged when it was made); one still being made in the background is not the driver's (vka_skipwarn.h)
     return 1;
 }
 

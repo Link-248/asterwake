@@ -84,7 +84,7 @@ void draw_log_targets(draw_ctx *x) {
     int prim = x->prim;
     uint64_t ind = x->ind;
     vka_gkey *k = &x->k;
-    char cm[200]; size_t cn = 0;
+    char cm[200] = ""; size_t cn = 0;
     for (uint32_t i = 0; i < R.ncolor && cn < sizeof cm; i++) if (R.cf[i]) cn += (size_t)snprintf(cm + cn, sizeof cm - cn, " c%u mask %x out %x blend %d(%d,%d,%d/%d,%d,%d)", i, k->att[i].mask,
                                                                                       fs ? fs->fcomp[i] : 0, k->att[i].en, k->att[i].src, k->att[i].dst, k->att[i].op, k->att[i].srca, k->att[i].dsta, k->att[i].opa);
     int32_t cnt = dw ? dw->count : di->count, ins = dw ? dw->instances : di->instances;

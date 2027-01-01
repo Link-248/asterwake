@@ -277,7 +277,7 @@ static int rtl_size(uint32_t w, uint32_t h) {
 int rtl_room(void) { int lim = VKA_ENV("DM_VK_RT_LOG_LINES", 400), n = atomic_load(&g_rtl_lines); while (n < lim) if (atomic_compare_exchange_weak(&g_rtl_lines, &n, n + 1)) return 1; return 0; }
 // Replay thread only. Use resolved stages as they stand at the skip site. Zero means
 // unavailable, including early exits. Never request a shader just to log its key.
-__attribute__((cold, noinline)) void rtl_counted_skip(unsigned reason, unsigned device, int site, vka_shader *const *sh,
+__attribute__((cold, noinline)) void rtl_counted_skip(unsigned reason, unsigned device, const char *step, int line, vka_shader *const *sh,
         const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
     static const char *const names[] = {"unbound", "absent", "refused", "compiling", "no-pipeline", "bind", "pass", "state", "other"};
     _Static_assert(sizeof names / sizeof *names == VKS_REASONS, "missing draw skip reason");
@@ -305,8 +305,8 @@ __attribute__((cold, noinline)) void rtl_counted_skip(unsigned reason, unsigned 
     if (t) snprintf(target, sizeof target, "%s slot=%d serial=%llu %ux%u", slot < 0 ? "depth" : "color", slot,
                     (unsigned long long)t->serial, (unsigned)t->d.width, (unsigned)t->d.height);
     if (has_sc && sc) snprintf(box, sizeof box, "%d,%d,%d,%d", sc->x, sc->y, sc->w, sc->h);
-    VLOG("rt counted skip frame=%llu reason=%s site=%d draw=%s mode=%s producer=%016llx fs=%016llx target=%s scissor=%s",
-         (unsigned long long)frame, device == VKS_N ? names[reason] : vks_name[device], site,
+    VLOG("rt counted skip frame=%llu reason=%s site=%s:%d draw=%s mode=%s producer=%016llx fs=%016llx target=%s scissor=%s",
+         (unsigned long long)frame, device == VKS_N ? names[reason] : vks_name[device], step, line,
          di ? "indexed" : dw && dw->prim == NVN_PRIM_MESH ? "mesh" : "plain",
          (dw ? dw->mdi_cnt : di && di->mdi_cnt) ? "multi" : (dw ? dw->ind : di && di->ind) ? "indirect" : "direct",
          (unsigned long long)producer, (unsigned long long)fs, target, box);

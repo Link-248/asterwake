@@ -579,7 +579,7 @@ static int draw_resources(draw_ctx *x) {
         draw_probe(x, tstats);
     }
     x->lighting = (lighting_snapshot){0};
-    if (sh[1] && !d->rast_discard && !facility_lighting_snapshot(sh[1], &x->lighting)) { DRAW_COUNT_SKIP(1870, VKS_OTHER); return 0; }
+    if (sh[1] && !d->rast_discard && !facility_lighting_snapshot(sh[1], &x->lighting)) { DRAW_COUNT_SKIP(VKS_OTHER); return 0; }
     memset(&x->k, 0, V.vin_dyn ? offsetof(vka_gkey, va) : sizeof x->k);   // (va, vb: only without vertex input dynamic state, vin_build; the pipeline lookup reads no further then)
     return 1;
 }

@@ -11,7 +11,7 @@ static int draw_layout(draw_ctx *x) {
     // The last draw's shaders' layout (layouts live as long as the device): the layout table's lock and hash a draw
     static vka_shader *lsh[VKA_NSTAGE]; static vka_layout llay; static int lok;
     if (lok && !memcmp(lsh, sh, sizeof lsh)) x->lay = llay;
-    else { lok = 0; if (!vka_layout_of(sh, 0, &x->lay)) DRAW_SKIP(1793, "draw skipped: no pipeline layout"); memcpy(lsh, sh, sizeof lsh); llay = x->lay; lok = 1; }
+    else { lok = 0; if (!vka_layout_of(sh, 0, &x->lay)) DRAW_SKIP("draw skipped: no pipeline layout"); memcpy(lsh, sh, sizeof lsh); llay = x->lay; lok = 1; }
 #if defined(DM_VK_GEOM_TRIAL) && DM_VK_GEOM_TRIAL
     x->gathered_index = (vka_span){0};
     if (di && !x->capture && !x->expand && (di->itype != 0 || V.idx8) &&
@@ -25,7 +25,7 @@ static int draw_layout(draw_ctx *x) {
     if (di && !x->ind && !x->capture && !x->mesh && di->count > 0 &&
         (x->expand || (di->itype == 0 && !V.idx8))) {
         x->prepared_indices = read_indices(di->ibuf, di->itype, (uint32_t)di->count);
-        if (!x->prepared_indices) DRAW_SKIP(1812, "indices at %#llx are unreadable or have an unresolved write", (unsigned long long)di->ibuf);
+        if (!x->prepared_indices) DRAW_SKIP("indices at %#llx are unreadable or have an unresolved write", (unsigned long long)di->ibuf);
     }
 #endif
     PT(2);
@@ -95,7 +95,7 @@ int draw_open_pass(draw_ctx *x) {
     const vka_shader *last_vp = x->last_vp = draw_last_stage(mesh, sh);
     d->vp_many = last_vp->multi_vp == 1 || ((d->scx_mask | (d->vp_mask & ~1u)) && vka_shader_multi_vp((vka_shader *)last_vp));
     int pass = rp_begin(rt, has_rt && !capture, sc, has_sc, d, capture, sh);
-    if (!pass) { DRAW_COUNT_SKIP(1903, VKS_PASS); return 0; }
+    if (!pass) { DRAW_COUNT_SKIP(VKS_PASS); return 0; }
     if (pass < 0) return 0;
     if (x->mdi_step && x->src.ind) R.mdi = x->src;
     if ((R.df || R.sf) && !R.dread && depth_sampled(sh, d)) R.dread = 1;

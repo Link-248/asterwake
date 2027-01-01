@@ -175,7 +175,7 @@ extern unsigned g_rtl_first, g_rtl_epoch;
 extern int g_rtl_skips;
 void rtl_update(void);
 int rtl_room(void);
-__attribute__((cold, noinline)) void rtl_counted_skip(unsigned reason, unsigned device, int site, vka_shader *const *sh, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
+__attribute__((cold, noinline)) void rtl_counted_skip(unsigned reason, unsigned device, const char *step, int line, vka_shader *const *sh, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
 void vka_rtlog_skip(const p_set_rt *rt, int has_rt, const vka_dstate *d, const char *why);
 int zlog_room(void);
 extern uint64_t g_bar_in, g_bar_kept, g_bar_late;
