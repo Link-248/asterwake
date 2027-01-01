@@ -711,12 +711,7 @@ VkSampler vka_samp_default(void);                   // the sampler an unbound sa
 // A shader describes one library entry and lives as long as the process
 #include "vka_shlib.h"
 #include "vka_bind.h"
-enum { VKA_SLOTS = VKA_NSTAGE * 64 };
-#define VKA_SLOT(st, i) (((st) << 6 | ((i) & 63)))   // binding i of stage st's walk: where the last draw's texture there is kept (vka_tex.c g_slots)
-int vka_slot_ready(int at, int tid, uint8_t dim);
-int vka_slot_class(int at, int tid, uint8_t dim);
-int vka_slot_img_samp(int at, int tid, int sid, uint8_t dim, int filter, uint64_t *frame, uint64_t *fence, VkImageView *view, VkSampler *sampler);   // 2 = as the last draw had it, 1 = looked up, 0 = not through the tables (vka_tex_id_view_rec)
-void vka_slot_stats(uint64_t *hit, uint64_t *miss);   // since the last call
+int vka_tex_img_samp(int tid, int sid, uint8_t dim, int filter, uint64_t *frame, uint64_t *fence, VkImageView *view, VkSampler *sampler);   // a combined binding from the memo, 0 = ask the tables
 #include "vka_memu.h"
 #define VKA_MH_T VkShaderModule
 #include "vka_modhold.h"

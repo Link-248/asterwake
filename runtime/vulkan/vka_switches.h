@@ -80,7 +80,7 @@
     X(DM_VK_BIGIMG_MB,           64.0, live, tex, "", 0, "=<MiB>: logs a large image: line (texture serial, size, format, flags, pool) for each image whose memory is...") \
     X(DM_VK_BIND_LOG,            VKS_AT_USE, live, draw, "", 0, "=<hex key>[,…]: logs the binding records of those compute shaders' dispatches (the first 12 in all): each...") \
     X(DM_VK_BIND_LOG_ALL,        0, live, draw, "", 1, "1/2: with DM_VK_BIND_LOG, every binding of the logged dispatches (2 also dumps their bytes)") \
-    X(DM_VK_BIND_SLOTS,            0, live, tex, "", 0, "1: a draw's textures are kept from the draw before where nothing changed, instead of being looked up again for every binding") \
+    X(DM_VK_TEX_KEEP,              1, live, tex, "", 0, "0: every texture of a draw is looked up again, instead of kept from the draw before where nothing about it changed") \
     X(DM_VK_BISECT,              VKS_AT_USE, live, draw, "", 0, "=<stage>:<mask hex>:<value hex>: drops the draws (NVN stage 0 vertex, 1 pixel, 2 geometry, 3 and 4...") \
     X(DM_VK_CAPTURE,             VKS_AT_USE, env, host, "", 0, "(read outside vk_android) =<dir>: writes every SPIR-V module the game creates to <dir>/<key>.spv; the NSP script's Vulkan shader...") \
     X(DM_VK_CB_RELEASE,          0, live, mem, "", 0, "=1: an experiment for the memory maps that grow at each area change: the replay's command buffers (submission...") \

@@ -190,7 +190,7 @@ runtime/services/hle_sf.c sf_send_locked 71
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1113  # a few lines from the joined area branches
+runtime/vulkan/vka.h 1108  # a few lines from the joined area branches
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -208,7 +208,7 @@ runtime/vulkan/vka_draw.c 2552
 runtime/vulkan/vka_draw.c draw_body 884
 runtime/vulkan/vka_draw.c vin_bind 69
 runtime/vulkan/vka_draw.c vka_state_op 162
-runtime/vulkan/vka_drawbind.c 1803  # a few lines from the joined area branches
+runtime/vulkan/vka_drawbind.c 1742  # a few lines from the joined area branches
 runtime/vulkan/vka_drawbind.c __attribute__ 161
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 134
@@ -303,7 +303,7 @@ runtime/vulkan/vka_texmem.c 1254
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1307
+runtime/vulkan/vka_texpool.c 1305
 runtime/vulkan/vka_texpool.c slot_late_locked 62
 runtime/vulkan/vka_texpool.c view_of 66
 runtime/vulkan/vka_texpool.c write_tex 74

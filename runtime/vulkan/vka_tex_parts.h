@@ -1,4 +1,4 @@
-// What the parts of the texture layer share: vka_tex.c (images and which texture has which), vka_texfmt.c, vka_texgw.c, vka_texup.c, vka_texsparse.c, vka_texmem.c, vka_texover.c, vka_texpool.c, vka_texdraw.c, vka_texread.c, vka_texgrid.c. Only these include it
+// What the parts of the texture layer share: vka_tex.c (images and which texture has which), vka_texfmt.c, vka_texgw.c, vka_texup.c, vka_texsparse.c, vka_texmem.c, vka_texover.c, vka_texpool.c, vka_texdraw.c, vka_texkeep.c, vka_texread.c, vka_texgrid.c. Only these include it
 #pragma once
 #if defined(__ANDROID__)
 #include "vka_samptable.h"
@@ -534,7 +534,8 @@ VkSampler sampler_of(const samp_par *p, int expanded);
 VkSampler vka_samp_default(void);
 extern VkImage g_fb_im[9];
 extern int g_nfb;
-extern uint64_t g_fb_bits;
+extern uint64_t g_fb_bits;   // fb_bit of each
+int vka_tex_memo_stamp(int id, uint8_t dim, VkImageView v, uint64_t *images, uint32_t *ver, uint16_t *bucket, uint32_t *epoch);
 static inline uint64_t fb_bit(VkImage img) {
     return UINT64_C(1) << (((uint64_t)(uintptr_t)img * UINT64_C(0x9e3779b97f4a7c15)) >> 58);
 }

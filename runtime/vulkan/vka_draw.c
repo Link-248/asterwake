@@ -1069,8 +1069,8 @@ void vka_draw_pace(char *b, size_t n, double *draw_us) {
         for (int i = 0; i < 8 && o < n; i++) o += (size_t)snprintf(b + o, n - o, " %s %.2f%s", g_pt_nm[i], d.pt[i] * us, i < 7 ? "," : "");
         if (o < n) o += (size_t)snprintf(b + o, n - o, "; sets: walk %.2f, writes %.2f (%.1f images %.2f, driver segments %.2f), push %.2f)", d.ps[0] * us, d.ps[1] * us, d.ps[5] / (double)d.n, d.ps[4] * us, d.ps[3] * us, d.ps[2] * us);
     }
-    uint64_t sh, sm; vka_slot_stats(&sh, &sm);
-    if (sh + sm && o < n) o += (size_t)snprintf(b + o, n - o, "%stextures kept from the draw before %.0f %% (DM_VK_BIND_SLOTS)", o ? "; " : "", 100.0 * sh / (double)(sh + sm));
+    uint64_t same = g_texkeep_kept, all = same + g_texkeep_asked; g_texkeep_kept = g_texkeep_asked = 0;
+    if (all && o < n) o += (size_t)snprintf(b + o, n - o, "%stextures kept from the draw before in %.0f %% of stages (DM_VK_TEX_KEEP)", o ? "; " : "", 100.0 * same / (double)all);
     if (o < n) o += (size_t)snprintf(b + o, n - o, "%svertex input kept %.0f %% (DM_VK_VIN_SKIP), vertex buffers kept %.0f %%, driver segments %.0f %% by their inputs (DM_VK_DRV_STAMP) of %.0f %% bound again",
                                       o ? "; " : "", vk + vb ? 100.0 * vk / (double)(vk + vb) : 0.0, bk + bb ? 100.0 * bk / (double)(bk + bb) : 0.0, dh ? 100.0 * ds / (double)dh : 0.0, dh + dm ? 100.0 * dh / (double)(dh + dm) : 0.0);
 }
@@ -1825,7 +1825,7 @@ void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *s
     }
 #endif
     PT(2);
-    walk_all(d, sh);
+    walk_all(d, sh); tex_keep_check(sh);
     {   // DM_VK_BIND_LOG: a draw whose vertex or pixel shader is one of those keys logs its stages' bindings too, as a dispatch does (the first 12 draws in all)
         static _Atomic int nb; int hit = bind_log_hit(sh[0] ? sh[0]->key : 0, sh[1] ? sh[1]->key : 0);
         if (hit && atomic_fetch_add(&nb, 1) < 12)
@@ -1836,7 +1836,7 @@ void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *s
     }
     if (make_images(d, sh, 1)) {
         int group = VKA_ENV("DM_VK_AHEAD_GROUP", 1) && ahead_images(sh);
-        vka_rp_end(); make_images(d, sh, 0);
+        vka_rp_end(); make_images(d, sh, 0); tex_keep_check(sh);
         if (group) vka_tex_ahead_end();
     }
     if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
@@ -1911,7 +1911,7 @@ void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *s
     // for a game that sets more than one)
     const vka_shader *last_vp = mesh ? sh[7] : sh[2] ? sh[2] : sh[4] ? sh[4] : sh[0];
     d->vp_many = last_vp->multi_vp == 1 || ((d->scx_mask | (d->vp_mask & ~1u)) && vka_shader_multi_vp((vka_shader *)last_vp));
-    int pass = rp_begin(rt, has_rt && !capture, sc, has_sc, d, capture, sh);
+    uint64_t passes = vka_n_rp; int pass = rp_begin(rt, has_rt && !capture, sc, has_sc, d, capture, sh); if (vka_n_rp != passes) tex_keep_check(sh);
     if (!pass) { COUNT_SKIP(VKS_PASS); return; }
     if (pass < 0) return;
     if (mdi_step && src.ind) R.mdi = src;

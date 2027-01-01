@@ -1,4 +1,4 @@
-// What the parts of drawing share: vka_draw.c (the draw itself), vka_pass.c, vka_fixed.c, vka_drawbind.c, vka_indirect.c, vka_dispatch.c, vka_ndsr.c, vka_drawmesh.c, vka_later.c. Only these include it
+// What the parts of drawing share: vka_draw.c (the draw itself), vka_pass.c, vka_fixed.c, vka_drawbind.c, vka_drawtex.c, vka_indirect.c, vka_dispatch.c, vka_ndsr.c, vka_drawmesh.c, vka_later.c. Only these include it
 #pragma once
 #if defined(__ANDROID__)
 #include "vka_share.h"
@@ -249,6 +249,9 @@ void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]);
 void walk_compute(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]);
 int raw_classes(int st);
 void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t ts[5]);
+#include "vka_texkeep.h"
+void tex_keep_check(vka_shader *const sh[VKA_NSTAGE]);
+int tex_peek_on(uint64_t key);
 extern struct pd_state { uint64_t *w; size_t n, cap; } g_pd[2];
 void vka_compute_push_invalidate(void);
 extern uint64_t g_pd_skip, g_pd_push, g_pd_skip_all, g_pd_push_all, g_pd_delta_w, g_pd_delta_all;
