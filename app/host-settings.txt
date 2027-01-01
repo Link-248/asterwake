@@ -1,0 +1,14 @@
+mem_reserve
+mem_alias
+mem_stack
+app_pool
+sys_resource
+mem_used
+op_mode
+render_cond
+av1_decoder
+fps_target
+fps_limit
+low_ram_app_pool_mb
+low_ram_place_part_mb
+low_ram_img_cache_max_mb

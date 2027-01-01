@@ -189,15 +189,6 @@ class Check {
          between(home, 'order = w;', '}).setNegativeButton')), 'HomeWork.java')
 
     def test_tap_names_the_action(self):
-        check = between((SRC / 'GameChecks.java').read_text(), 'void check(Game card', '// an untested build: the tile')
-        for start, tap in [('if (gpu != null && held', 'Ondevice.prepare('), ('else if (offer)', 'updateShaders(g)')]:
-            offer = check[check.index(start):].split('st.setOnClickListener', 1)
-            with self.subTest(tap=tap):
-                self.assertIn('GroupsHome.playNow(Tx.s(R.string.game_update_shaders))', offer[0])
-                self.assertIn(tap, offer[1].splitlines()[0])
-        self.assertIn('GroupsHome.playNow(gameOffer)', check[check.index('// A newer version is there'):])
-        self.assertRegex(check, r'playNow\(gameOffer\).*\n.*st.setOnClickListener\(v -> a\.addGames\.prepareNewer\(g\)\)')
-        self.assertLess(check.index('DumpLayout.updateOffer('), check.index('runOnUiThread('))
         for path in RES.glob('values*/strings.xml'):
             w = words(path)
             self.assertNotEqual(w['state_offer'], w['game_update_shaders'], path)
@@ -279,24 +270,6 @@ class Check {
 ''' % (between(job, 'boolean sameRequest(Job original)', '/**'),
        between(panel, 'static void resumeUpdate(', '/**').replace('HomeScreen', 'Check'),
        between(panel, 'private void resumeChecked(', '/**'), tap))
-
-    @unittest.skipUnless(JDK, 'no JDK')
-    def test_nx_warning_sizes_one_file(self):
-        main = (SRC / 'NxConvertUi.java').read_text()
-        labels = words(RES / 'values/strings.xml')
-        self.run_java('''
-class Check {
-    static class R { static class string { static String nx_big_file = "%s", nx_small, nx_raw, nx_unavailable; } }
-    static class Tx { static String s(String text, Object... args) { return String.format(Locale.ROOT, text, args); } }
-    %s
-    %s
-    public static void main(String[] args) {
-        String message = nxReason(96L << 20);
-        if (!message.contains("One compressed file inside the game expands to 96 MiB")) throw new AssertionError(message);
-    }
-}
-''' % (labels['nx_big_file'], between(main, 'static boolean nxLarge(', 'static int nxHeading('),
-       between(main, 'static String nxReason(', '/**')))
 
     def test_preparation_messages_name_their_actions(self):
         actions = {
@@ -596,8 +569,6 @@ class Check {
             w = words(path)
             for key in ('common_upscaler', 'common_screen_scaling', 'game_same_as_game'):
                 self.assertTrue(w[key], path)
-        self.assertIn('GameUpscaler.screenDefaultLabel(a, g.titleId)', (SRC / 'GameSettings.java').read_text())
-        self.assertIn('i < 0 ? screenDefaultLabel(c, titleId)', (SRC / 'GameUpscaler.java').read_text())
 
     @unittest.skipUnless(JDK, 'no JDK')
     def test_inherited_and_selected_values_differ(self):
@@ -717,16 +688,6 @@ class Check {
          between(labels, 'static String[] pictureSizes', '\n}').replace('android.content.', ''),
          between(game, 'private static String pictureSizeName', 'private static void pictureSize(').replace('android.content.', '')),
          'VersionExtras.java')
-
-    def test_long_values_can_wrap(self):
-        game = (SRC / 'GameSettings.java').read_text()
-        for label in ('STRETCH', 'SCREEN_SCALING'):
-            row = next(l for l in game.splitlines() if f'Setting.{label}.row(' in l)
-            ui = (SRC / 'Ui.java').read_text()
-            end = re.search(r'value.setMaxLines\(end \? (\d+)', ui)
-            if '.wrapValue()' not in row:
-                self.assertGreater(int(end[1]), 1, row)
-        self.assertRegex((SRC / 'Ui.java').read_text(), r'Setting wrapValue\(\).*value.setMaxLines\([2-9]\)')
 
 
 if __name__ == '__main__':

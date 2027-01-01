@@ -89,9 +89,10 @@ public final class GpuPrepareService extends Service {
                 if (library == null) throw new IOException("no validated shader library");
                 File log = new File(request.getString("log"));
                 int opened = Native.openLog(log.getPath());
-                if (opened < 0) data.putInt("nativeError", opened);
-                if (opened == PackEngine.NO_SPACE) outcome = "storage";
-                if (opened != 0) throw new IOException("cannot open GPU preparation log");
+                if (opened != 0) {
+                    outcome = importFailure(data, opened);
+                    throw new IOException("cannot open GPU preparation log");
+                }
                 List<String> env = new ArrayList<>();
                 // The renderer's settings of the game first: a pipeline made in another state than play's is never found there. The lines below win over them
                 driver(title);
@@ -110,8 +111,7 @@ public final class GpuPrepareService extends Service {
                 int requested = Setting.SHADER_WORKERS.get(this);
                 importing = true;
                 int rc = Native.prepareCompute(() -> PackService.shaderWorkerLimit(this, requested));
-                if (rc < 0) data.putInt("nativeError", rc);
-                outcome = rc == 0 ? "complete" : rc == 1 ? "again" : rc == PackEngine.NO_SPACE ? "storage" : "failed";
+                outcome = importOutcome(data, rc);
                 result = "GPU import preparation returned " + rc + "; graphics pipelines require recorded draw state; log: " + log;
             } catch (Exception | LinkageError e) {
                 if (!capture && PrepareText.storageFull(e.getMessage())) outcome = "storage";
@@ -125,6 +125,16 @@ public final class GpuPrepareService extends Service {
         }, "nx-gpu-import").start();
         return true;
     }));
+
+    /** A failed log open and a failed pass report the same native error to the job. */
+    static String importFailure(Bundle data, int code) {
+        if (code < 0) data.putInt("nativeError", code);
+        return code == PackEngine.NO_SPACE ? "storage" : "failed";
+    }
+
+    static String importOutcome(Bundle data, int code) {
+        return code == 0 ? "complete" : code == 1 ? "again" : importFailure(data, code);
+    }
 
     private static void exit() {
         if (importing) Native.stopImport();
@@ -338,12 +348,15 @@ public final class GpuPrepareService extends Service {
     }
 
     public static Result run(Context context, Job job, BooleanSupplier cancelled) throws InterruptedException {
+        return run(context, job, cancelled, new StallWatch());
+    }
+
+    static Result run(Context context, Job job, BooleanSupplier cancelled, StallWatch stall) throws InterruptedException {
         Bundle data = new Bundle(); data.putString("title", job.titleId());
         data.putString("pack", job.pack().getPath());
         File log = new File(new File(job.dir(), "logs"), "gpu.log");
         data.putString("log", log.getPath());
         long started = System.currentTimeMillis();
-        StallWatch stall = new StallWatch();
         Result result = run(context, data, () -> {
             if (cancelled.getAsBoolean()) return true;
             int step = stall.poll(job.gpuSeen(), SystemClock.elapsedRealtime());

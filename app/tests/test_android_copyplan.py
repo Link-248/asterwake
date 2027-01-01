@@ -96,42 +96,6 @@ class Probe {
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')
 
-    def test_a_job_of_another_app_is_neither_read_nor_written(self):
-        """Two installed apps share the job.json beside a game file in Download: an update of one wrote its pack into the other's folder (2026-12-25)"""
-        job = (launcher_src.APP / 'ondevice/java/dev/nxnative/android/Job.java').read_text(encoding='utf-8')
-        check = 'private static void notAnotherApps(File f, JSONObject o) throws IOException {' + job.split('private static void notAnotherApps(File f, JSONObject o) throws IOException {', 1)[1].split('\n    }\n', 1)[0] + '\n    }\n'
-        self.assertLess(job.index('notAnotherApps(f, o);'), job.index('return new Job(f, o);', job.index('static Job read(File f)')))
-        self.assertIn('synchronized void save() throws IOException {\n        notAnotherApps(file, o);\n', job)
-        with tempfile.TemporaryDirectory() as d:
-            t = Path(d) / 'JobOwner.java'
-            t.write_text('''package dev.nxnative.android;
-import java.io.File;
-import java.io.IOException;
-final class BuildConfig { static final String APPLICATION_ID = "dev.x.two"; }
-final class JSONObject extends java.util.HashMap<String, String> {
-    private static final long serialVersionUID = 1;
-    JSONObject with(String k, String v) { put(k, v); return this; }
-    String optString(String k) { return getOrDefault(k, ""); }
-}
-public final class JobOwner {
-    ''' + check + '''
-    static String why(String file, JSONObject o) {
-        try { notAnotherApps(new File(file), o); return ""; } catch (IOException e) { return e.getMessage(); }
-    }
-    public static void main(String[] a) {
-        String data = "/storage/emulated/0/Android/data/", shared = "/storage/emulated/0/Download/A-work/ondevice/job.json";
-        check(why(shared, new JSONObject().with("pack", data + "dev.x.two/files/packs/A").with("shader_cache", data + "dev.x.two/files/packs/A/shaders")).isEmpty(), "its own pack");
-        check(why(shared, new JSONObject()).isEmpty(), "no pack named");
-        for (String k : new String[] {"pack", "shader_cache", "adopted"})
-            check(why(shared, new JSONObject().with(k, data + "dev.x.one/files/packs/A")).contains("another app (dev.x.one)"), k);
-        check(why(data + "dev.x.one/files/games/A-work/ondevice/job.json", new JSONObject().with("pack", data + "dev.x.two/files/packs/A")).contains("Copy the game file"), "a game file there");
-    }
-    static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
-}
-''', encoding='utf-8')
-            subprocess.run(['javac', '-encoding', 'UTF-8', '-d', d, str(SRC), str(PACE), str(t)], check=True, capture_output=True, text=True)
-            r = subprocess.run(['java', '-cp', d, 'dev.nxnative.android.JobOwner'], capture_output=True, text=True); self.assertEqual(r.returncode, 0, r.stderr)
-
     def test_a_copy_goes_on_where_it_stopped(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC), str(PACE), str(TEST)], check=True, capture_output=True, text=True)

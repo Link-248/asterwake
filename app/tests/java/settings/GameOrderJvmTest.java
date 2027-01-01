@@ -1,10 +1,10 @@
-package dev.nxnative.android;
+package dev.nxnative.android.settings;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/** Home's tile order (GameOrder) on the JVM; prints "ok &lt;n&gt;" and exits 0, or the first failure and exits 1. Run by app/tests/test_android_gameorder.py */
+/** Home's tile order (GameOrder) on the JVM; prints "ok &lt;n&gt;" and exits 0, or the first failure and exits 1. Run by app/tests/test_launcher.py */
 public final class GameOrderJvmTest {
     private static int n;
 

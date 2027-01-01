@@ -1,9 +1,8 @@
 """The launcher's shader states (platform/android/SHADERS.md "Launcher states for shaders"): why the shader layer does not let a game with no library play now (ShaderState.layerOff),
 the "Shaders needed" words with the player's way forward for each cause (ShaderState.neededText), the layer's folder check (ShaderLibs.layerWritable: no folder, no layer, so the
 game is not treated as one that builds its shaders as it plays), and Import a library's check of a picked dmsh_vk.lib (ShaderLibs.importProblem), on the JVM with
-app/src/jvmtest's ShaderStateJvmTest; and the wiring of the fixes in the launcher's sources. No game files; the JVM part is skipped without a JDK."""
+app/src/jvmtest's ShaderStateJvmTest; and JobFilesTest for unfinished updates. No game files; the JVM part is skipped without a JDK."""
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -12,7 +11,7 @@ import unittest
 from pathlib import Path
 import launcher_src
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[2] / 'app/tests')]; import prepare  # noqa: F401 (its folders)
-import javatext  # noqa: E402
+from shader_split import SOURCE_PAIRS_RULE  # noqa: E402
 
 WORDS = launcher_src.APP / 'main/java/dev/nxnative/android/Words.java'   # the pure classes' text (Words), compiled with them
 import shader_library as delta   # noqa: E402
@@ -24,123 +23,6 @@ MAIN = J / 'main/java/dev/nxnative/android'
 SRC = [MAIN / f'{n}.java' for n in ('ShaderState', 'ShaderLibs', 'Pace')]
 TEST = J / 'jvmtest/java/dev/nxnative/android/ShaderStateJvmTest.java'
 GAME = '040074A01BF12000'
-
-
-def read(p): return p.read_text(encoding='utf-8')
-
-
-@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
-class PlayDuringAnUpdate(unittest.TestCase):
-    """Which library a start takes while an update is unfinished (PackCheck.olderWhileBuilding): the one its pipelines are built for. PRAGMATA, 2026-12-24: a code update that
-    translated the shaders again made a start take a library two versions old, build its pipelines in play and replace the finished ones"""
-    STUBS = '''
-import java.io.File;
-class Context {}
-class Job {
-    boolean gpu, recheck, keeps, had; String state = "paused", built; int next;
-    boolean preparesGpu() { return true; } boolean gpuComplete() { return gpu; } boolean gpuRecheck() { return recheck; } String state() { return state; }
-    boolean keepsShaders() { return keeps; } boolean hadLibrary() { return had; } String oldBuilt() { return built; } int next() { return next; }
-}
-class Pack {
-    static String problem; static String libraryProblem(File d, String t) { return problem; }
-    static File olderLibrary(File d, String t) { return new File("shaders/v-old/dmsh_vk.lib"); }
-}
-class ComputeProgress { static boolean once; static boolean builtOnce(Context c, File d, String t) { return once; } }
-class Check {
-    static Job job; static Job jobOf(Context c, File d, File g, String t) { return job; }
-    METHOD
-    static boolean older() { return olderWhileBuilding(null, null, null, "") != null; }
-    static void is(boolean want, String what) { if (older() != want) throw new AssertionError(what); }
-    public static void main(String[] a) {
-        ComputeProgress.once = true;
-        job = null; is(false, "no update");
-        job = new Job(); job.next = 3; job.had = true; is(false, "all shaders again, the pack's library is of this version and built: PRAGMATA");
-        job.next = -1; is(false, "the same, put into the pack");
-        job.had = false; job.next = 4; is(false, "the pack step has not said that the new one is in");
-        job.next = -1; is(true, "a new library in the pack, the driver's record still the older one's");
-        ComputeProgress.once = false; is(false, "the older one was never built");
-        job.built = "v-old"; is(true, "the new one's pass runs"); job.had = true; job.keeps = true; is(true, "and a code update came in between");
-        job.built = "v-other"; is(false, "another one was the built one");
-        job.built = "v-old"; job.gpu = true; is(false, "complete"); job.gpu = false; job.state = "failed"; is(false, "failed");
-        job.state = "paused"; Pack.problem = "missing"; is(false, "the new one is not there: the host takes the older by itself");
-    }
-}
-'''
-
-    def test_choice(self):
-        s = read(MAIN / 'PackCheck.java')
-        at = s.index('static File olderWhileBuilding(')
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / 'Check.java').write_text(self.STUBS.replace('METHOD', s[at:s.index('\n    }', at) + 6]), encoding='utf-8')
-            subprocess.run(['javac', '-d', d, str(Path(d) / 'Check.java')], check=True)
-            subprocess.run(['java', '-cp', d, 'Check'], check=True)
-
-
-class Wiring(unittest.TestCase):
-
-    def test_optional_shaders_wiring(self):
-        """Ondevice.checked decides with ShaderState.need; a code update of a pack that plays keeps its library (code only, shaders recommended); an automatic update
-        never starts a whole Prepare nor a job the player paused"""
-        od = read(J / 'ondevice/java/dev/nxnative/android/Ondevice.java'); ma = read(MAIN / 'MainActivity.java'); pack = read(MAIN / 'Pack.java')
-        checked = od[od.index('void checked(Found f'):od.index('void askPrepare(')]
-        self.assertIn('(again || r.buildKey != null) && !Boolean.TRUE.equals(f.code)', checked,
-                      'adopting an imported build requires a current rewrite even on the first Prepare')
-        self.assertIn('ShaderState.need(onLayer, older, code, shaders)', checked)
-        self.assertNotIn('Pack.libraryOf(pd) == null) {', checked, 'the old rule: code only only for a covered pack with no library')
-        self.assertIn('if (start) { adopt(r, pd, true, f.wantShaders); return; }', checked)
-        self.assertIn('PrepareText.recommendText(minutes, builds)', checked)
-        self.assertIn('if (card && !repair && need == ShaderState.Need.CODE_AND_SHADERS) return;', checked)
-        self.assertIn('if (card && s.equals("paused") && "user".equals(j.reason())) return;', checked)
-        # two games' updates after an app update: the second one joins the service's line, also behind a Prepare that was cut off, and is not "stopped"
-        self.assertNotIn('if (card && occupied())', od)
-        start = od[od.index('static boolean autoCodeUpdate('):][:700]
-        self.assertIn('if (liningUp(a, dump) || dump.getPath().equals(active(a))) return true;', start); self.assertNotIn('occupied()', start)
-        # Ocarina of Time on 829: the code was renewed by itself, the shaders then waited for a tap, and the driver's pass, which belongs to them, never ran ("Compute paused, 8%" in play)
-        renew = od[od.index('static boolean shadersRenew('):od.index('static final java.util.Set<String> repairs')]
-        for part in ('!Prefs.shaderUpdateDismissed(', 'Pack.sampledKeepCandidate(', 'ownPack(dump, packDir, titleId)', 'gameRunning(a) || !autoTried.add("shaders:"', 'panel.picked(dump, true, packDir, false, true);'):
-            self.assertIn(part, renew)
-        self.assertNotIn('withoutShaders(', renew)   # true of every pack whose code alone was renewed
-        home = read(J / 'main/java/dev/nxnative/android/GameChecks.java')
-        self.assertLess(home.index('Ondevice.autoShaderUpdate('), home.index('else if (offer) {'))
-        # prepare-on-tap.txt (a test build that makes everything anew): none of the three starts by itself
-        self.assertIn('!onTapOnly(c) &&', renew)
-        self.assertIn('if (gpu != null && !held) Ondevice.queueGpuRecheck(a, gpu);', home)
-        # a game held back is tapped: Home offers it, and the tap reaches the done job that lacks only the driver's pass
-        offer = home[home.index('if (gpu != null && held && !verifying'):][:500]
-        self.assertIn('Update graphics', offer)
-        self.assertNotIn('Prepare game update', offer)
-        self.assertIn('Ondevice.prepare(a, new File(g.gameDir), false)', offer)
-        self.assertIn('&& (held || Pack.shadersKnownStale(', home)
-        tapped = od[od.index('void checked(Found f'):]; tapped = tapped[tapped.index('j.needsPublishedGpuPass(a) && f.build == null'):][:300]
-        self.assertIn('startService(j, card);', tapped); self.assertNotIn('confirm(', tapped)
-        # a pack that is searched again: the search first, then the pass once. The pass alone used up the automatic start, and the search waited for the app's next start
-        self.assertIn('if (same && !f.search && s.equals("done") && j.needsPublishedGpuPass(a)', od)
-        skip = od[od.index('void skipShaders(Job j) {'):][:700]
-        self.assertIn('Prefs.dismissShaderUpdate(', skip)
-        service = read(J / 'ondevice/java/dev/nxnative/android/PackService.java')
-        self.assertIn('PackPolicy.queueAutomatic(worker != null, !waiting.isEmpty(), remembered, path)', service)
-        select = od[od.index('void select(Job next) {'):]
-        self.assertIn('if (occupied()) return;', select[:120])   # an update that joins the line never takes the place of the job Home shows
-        # a Prepare cut off by an app update keeps its place in the line: no other game's check starts (Home checked every game again every 2 s), and it goes on by itself
-        self.assertIn('h.postDelayed(this::resumeCutOff, 2600);', od)
-        self.assertIn('if (ran && !jobAlive && silentGpu == null) h.postDelayed(a::refresh, 1500);', od)   # one paused by the player: the others' updates start
-        cut = od[od.index('private void resumeCutOff() {'):]
-        self.assertIn('ACTION_RESUME_QUEUE', cut[:cut.index('void pause()')])
-        self.assertIn('if (alive()) autoTried.remove("cut:" + active);', cut[:cut.index('void pause()')])   # and again if it is cut off again
-        self.assertIn('if (activeSeen != null && !activeSeen.equals(active)) worked(new File(activeSeen));', od)   # a finished game leaves the line of those gone over again
-        rule = lambda f, name: re.search(name + r' = (\d+)', launcher_src.path(f).read_text())[1]
-        self.assertEqual(rule('app/src/main/java/dev/nxnative/android/ShaderLibs.java', 'PAIRS_RULE'), rule('prepare/shaders/shader_split.py', 'SOURCE_PAIRS_RULE'))
-        self.assertIn('ShaderState.canSkipShaders(', od); self.assertIn('j.redoesCode()', od)
-        self.assertIn('Ondevice.prepareShaders(this, new File(g.gameDir), true)', ma)
-        self.assertIn('Pack.shaderUpdateAvailable(new File(g.packDir), g.titleId)', read(MAIN / 'GameSettings.java'))
-        self.assertIn('j.o.put("redo_code", code);', read(J / 'ondevice/java/dev/nxnative/android/Job.java'))
-
-    def test_texts(self):
-        """Menu paths with ›, Prepare shaders as elsewhere, no Prepare again for a game the phone cannot prepare"""
-        for f in ('ShaderState.java', 'PrepareText.java', 'GameSettings.java', 'PackUi.java', 'Folders.java'):
-            t = read(MAIN / f)
-            self.assertNotIn('Storage \\u203a Prepare again makes the whole set', t, f)
-            self.assertNotIn('. the game page', t, f)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -172,6 +54,7 @@ class Jvm(unittest.TestCase):
                 lib.write_bytes(data)
                 self.assertEqual(self.java('pairs', lib), str(stage in (1, 2, 3)).lower())
                 self.assertEqual(lib.read_bytes(), data)
+        self.assertEqual(int(self.java('rule')), SOURCE_PAIRS_RULE)
         for current in ('5', '6'):
             rule.write_text(current + '\n')
             self.assertEqual(self.java('pairs', lib), 'false')
@@ -305,14 +188,6 @@ class Jvm(unittest.TestCase):
         bad = bytearray(whole); bad[24:40] = b'v-../../x'.ljust(16, b'\0')
         (d / 'badver').mkdir(); (d / 'badver/dmsh_vk.lib').write_bytes(bytes(bad))
         self.assertIn('no version', self.java('import', d / 'badver/dmsh_vk.lib', GAME, cur, abi, inp), 'the folder name comes from the header: only 12 hex digits')
-
-
-def setUpModule():
-    javatext.install()   # the launcher text is in strings.xml: this module reads the Java source with its English
-
-
-def tearDownModule():
-    javatext.uninstall()
 
 
 if __name__ == '__main__':

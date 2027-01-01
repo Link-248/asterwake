@@ -5,7 +5,7 @@ import dev.nxnative.android.base.Words;
 import java.util.Locale;
 
 /**
- * The compiling-shaders screen's words and numbers (platform/android/README.md, In-game notices; pure Java: app/tests/test_android_preparescreen.py runs it on the JVM).
+ * The compiling-shaders screen's words and numbers (platform/android/README.md, In-game notices; pure Java: app/tests/java/prepare/PrepareScreenTest.java runs it on the JVM).
  * While the host holds the game at its first submission to make the pipelines of earlier runs and of the game's profile (vka_pso.c, DM_VK_PREPARE), it answers
  * Native.prepareStatus() with "&lt;checked&gt; &lt;total&gt; &lt;seconds left or -1&gt; &lt;step&gt; &lt;builds being finished after a Skip&gt;" (an older host: the
  * first three); GameActivity shows the screen while that answer is not empty. One count over the hold's steps (recorded, compute pipelines), its total fixed

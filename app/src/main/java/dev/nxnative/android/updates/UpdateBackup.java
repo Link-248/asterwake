@@ -52,6 +52,25 @@ final class UpdateBackup {
         Result(Item item, Outcome outcome, String detail) { this.item = item; this.outcome = outcome; this.detail = detail; }
     }
 
+    /** A running game must release its save before installation, even if another backup was refused. */
+    static final class Review {
+        final List<Result> failed = new ArrayList<>(), running = new ArrayList<>(), refused = new ArrayList<>();
+        boolean unchanged;
+
+        Review(List<Result> results) {
+            for (Result r : results) switch (r.outcome) {
+                case IN_USE -> running.add(r);
+                case REFUSED -> refused.add(r);
+                case FAILED -> failed.add(r);
+                case UNCHANGED -> unchanged = true;
+                default -> { }
+            }
+        }
+
+        boolean retry() { return !running.isEmpty(); }
+        boolean ask() { return retry() || !refused.isEmpty() || !failed.isEmpty(); }
+    }
+
     interface Progress { void at(int done, int total, Item item); }
     interface Busy { boolean busy(Item item); }
 

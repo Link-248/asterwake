@@ -1,7 +1,7 @@
 package dev.nxnative.android.play;
 
 /**
- * The game's audio focus (GameActivity's AudioFocusRequest), without Android types so the JVM test can run it (AudioFocusJvmTest).
+ * The game's audio focus (GameActivity's AudioFocusRequest), without Android types so the JVM test can run it (GameAudioTest).
  * A transient loss (a call, a navigation prompt, a notification sound) is followed by a gain from Android once the other app is done. A permanent loss (another app
  * started playing music or a video, which a frontend or the home screen may do while the game is minimized) never is: Android drops the request, so the game kept its
  * sound suspended (Native.audioInterrupt) after returning, with everything else running. A focus that is lost for good, or was refused, is asked for again on the return.
