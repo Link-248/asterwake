@@ -28,6 +28,7 @@ import dev.nxnative.android.play.PrepareOverlay;
 import dev.nxnative.android.play.ProgramLaunch;
 import dev.nxnative.android.play.Programs;
 import dev.nxnative.android.play.ReadinessHold;
+import dev.nxnative.android.play.ScreenRecording;
 import dev.nxnative.android.play.Shortcuts;
 import dev.nxnative.android.play.SidePanel;
 import dev.nxnative.android.play.TextInput;
@@ -807,6 +808,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (started) Native.note("window focus " + (hasFocus ? "back" : "lost: a dialog, the notification shade or another app"));
         if (hasFocus) updatePlayTime(); else trackPlayTime(false);
         if (hasFocus) immersive();   // the bars come back after a dialog, the keyboard or the notification shade
         else {   // a dialog, the Thor's lower screen, the shade or the background: the combination's keys, and the game's, may come up elsewhere
@@ -834,6 +836,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override protected void onStart() {
         super.onStart();
         GameHold.stop();
+        ScreenRecording.watch(this);
         if (!started) return;
         Native.audioVolume(AppVolume.gain(Setting.VOLUME.get(this, titleId())));   // a volume changed in the launcher meanwhile (the game's own, or the default)
         pauseAfterReturn();
@@ -875,6 +878,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         WebPage.running(false);
     }
     @Override protected void onStop() {
+        ScreenRecording.unwatch(this);
         ThorLowerScreen.release(this);
         if (!started && !isChangingConfigurations() && !gpu.awaitingHelper()) stopped = true;
         if (started) {

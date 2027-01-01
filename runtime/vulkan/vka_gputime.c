@@ -36,6 +36,38 @@ int ts_init(void) {
     VLOGQ(perf, "GPU time: timestamps at %.2f ns a tick", g_ts_ns);
     return 1;
 }
+// ---------- The times a game reads ----------
+// ponytail: one share for every game while its dynamic resolution is held (hle_oe.c dm_auto_hold), and never more than HOLD_MS, so a slow frame of an area load does not count either (30 %
+// without a limit let frames above 53 ms through: Ocarina of Time dropped to 569x320 while running through Hyrule Field)
+enum { HOLD_PCT = 10, HOLD_MS = 4 };
+int vka_scene_plain(void);
+__attribute__((weak)) int dm_auto_hold(void) { return 0; }   // hle_oe.c; the weak default is for the replay tools
+// What a report shows of its real time t: all of it, or, while the game's dynamic resolution is held (or with DM_VK_TS_PCT), only a share of what passed since the first report of its
+// game frame, however many submissions and commits the frame has: one cut at a GPU wait lands its first and last report with different commits, each with a real completion time, and
+// inside a commit alone nothing is left to shorten. The time left out is taken from the frame's start, not its end: a game that picks its steps per frame by when the GPU was done
+// (against its own clock) has to see the real end, or it runs in slow motion (Mario Kart World: 60 % at 36 fps). The end is not known yet at the first report, so the frame
+// before stands in for it, and what one frame's end is off by (how much it differs from the frame before) evens out over the frames. Times never run backwards.
+// ponytail: a game that compares one frame's end with the clock can find it a little ahead. A frame over a second starts again, so the clock goes on in a load
+enum { HOLD_LEAD_MS = 100 };   // the most a start moves: after a load the next frame's would lie far ahead
+uint64_t report_ns(uint32_t frame, uint64_t t) {
+    static struct { uint64_t t, lead, span; uint32_t frame; } first[8]; static uint64_t latest; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    int pct = VKA_ENV("DM_VK_TS_PCT", 100), held = pct == 100 ? dm_auto_hold() : 0; uint64_t most = UINT64_MAX;
+    if (held == 3 || (held && !vka_scene_plain())) { pct = HOLD_PCT; most = HOLD_MS * 1000000ull; }
+    if (pct < 0 || pct >= 100) return t;
+    pthread_mutex_lock(&mu);
+    unsigned k = frame % 8, p = (frame - 1) % 8;
+    if (first[k].frame != frame || !first[k].t || t > first[k].t + 1000000000ull) {
+        uint64_t s = first[p].frame == frame - 1 ? first[p].span : 0, shown = s * (uint64_t)pct / 100, lead = s - (shown < most ? shown : most);
+        first[k].frame = frame; first[k].t = t; first[k].span = 0; first[k].lead = lead < HOLD_LEAD_MS * 1000000ull ? lead : HOLD_LEAD_MS * 1000000ull;
+        if (latest > t + first[k].lead && latest - t <= HOLD_LEAD_MS * 1000000ull) first[k].lead = latest - t;   // (never before what a frame before showed)
+    }
+    uint64_t t0 = first[k].t, start = t0 + first[k].lead, d = t > t0 ? t - t0 : 0; if (d > first[k].span) first[k].span = d;
+    uint64_t share = d * (uint64_t)pct / 100, at = start + (share < most ? share : most);
+    if (at > latest || latest - at > 1000000000ull) latest = at;
+    pthread_mutex_unlock(&mu);
+    return at;
+}
+
 int crash_requested(void) { return VKA_ENV("DM_VK_CRASH_TRACE", 0); }
 
 // DM_VK_TSCAL=n (diagnostic, live): for the next n submissions, the host's times for each part beside the GPU's own. A submission's GPU time is known in GPU ticks

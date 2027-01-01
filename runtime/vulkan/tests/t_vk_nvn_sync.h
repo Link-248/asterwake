@@ -169,7 +169,8 @@ static double gt_frame(int cut) {   // -> ms between the frame's first and last 
 static void g_gputime(void) {
     static const char *const how[] = {"in one piece", "cut at a wait for the other queue", "in two submissions"}; sy_two(); gt_frame(0);
     for (int c = 0; c < 3; c++) {
-        gt_hold(0); double real = gt_frame(c); gt_hold(1); double held = gt_frame(c), f1 = gt_first, l1 = gt_last, again = gt_frame(c);
+        gt_hold(0); double real = gt_frame(c); gt_hold(1); double held = gt_frame(c), f1 = gt_first, l1 = gt_last, t0 = (double)P(nvnDeviceGetCurrentTimestampInNanoseconds)(&dev) / 1e6, again = gt_frame(c);
+        T(gt_last - t0 >= (c ? 50 : 0), "a frame %s with the resolution held: the game reads its end %.1f ms after its start on the game's clock, expected the real time (its steps per frame)", how[c], gt_last - t0);
         T(real >= (c ? 50 : 0) && real < 500, "a frame %s: the game reads %.1f ms of GPU time, expected %s", how[c], real, c ? "at least the 60 ms pause" : "a time");
         T(held >= 0 && held <= 4.01 && again >= 0 && again <= 4.01, "a frame %s with the resolution held: the game reads %.1f and %.1f ms of GPU time, expected at most 4", how[c], held, again);
         T(gt_first >= l1 && gt_first - f1 >= (c ? 50 : 0), "a frame %s with the resolution held: the next one starts %.1f ms after its start and %.1f ms after its end, expected the real time", how[c], gt_first - f1, gt_first - l1);
