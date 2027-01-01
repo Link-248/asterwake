@@ -33,7 +33,7 @@ def _build_dir():
 def _compile(name, sources):
     out = _build_dir()
     exe = out / name
-    subprocess.run([
+    built = subprocess.run([
         "clang", "-std=gnu11", "-O1", "-Werror", "-fsanitize=address,undefined",
         "-fno-sanitize-recover=all", "-ffunction-sections", "-fdata-sections", "-pthread",
         "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
@@ -42,15 +42,17 @@ def _compile(name, sources):
         "-I", VKA, "-I", REPO / 'runtime/nvn', "-I", REPO / 'runtime/gpu',
         "-I", REPO / "third_party/vulkan-headers/include", "-I", REPO / 'runtime', "-I", REPO,
         HERE / (name + ".c"), VKA / "vka_ctl.c", *sources, "-lm", "-o", exe,
-    ], check=True)
-    return exe
+    ])
+    return None if built.returncode else exe   # (remembered too: a broken build is not tried again by every test)
 
 
 def run_replay(name, *args, sources=(), capture=False):
     # A developer's live renderer switches must not select another test path.
     env = {k: v for k, v in os.environ.items() if not k.startswith("DM_")}
     output = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) if capture else {}
-    return subprocess.run([_compile(name, tuple(sources)), *args], check=True, env=env, **output).stdout
+    exe = _compile(name, tuple(sources))
+    assert exe, f"{name}.c does not build: the compiler's message is above, once"
+    return subprocess.run([exe, *args], check=True, env=env, **output).stdout
 
 
 def run_texture(*args, capture=False):
