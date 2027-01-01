@@ -552,6 +552,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [Pokémon Sword](../../titles/0100ABF008968000/README.md) (1.3.2).
 - **Check:** `t_hid` (no style before the set, an empty set lifts nothing, the bound events fire once, a state read lifts it).
 
+### Controller changes wake a reused event
+
+- **Symptom:** a wait unrelated to controllers finishes when a player connects a pad or switches between handheld and docked.
+- **Cause:** `BindNpadStyleSetUpdateEvent` kept an address after the game destroyed the event. A later style change signalled a replacement at that address.
+- **Fix:** `hle_hid.c` keeps the binding ID for each npad. Destruction retires that ID and a subsequent bind installs a fresh one.
+- **Check:** `t_hid` replaces only the Handheld event, checks that the other pad still signals and binds Handheld again.
+
 ### The Handheld npad's style event and a change of operation mode
 
 - **Symptom:** after switching between handheld and docked while the game runs, the game no longer reads player 1's controller (Link's Awakening).
@@ -831,6 +838,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** every `Show…` call that opens a system applet (eShop, friend lists, web pages, error screens) goes through the applet proxy that `oe::Initialize` would have set up, and the host has none.
 - **Fix:** hook each `Show…` overload the game imports: list `main`'s undefined symbols containing `Show` / `Applet` and grep the host sources for each mangled name; one overload missing is enough to crash. The shop calls return `void` and act as if the player closed the shop (`hle_misc.c`); the friends and web ones return failure (`hle_friends.c`, `hle_offline.c`). `web::ShowOfflineHtmlPage` is cut, as `ShowWebPage`. `err::ShowNetworkServiceError` is logged; the other `err` calls are shown ([below](#error-messages-and-failed-saves-were-only-in-the-log)). Also hooked, found in the imports before they were met: the `ShowShopAddOnContentList(UserHandle)` overload, and the `ec::ShowShop…` overloads without an `ApplicationId` (they show the calling application's own pages). `ec::ShowShopSubscriptionDetails` is under [Shop service accessors](#shop-service-accessors).
 - **Found on:** [Fire Emblem Engage](../../titles/0100A6301214E000/README.md) (the shop calls); [Octopath Traveler 0](../../titles/01005270232F2000/README.md) (`web::ShowOfflineHtmlPage`); [Pokémon Sword](../../titles/0100ABF008968000/README.md) (SDK 7, `err::ShowNetworkServiceError`); [Pokémon Legends: Z-A](../../titles/0100F43008C44000/README.md) (19.3.11: `ShowShopAddOnContentList(UserHandle)`, `err::ShowApplicationError`); [The Great Ace Attorney Chronicles](../../titles/010036E00FB20000/README.md) (SDK 10.4.1: the overloads without an `ApplicationId`).
+
+### The first offline page has an escaped address
+
+- **Symptom:** `ShowOfflineHtmlPage` or `ShowApplicationLegalInformationPage` closes as with B even though the package contains the requested page. A game may keep asking to open it.
+- **Cause:** `PageFiles.of` looked for the literal URL path, including escapes such as `%20`. WebView reads the decoded name, so the first lookup and links inside the same document could disagree.
+- **Fix:** remove the query and fragment, then decode the path once before looking up the document and choosing its `.htdocs` folder. Keep the original URL for WebView. The same check for dot segments applies to decoded paths.
+- **Check:** `test_a_page_as_it_is_shown` opens a synthetic page with a plus, escaped space and escaped number sign, then a stylesheet from the page's folder. It also checks a literal percent and a rejected parent path.
 
 ### A 32-bit method wrote an output at its offset argument
 
@@ -1220,6 +1234,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `hle_offline.c` takes over the BLE calls the game reaches without a device: `InitializeBle` connects to nothing, the five `AcquireBle…Event` calls bind an event that never fires, scan parameter, scan start and `ConnectToGattServer` fail, scan stop succeeds, and the scan result and connection lists are empty. The GATT calls after a connect are never reached.
 - **Found on:** [Pokémon Violet](../../titles/01008F6008C5E000/README.md) 3.0.1 (`v720896`, a derived profile): the opening plays through. Not checked: 1.0.0 (the registered build), Pokémon Scarlet 3.0.1.
 
+### A network request wakes another service
+
+- **Symptom:** an unrelated wait completes when the game submits, cancels or queries a network request.
+- **Cause:** `AttachRequestStateUpdatedEvent` kept the guest address. A new event at the same address received the old attachment's notifications.
+- **Fix:** `hle_nifm.c` records each event's binding ID at registration and signals only that lifetime.
+- **Check:** `t_nifm` destroys an attachment, binds another event in its place and checks that only an explicit new attachment wakes it.
+
 ### Network requests stay on hold before they settle
 
 - **Symptom:** the boot sits at a black loading screen for good, CPU nearly idle, every thread waiting, about 1 boot in 6; the title movie is never opened, and the save files are never probed.
@@ -1532,8 +1553,22 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** `[RED] ro::LookupModuleSymbol BuiltDebug: not defined in that module` once at boot; nothing goes wrong after it.
 - **Cause:** the Source engine asks each module it loads for `BuiltDebug`, which only its debug builds define. `ldr:ro` fails such a lookup on Horizon too, and the game takes the failure as "release build".
-- **Fix:** the host's answer was already Horizon's (a failure result). The line is no longer red when the module is a loaded one; a lookup in a module the host does not know stays red (`hle_ro.c`).
+- **Fix:** a normal probe in a loaded module does not warrant a red line. A lookup in a module the host does not know stays red (`hle_ro.c`).
 - **Found on:** [Portal](../../titles/01007BB017812000/README.md).
+
+### The result of an unsuccessful symbol lookup
+
+- **Symptom:** asking for the same absent symbol by name or module handle gives `0x216`, while looking it up by module base or after the caller gives `0xa16`.
+- **Cause:** the first two entry points returned a generic failure under module 22. A client that tests for the SDK's symbol-not-found result can tell the difference.
+- **Fix:** use the same result for a missing definition in all four lookups. Leave the output address alone on a miss. A bad module handle is a separate case.
+- **Check:** `t_nro` compares the four results and the destination. `t_arm32_load` checks the result when a loaded module lacks a symbol defined elsewhere.
+
+### Finding a module failure before an abort
+
+- **Symptom:** `nn::diag` or a fatal `Break` reports a module result such as `0x216`. The return address identifies the caller of the abort. A release log can lack the earlier lookup, registration or load.
+- **Cause:** several refusals share one result and some were logged only in the optional HLE group. Optional symbol probes can also fail in a successful run.
+- **Fix:** record the call, arguments, reason and result at each failure. The first instance at each site reaches the ordinary log. At an abort, print matching entries from the last four recorded calls on that thread, or all four if the game gives no result. These entries give context. The game itself can also create the same value. In `LoadModule`, `extra=-1` means the overload without the trailing boolean.
+- **Check:** `t_nro` turns off the log groups, makes two different registration requests at one site, and verifies the second appears only in the matching history. A symbol probe with a different result stays out.
 
 ### IL2CPP common string table intact
 
@@ -1751,7 +1786,17 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** a Switch 2 game ends at its start after `[RED] sf: the game connects to service hid itself` (nxnative: Donkey Kong Bananza 1.0, SDK 19.3.2).
 - **Cause:** the mouse calls are linked into `main` instead of the SDK, so the host's take-overs never see them. The client opens an applet resource, maps its shared page and lends the service a ring for its samples. The host's answer held no handle, and `MapSharedMemory` and `CreateTransferMemory` were answered with nothing done.
-- **Fix:** none yet. A first one (the resource, the page and the ring served by `hle_sf.c` and `hle_svc.c`) was taken out: mapping the page could clear memory in use, and a closed handle's number could name another object. It needs real shared memory and transfer memory objects.
+- **Fix:** `hle_sf.c` and `sf_hid.h` answer `CreateAppletResource` with a moved session or a child of the domain. The child's `GetSharedMemoryHandle` gives a copy of its shared memory handle. The page starts with all sample counts zero. Each handle and [mapped view](memory.md#a-mapped-service-page-has-no-backing) keeps the same object alive after the session closes. Undelivered replies release their handles and child objects.
+- **Check:** `t_sf` covers both kinds of session, duplicate and stale handles, domain closes and failed delivery. The ARM and Thumb programs take the page through the kernel calls from the client's message buffer to a read-only mapping, then unmap and close it.
+- **Open:** live samples on the shared page. The SDK hooks for controllers and mouse input have their own state.
+
+### A direct HID client reads old data as new mouse samples
+
+- **Symptom:** a linked HID client can see a nonempty mouse ring immediately after `InitializeJcms`, even with no mouse connected.
+- **Cause:** command 0xc26 got empty reply data but the server never took its copy of the transfer handle. The lent pages still held the previous contents of the client's work area.
+- **Fix:** decode the copy after the PID, take a reference to the transfer and initialize the 16 KiB ring with no samples. Return a kernel handle error before replying if the copy is stale or the wrong kind. The service owns the write even when the client's view is read-only.
+- **Check:** `t_sf` covers a close during the write and reuse of the same slot. The ARM and Thumb clients lend a read-only buffer, read both ends and close it.
+- **Open:** the direct path has no live mouse writer. It releases its reference after initialization. Other work sizes keep the previous answer and log their size.
 
 ### Run-time symbol lookups, a shown keyboard, touch history and the version field
 

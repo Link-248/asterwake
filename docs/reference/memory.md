@@ -388,6 +388,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 
 ## Mapping SVCs
 
+### A mapped service page has no backing
+
+- **Symptom:** a client gets success from `MapSharedMemory` but the first read of the page faults. Even an invalid handle or an unmap of the wrong object can succeed.
+- **Cause:** SVC 0x13 and 0x14 fell through to the default success answer. A service retaining a page and a client mapping it need references to the same object.
+- **Fix:** a read-only service page has file-backed shared views. Check the handle, size, permission, reservation and entire free interval under the map lock before replacing pages, including the extra room below a live stack. An unmap matches the object and the exact view, restores the reservation and releases the mapping's reference. A copied handle names the same object even after the first handle closes.
+- **Check:** `t_svc_memory` covers overlapping ranges, stack room, two views of a service write, failed map and unmap, wrong and stale handles and last close.
+- **Open:** this covers read-only service objects. On a host with larger pages a view must also start and end on a host page boundary. Replacing a fraction of a host page could overwrite a neighbour.
+
 ### A transfer memory handle returned as the address of the work buffer
 
 - **Symptom:** a service client creates transfer memory successfully but has no valid handle to send or close. On a 32-bit client the handle can equal the work buffer's address.

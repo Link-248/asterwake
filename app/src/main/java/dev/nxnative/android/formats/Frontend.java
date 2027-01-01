@@ -21,7 +21,7 @@ public final class Frontend {
     private static final String[] ALIASES = {"/sdcard", "/mnt/sdcard", "/storage/self/primary", "/mnt/user/0/primary", "/storage/emulated/legacy"};
 
     /** %XX escapes (UTF-8) decoded; '+' stays (a URI path, not a form). A bad escape is kept as it is */
-    static String decode(String s) {
+    public static String decode(String s) {
         if (s == null || s.indexOf('%') < 0) return s;
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         for (int i = 0; i < s.length(); ) {

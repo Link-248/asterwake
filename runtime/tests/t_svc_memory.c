@@ -29,6 +29,7 @@ static uint64_t test_total, test_avail;
 #define RAM_READ(t, a) (*(t) = test_total, *(a) = test_avail)
 #define POOL_RESERVE ((int64_t)1 << 20)
 #include "guest/handle_table.h"
+#include "guest/shared_memory.h"
 #include "guest/hle_svc.c"
 #undef abort
 #undef mprotect
@@ -104,6 +105,7 @@ static int memory_mprotect(void *addr, size_t size, int prot) {
     return mprotect(addr, size, prot);
 }
 static void *memory_mmap(void *addr, size_t size, int prot, int flags, int fd, off_t offset) {
+    if (fail_mmap == 2) { assert(!munmap(addr, size)); fail_mmap = 0; errno = ENOMEM; return MAP_FAILED; }
     if (fail_mmap) { errno = EACCES; return MAP_FAILED; }
     return mmap(addr, size, prot, flags, fd, offset);
 }
@@ -857,6 +859,70 @@ static void transfer_memory(void) {
     dm_object_release(dm_handle_take(h, DM_TRANSFER_MEMORY));
     assert(!pages(0, alias + P, 2 * P));
 }
+static uint64_t share(uint32_t h, uintptr_t addr, size_t size, uint32_t perm) {
+    uint64_t r[31] = {h, addr, size, perm};
+    svc_dispatch(0x13, r, 0);
+    return r[0];
+}
+static void shared_memory(void) {
+    const size_t size = 0x40000;
+    uintptr_t a = info(I_AslrAddr) + size, b = a + size;
+    assert(share(0x123456, a, size, 1) == 0xe401);
+    assert(!dm_shared_memory_create(0) && !dm_shared_memory_create(size - 1));
+    dm_shared_memory *mem = dm_shared_memory_create(size);
+    assert(mem);
+    int fd = mem->fd;
+    uint32_t h = dm_handle_publish(&mem->object);
+    assert(h && !dm_handle_get(h, DM_TRANSFER_MEMORY));
+    assert(share(h, a + 1, size, 1) == 0xcc01 && share(h, a, size - P, 1) == 0xca01);
+    assert(share(h, a, size, 3) == 0xd801 && share(h, a, size, 0) == 0xd801);
+    assert(share(h, 0, size, 1) == 0xdc01 && share(h, UINT64_MAX - P + 1, size, 1) == BAD);
+    assert(share(h, alias - size / 2, size, 1) == 0xdc01 && share(h, heap, size, 1) == 0xdc01);
+    if (memory_getpagesize() > P) assert(share(h, a + P, size, 1) == BAD);
+
+    // A range can begin in free space and end in a live stack or its extra room.
+    assert(!resize(0x200000));
+    uintptr_t s = stack + size * 2;
+    assert(!map(s, heap, P));
+    *(uint32_t *)s = 0xdecaf;
+    *(uint32_t *)(s - P) = 0xfeed;
+    assert(share(h, s - size / 2, size, 1) == BAD && share(h, s - size, size, 1) == BAD);
+    assert(*(uint32_t *)s == 0xdecaf && *(uint32_t *)(s - P) == 0xfeed);
+    assert(!unmap(s, heap, P) && !resize(0));
+    fail_mmap = 1;
+    assert(share(h, a, size, 1) == MEM_RESOURCE && !g_nmap);
+    fail_mmap = 2;
+    assert(share(h, a, size, 1) == MEM_RESOURCE && !g_nmap);
+    assert(!mprotect((void *)a, size, PROT_NONE));
+    assert(!share(h, a, size, 1) && !share(h, b, size, 1));
+    assert(share(h, a, size, 1) == BAD && share(h, a - size / 2, size, 1) == BAD);
+    expect(a + P, a, size, 6, 0, 1);
+    assert(call(2, a, size, 3) == BAD && unmap(a, a, size) != 0);
+    uint8_t data = 7, readback = 0;
+    assert(dm_guest_write_checked(a, &data, 1) && !*(uint8_t *)a);
+    assert(pwrite(fd, &data, 1, 0) == 1 && *(uint8_t *)a == data);
+    assert(!dm_guest_read_checked(b, &readback, 1) && readback == data);
+
+    dm_object_retain(&mem->object);
+    uint32_t copy = dm_handle_publish(&mem->object);
+    dm_object_release(dm_handle_take(h, DM_SHARED_MEMORY));
+    dm_shared_memory *other = dm_shared_memory_create(size);
+    assert(other);
+    uint32_t h2 = dm_handle_publish(&other->object);
+    assert(h2 != h && h_index(h2) == h_index(h));
+    assert(call(0x14, h, b, size) == 0xe401 && call(0x14, h2, b, size) == BAD);
+    assert(call(0x14, copy, b - size / 2, size) == BAD);
+    fail_mmap = 1;
+    assert(call(0x14, copy, b, size) == MEM_RESOURCE);
+    fail_mmap = 2;
+    assert(call(0x14, copy, b, size) == MEM_RESOURCE);
+    assert(*(uint8_t *)b == data && !call(0x14, copy, b, size));
+    assert(dm_guest_read_checked(b, &readback, 1) && !query(b).state);
+    assert(call(0x14, copy, b, size) == BAD && !call(0x14, copy, a, size));
+    dm_object_release(dm_handle_take(h2, DM_SHARED_MEMORY));
+    dm_object_release(dm_handle_take(copy, DM_SHARED_MEMORY));
+    assert(!g_nmap && fcntl(fd, F_GETFD) == -1 && errno == EBADF);
+}
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--heap-probe")) {
         mem_init();
@@ -888,6 +954,7 @@ int main(int argc, char **argv) {
                         : stack == alias + DM_GAME_MEM_ALIAS && info(I_StackSize) == DM_GAME_MEM_STACK && info(I_AslrSize) == RESERVE);
     lazy_commit(); alias_lifecycle(); ownership(); unmap_gives_pages_back(); small_module(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
     guest_helper(); read_mapped_race(); address_space_walk(); physical_arguments(); permission_arguments(); heap_permissions(); transfer_memory();
+    shared_memory();
     if (!DM_GAME_MEM_MAP_LIMIT) metadata_limit();
     else reported_lower();
     ask_back();

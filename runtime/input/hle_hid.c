@@ -337,13 +337,14 @@ static uint32_t style_of(uint32_t id) { return style_for_player(id, player_of(id
 static int32_t ax(uint64_t v, int i) { return (int16_t)(v >> (16 * i)); }
 static int32_t pick(int32_t a, int32_t b) { return (a < 0 ? -a : a) >= (b < 0 ? -b : b) ? a : b; }   // whichever of two sources is deflected more
 
-// Style update events bound per npad (BindNpadStyleSetUpdateEvent, No1..No8 by id): signalled when a player's controller comes or goes, as the hid
-// service does. The front end reports from its own thread, where an event cannot be bound, so only a bound one is signalled (one the game destroyed is not bound any more)
-// The Handheld npad's event is kept too (slot DM_PLAYERS): it was signalled only at its binding, which with no style before the supported styles are set
-// (styles_set) is too early for a game that binds first, and it has to fire at a change of operation mode
-static void *_Atomic g_style_ev[DM_PLAYERS + 1];
+// Keep each style event's binding through mode changes, including Handheld.
+// A different event can reuse the storage after the original is destroyed.
+static _Atomic uint64_t g_style_binding[DM_PLAYERS + 1];
 static int style_ev_slot(uint32_t id) { return id < DM_PLAYERS ? (int)id : id == NPAD_HANDHELD ? DM_PLAYERS : -1; }
-static void style_changed(uint32_t id) { int k = style_ev_slot(id); void *ev = k >= 0 ? atomic_load(&g_style_ev[k]) : NULL; if (ev) hle_signal_bound_system_event(ev); }
+static void style_changed(uint32_t id) {
+    int k = style_ev_slot(id); uint64_t binding = k >= 0 ? atomic_load(&g_style_binding[k]) : 0;
+    if (binding) hle_signal_system_event_binding(binding);
+}
 // The operation mode changed while the game runs (hle_oe.c oe_state_set: the in-game panel's Console mode): player 1 is on the Handheld npad in handheld mode and on
 // No1 docked (connected_id), so the styles of No1 and Handheld change (players 2 to 8 keep their npads); a game that waits for the style event (Link's Awakening) would
 // otherwise keep reading the npad that went away. When it changed is kept for the controller applet a game opens because of it (ctrl_support)
@@ -1426,13 +1427,12 @@ HLE_FORCE("_ZN2nn3hid23MergeSingleJoyAsDualJoyERKjS2_", "merge single Joy-Cons: 
     if (x == y && single_joy(x)) return 202 | 602 << 9;
     joy_assign(a, 0); return RES_OK;
 }
-// Bound and signalled once when its controller is connected (the hid service reports the controller already attached at start the same way), and again whenever a player's controller
-// comes or goes (dm_pad_players). Link's Awakening reads no controller state until this event has fired: without it GetNpadState was never called and the title's "Press L+R" never saw a press
+// Supply the initial notification too if the controller is already attached.
 HLE_FORCE("_ZN2nn3hid27BindNpadStyleSetUpdateEventERKjPNS_2os15SystemEventTypeENS3_14EventClearModeE", "controller style update event: bound, signaled once for a connected controller and on connect / disconnect", void, h_hid_BindStyleEv,
           const uint32_t *id, void *ev, int clear) {
-    hle_bind_system_event(ev, clear);
-    { int k = style_ev_slot(*id); if (k >= 0) atomic_store(&g_style_ev[k], ev); }   // Handheld's too (style_ev_slot)
-    if (style_of(*id)) hle_signal_system_event(ev);
+    hle_bind_system_event(ev, clear); uint64_t binding = hle_system_event_binding(ev);
+    int k = style_ev_slot(*id); if (k >= 0) atomic_store(&g_style_binding[k], binding);
+    if (style_of(*id)) hle_signal_system_event_binding(binding);
 }
 // The Switch's player LEDs by npad (No1 1, No2 1-2, No3 1-3, No4 1-4, No5 1+4, No6 1+3, No7 1+3+4, No8 2+3; bit 0 = LED 1); Handheld and Other light LED 1 as before
 HLE_FORCE("_ZN2nn3hid19GetPlayerLedPatternERKj", "player LED: the Switch's pattern of the npad", uint8_t, h_hid_Led, const uint32_t *id) {

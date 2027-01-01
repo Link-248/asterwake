@@ -113,7 +113,8 @@ int dm_pcmout_append(void *k, void *b) { (void)k; (void)b; return 0; }
 void *dm_pcmout_released(void *k) { (void)k; return NULL; }
 void dm_pcmout_wait(void *k, int ms) { (void)k; (void)ms; }
 int dm_opmode(void) { return 1; }
-int hle_signal_bound_system_event(void *ev) { (void)ev; return 0; }
+uint64_t hle_system_event_binding(void *ev) { (void)ev; return 0; }
+int hle_signal_system_event_binding(uint64_t binding) { (void)binding; return 0; }
 void hle_bind_system_event(void *ev, int ac) {
     assert(ev == sdk_event && ac == 1 && event_destroys == 2 * event_binds + 1);   // after the open destroys the SDK's local event (each earlier Close destroyed one more)
     event_binds++;

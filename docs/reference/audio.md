@@ -19,6 +19,13 @@ SDK 1.3.1 ships the audio IPC client alone. LEGO City Undercover queried its wor
 
 The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU mixer decodes interleaved PCM16 and mono DSP-ADPCM, applies the voice pitch, volume and two biquads, routes channels through submix matrices and buffer-mixer effects, and downmixes device sinks to stereo. Each 5 ms frame advances the wave queue and signals the renderer event. Unsupported active effects report a behavior error and disabled status. Splitters, circular sinks and other sample formats return an audio error. Performance status reports zero bytes. An invalid update leaves the previous mix playing. The host test `make -C runtime/tests GAME=<id> audren-service` exercises the IPC, mixer and output queue.
 
+### An audio work-size query refused by the mixer
+
+- **Symptom:** the client calls `Break` with `0x40299` while sizing a renderer, before it has opened one.
+- **Cause:** `audren:u` applied the mixer's REV1–REV4 layout and splitter restrictions to `GetAudioRendererWorkBufferSize`. The service budget calculation already handles later revisions and splitter tables.
+- **Fix:** decode the IPC parameters and compute the budget independently of opening a renderer. Keep the revision and mode checks for the actual open. The failure line identifies which operation refused the parameters.
+- **Check:** `t_audren_service` sends the measured sizes from `t_audren_work` through IPC for both client widths. A query allocates no renderer. A later open can still return unsupported for a layout the mixer cannot process.
+
 ### Sample addresses inside a 32-bit renderer update
 
 - **Symptom:** a 32-bit game runs silently. The renderer opens and accepts the empty update, then returns `0x5499` when the first voice supplies a wave.
@@ -200,6 +207,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 
 ## AudioOut and devices
 
+### Audio route listeners survive a screen change
+
+- **Symptom:** switching the output device after Android recreates the game screen can make the game close and reopen its streams more than once.
+- **Cause:** the old screen could unregister its device callback before the background registration finished. Registration could then complete and see the old callback still in the field. The old screen cleared the field and lost the only reference it could use to unregister. Even a queued notification could reach the host after release.
+- **Fix:** `GameAudio` transfers responsibility for unregistering to the screen once registration completes. If the screen has already gone, the registering thread removes its callback. The UI accepts device changes only for the current callback after its initial device list.
+- **Check:** `test_android_audiofocus` finishes registration during release and delivers old notifications on either side of the initial list. The callback is removed exactly once and only a live screen notifies the host.
+
 ### Returning to a game during a phone call
 
 - **Symptom:** the game stays silent after a call ends if another app took audio focus while the game was away and the player returned during the call.
@@ -214,6 +228,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Fix:** the callback publishes a bounded snapshot for the existing audio watchdog, which copies ready reports under the output-registry lock and writes them after unlocking. Its local copies own every log argument; a slow writer holds neither an output pointer nor the registry lock. The single-slot mailbox uses release/acquire ownership; a busy writer leaves the callback accumulating later windows instead of waiting or overwriting unread data. Reports retain the output ID, total callbacks, frame range, average queue depth and underrun/zero-padding counts, with the actual window length when several windows merge. The release-event notifier remains independent of diagnostics, so an event-driven game can keep refilling PCM while logging is blocked. Close stops the producer and takes any remaining snapshot under the same registry lock before freeing the output.
 - **Found on:** the [synthetic real-time audio audit in issue #313](https://github.com/seedds/nxnative/issues/313#issuecomment-6523656102). No particular game's audible failure is attributed to this finding.
 - **Check:** `t_audio_stats` calls the real callback with synthetic PCM and traps callback-thread stdio, including its stream lock. With the watchdog's writer deliberately blocked, each PCM buffer still triggers its guest release event and is refilled correctly; queued and merged reports preserve their fields. Close drains a second pending snapshot while the watchdog holds only a local copy, which it logs after the output was freed. Statistics alone cause no guest event. The fixture needs no sound device or game files.
+
+### A played buffer signals the wrong event
+
+- **Symptom:** another wait succeeds after the game has destroyed the release event of an AudioOut or OutputStream.
+- **Cause:** the notifier sent each buffer completion to the current event at the address given to Open. A replacement could receive a queued signal.
+- **Fix:** record the release event binding at Open and pass that ID to the notifier. Destruction invalidates the ID. The buffer is still returned normally.
+- **Check:** `t_audio_spsc` replaces the binding between append and playback. It waits for the notifier to finish dispatching, then checks the signal count and reclaims the buffer.
 
 ### AudioOut release notification can sleep with pending work
 
@@ -277,6 +298,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Control:** Settings › Volume (every game and the UI sounds), Game settings › Volume (a game's own) and the in-game panel's General slider (live, kept as the game's own), 0 to 100 % in 5 % steps (`AppVolume.java`). The game's start passes `DM_AUDIO_VOLUME=<percent>` below 100; the panel calls `nxhost_audio_volume(gain)`.
 - **Path:** `hle_audio.c` multiplies each output's own volume (`SetAudioOutVolume`) by it in `pull_x`, so it reaches the game's AudioOuts and the audio renderer's output alike; `GetAudioOutVolume` still reads the game's own value. At 0 the outputs play silence at the same pace, so buffers are released as before.
 - **Check:** `t_audio` (`test_app_volume`), `PanelJvmTest`.
+
+### A change of output device wakes another waiter
+
+- **Symptom:** a dock or undock signals an unrelated event after the game destroys its output notification.
+- **Cause:** the audio device service saved the address of a SystemEvent. A new event in the same storage received the previous event's device changes.
+- **Fix:** keep the binding ID from acquisition. Signalling that ID after destruction has no effect.
+- **Check:** `t_audren_service` switches modes before and after replacing both the output event and the SDK 7 switch event.
 
 ### Audio device output volume and names
 
@@ -397,6 +425,13 @@ The service accepts the fixed REV1–REV4 update layout at 32 or 48 kHz. Its CPU
 - **Cause:** the class's constructor and `Initialize` bind to the software class ([above](#a-hardware-opus-classs-members-called-directly)), which builds the software `OpusDecoderType` (or `OpusMultiStreamDecoderType`) in guest memory at `this + 0x08`, behind the vtable pointer, and registers nothing in `objmap`. Just Dance 2022 then passes that embedded decoder to the C decode function (`HardwareOpusDecoder::Initialize` at `main+0x843498`, then `DecodeOpusInterleavedWithHardware(this + 0x08)` at `main+0x843738`).
 - **Fix:** when `objmap` holds no host state for the object, `opus_class_member` (`hle_codec.c`) reads the word at `hw - 8` through the kernel (`plat_mem_read`, so an object at the start of a mapping fails the check instead of faulting) and compares it with the software class's vtable (`_ZTVN2nn5codec11OpusDecoderE` or `_ZTVN2nn5codec22OpusMultiStreamDecoderE`, + 0x10). On a match the C hooks run the `sdk`'s software C functions on the game's object in place, and `Finalize` does not free it; the decoder statistics count only the C interface's own decoders. Decoders of the game's own libopus (a game module that exports it) keep their host state and are not looked up this way. Covered by `t_opus_hw`.
 - **Found on:** Just Dance 2022 (`0100EA6014BB8000` v0, SDK 11.4.0), not in the games table; not run here.
+
+### An Opus packet wakes an unrelated event
+
+- **Symptom:** a waiter on a reused event wakes when a decoder manager completes a packet.
+- **Cause:** Execute looked up the event at the manager's original address each time. Reusing its storage gave the new event the previous manager's completions.
+- **Fix:** save the completion binding when initializing the manager. Execute signals only that binding.
+- **Check:** `t_opus_hw` replaces the event between Enqueue and Execute, then retrieves the decoded PCM without signalling the replacement.
 
 ### SDK 21's hardware Opus decoder manager
 

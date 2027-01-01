@@ -337,7 +337,7 @@ HLE_FORCE("_ZN2nn5codec47GetHardwareOpusMultiStreamDecoderProcessingTimeEPKNS0_3
 typedef struct opus_req { struct opus_req *next; size_t n; int samples; uint8_t data[]; } opus_req;   // room for the decoded PCM (the decoder's pcm bytes), then the waiting packet
 typedef struct opus_mgr opus_mgr;
 typedef struct opus_dec { const void *gd; struct opus_dec *next_all; opus_mgr *m; const void *gm; void *soft; void *work; int64_t frame; size_t pcm; int rate, ch, streams, stereo; opus_req *wait, *wait_tail, *done, *done_tail; int nwait, ndone; } opus_dec;
-struct opus_mgr { pthread_mutex_t lock; void *event; int io_total, io_used, ndec, cap, dec_total; size_t largest; opus_dec **dec; };   // largest: the software decoder's size for the format the manager was made for
+struct opus_mgr { pthread_mutex_t lock; uint64_t binding; int io_total, io_used, ndec, cap, dec_total; size_t largest; opus_dec **dec; };   // largest: the software decoder's size for the format the manager was made for
 static opus_mgr g_no_mgr = { .lock = PTHREAD_MUTEX_INITIALIZER };   // stands for one that was not initialized: no buffers, no decoders
 static opus_mgr *opus_mgr_of(const void *gm) { opus_mgr *m = *(opus_mgr *const *)gm; if (!m) { opus_unknown("decoder manager", gm); m = &g_no_mgr; } return m; }
 // A manager's decoders are listed here by the game's object, apart from objmap: FinalizeHardwareOpusDecoder and ResetHardwareOpusDecoder serve both interfaces, and objmap's
@@ -368,9 +368,10 @@ HLE_FORCE("_ZN2nn5codec43GetHardwareOpusDecoderManagerWorkBufferSizeEiiNS_8TimeS
 }
 static int opus_mgr_init(void *gm, void *event, size_t largest, int decoders, int io) {
     opus_mgr *m = calloc(1, sizeof *m); if (!m) die("Opus manager calloc");
-    pthread_mutex_init(&m->lock, NULL); m->event = event; m->io_total = io; m->dec_total = decoders; m->cap = decoders > 0 ? decoders : 1; m->largest = largest;
+    pthread_mutex_init(&m->lock, NULL); m->io_total = io; m->dec_total = decoders; m->cap = decoders > 0 ? decoders : 1; m->largest = largest;
     if (!(m->dec = calloc((size_t)m->cap, sizeof *m->dec))) die("Opus manager calloc");
     hle_bind_system_event(event, 1);   // the SDK creates it; the game destroys it after FinalizeHardwareOpusDecoderManager (main+0xad27c4)
+    m->binding = hle_system_event_binding(event);
     *(opus_mgr **)gm = m;
     return 0;
 }
@@ -504,7 +505,7 @@ HLE_FORCE_BIG("_ZN2nn5codec34ExecuteHardwareOpusDecoderDecodingEPNS0_30HardwareO
         }
     }
     pthread_mutex_unlock(&m->lock);
-    if (any) hle_signal_system_event_binding(hle_system_event_binding(m->event));
+    if (any) hle_signal_system_event_binding(m->binding);
     opus_tick();
     return 0;
 }

@@ -1,5 +1,6 @@
 package dev.nxnative.android.play;
 
+import dev.nxnative.android.formats.Frontend;
 import dev.nxnative.android.formats.Nsp;
 import dev.nxnative.android.formats.Nup;
 
@@ -22,7 +23,8 @@ final class PageFiles {
         if (r == null || kind < 1 || kind > Nsp.PAGES.length) return null;
         Nup n = Nup.open(new java.io.File(r.path));
         Nup.Pkg p = n.resolve(r.selector);
-        path = path.split("[?#]", 2)[0];
+        // Match WebPage's Uri.getPath() for the first request as well. An escaped ? or # belongs to the file name.
+        path = Frontend.decode(path.split("[?#]", 2)[0]);
         int end = path.indexOf(".htdocs/");
         PageFiles t = p == null ? null : new PageFiles(n, p, Nsp.PAGES[kind - 1] + (kind == 1 ? "/html-document/" : "/"), end < 0 ? "" : path.substring(0, end + 8));
         return t != null && t.file(path) != null ? t : null;

@@ -30,7 +30,7 @@ _Static_assert(sizeof(gbuf) == 40 && offsetof(gbuf, ptr) == 8 && offsetof(gbuf, 
 typedef struct { uint64_t calls, count, qsum, underruns, zero_bytes; uint32_t fmin, fmax; } audio_stats;
 typedef struct {
     pthread_mutex_t m;
-    void *event;                       // Guest SystemEvent: signaled whenever a buffer is released
+    uint64_t event;                    // Guest SystemEvent binding: signaled whenever a buffer is released
     int ch, rate;                      // rate: the sample rate the game opened with (48 kHz unless it asked for another); the device side converts
     _Atomic uint64_t played;           // sample frames taken from the game's buffers (GetAudioOutPlayedSampleCount)
     _Atomic int state;
@@ -107,7 +107,7 @@ static void *event_notify(void *p) {
     for (;;) {
         plat_sem_wait_ns(a->notify_sem, -1);
         if (atomic_exchange_explicit(&a->notify_pending, 0, memory_order_acq_rel) && a->event)
-            hle_signal_system_event(a->event);
+            hle_signal_system_event_binding(a->event);
         // Acquire a producer that saw the old armed=1, so the pending recheck
         // cannot miss its release. Otherwise the producer or our re-arm posts.
         // A release-only store permits pending=1/armed=0 with both sides asleep.
@@ -494,7 +494,7 @@ static Result out_open_at(void *g, void *ev, const char *name, const uint8_t *pa
     pthread_mutex_unlock(&g_aos_lock);
     if (slot < 0) { LOG("[RED] more than %d AudioOuts open at once: the open fails", AOMAX); return AUD_OUT_OF_RESOURCE; }   // the SDK's answer when its own list is full (2 long in 22)
     aout *a = calloc(1, sizeof *a); a->rate = rate;
-    pthread_mutex_init(&a->m, NULL); a->event = ev; a->ch = ch;
+    pthread_mutex_init(&a->m, NULL); a->ch = ch;
     a->host_out = !lr && name && !strcmp(name, "AudioRenderer");   // aa_open's feeder ring default
     atomic_init(&a->state, STATE_STOPPED); atomic_init(&a->vol, 0x3f800000u); a->vol_to = 0x3f800000u; a->vol_now = 1;
     atomic_init(&a->q_head, 0); atomic_init(&a->q_tail, 0);
@@ -503,8 +503,8 @@ static Result out_open_at(void *g, void *ev, const char *name, const uint8_t *pa
     atomic_init(&a->notify_pending, 0); atomic_init(&a->notify_armed, 0);
     atomic_init(&a->st_pending, 0);
     a->notify_sem = plat_sem_create(0); a->id = atomic_fetch_add(&nopen, 1);
+    if (ev) { hle_bind_system_event(ev, 1); a->event = hle_system_event_binding(ev); }
     pthread_create(&a->notify_th, NULL, event_notify, a);
-    if (ev) hle_bind_system_event(ev, 1);   // Buffer release event: bind a kernel event on the guest thread (auto-clear), afterwards signaled by the audio thread
     char sb[64]; int use_stream = real_audio();
     LOGQ(audio, "audio #%d OpenAudioOut %s channels %d, %d Hz, %s%s (call site %s)", a->id, name ? name : "(default)", ch, rate, use_stream ? "real output" : "silent sink", ev ? "" : ", no release event (the game polls)", site(lr, sb, sizeof sb));
     // The helper finishes (and is joined) before lifecycle/watchdog readers can find this output.

@@ -5,12 +5,18 @@
 // variables). The host replaces rtld, so it takes over the whole call: the NROs were rewritten offline and mapped at start (loader.c "NRO modules"); LoadModule finds the one whose
 // SHA-256 is the image's (what the NRR registers), relocates it against the modules loaded now and calls its DT_INIT, as the SDK does. The image and buffer the game passes stay unused
 // (on Horizon they become the module's memory; the game keeps them until UnloadModule).
-// Only success matters for the failures: the game checks IsSuccess only, so a failure code is a non-zero value under the ro module number 22.
 #include "hle.h"
+#include "base/service_log.h"
 #include "arm32_hooks.h"
 
-#define RO_FAIL ((Result)(22 | (1 << 9)))   // a failure under ro module 22
+#define RO_FAIL ((Result)(22 | (1 << 9)))   // fallback for failures without a more specific result here
 #define RO_NOT_NRO ((Result)0x816)           // the SDK's result for an image without NRO0 (sdk+0x3471e8)
+#define RO_SYMBOL_NOT_FOUND ((Result)0xa16)  // the SDK's result for an absent definition
+static Result ro_symbol(uintptr_t *out, void *p) {
+    if (!p) return RO_SYMBOL_NOT_FOUND;
+    if (out) *out = (uintptr_t)p;
+    return 0;
+}
 static pthread_mutex_t g_ro_mu = PTHREAD_MUTEX_INITIALIZER;   // the SDK holds g_RoLock over a load as well
 
 HLE_FORCE("_ZN2nn2ro10InitializeEv", "connect to the ldr:ro service; the host has none, symbol lookups search the loaded modules directly", Result, h_ro_Initialize, void) { LOGQ(hle, "init takeover: ro::Initialize (no-op)"); dm_thread_service_connect(); return 0; }
@@ -22,13 +28,10 @@ HLE_FORCE("_ZN2nn2ro12LookupSymbolEPmPKc", "look up a definition by name in the 
     void *p = !name ? NULL : g_is_arm32 ? arm32_lookup(name) : guest_lookup_symbol(name);
     if (!p && name && !g_is_arm32 && !strncmp(name, "vk", 2) && hle_implements(name)) p = (void *)resolve_import(NULL, name);
     static int n; if (n++ < 40) LOGQ(hle, "ro::LookupSymbol %s → %p", name ? name : "(null)", p);
-    if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupSymbol cannot find %s (first case)", name ? name : "(null)"); return RO_FAIL; }
-    if (out) *out = (uintptr_t)p;
-    return 0;
+    if (!p) DM_SERVICE_NOTE(1, RO_SYMBOL_NOT_FOUND, "ro::LookupSymbol(name=%.144s) missing definition", name ? name : "(null)");
+    return ro_symbol(out, p);
 }
 
-#define RO_SYMBOL_NOT_FOUND ((Result)0xa16)  // the SDK's result when the module or the symbol is not there
-static Result ro_symbol(uintptr_t *out, void *p) { if (!p) return RO_SYMBOL_NOT_FOUND; *out = (uintptr_t)p; return 0; }
 // The SDK walks rtld's module lists for these three, which are empty under the host's loader: they answer from the module table
 HLE_FORCE("_ZN2nn2ro21GetModuleAddressRangeEPmS1_m", "the loaded module holding an address", bool, h_ro_ModuleRange, uintptr_t *base, size_t *size, uintptr_t addr) {
     module_t *m = module_of((const void *)addr);
@@ -37,11 +40,15 @@ HLE_FORCE("_ZN2nn2ro21GetModuleAddressRangeEPmS1_m", "the loaded module holding 
 }
 HLE_FORCE("_ZN2nn2ro18LookupModuleSymbolEPmmPKc", "look up a definition in the module at this base", Result, h_ro_LookupAtBase, uintptr_t *out, uintptr_t base, const char *name) {
     module_t *m = module_of((const void *)base);
-    return ro_symbol(out, name && m && m->loaded && (uintptr_t)m->base == base ? module_sym(m, name) : NULL);
+    void *p = name && m && m->loaded && (uintptr_t)m->base == base ? module_sym(m, name) : NULL;
+    if (!p) DM_SERVICE_NOTE(0, RO_SYMBOL_NOT_FOUND, "ro::LookupModuleSymbol(base=%p name=%.128s)", (void *)base, name ? name : "(null)");
+    return ro_symbol(out, p);
 }
 HLE_FORCE("_ZN2nn2ro16LookupNextSymbolEPmPKc", "look up a definition in the modules after the caller's", Result, h_ro_LookupNext, uintptr_t *out, const char *name) {
     module_t *m = module_of(dm_bigstack_caller(__builtin_return_address(0)));
-    return ro_symbol(out, guest_sym_after(m, name));
+    void *p = guest_sym_after(m, name);
+    if (!p) DM_SERVICE_NOTE(0, RO_SYMBOL_NOT_FOUND, "ro::LookupNextSymbol(after=%s name=%.128s)", m ? m->name : "?", name ? name : "(null)");
+    return ro_symbol(out, p);
 }
 // Epic Online Services is never loaded (h_ro_LoadModule). An import nothing defines returns 0, which here means success, and the game goes on to use a null platform (Teenage Mutant
 // Ninja Turtles: Shredder's Revenge). HLE, not HLE_FORCE: a module that does define it wins
@@ -66,37 +73,48 @@ HLE_FORCE("_ZN2nn2ro18LookupModuleSymbolEPmPKNS0_6ModuleEPKc", "look up a defini
     module_t *m = module_from(mod); void *p = m && name ? module_sym(m, name) : NULL;
     // A name the loaded module does not define fails on Horizon too (ldr:ro's not-found result), and games probe for one: Portal's Source engine asks each module for BuiltDebug, which
     // only its debug builds define. Only a module the host does not know is wrong
-    if (!p && m) { static int n; if (n++ < 8) LOGQ(hle, "ro::LookupModuleSymbol %s: not defined in that module (failure, as on Horizon)", name ? name : "(null)"); return RO_FAIL; }
-    if (!p) { static int red; if (!red++) LOG("[RED] ro::LookupModuleSymbol %s: not a loaded module", name ? name : "(null)"); return RO_FAIL; }
-    if (out) *out = (uintptr_t)p;
-    return 0;
+    if (!m) {
+        DM_SERVICE_NOTE(1, RO_FAIL, "ro::LookupModuleSymbol(module=%p name=%.116s) unloaded module", mod, name ? name : "(null)");
+        return RO_FAIL;
+    }
+    if (!p) DM_SERVICE_NOTE(0, RO_SYMBOL_NOT_FOUND, "ro::LookupModuleSymbol(module=%s name=%.128s)", m->name, name ? name : "(null)");
+    return ro_symbol(out, p);
 }
 
 // As the SDK computes it (sdk+0x3471c0, no service): the bss size from the NRO header
 HLE_FORCE("_ZN2nn2ro13GetBufferSizeEPmPKv", "the bss size from the NRO header, as the SDK computes it", Result, h_ro_GetBufferSize, size_t *out, const void *image) {
     const uint8_t *h = image;
-    if (!h || memcmp(h + 0x10, "NRO0", 4)) return RO_NOT_NRO;
+    if (!h || memcmp(h + 0x10, "NRO0", 4)) {
+        DM_SERVICE_NOTE(0, RO_NOT_NRO, "ro::GetBufferSize(image=%p) bad magic", image);
+        return RO_NOT_NRO;
+    }
     if (out) *out = *(const uint32_t *)(h + 0x38);
     return 0;
 }
 
-HLE_FORCE("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", "load an NRO rewritten offline (loader.c): found by the image's SHA-256, relocated against the loaded modules, its init called",
-          Result, h_ro_LoadModule, void *mod, const void *image, void *buf, size_t size, int flag) {
+static Result ro_load_module(void *mod, const void *image, void *buf, size_t size, int flag, int extra) {
+    uint32_t n = 0;
+    char hx[17] = "?";
+#define REJECT_LOAD(red, code, reason) do { \
+    DM_SERVICE_NOTE(red, code, "ro::LoadModule(image=%p buf=%p size=%#zx flag=%d extra=%d) %s, %s… (%u bytes)", image, buf, size, flag, extra, reason, hx, n); \
+    return code; \
+} while (0)
     const uint8_t *h = image;
-    if (!h || memcmp(h + 0x10, "NRO0", 4)) return RO_NOT_NRO;
-    uint32_t n = *(const uint32_t *)(h + 0x18);
+    if (!h || memcmp(h + 0x10, "NRO0", 4)) REJECT_LOAD(0, RO_NOT_NRO, "bad magic");
+    n = *(const uint32_t *)(h + 0x18);
     uint8_t sha[32]; plat_sha256(h, n, sha);
-    char hx[17]; for (int k = 0; k < 8; k++) snprintf(hx + 2 * k, 3, "%02x", sha[k]);
+    for (int k = 0; k < 8; k++) snprintf(hx + 2 * k, 3, "%02x", sha[k]);
     // Online SDKs are never loaded, whatever the game (prepare/formats/nro_collect.py ONLINE_SDKS: Epic Online Services, known by its export EOS_Platform_Create). Hades and Hades II load
     // rom:/nro/EOSSDK-Switch-Shipping.nro for Epic-account cross-save (Auth, Connect, PlayerDataStorage), which the host cannot serve; the real SDK would at best fail its login and at
     // worst wait on time-outs or contact Epic's servers. Refused, the game's EOS_Platform_Create stays a stub, it logs "[EOS] Failed to create platform" and plays offline with local
     // saves, as before the host loaded NROs. The pack leaves such an NRO out (a "refused" row in nro.tsv); an older nro.tsv that has it is caught by the export below
-    if (nro_refused(sha)) { LOGQ(hle, "ro::LoadModule: refused %s… (%u bytes): an online SDK (Epic Online Services), not loaded; the game plays offline", hx, n); return RO_FAIL; }
+    if (nro_refused(sha)) REJECT_LOAD(0, RO_FAIL, "online SDK excluded from manifest");
     pthread_mutex_lock(&g_ro_mu);
     module_t *m = nro_find(sha);
-    if (!m) { pthread_mutex_unlock(&g_ro_mu); LOG("[RED] ro::LoadModule: no rewritten NRO with SHA-256 %s… (%u bytes): it is not in the patched modules' nro.tsv", hx, n); return RO_FAIL; }
-    if (module_sym(m, "EOS_Platform_Create")) { pthread_mutex_unlock(&g_ro_mu); LOGQ(hle, "ro::LoadModule: refused %s (%s…): an online SDK (Epic Online Services), not loaded; the game plays offline", m->name, hx); return RO_FAIL; }
-    if (m->loaded) { pthread_mutex_unlock(&g_ro_mu); LOG("[RED] ro::LoadModule: %s (%s…) is loaded already", m->name, hx); return RO_FAIL; }
+    if (!m) { pthread_mutex_unlock(&g_ro_mu); REJECT_LOAD(1, RO_FAIL, "no rewritten NRO in nro.tsv"); }
+    if (module_sym(m, "EOS_Platform_Create")) { pthread_mutex_unlock(&g_ro_mu); REJECT_LOAD(0, RO_FAIL, "online SDK export"); }
+    if (m->loaded) { pthread_mutex_unlock(&g_ro_mu); REJECT_LOAD(1, RO_FAIL, "already loaded"); }
+#undef REJECT_LOAD
     if (m->nro_size != n) LOG("[RED] ro::LoadModule: %s is %u bytes, nro.tsv says %u", m->name, n, m->nro_size);
     nro_load(m);
     ro_module *rm = mod;
@@ -108,9 +126,14 @@ HLE_FORCE("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", "load an NRO rewritten o
     return 0;
 }
 
+HLE_FORCE("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", "load an NRO rewritten offline (loader.c): found by the image's SHA-256, relocated against the loaded modules, its init called",
+          Result, h_ro_LoadModule, void *mod, const void *image, void *buf, size_t size, int flag) {
+    return ro_load_module(mod, image, buf, size, flag, -1);
+}
+
 // SDK 19 adds a bool after the bind flag (Hades II imports only this form, for its Epic Online Services NRO)
 HLE_FORCE("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmib", "load an NRO rewritten offline (as the form without the bool)", Result, h_ro_LoadModule2, void *m, const void *image, void *buf, size_t size, int flag, int b) {
-    (void)b; return h_ro_LoadModule(m, image, buf, size, flag);
+    return ro_load_module(m, image, buf, size, flag, b);
 }
 
 HLE_FORCE("_ZN2nn2ro8FinalizeEv", "Initialize opened no ldr:ro session", void, h_ro_Finalize, void) { }
@@ -128,20 +151,30 @@ HLE_FORCE("_ZN2nn2ro12UnloadModuleEPNS0_6ModuleE", "unload an NRO: its fini, the
 
 // The NRRs only register hashes with the service, which checks a module's hash against them at load. The host's modules are the ones the NSP script found by those hashes
 // (prepare/formats/nro_collect.py), so there is nothing to check: success
-HLE_FORCE("_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKv", "register an NRR: nothing to check, the host's NROs were collected by its hashes", Result, h_ro_RegisterModuleInfo, void *info, const void *nrr) {
+static Result ro_register(const void *nrr, uint32_t kind) {
     const uint8_t *r = nrr;
-    if (!r || memcmp(r, "NRR0", 4)) return RO_FAIL;
+    if (!r || memcmp(r, "NRR0", 4)) {
+        DM_SERVICE_NOTE(0, RO_FAIL, "ro::RegisterModuleInfo(nrr=%p kind=%u) bad magic", nrr, kind);
+        return RO_FAIL;
+    }
     // Version 1 (the byte at +5; the Switch 2's: Mario Tennis Fever) has a header 0x180 bytes longer, the same fields after it: program ID +0x4b0, size +0x4b8, hash table +0x4c0, count +0x4c4
     size_t hdr = r[5] == 1 ? 0x4c0 : 0x340; uint32_t off = *(const uint32_t *)(r + hdr), cnt = *(const uint32_t *)(r + hdr + 4), refused = 0;
     for (uint32_t i = 0; i < cnt; i++) refused += nro_refused(r + off + 32 * i);
     // An NRR that registers only online SDKs the host refuses (Hades and Hades II: game.nrr with the one EOS SDK hash) fails as every registration did before the host loaded NROs,
     // so such a game takes the path it took then (it never asked for the module)
-    if (cnt && refused == cnt) { LOGQ(hle, "ro::RegisterModuleInfo: refused an NRR that registers only online SDKs (%u hashes), as before NROs were loaded; the game plays offline", cnt); return RO_FAIL; }
+    if (cnt && refused == cnt) {
+        DM_SERVICE_NOTE(0, RO_FAIL, "ro::RegisterModuleInfo(nrr=%p kind=%u version=%u hashes=%u) all online SDKs", nrr, kind, r[5], cnt);
+        return RO_FAIL;
+    }
     static int n; if (n++ < 20) LOGQ(hle, "ro::RegisterModuleInfo: NRR with %u hashes", cnt);
-    (void)info;
     return 0;
+}
+
+HLE_FORCE("_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKv", "register an NRR: nothing to check, the host's NROs were collected by its hashes", Result, h_ro_RegisterModuleInfo, void *info, const void *nrr) {
+    (void)info;
+    return ro_register(nrr, 0);
 }
 
 HLE_FORCE("_ZN2nn2ro20UnregisterModuleInfoEPNS0_16RegistrationInfoE", "NRRs are not registered", void, h_ro_UnregisterModuleInfo, void *info) { (void)info; }
 
-HLE_FORCE("_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKvj", "register an NRR of a given kind: as without it", Result, h_ro_RegisterModuleInfoKind, void *info, const void *nrr, uint32_t kind) { (void)kind; return h_ro_RegisterModuleInfo(info, nrr); }
+HLE_FORCE("_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKvj", "register an NRR of a given kind: as without it", Result, h_ro_RegisterModuleInfoKind, void *info, const void *nrr, uint32_t kind) { (void)info; return ro_register(nrr, kind); }

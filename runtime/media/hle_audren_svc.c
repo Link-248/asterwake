@@ -91,24 +91,6 @@ static Result write_buffer(aud_buffer b, const void *src, size_t n) {
     if (!buffer_fits(b, n)) return AUD_BAD_ADDRESS;
     return dm_guest_write_checked(b.addr, src, n) ? AUD_BAD_ADDRESS : RES_OK;
 }
-static Result parameter(const aud_request *req, renderer_param *p, uint64_t *work) {
-    if (req->size < sizeof *p) return AUD_FAILED;
-    memcpy(p, req->raw, sizeof *p);
-    if ((p->revision & 0xffffff) != (REV1 & 0xffffff) || p->revision < REV1 || p->revision > REV4 ||
-        p->splitters || p->destinations || p->mode) {
-        fprintf(stderr, "[dm] audren:u refused: revision %#x, %u splitters, %u destinations, mode %u\n", p->revision, p->splitters, p->destinations, p->mode);
-        return AUD_UNSUPPORTED;
-    }
-    if ((p->rate != 48000 && p->rate != 32000) || p->samples != p->rate / 200 ||
-        !p->voices || p->voices > 1024 || !p->buffers || p->buffers > 256 ||
-        p->submixes >= 256 || !p->sinks || p->sinks > 256 || p->effects > 256 || p->perf > 256) return AUD_FAILED;
-    // The public SDK structure has separate device and execution-mode fields.
-    uint32_t sdk[16] = {0};
-    memcpy(sdk, p, 0x2c);
-    sdk[0x34/4] = p->revision;
-    *work = ar_service_work_size((const uint8_t *)sdk);
-    return RES_OK;
-}
 static void layout(aud_renderer *r) {
     const renderer_param *p = &r->p;
     unsigned pools = 4 * p->voices + p->effects;
@@ -759,7 +741,7 @@ Result aud_service_command(aud_object object, unsigned cmd, const aud_request *r
         if (cmd != 0 && cmd != 1) return SF_UNKNOWN_COMMAND;
         renderer_param p;
         uint64_t work;
-        Result rc = parameter(req, &p, &work);
+        Result rc = renderer_parameter(req, cmd == 1, &p, &work);
         if (rc) return rc;
         if (cmd == 1) { reply->value = work; reply->value_size = sizeof work; return RES_OK; }
         if (req->size < 0x48 || req->copies != 2) return AUD_FAILED;

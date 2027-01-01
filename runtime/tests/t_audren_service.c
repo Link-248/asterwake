@@ -73,7 +73,11 @@ void dm_guest_thread_join(void *thread) { abort(); }
 static int g_mode_t = 1, ad_signals; static void *ad_signaled;
 int dm_opmode(void) { return g_mode_t; }
 int hle_signal_bound_system_event(void *ev) { ad_signals++; ad_signaled = ev; return 1; }
-void hle_bind_system_event(void *ev, int autoclear) { (void)ev; (void)autoclear; }
+static uint64_t ad_binding;
+static void *ad_bound;
+void hle_bind_system_event(void *ev, int autoclear) { (void)autoclear; ad_bound = ev; ad_binding++; }
+uint64_t hle_system_event_binding(void *ev) { return ev == ad_bound ? ad_binding : 0; }
+int hle_signal_system_event_binding(uint64_t id) { return id && id == ad_binding && hle_signal_bound_system_event(ad_bound); }
 uint64_t g_t0_ns;
 uint32_t hle_new_event(uint32_t *write_end) {
     if (!write_end) { event_ends++; return 43; }
@@ -493,9 +497,9 @@ static void session(int domain) {
     assert(simple(renderer, object, 0x10000) == SF_UNKNOWN_COMMAND);
     if (domain) assert(simple(renderer, 123, 0) == SF_NO_OBJECT);
     sf_session *owner = dm_handle_get(renderer, DM_SESSION);
-    sf_audio *session = owner->audio;
+    sf_channel *session = owner->channel;
     dm_object_release(owner);
-    aud_renderer *r = session->objects[domain ? 1 : 0].object.renderer;
+    aud_renderer *r = session->objects[domain ? 1 : 0].object.audio.renderer;
     play(r);
     stereo_ring(r);
     fixture(2);
@@ -519,6 +523,34 @@ static void session(int domain) {
     }
     h_sf_Close(renderer);
     assert(!g_nmap && !event_ends && !renderers && atomic_load(&outputs) == atomic_load(&closed));
+}
+static void renderer_sizes(void) {
+    uint32_t manager, raw[18] = {48000, 240, 132, 19, 138, 1, 16};
+    int before = atomic_load(&outputs);
+    assert(!h_sf_Connect(&manager, "audren:u"));
+    // Same service measurements as t_audren_work, in the IPC layout.
+    raw[9] = 85; raw[10] = 1800;
+    const struct { unsigned revision, work; } cases[] = {
+        {8, 0x61d000}, {9, 0x61e000}, {12, 0x5f7000}, {14, 0x621000}, {15, 0x6a4000}
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        raw[12] = 0x30564552 + (cases[i].revision << 24);
+        assert(!call(manager, 0, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}));
+        assert(value(0) == cases[i].work);
+    }
+    raw[12] = REV1;
+    assert(call(manager, 0, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}) == AUD_UNSUPPORTED);
+    raw[12] = 0x38564552; raw[10] = UINT32_MAX;
+    assert(call(manager, 0, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}) == AUD_FAILED);
+    raw[9] = raw[10] = 0; raw[12] = 0x38564552;
+    assert(!call(manager, 0, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}));
+    assert(value(0) && value(0) < cases[0].work);
+    // Computing the budget doesn't enable an unimplemented update layout.
+    assert(call(manager, 0, 0, raw, sizeof raw, 2, (aud_buffer){0}, (aud_buffer){0}) == AUD_UNSUPPORTED);
+    raw[12] = 0x40564552;
+    assert(call(manager, 0, 1, raw, 0x34, 0, (aud_buffer){0}, (aud_buffer){0}) == AUD_UNSUPPORTED);
+    assert(!renderers && atomic_load(&outputs) == before);
+    h_sf_Close(manager);
 }
 static void rev2_startup(void) {
     enum { voices = 128, pools = 512, reply_size = 0x2920 };
@@ -560,7 +592,7 @@ static void lower_rate(void) {
     close_work();
     renderer = msg[3]; object = 0;
     sf_session *owner = dm_handle_get(renderer, DM_SESSION);
-    aud_renderer *r = owner->audio->objects[0].object.renderer;
+    aud_renderer *r = owner->channel->objects[0].object.audio.renderer;
     dm_object_release(owner);
     fixture(2);
     u32(input, REV1); u32(input+0x40, REV1); u32(input+VOICE+12, 32000);
@@ -586,7 +618,12 @@ static void devices(void) {   // which output plays, its volume, and the event a
     h_ad_SetVol("AudioTvOutput", 1); h_ad_SetVol("unknown", 0.5f); assert(h_ad_GetVol("unknown") == 1);
     int ev; dm_audio_opmode_changed(); assert(!ad_signals);
     assert(!h_ad_Notify(&ev)); dm_audio_opmode_changed(); assert(ad_signals == 1 && ad_signaled == &ev);
+    hle_bind_system_event(&ev, 0);   // a new event at the same address
+    dm_audio_opmode_changed(); assert(ad_signals == 1);
     h_ad_NotifyEnd(&ev); dm_audio_opmode_changed(); assert(ad_signals == 1);
+    h_ad_Notify7(&ev); dm_audio_opmode_changed(); assert(ad_signals == 2);
+    hle_bind_system_event(&ev, 0);
+    dm_audio_opmode_changed(); assert(ad_signals == 2);
 }
 static void device(void) {
     uint32_t manager, h;
@@ -650,11 +687,11 @@ int main(void) {
     client_with_event = 1;
     assert(!h_ar_Open(NULL, NULL, original_param, NULL, 4096));
     h_ar_Close(NULL, NULL); assert(client_calls == 4 && !atomic_load(&outputs));
-    devices(); device(); session(0); session(1); lower_rate(); rev2_startup();
+    devices(); device(); session(0); session(1); lower_rate(); rev2_startup(); renderer_sizes();
     g_is_arm32 = 1;
     g_guest32_base = (uint8_t *)((uintptr_t)input - 0x70000000);
     ib.addr = client_addr(input); ob.addr = client_addr(status);
-    session(0); session(1);
+    session(0); session(1); renderer_sizes();
     assert(!client_address(0, 0x50) && client_address(client_addr(pcm), sizeof pcm) == (uintptr_t)pcm);
     puts("audren service: 32-bit and 64-bit IPC sessions and domains, output and events, PCM16, ADPCM, pitch and other filters, echo and reverb, the game's own effect, submixes and rejected updates passed");
 }

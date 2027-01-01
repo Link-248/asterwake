@@ -483,7 +483,8 @@ public class Dialog {
 
     def test_a_page_as_it_is_shown(self):
         doc = '<!DOCTYPE html>\n<html lang="en">\n<head id="h"><title>é</title></head><body></body></html>'.encode()
-        files = {'html-document/a.htdocs/index.html': doc, 'html-document/a.htdocs/css/x.css': b'css', 'html-document/common/y.css': b'shared', 'secret': b'no page'}
+        files = {'html-document/a.htdocs/index.html': doc, 'html-document/a.htdocs/css/x.css': b'css', 'html-document/common/y.css': b'shared', 'secret': b'no page',
+                 'html-document/a+b 1.htdocs/page#.html': doc, 'html-document/a+b 1.htdocs/x.css': b'own', 'html-document/a.htdocs/%20.css': b'percent'}
         program = fx.nca([exefs(b'v0'), fx.section(0, fx.romfs({'last': b'v0'}))], fx.TID, 0)
         self.game(self.write('pages.nsp', fx.pfs0(archive(program, pages=[(4, fx.nca([fx.section(0, fx.romfs(files))], fx.TID, 3))]))))
         spec = f"{self.dir / 'out' / 'game.nup'}:base/romfs"
@@ -495,6 +496,12 @@ public class Dialog {
         self.assertTrue(page.startswith('<!DOCTYPE html>\n<html lang="en">\n<head id="h"><script>'))
         self.assertTrue(page.endswith('</script><title>é</title></head><body></body></html>'))
         self.assertEqual([shown(a) for a in ('/a.htdocs/css/x.css', '/css/x.css', '/common/y.css')], ['css', 'css', 'shared'])
+        # The applet gets a URL. WebView asks for the decoded path, including a literal + and any encoded #.
+        start = 'a+b%201.htdocs/page%23.html?p=1#top'
+        self.assertEqual(shown('/a+b 1.htdocs/page#.html', start), page)
+        self.assertEqual(shown('/x.css', start), 'own')
+        self.assertEqual(shown('/%20.css', 'a.htdocs/%2520.css'), 'percent')
+        self.assertEqual(shown('/common/y.css', '%2e%2e/secret'), 'none')
         for none in shown('/../secret'), shown('/a.htdocs'), shown('/'), shown('/a.htdocs/index.html', kind=2), shown('/common/y.css', 'b.htdocs/index.html'):
             self.assertEqual(none, 'none')
 

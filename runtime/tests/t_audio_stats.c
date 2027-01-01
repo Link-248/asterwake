@@ -45,6 +45,8 @@ void *objmap_get(const void *k) { return k == key ? value : NULL; }
 void objmap_put(const void *k, void *v) { key = (void *)k; value = v; }
 void *objmap_del(const void *k) { void *v = objmap_get(k); key = value = NULL; return v; }
 static _Atomic int signals;
+uint64_t hle_system_event_binding(void *ev) { return (uintptr_t)ev; }
+int hle_signal_system_event_binding(uint64_t id) { hle_signal_system_event((void *)(uintptr_t)id); return 1; }
 void hle_signal_system_event(void *g) { (void)g; atomic_fetch_add(&signals, 1); dispatch_semaphore_signal(released_event); }
 void hle_bind_system_event(void *g, int c) { (void)g; (void)c; }
 module_t *module_of(const void *p) { (void)p; return NULL; }

@@ -27,9 +27,10 @@ void *objmap_get(const void *k) { for (int i = 0; i < 64; i++) if (om_k[i] == k)
 void objmap_put(const void *k, void *v) { for (int i = 0; i < 64; i++) if (!om_k[i]) { om_k[i] = k; om_v[i] = v; return; } abort(); }
 void *objmap_del(const void *k) { for (int i = 0; i < 64; i++) if (om_k[i] == k) { om_k[i] = NULL; return om_v[i]; } return NULL; }
 void hle_bind_system_event(void *ev, int autoclear) { (void)ev; (void)autoclear; }
-uint64_t hle_system_event_binding(void *ev) { (void)ev; return 1; }
+static uint64_t binding_id = 1;
+uint64_t hle_system_event_binding(void *ev) { (void)ev; return binding_id; }
 static int signals;
-int hle_signal_system_event_binding(uint64_t binding) { (void)binding; signals++; return 1; }
+int hle_signal_system_event_binding(uint64_t binding) { if (binding != binding_id) return 0; signals++; return 1; }
 
 // The software decoder stand-in: the state as the sdk writes it; each call records the state it was given
 typedef struct { void *work0, *work8; size_t size; int rate, ch; } soft_state;
@@ -119,6 +120,10 @@ int main(void) {
     CHECK(h_codec_HwOpusMgrFreeIo(gm) == 4, "manager: the I/O buffer is back");
     CHECK(h_codec_HwOpusMgrUsingIo(gm) == 0, "manager: no I/O buffer in use");
     int r0 = resets;
+    CHECK(!h_codec_HwOpusEnqueue(gd, &c, mp, sizeof mp), "manager: enqueue before event replacement");
+    binding_id++;   // a different event now occupies the original storage
+    CHECK(!h_codec_HwOpusExecute(gm) && signals == 1, "a delayed completion cannot signal the replacement");
+    CHECK(!h_codec_HwOpusDequeue(gd, &samples, pcm, sizeof pcm) && samples == 960, "the completed packet remains available");
     CHECK(h_codec_HwOpusEnqueue(gd, &c, mp, sizeof mp) == 0, "manager: enqueue again");
     h_codec_HwOpusReset(gd);
     CHECK(resets == r0 + 1 && h_codec_HwOpusWaiting(gd) == 0 && h_codec_HwOpusMgrFreeIo(gm) == 4, "manager: Reset drops its requests");

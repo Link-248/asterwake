@@ -12,6 +12,8 @@ void *objmap_get(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) 
 void objmap_put(const void *k, void *v) { for (int i = 0; i < 8; i++) if (!om[i].k) { om[i].k = k; om[i].v = v; return; } }
 void *objmap_del(const void *k) { for (int i = 0; i < 8; i++) if (om[i].k == k) { om[i].k = 0; return om[i].v; } return NULL; }
 static _Atomic int g_sig;
+uint64_t hle_system_event_binding(void *ev) { return (uintptr_t)ev; }
+int hle_signal_system_event_binding(uint64_t id) { hle_signal_system_event((void *)(uintptr_t)id); return 1; }
 void hle_signal_system_event(void *g) { (void)g; atomic_fetch_add_explicit(&g_sig, 1, memory_order_seq_cst); }
 // Schedule another open between the last AudioOut's capacity check and publication.
 static void *competing_out;

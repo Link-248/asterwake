@@ -228,7 +228,8 @@ static void later_module(const char *dir) {
         assert(!h_ro_LoadModule(module, image, image, buffer, 1) && module[1] == 1 && module[2] == arm32_out(GUEST_P(image)) && module[4] == 0xABCD);
         assert(h_ro_LoadModule(module, image, image, buffer, 1));   // twice is a failure
         assert(arm32_call(use, 1, 0, 0, 0) == 1102630 && arm32_call(use, 1, 0, 0, 0) == 1103130);
-        assert(!h_ro_LookupModuleSymbol(&at, module, "plugin_add") && at == (uintptr_t)guest_sym("plugin_add") && h_ro_LookupModuleSymbol(&at, module, "sdk_add"));
+        assert(!h_ro_LookupModuleSymbol(&at, module, "plugin_add") && at == (uintptr_t)guest_sym("plugin_add"));
+        assert(h_ro_LookupModuleSymbol(&at, module, "sdk_add") == 0xa16 && at == (uintptr_t)guest_sym("plugin_add"));
         int before; memcpy(&before, guest_sym("sdk_counter"), 4);
         h_ro_UnloadModule(module);
         int after; memcpy(&after, guest_sym("sdk_counter"), 4);
@@ -265,12 +266,21 @@ int main(int argc, char **argv) {
     int failed = break_report(0);
     failed |= break_report(1);
     audio_request();
-    assert(!failed);
+    uint32_t hid;
+    assert(!h_sf_Connect(&hid, "hid"));
+    uint32_t result = arm32_call(address("hid_request"), hid, ARM32_STACK_START + ARM32_STACK_SIZE - 0x40000, 0, 0);
+    if (result) fprintf(stderr, "arm32 HID request failed at step %#x\n", result);
+    assert(!result && !failed);
     uint32_t bad = arm32_call(address("run"), arm32_thread_ctx()->tls32, 0, 0, 0);
     if (bad) { fprintf(stderr, "t_arm32_load: failed checks, one bit each (main.c): %#x\n", bad); return 1; }
     alarm(60);
     bad = arm32_call(address("threads"), 0, 0, 0, 0);
     if (bad) { fprintf(stderr, "t_arm32_load: failed kernel checks, one bit each (threads.c): %#x\n", bad); return 1; }
+    assert(!h_sf_Connect(&hid, "hid"));
+    result = arm32_call(address("hid_loan"), hid, 0, 0, 0);
+    if (result) fprintf(stderr, "arm32 HID loan failed at step %#x\n", result);
+    assert(!result);
+    h_sf_Close(hid);
     assert(arm32_thread_ctx()->r[13] == ARM32_STACK_START + expected);
     int kind = (int)arm32_call(address("kinds"), 0, 0, 0, 0);
     if (kind || g_kind_wrong || g_kind_calls != KINDS) { fprintf(stderr, "t_arm32_load: calls into the host: %d of %d made, %d wrong arguments, wrong result of %s\n", g_kind_calls, KINDS, g_kind_wrong, kind ? g_kind_name[kind - 1] : "none"); return 1; }
