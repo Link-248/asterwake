@@ -4,6 +4,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #include "vulkan/vka_draw.c"
+#include "vulkan/vka_drawstages.c"
 #include "vulkan/vka_pass.c"
 #include "vulkan/vka_fixed.c"
 #include "vulkan/vka_drawbind.c"

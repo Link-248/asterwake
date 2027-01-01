@@ -202,8 +202,8 @@ runtime/vulkan/vka_dev.c 2210  # its size on 2026-12-30, when the limits became 
 runtime/vulkan/vka_dev.c init_once 570
 runtime/vulkan/vka_dispatch.c vka_dispatch 261  # a few lines from the joined area branches
 runtime/vulkan/vka_dlss.c vka_dlss_run 96
-runtime/vulkan/vka_draw.c 2484
-runtime/vulkan/vka_draw.c draw_body 881
+runtime/vulkan/vka_draw.c 1952
+runtime/vulkan/vka_draw.c draw_body 718
 runtime/vulkan/vka_draw.c vin_bind 69
 runtime/vulkan/vka_draw.c vka_state_op 162
 runtime/vulkan/vka_drawbind.c 1802  # an unplaced pool is placed at the first draw that misses it
