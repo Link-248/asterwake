@@ -143,12 +143,13 @@ def show(what):   # a stage line for Prepare's card, at most one a second
     if time.monotonic() > _SHOWN[0] + 1: _SHOWN[0] = time.monotonic(); print(f'stage: {what}', flush=True)
 
 
-def search(jobs):   # scan()'s answer for each job, with how far the search is
+def search(jobs, complete):   # scan()'s answer for each job, with how far the search is, until complete(): the rest holds nothing the game registers
     done, total = 0, sum(b - a for _, a, b, _, _ in jobs)
     with contextlib.ExitStack() as stack:
         serial = os.environ.get('DM_NRO_COLLECT_J') == '1'
         for job, r in zip(jobs, map(scan, jobs) if serial else stack.enter_context(Pool(min(10, os.cpu_count() or 4))).imap_unordered(scan, jobs)):   # (a pool's order is its own: roughly right)
             yield r
+            if complete(): return
             done += job[2] - job[1]; show(f'searching the game files for its modules {done * 100 // total} %')
 
 
@@ -226,11 +227,11 @@ def main():
     left = {h for h in want if h not in found}
     if left and big:
         jobs = []
-        for p, sz in big:
+        for p, sz in sorted(big, key=lambda b: '.nro' not in os.path.basename(b[0])):   # a file named like a module first
             step = max(64 << 20, (sz + 47) // 48)
             jobs += [(p, a, min(sz, a + step + 0x40), left, romfs) for a in range(0, sz, step)]
         print(f'{len(want)} registered NROs, {len(found)} loose; scanning {len(big)} files ({sum(s for _, s in big) / 2**30:.1f} GB) for the other {len(left)}', flush=True)
-        for r in search(jobs):
+        for r in search(jobs, lambda: left <= found.keys()):
             for h, path, off, how, body in r:
                 if how == 'unread': unread.add(os.path.relpath(path, romfs)); continue
                 found.setdefault(h, (f'{os.path.relpath(path, romfs)}+{off:#x}', how, body))
