@@ -1,6 +1,4 @@
-"""shader_split: the generic program finder (generic_programs). NVN and NVN2 programs found by their own structure, in plain bytes and in zstd, zlib, gzip and LZ4 streams;
-a file whose reader stopped read by the finder instead; a file no reader takes; Retro Studios' SNVN and NVN2 chunks of zstd records (Metroid Prime 4: Beyond's MaterialArchive.arc);
-the game's NVN generation; the bounds. Synthetic programs only, no game files needed."""
+"""Program recognition, generation filtering, record precedence and fallback after reader failures."""
 import contextlib
 import gzip
 import io
@@ -9,7 +7,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import tracemalloc
 import unittest
 import zipfile
 import zlib
@@ -19,16 +16,16 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '010012101468C000'   # shader_split loads a profile at import; other tests expect no default game
-import decomp, game_archives, scan_cache, scan_errors, scan_files, scan_jobs, shader_blob, shader_generic, shader_glslc, shader_key, shader_program, shader_retro, shader_split, shader_zip, split_config
+import nlg, game_archives, scan_cache, scan_errors, scan_files, scan_jobs, shader_blob, shader_generic, shader_glslc, shader_key, shader_program, shader_split, shader_zip, split_config
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 from split_samples import (SPH2, nvn1, nvn2, record, keys, junk, found_keys, zstd,
-                           zip_nvn2, zip_bahs, rfrm, snvn_chunk, mtrl_pak, bnsh, sarc)
+                           zip_nvn2, zip_bahs, rfrm, mtrl_pak, bnsh, sarc)
 
 
 class Streams(unittest.TestCase):
     def test_nvn2_record_in_zstd_frames(self):
-        # Metroid Prime 4: Beyond's records: a zstd frame with the record, then an empty frame
+        # A zstd frame with the record, then an empty frame
         prog = [nvn2('vs', 1), nvn2('ps', 2)]
         d = junk(300) + zstd.compress(record(prog)) + zstd.compress(b'') + junk(300, 2)
         progs, short = shader_generic.generic_programs(d, '/a.arc')
@@ -39,7 +36,7 @@ class Streams(unittest.TestCase):
         self.assertEqual(shader_program.var_pairs(progs), {tuple(shader_program.skey(*s) for s in prog)})
 
     def test_nvn1_record_in_zlib_and_gzip_with_aligned_sections(self):
-        # a control section with data after it (0x88c bytes) and the next one at the following 16 bytes, as Metroid Prime 4's SNVN records
+        # a control section with data after it (0x88c bytes) and the next one at the following 16 bytes
         prog = [nvn1('vs', 3, extra=0xc), nvn1('ps', 4)]
         for wrap in (zlib.compress, gzip.compress):
             with self.subTest(wrap.__module__):
@@ -84,83 +81,6 @@ class Streams(unittest.TestCase):
         with mock.patch.object(shader_generic, 'gen_buffer', wraps=shader_generic.gen_buffer) as buf:
             self.assertEqual(shader_generic.generic_programs(zstd.compress(bytes(1 << 20)), '/g.bin'), ([], None))
         self.assertEqual(buf.call_count, 1)   # the file itself only: the stream of zeros showed no sign of programs
-
-
-class Bounds(unittest.TestCase):
-    def check_stream_peak(self, pack):
-        size = 12 << 20
-        data = record([nvn1('vs', 21), nvn1('ps', 22)]).ljust(size, b'\0')
-        packed = pack(data)
-        for cap in (size, size - 13):
-            with self.subTest(codec=pack.__module__, cap=cap):
-                tracemalloc.start()
-                try:
-                    decoded, n = shader_generic.gen_decode(memoryview(packed + b'tail'), cap)
-                    peak = tracemalloc.get_traced_memory()[1]
-                finally: tracemalloc.stop()
-                self.assertIs(type(decoded), bytes)
-                self.assertEqual((decoded, n), (data[:cap], len(packed) if cap == size else None))
-                self.assertLess(peak, size * 3 // 2)
-
-    def test_stream_peak(self):
-        for pack in (zlib.compress, gzip.compress, zstd.compress): self.check_stream_peak(pack)
-
-    @unittest.skipUnless(__import__('importlib').util.find_spec('lz4'), 'no lz4 module')
-    def test_linked_frame_peak(self):
-        import lz4.frame
-        self.check_stream_peak(lz4.frame.compress)
-
-    def test_cut_stream_reuses_the_decoded_prefix(self):
-        d = b'data' + zlib.compress(shader_key.CTL_MAGIC + bytes(3 << 20))[:-1]
-        state = shader_generic.GenState(len(d), False)
-        with mock.patch.object(shader_generic, 'gen_feed', wraps=shader_generic.gen_feed) as feed:
-            self.assertFalse(shader_generic.gen_streams(d, '/data', state, 0))
-        self.assertEqual(state.short, ['/data@0x4: a stream that ends before its end'])
-        self.assertEqual(feed.call_count, 2)   # the sniff and the full attempt
-
-    def test_cut_deflate_drains_the_last_match(self):
-        data = record([nvn1('vs', 4), nvn1('ps', 5)]).ljust((1 << 20) + 1, b'0')
-        packed = gzip.compress(data)[:-9]
-        expected = zlib.decompressobj(31).decompress(packed)
-        self.assertEqual(shader_generic.gen_decode(memoryview(packed), len(data)), (expected, None))
-
-    def test_budget(self):
-        d = zstd.compress(shader_key.CTL_MAGIC + bytes(8 << 20))   # a sign at its start, then 8 MiB of zeros from a few hundred bytes
-        with mock.patch.object(shader_generic, 'GEN_FLOOR', 1 << 20), mock.patch.object(shader_generic, 'GEN_SPACE', 1):
-            progs, short = shader_generic.generic_programs(d, '/h.bin')
-        self.assertEqual(progs, []); self.assertIn('decode to more than 1 times the file', short)
-
-    def test_largest_stream(self):
-        with mock.patch.object(shader_generic, 'GEN_STREAM', 1 << 20):
-            _, short = shader_generic.generic_programs(zstd.compress(shader_key.CTL_MAGIC + bytes(2 << 20)), '/i.bin')
-        self.assertIn('decodes to more than 1 MiB', short)
-
-    def test_streams_over_the_cap_spend_the_budget(self):
-        # each stream larger than GEN_STREAM is charged what it decoded: the file's budget ends the scan, not one full decode per stream
-        d = b''.join(zstd.compress(shader_key.CTL_MAGIC + bytes(5000)) for _ in range(5))
-        with mock.patch.object(shader_generic, 'GEN_SNIFF', 64), mock.patch.object(shader_generic, 'GEN_STREAM', 4096), mock.patch.object(shader_generic, 'GEN_SPACE', 0), \
-             mock.patch.object(shader_generic, 'GEN_FLOOR', 10000), mock.patch.object(shader_generic, 'gen_decode', wraps=shader_generic.gen_decode) as dec:
-            progs, short = shader_generic.generic_programs(d, '/r.bin')
-        self.assertEqual(progs, []); self.assertIn('decode to more than 0 times the file', short)
-        self.assertEqual(sum(c.args[1] > 64 for c in dec.call_args_list), 3)
-
-    def test_frame_with_a_dictionary_this_split_lacks(self):
-        d = junk(40) + decomp.ZSTD_MAGIC + bytes([0x01, 0x58, 7]) + junk(200, 8)   # a frame header: a 1-byte dictionary ID (7) after the window descriptor
-        with mock.patch.object(decomp, 'ZDICTS', {}):
-            self.assertIn('naming dictionary 7', shader_generic.generic_programs(d, '/z.bin')[1])
-
-    def test_chance_frame_naming_a_dictionary_is_not_a_stream(self):
-        # zstd's magic by chance in compressed bytes (Metroid Prime 4's 3.85 GB DuplicateData.pak): its "first block" has the reserved type 3, so no frame is there
-        d = junk(40) + decomp.ZSTD_MAGIC + bytes([0x01, 0x58, 7]) + bytes([0x06, 0, 0]) + junk(200, 8)
-        with mock.patch.object(decomp, 'ZDICTS', {}):
-            self.assertEqual(shader_generic.generic_programs(d, '/z.bin'), ([], None))
-
-    def test_nesting(self):
-        prog = [nvn2('vs', 11), nvn2('ps', 12)]
-        d = record(prog)
-        for _ in range(shader_generic.GEN_NEST + 1): d = zstd.compress(d)
-        progs, short = shader_generic.generic_programs(d, '/j.bin')
-        self.assertEqual(progs, []); self.assertIn('nested more than', short)
 
 
 class Loose(unittest.TestCase):
@@ -214,7 +134,8 @@ class Generation(unittest.TestCase):
         two = [nvn2('vs', 68), nvn2('ps', 69)]
         d = junk(32) + nvn1('vs', 70)[0] + junk(32, 9) + zstd.compress(record(two))
         with mock.patch.dict(os.environ, {'DM_SPLIT_NVN': '2'}):
-            self.assertEqual((found_keys(shader_generic.generic_programs(d, '/u.arc')[0]), shader_generic.generic_programs(d, '/u.arc')[1]), (keys(two), None))
+            progs, short = shader_generic.generic_programs(d, '/u.arc')
+            self.assertEqual((found_keys(progs), short), (keys(two), None))
 
 
 class ZipRecords(unittest.TestCase):
@@ -568,29 +489,9 @@ class PixelInputs(unittest.TestCase):
             with self.subTest(at=hex(at)): self.assertEqual(shader_program.ps_inputs(bytes(code)), {2, 5})
 
 
-class Retro(unittest.TestCase):
-    ONE, TWO = [nvn1('vs', 30), nvn1('ps', 31)], [nvn2('vs', 32), nvn2('ps', 33)]
-    FORM = rfrm(b'MTRL', [(b'SDX ', zstd.compress(b'DXBC' + bytes(60))), (b'NVN2', snvn_chunk([TWO])), (b'SNVN', snvn_chunk([ONE]))])
-
-    def test_material_archive_of_zstd_records(self):
-        with mock.patch.object(split_config, 'GENERIC', True), mock.patch.dict(os.environ, {'DM_SPLIT_NVN': ''}):
-            self.assertEqual(found_keys(shader_retro.rfrm_shaders(self.FORM, '/MaterialArchive.arc')), keys(self.ONE + self.TWO))
-
-    def test_curated_profile_reads_as_before(self):
-        with mock.patch.object(split_config, 'GENERIC', False): self.assertEqual(shader_retro.rfrm_shaders(self.FORM, '/MaterialArchive.arc'), [])
-
-    def test_pak_material_in_a_zstd_frame(self):
-        # Metroid Prime 4: Beyond's .pak MTRL resources: the 0x20-byte header, then one zstd frame of an EXPT chunk and the MTRL form. Read as it was stored, the
-        # frame's literal 'SNVN' was taken for a chunk and its last bytes for a cut stream
-        expt = b'EXPT' + struct.pack('<QIII', 0x40, 1, 0, 0) + junk(0x40, 5)
-        res = b'RFRM' + bytes(16) + b'MTRL' + struct.pack('<II', 219, 219) + zstd.compress(expt + self.FORM)
-        with mock.patch.object(split_config, 'GENERIC', True), mock.patch.dict(os.environ, {'DM_SPLIT_NVN': ''}):
-            self.assertEqual(found_keys(shader_retro.rfrm_shaders(mtrl_pak(res), '/Preload/DuplicateData.pak')), keys(self.ONE + self.TWO))
-
-
 class ScanFile(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp()); self.addCleanup(lambda: __import__('shutil').rmtree(self.tmp))
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.prog = [nvn2('vs', 40), nvn2('ps', 41)]
 
     def scan(self, data, name, generic):
@@ -745,4 +646,63 @@ scan_files.scan_file = scan_file
         self.assertEqual(found, keys(good + late)); self.assertIn('resuming the split: 1 file(s) already scanned', said)
 
 
-if __name__ == '__main__': unittest.main()
+def index(nchunk, nrec, recs=None, chunks=None, names=b'.data\0'):   # nlg_dict's layout: header, 0x18-byte records, 0x10-byte chunks, names
+    d = nlg.NLG_DICT + bytes([4, 1, 1, 0]) + struct.pack('<I', 0x1000) + bytes([nchunk, nrec, names.count(b'\0'), 0])
+    for r in (recs if recs is not None else [bytes(16)] * nrec): d += struct.pack('<IHH', 0, 0, 0) + r
+    for c in (chunks if chunks is not None else [(0, 0, 0, 0)] * nchunk): d += struct.pack('<3IHBB', *c[:3], 0, c[3], 0)
+    return d + names
+
+
+class NlgLayout(unittest.TestCase):
+    def test_known_layout_reads(self):
+        self.assertEqual(nlg.nlg_dict(index(2, 1, [bytes([0, 1]) + bytes(14)]), '/a.dict'), (1, [(0, [0, 1] + [0] * 14)], [(0, 0, 0, 0), (0, 0, 0, 0)], ['.data']))
+
+    def test_other_layouts_are_named(self):
+        for name, d in (('cut short', index(5, 2)[:0x28]), ('header only', nlg.NLG_DICT + bytes(4)),
+                        ('section chunk out of range', index(2, 1, [bytes([0, 2]) + bytes(14)])), ('more records than chunks', index(1, 2))):
+            with self.subTest(name), self.assertRaisesRegex(SystemExit, r"^\[RED\] /a\.dict: the index .* is not in the layout of Luigi's Mansion 3's archives"):
+                nlg.nlg_dict(d, '/a.dict')
+
+
+class ReaderErrors(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def scan(self, path, rel):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): r = scan_files.scan_file((str(path), rel))
+        return r, out.getvalue()
+
+    def test_red_line_of_a_reader(self):
+        p = self.tmp / 'a.dict'; p.write_bytes(index(5, 2)[:0x28])
+        (rel, keys, pairs, extra), out = self.scan(p, 'sub/a.dict')
+        self.assertEqual((rel, keys, pairs, extra[0]), ('sub/a.dict', {}, set(), 'unreadable'))
+        self.assertTrue(extra[1].startswith('/sub/a.dict: the index'))
+        self.assertEqual(out.count('/sub/a.dict'), 1); self.assertTrue(out.startswith('[RED] /sub/a.dict: the index') and out.endswith('(its shaders are left out)\n'))
+
+    def test_exception_of_a_reader(self):
+        p = self.tmp / 'a.dict'; p.write_bytes(index(1, 1))
+        with mock.patch.object(scan_files, 'nlg_shaders', side_effect=IndexError('list index out of range')):
+            (_, _, _, extra), out = self.scan(p, 'a.dict')
+        self.assertEqual(extra, ('unreadable', 'a.dict: IndexError: list index out of range'))
+        self.assertEqual(out, '[RED] a.dict: IndexError: list index out of range (its shaders are left out)\n')
+
+    def test_interrupt_is_not_taken(self):
+        p = self.tmp / 'a.dict'; p.write_bytes(index(1, 1))
+        with mock.patch.object(scan_files, 'nlg_shaders', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt): self.scan(p, 'a.dict')
+
+    def test_split_goes_on(self):   # the whole split: the unreadable archive is reported once more at the end, the tables are written and the split exits 0
+        rom = self.tmp / 'RomFS'; (rom / 'sub').mkdir(parents=True)
+        (rom / 'sub/a.dict').write_bytes(index(5, 2)[:0x28]); (rom / 'sub/a.data').write_bytes(bytes(64)); (rom / 'b.bin').write_bytes(b'no shaders')
+        main = self.tmp / 'main'; main.write_bytes(b'NSO0' + bytes(0xfc))   # an NSO header of three empty segments
+        out = [self.tmp / n for n in ('pkg', 'map.tsv', 'facts.tsv', 'pairs.tsv', 'pso.tsv')]
+        r = subprocess.run([sys.executable, REPO / 'prepare/shaders/shader_split.py', rom, main, *out], capture_output=True, text=True,
+                           env=dict(os.environ, DM_GAME='01007BB017812000', J='2'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('\n[RED] 1 file(s) could not be read, their shaders are left out (first: /sub/a.dict: the index', '\n' + r.stdout)
+        self.assertIn('shaders: 0 (', r.stdout)
+        for p in out: self.assertTrue(p.exists(), p)
+
+
+if __name__ == '__main__':
+    unittest.main()

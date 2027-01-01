@@ -131,6 +131,19 @@ def compressible_stage(st, tag, nvn=nvn1, n=0x900):
     return ctl, code[:k] + body(n - k - 8, tag) + code[-8:]
 
 
+def raw_deflate(data):
+    return deflate(data, level=9)
+
+
+def sized_block(data):
+    z = block(data)
+    return words(len(z)) + z
+
+
+NVN_PAIR = [compressible_stage('vs', 1), compressible_stage('ps', 2)]
+NVN2_PAIR = [compressible_stage('vs', 3, nvn2), compressible_stage('ps', 4, nvn2)]
+
+
 def sarc(members):   # a SARC of (name, bytes) members (tools/fuzz/fuzz_shader_split.py's)
     names = b''.join(n + b'\0' + bytes(-(len(n) + 1) % 4) for n, _ in members)
     sfat = b'SFAT' + struct.pack('<HHI', 0xc, len(members), 0x65)

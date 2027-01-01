@@ -14,6 +14,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 import split_samples as g
+from split_samples import nvn1, found_keys, junk, keys, mtrl_pak, rfrm, snvn_chunk
 from split_samples import nvn2, nvn2_stage, replace, sarc, scan, words, zstd
 sys.path.insert(0, str(REPO / 'tools/fuzz'))
 import fuzz_shader_split as fz
@@ -460,6 +461,26 @@ def pak(entries, size=60):
     adir = b'ADIR' + struct.pack('<Q', 4 + len(table)) + struct.pack('<III', 1, 0, 0) + struct.pack('<I', len(entries)) + table
     tocc = b'RFRM' + struct.pack('<Q', 0) + bytes(8) + b'TOCC' + struct.pack('<II', 4, 4)
     return form(b'PACK') + tocc + adir + res
+
+
+class Retro(unittest.TestCase):
+    ONE, TWO = [nvn1('vs', 30), nvn1('ps', 31)], [nvn2('vs', 32), nvn2('ps', 33)]
+    FORM = rfrm(b'MTRL', [(b'SDX ', zstd.compress(b'DXBC' + bytes(60))), (b'NVN2', snvn_chunk([TWO])), (b'SNVN', snvn_chunk([ONE]))])
+
+    def test_material_archive_of_zstd_records(self):
+        with mock.patch.object(split_config, 'GENERIC', True), mock.patch.dict(os.environ, {'DM_SPLIT_NVN': ''}):
+            self.assertEqual(found_keys(shader_retro.rfrm_shaders(self.FORM, '/MaterialArchive.arc')), keys(self.ONE + self.TWO))
+
+    def test_curated_profile_reads_as_before(self):
+        with mock.patch.object(split_config, 'GENERIC', False): self.assertEqual(shader_retro.rfrm_shaders(self.FORM, '/MaterialArchive.arc'), [])
+
+    def test_pak_material_in_a_zstd_frame(self):
+        # MTRL resources in a PAK have the 0x20-byte header, then one zstd frame of an EXPT chunk and the MTRL form. Read as it was stored, the
+        # frame's literal 'SNVN' was taken for a chunk and its last bytes for a cut stream
+        expt = b'EXPT' + struct.pack('<QIII', 0x40, 1, 0, 0) + junk(0x40, 5)
+        res = b'RFRM' + bytes(16) + b'MTRL' + struct.pack('<II', 219, 219) + zstd.compress(expt + self.FORM)
+        with mock.patch.object(split_config, 'GENERIC', True), mock.patch.dict(os.environ, {'DM_SPLIT_NVN': ''}):
+            self.assertEqual(found_keys(shader_retro.rfrm_shaders(mtrl_pak(res), '/Preload/DuplicateData.pak')), keys(self.ONE + self.TWO))
 
 
 class RetroPak(unittest.TestCase):
