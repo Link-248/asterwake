@@ -43,7 +43,6 @@ runtime/tests/test_vk_loss_retirement.py
 runtime/tests/test_vk_placeholder.py
 runtime/tests/test_vk_raw_write_logs.py
 runtime/tests/test_vka_capture.py
-runtime/tests/test_vka_completion.py
 runtime/tests/test_vka_compute_layout.py
 runtime/tests/test_vka_copy_indirect.py
 runtime/tests/test_vka_fileback.py

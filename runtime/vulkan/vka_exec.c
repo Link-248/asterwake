@@ -1316,9 +1316,9 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (atomic_load_explicit(&g_synclog, memory_order_relaxed) > 0) VLOG("sync report: frame %llu type %llu at draw %llu of the submission, part %d, recording at %.2f ms", (unsigned long long)g_frame,
                                                                            (unsigned long long)t, (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, ms_now());
             break; }
-        case OP_FENCE_SYNC:   // inline: the fence this submission commits with. The replay worker's were given at the submit (vka_worker.c fence_syncs), and by now the game may have
-            // fenced the sync again or freed it: written once more, an older fence came back and the wait for the newer one ended too early
-            if (!g_cur_fence) { sync_t *s; memcpy(&s, a, 8); s->fence = vka_fence_last() + 1; s->fenced = 1; }
+        case OP_FENCE_SYNC:
+            // Inline submissions have no reserved fence yet.
+            replay_inline_sync(g_cur_fence, a);
             break;
         case OP_RENDER_COND: { const p_render_cond *rc = a;
             rcg_block_end();   // a block on the GPU ends at the next condition (Render conditions on the GPU)

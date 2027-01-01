@@ -2,7 +2,7 @@
 #ifndef VKA_EXEC_PARTS_H   // (a test defines it and brings its own stand-ins)
 #define VKA_EXEC_PARTS_H
 #if defined(__ANDROID__)
-#include "vka.h"
+#include "vka_submission.h"
 #include "vka_mlfg.h"
 #include "vka_tf.h"
 #include "vka_hangparts.h"

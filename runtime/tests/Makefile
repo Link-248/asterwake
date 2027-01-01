@@ -827,6 +827,10 @@ run: $(B)/t_android_draw_rules
 $(B)/t_android_draw_rules: t_android_draw_rules.c $(VKA)/vka_draw_rules.h $(VKA)/vka_mesh_rules.h $(VKA)/vka_draw_parts.h $(VKA)/vka.h $(GAME_H) | $(B)
 	$(CLANG) $(GINC) -I../base -I../gpu -I../../prepare/tests/vka_replay -I../../third_party/vulkan-headers/include -O1 -g -fsanitize=address,undefined -o $@ $<
 
+run: $(B)/t_android_submission
+$(B)/t_android_submission: t_android_submission.c $(VKA)/vka_submission.h ../gpu/nvn_obj.h $(VKA)/vka.h $(GAME_H) | $(B)
+	$(CLANG) $(GINC) -I../base -I../gpu -I../../prepare/tests/vka_replay -I../../third_party/vulkan-headers/include -O1 -g -fsanitize=address,undefined -o $@ $<
+
 run: $(B)/t_android_deaddraw
 $(B)/t_android_deaddraw: t_android_deaddraw.c $(VKA)/vka_deaddraw.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_android_deaddraw.c

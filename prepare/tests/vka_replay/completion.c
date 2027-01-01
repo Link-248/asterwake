@@ -28,7 +28,10 @@ static int test_wait(pthread_cond_t *, pthread_mutex_t *, const struct timespec 
 #define dm_cond_wait_until test_wait
 static int lock(pthread_mutex_t *m);
 #define pthread_mutex_lock lock
+// Execute the hang shutdown on this subprocess's main thread.
+#define pthread_create(t, attr, fn, arg) ((void)(fn)(arg), 1)
 #include "vka_dev.c"
+#undef pthread_create
 #undef pthread_mutex_lock
 #undef dm_cond_wait_until
 
@@ -58,7 +61,7 @@ void vka_late_check(uint64_t f) {}
 void vka_late_gate(uint64_t g) {}
 void vka_exec_hang_report(uint64_t fence) {}
 void vka_exec_hang_parts(void) {}
-void dm_host_shutdown(const char *why, int lost) { abort(); }
+extern int expect_exit;
 static VkResult signal_gate(VkDevice d, const VkSemaphoreSignalInfo *info) { return VK_SUCCESS; }
 static int writes, seen;
 static void effect(void *data, int n) { assert(!data); writes += n; }
@@ -352,6 +355,12 @@ int main(int argc, char **argv) {
     set_number("DM_VK_HANG_EXIT", 0);
     vk.vkWaitSemaphores = wait_gpu;
     vk.vkSignalSemaphore = signal_gate;
+    if (!strcmp(argv[1], "shutdown")) {
+        set_number("DM_VK_HANG_EXIT", 1);
+        expect_exit = argc > 2;
+        vka_replay_failed("replay", expect_exit ? VK_ERROR_DEVICE_LOST : VK_ERROR_OUT_OF_HOST_MEMORY);
+        abort();  // dm_host_shutdown exits the process
+    }
     if (!strcmp(argv[1], "recover")) { recovery(); return 0; }
     if (!strcmp(argv[1], "commits")) commits();
     else if (!strcmp(argv[1], "objects")) objects();

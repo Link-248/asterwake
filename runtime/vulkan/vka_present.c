@@ -8,7 +8,7 @@
 // 120 Hz one); the window also gets the game's frame rate (ANativeWindow_setFrameRate), so the system may run the panel at it. The same extension gives the presented times
 // hle_nvn.c's frame statistics read (mtl_presented_time)
 #if defined(__ANDROID__)
-#include "vka.h"
+#include "vka_submission.h"
 #include "vka_mlfg.h"
 #include <stdio.h>
 #include "vk_android.h"
@@ -914,7 +914,7 @@ uint64_t nxhost_game_present(void) { return atomic_load_explicit(&g_last_game_pr
 // (Not with the test switch DM_VK_TEST_HANG set: its copy must wait for a timeline value)
 static int present_order(uint64_t fence) { return VKA_ENV("DM_VK_PRESENT_ORDER", 1) && !getenv("DM_VK_TEST_HANG") && fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE); }
 static int present_one(const pq_item *it, int generated) {
-    if (!g_surf || vka_hung()) return 0;
+    if (replay_skip_present(g_surf)) return 0;
     { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_recreate = 1; } rw = w; }
     if (!g_swap || g_recreate) { if (g_swap) { swap_destroy(0); } if (!swap_create()) return 0; }
     vka_img *im = vka_tex_ref(it->src ? it->src : it->window);
