@@ -2356,25 +2356,25 @@ int main(void) {
             P(nvnMemoryPoolBuilderSetStorage)(&lb, lm[i], i == 2 ? 4096 : sizeof lm[i]); P(nvnMemoryPoolBuilderSetFlags)(&lb, 0x24);
             P(nvnMemoryPoolInitialize)(&lp[i], &lb);
         }
-        EXPECT("late pools: the two large ones", 2, atomic_load(&g_late_n));
+        EXPECT("late pools: the two large ones", 2, atomic_load(&g_latepool_n));
         need_n = soon_n = 0;
         EXPECT("late pools: the address is answered", (long long)(uintptr_t)lm[0], P(nvnMemoryPoolGetBufferAddress)(&lp[0]));
         EXPECT("late pools: and nothing placed for it", 0, need_n + soon_n);
         P(nvnMemoryPoolGetBufferAddress)(&lp[2]);
         EXPECT("late pools: a small one is placed at once", 1, soon_n);
         shp_bind(SHK_UBO, (uint64_t)(uintptr_t)lm[1] + 64, 64);
-        EXPECT("late pools: a use of a pool never asked for its address takes it out only", 1, need_n == 0 && atomic_load(&g_late_n) == 1);
+        EXPECT("late pools: a use of a pool never asked for its address takes it out only", 1, need_n == 0 && atomic_load(&g_latepool_n) == 1);
         P(nvnMemoryPoolGetBufferAddress)(&lp[1]);
         EXPECT("late pools: its address then places it as before", 2, soon_n);
         shp_bind(SHK_COPY, (uint64_t)(uintptr_t)lm[0] + sizeof lm[0] - 4, 0);
-        EXPECT("late pools: a command places the whole pool", 1, need_n == 1 && need_a == (uint64_t)(uintptr_t)lm[0] && need_len == sizeof lm[0] && !atomic_load(&g_late_n));
+        EXPECT("late pools: a command places the whole pool", 1, need_n == 1 && need_a == (uint64_t)(uintptr_t)lm[0] && need_len == sizeof lm[0] && !atomic_load(&g_latepool_n));
         P(nvnMemoryPoolFinalize)(&lp[0]);
         P(nvnMemoryPoolBuilderSetStorage)(&lb, lm[0], sizeof lm[0]); P(nvnMemoryPoolInitialize)(&lp[0], &lb); P(nvnMemoryPoolGetBufferAddress)(&lp[0]);
         NVNbufferBuilder bb2; NVNbuffer bu; P(nvnBufferBuilderSetDevice)(&bb2, &dev); P(nvnBufferBuilderSetDefaults)(&bb2); P(nvnBufferBuilderSetStorage)(&bb2, &lp[0], 256, 256);
         P(nvnBufferInitialize)(&bu, &bb2);
-        EXPECT("late pools: a buffer places the whole pool", 1, need_n == 2 && need_len == sizeof lm[0] && !atomic_load(&g_late_n));
+        EXPECT("late pools: a buffer places the whole pool", 1, need_n == 2 && need_len == sizeof lm[0] && !atomic_load(&g_latepool_n));
         P(nvnMemoryPoolFinalize)(&lp[0]); P(nvnMemoryPoolInitialize)(&lp[0], &lb); P(nvnMemoryPoolFinalize)(&lp[0]);
-        EXPECT("late pools: Finalize takes it out", 0, atomic_load(&g_late_n));
+        EXPECT("late pools: Finalize takes it out", 0, atomic_load(&g_latepool_n));
         P(nvnMemoryPoolFinalize)(&lp[1]); P(nvnMemoryPoolFinalize)(&lp[2]);
         late_on = 0;
     }

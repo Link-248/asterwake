@@ -212,21 +212,21 @@ void shp_report(uint64_t presents) {
 enum { NLATE = 16 };
 static struct { _Atomic uint64_t lo, hi; int asked; } g_late[NLATE];   // (lo 0: free. Written under g_late_mu)
 static pthread_mutex_t g_late_mu = PTHREAD_MUTEX_INITIALIZER;
-_Atomic int g_late_n;
-__attribute__((weak)) int vka_pool_late(uint64_t size);
-static void late_drop(int i) { atomic_store(&g_late[i].lo, 0); atomic_fetch_sub(&g_late_n, 1); }
+_Atomic int g_latepool_n;
+int vka_pool_late(uint64_t size);
+static void late_drop(int i) { atomic_store(&g_late[i].lo, 0); atomic_fetch_sub(&g_latepool_n, 1); }
 static void late_add(const uint8_t *mem, uint64_t size) {
-    if (!vka_pool_late || !vka_pool_late(size)) return;
+    if (!vka_pool_late(size)) return;
     pthread_mutex_lock(&g_late_mu);
     for (int i = 0; i < NLATE; i++) if (!atomic_load(&g_late[i].lo)) {   // (none free: placed for its address, as without this)
-        g_late[i].asked = 0; atomic_store(&g_late[i].hi, (uintptr_t)mem + size); atomic_store(&g_late[i].lo, (uintptr_t)mem); atomic_fetch_add(&g_late_n, 1);
+        g_late[i].asked = 0; atomic_store(&g_late[i].hi, (uintptr_t)mem + size); atomic_store(&g_late[i].lo, (uintptr_t)mem); atomic_fetch_add(&g_latepool_n, 1);
         break;
     }
     pthread_mutex_unlock(&g_late_mu);
 }
 static int late_ask(const uint8_t *mem) {   // the pool's address is asked for: 1 = not placed for it
     int late = 0;
-    if (!atomic_load(&g_late_n)) return 0;
+    if (!atomic_load(&g_latepool_n)) return 0;
     pthread_mutex_lock(&g_late_mu);
     for (int i = 0; i < NLATE; i++) if (atomic_load(&g_late[i].lo) == (uintptr_t)mem) late = g_late[i].asked = 1;
     pthread_mutex_unlock(&g_late_mu);
