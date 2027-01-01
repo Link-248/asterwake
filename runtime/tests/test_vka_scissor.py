@@ -4,21 +4,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.parts import whole
 
 VK = Path(__file__).resolve().parents[2] / 'runtime/vulkan'
-
-
-def source():
-    s = whole(VK / 'vka_draw.c')
-    start = s.index('    VkRect2D scr = R.area;', s.index('// Viewport and scissor (draw_viewport)'))
-    stop = s.index('    { int xs = VKA_ENV', start)
-    rd = next(line for line in s.splitlines() if 'DY_SET1(rd,' in line)
-    cull = s.index('    int culled = ')
-    source = s[cull:s.index('    uint64_t ind = ', cull)]
-    last = next(line for line in s.splitlines() if 'const vka_shader *last_vp = ' in line)
-    a = s.index('static int draw_scissor(')
-    return TYPES.replace('DRAW_SCISSOR', s[a:s.index('\n}\n', a) + 3]) + last + '\n' + source + '\n' + s[start:stop] + rd + '\n' + TEST
 
 
 @unittest.skipUnless(shutil.which('cc'), 'needs a C compiler')
@@ -26,42 +13,39 @@ class Scissor(unittest.TestCase):
     def test_early_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / 'clip.c'
-            f.write_text(source())
-            subprocess.run(['cc', '-std=gnu11', '-O2', '-Wall', '-Werror', str(f), '-o', 'clip'], cwd=tmp, check=True)
+            f.write_text(SOURCE)
+            subprocess.run(['cc', '-std=gnu11', '-O2', '-Wall', '-Werror', '-I', VK, '-I', VK.parent, '-I', VK.parent.parent, str(f), '-o', 'clip'], cwd=tmp, check=True)
             for mode in ('storage', 'feedback', 'mesh', 'geometry', 'readonly', 'full', 'half', 'discard',
                          'fragment', 'viewports', 'points', 'lines', 'cull_write', 'cull_plain', 'cull_geometry'):
                 with self.subTest(mode=mode):
                     subprocess.run(['./clip', mode], cwd=tmp, check=True)
 
 
-TYPES = r"""
+SOURCE = r"""
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
 typedef struct { struct { int32_t x, y; } offset; struct { uint32_t width, height; } extent; } VkRect2D;
-typedef struct { int32_t x, y, w, h; } p_scissor;
+#include "gpu/nvn_obj.h"
+#include "gpu/dmsh_abi_vk.h"
 typedef struct { int rast_discard, tf_on; struct { int cull; } poly; } state;
-typedef struct { int plain, multi_vp; } shader;
+typedef struct { int own_mod, multi_vp, memu; const dmsh_vk_entry *e; const dmsh_vk_bind *b; } shader;
 typedef shader vka_shader;
-DRAW_SCISSORstatic struct { VkRect2D area; int half, grid_slots; } R;
-static struct { struct { int buffer; } info; } lighting;
-static int g_rtl_pass, mesh, memu_e, capture, expand;
+#include "vka_draw_clip.h"
+static struct { VkRect2D area; int half, grid_slots; } R;
+static int mesh, memu_e, capture;
 static shader *sh[8];
 static VkRect2D drawn;
 static int submitted, discard;
-enum { NVN_FACE_FRONT_AND_BACK=3, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST=2 };
-static int topo, xrd;
-#define vka_rtlog_skip(...) ((void)0)
-#define topo_class(t) (t)
-#define DY_SET1(field, value, cmd) discard = (value)
-#define grid_draw_note(...) ((void)0)
-#define VLOG(...) ((void)0)
-#define rtl_room() 0
-#define exclusive_read_only(s) ((s) && (s)->plain)
+static int topo;
 static void issue(const state *d, const p_scissor *sc, int has_sc) {
-"""
-
-TEST = r"""
+    const vka_shader *last = draw_last_stage(mesh, sh);
+    int culled = draw_cull_faces(d->poly.cull, d->rast_discard, mesh, memu_e, sh) && topo == 2;
+    if (culled && draw_skip_culled(d->tf_on, capture, sh[0])) return;
+    VkRect2D scr = R.area;
+    if (has_sc && !d->rast_discard && !draw_scissor(sc, R.area, R.half, &scr) &&
+        draw_skip_clipped(mesh, memu_e, capture, d->tf_on, sh, last)) return;
+    discard = draw_discard(d->rast_discard, 0, culled, last, scr);
     drawn = scr;
     ++submitted;
 }
@@ -69,7 +53,8 @@ TEST = r"""
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *mode = argv[1];
-    shader vs = {strcmp(mode, "storage") != 0};
+    dmsh_vk_entry entry = {0};
+    shader vs = {.own_mod = !strcmp(mode, "storage"), .e = &entry};
     sh[0] = &vs;
     R.area = (VkRect2D){{0, 0}, {8, 8}};
     state d = {.tf_on = !strcmp(mode, "feedback"), .rast_discard = !strcmp(mode, "discard")};
@@ -80,7 +65,7 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "points") || !strcmp(mode, "lines") || !strncmp(mode, "cull_", 5)) {
         d.poly.cull = NVN_FACE_FRONT_AND_BACK;
         topo = !strcmp(mode, "points") ? 0 : !strcmp(mode, "lines") ? 1 : 2;
-        vs.plain = strcmp(mode, "cull_write") != 0;
+        vs.own_mod = !strcmp(mode, "cull_write");
         if (!strcmp(mode, "cull_geometry")) sh[2] = &vs;
         issue(&d, NULL, 0);
         if (!strcmp(mode, "cull_plain")) assert(!submitted);
@@ -109,6 +94,6 @@ int main(int argc, char **argv) {
             else assert(submitted == 1 && discard == !vs.multi_vp && !drawn.extent.width && !drawn.extent.height);
         }
     }
-    return lighting.info.buffer || memu_e || capture || expand;
+    return 0;
 }
 """

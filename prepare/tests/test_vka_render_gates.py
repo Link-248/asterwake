@@ -51,7 +51,18 @@ class RenderGates(unittest.TestCase):
         code += header[header.index('enum { VKS_UNBOUND'):header.index('void vka_draw_stats(')]
         code += take('runtime/vulkan/vka_draw.c', 'g_draws vka_scene_px g_skip_kind vka_draw_skip_counts COUNT_SKIP COUNT_SKIP_BASE g_skip_dev SKIP_COUNT')
         code += 'int vka_layer_on(void) { return 1; }\n'
-        for name, start in [('graphics', 'void draw_body('), ('compute', 'void vka_dispatch(')]:
+        code += r"""
+#include "vulkan/vka_draw_skip.h"
+#define rtl_update() ((void)0)
+#define g_rtl_skips 0
+#define rtl_counted_skip(...) ((void)0)
+void graphics(int p, int wait, unsigned bad) {
+    enum { skip_dispatch = 0 };
+    if (bad) { DRAW_BAD(1, bad); return; }
+    if (!p) DRAW_NO_PIPELINE(2, wait);
+}
+"""
+        for name, start in [('compute', 'void vka_dispatch(')]:
             body = draw[draw.rindex(start):]
             code += f'void {name}(int p, int vka_pso_wait, unsigned bad) {{\n'
             for key in ('enum { skip_dispatch =', 'if (bad) { COUNT_SKIP(', 'if (!p) { COUNT_SKIP('):
@@ -112,10 +123,8 @@ static int vka_origin_ll(void) { return lower; }
 #include "gpu/nvn_obj.h"
 #include "gpu/dmsh_abi_vk.h"
 typedef struct { struct { int x,y; } offset; struct { unsigned width,height; } extent; } VkRect2D;
-typedef struct { const dmsh_vk_entry *e; const dmsh_vk_bind *b; int own_mod, memu; } vka_shader;
-"""
-        code += take('runtime/vulkan/vka_draw.c', 'exclusive_rect exclusive_parts exclusive_read_only')
-        code += r"""
+typedef struct { const dmsh_vk_entry *e; const dmsh_vk_bind *b; int own_mod, memu, multi_vp; } vka_shader;
+#include "vulkan/vka_draw_clip.h"
 int main(void) {
     p_exclusive box = {0, (9u<<16)|3, (13u<<16)|7};
     VkRect2D half = exclusive_rect(&box, 1);

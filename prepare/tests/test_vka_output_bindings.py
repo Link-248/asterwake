@@ -61,17 +61,13 @@ class OutputBindings(unittest.TestCase):
         ))
 
     def test_sparse_fragment_outputs(self):
-        # Use the pipeline-key loop from the draw itself, with the real fixed-function
-        # conversions. No graphics device is needed to check the resulting write masks.
-        draw = take('runtime/vulkan/vka_draw.c', 'draw_body')
-        start = draw.index('    int src1_used = 0;')
-        end = draw.index('    if (src1_used)', start)
         replay_source(r"""
 #include "fixture.h"
 #include "vulkan/vka_draw_parts.h"
 #undef VRED
 #define VRED(...) abort()
 #include "vulkan/vka_fixed.c"
+#include "vulkan/vka_draw_rules.h"
 
 static void check(unsigned outputs, unsigned channels, unsigned components, unsigned expected) {
     struct r_state R = {.ncolor = 4};
@@ -92,7 +88,12 @@ static void check(unsigned outputs, unsigned channels, unsigned components, unsi
             .eq_rgb = NVN_BLEND_EQUATION_ADD, .eq_a = NVN_BLEND_EQUATION_ADD,
         };
     }
-""" + draw[start:end] + r"""
+    for (unsigned i = 0; i < R.ncolor; i++) {
+        k.cfmt[i] = R.cf[i];
+        draw_output out = draw_target(fs, variant, i, R.ckind[i], channels, d->color.blend_en);
+        k.att[i].mask = out.mask;
+        k.att[i].en = out.blend;
+    }
     for (unsigned i = 0; i < 4; i++) {
         assert(k.cfmt[i] == R.cf[i]);
         assert(k.att[i].mask == ((expected >> (4 * i)) & 15));
@@ -109,6 +110,9 @@ int main(void) {
     return 0;
 }
 """)
+
+    def test_draw_decisions(self):
+        run_replay('draw_rules')
 
     def test_cpu_rewrites_a_handle_between_recording_and_replay(self):
         replay_source(deferred_bind_fixture() + r"""

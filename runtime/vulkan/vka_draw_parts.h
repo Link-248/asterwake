@@ -69,10 +69,6 @@ static inline unsigned vertex_key_mask(const prog_t *p) {
         if (nvn_prog_key_ready(p, i, key)) mask |= 1u << i;
     return mask;
 }
-#define SKIP_VERTEX(v, f) SKIP_WHY(VKS_UNBOUND, \
-    "draw with no vertex shader bound: skipped (vertex program %llu, %u slots, keys %#x, fragment program %llu)", \
-    (unsigned long long)((v) ? (v)->serial : 0), (v) ? (v)->nstage : 0u, vertex_key_mask(v), \
-    (unsigned long long)((f) ? (f)->serial : 0))
 int draws_on(void);
 void vka_dstate_reset(vka_dstate *d);
 enum { LH_GATHER, LH_INLINE, LH_ALIGN, LH_INDEX, LH_COUNT, LH_BIND, LH_TEX };
@@ -199,7 +195,8 @@ enum { ZCLEAR_MIN_PIXELS = 1 << 20, ZCLEAR_MAX_DRAWS = 128 };   // DM_VK_ZCLEAR_
 void vka_rp_end(void);
 void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
 static inline unsigned adv_mask(const blend_st *b);
-int uses_src1(const blend_st *b);
+static inline int is_src1(int f) { return f >= NVN_BLEND_FUNC_SRC1_COLOR && f <= NVN_BLEND_FUNC_ONE_MINUS_SRC1_ALPHA; }
+static inline int uses_src1(const blend_st *b) { return is_src1(b->src_rgb) || is_src1(b->dst_rgb) || is_src1(b->src_a) || is_src1(b->dst_a); }
 // Opens the pass over the bound targets: 0 = it cannot (no target can be an attachment), logged; -1 = no pass needed: the draw has no target and no other effect
 int draw_idle(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d);
 int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const vka_dstate *d, int capture, vka_shader *const sh[VKA_NSTAGE]);

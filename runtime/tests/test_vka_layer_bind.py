@@ -94,10 +94,12 @@ int main(void) {
 typedef struct { unsigned serial, nstage, ready; } prog_t;
 static int reads;
 static int nvn_prog_key_ready(const prog_t *p, unsigned i, uint8_t *key) { reads++; return p->ready >> i & 1; }
-#define COUNT_SKIP_AS(why, c) ((void)0)
+#include "vulkan/vka_draw_skip.h"
+#undef DRAW_COUNT_AS
+#define DRAW_COUNT_AS(...) ((void)0)
 #define VRED(...) printf(__VA_ARGS__), puts("")
-""" + take(parts, "SKIP_AS SKIP_WHY vertex_key_mask SKIP_VERTEX") + r"""
-static void draw(prog_t *v, prog_t *f) { SKIP_VERTEX(v, f); }
+""" + take(parts, "vertex_key_mask") + r"""
+static void draw(prog_t *v, prog_t *f) { DRAW_SKIP_VERTEX(1, v, f); }
 int main(void) {
     prog_t v = {22, 2, 1}, f = {33, 1, 1};
     draw(NULL, &f); draw(&v, &f); v.ready = 3; draw(&v, &v);
@@ -107,7 +109,7 @@ int main(void) {
 """
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / 'vertex'
-            subprocess.run(['cc', '-std=gnu11', '-x', 'c', '-', '-o', exe], input=code, text=True, check=True)
+            subprocess.run(['cc', '-std=gnu11', *INCLUDES, '-x', 'c', '-', '-o', exe], input=code, text=True, check=True)
             lines = subprocess.check_output([exe], text=True).splitlines()
         self.assertEqual(len(lines), 4)
         self.assertIn('vertex program 0', lines[0])

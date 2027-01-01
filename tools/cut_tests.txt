@@ -88,7 +88,6 @@ runtime/tests/test_vka_pool_release.py
 runtime/tests/test_vka_pre_exposure.py
 runtime/tests/test_vka_reconstruction.py
 runtime/tests/test_vka_region_order.py
-runtime/tests/test_vka_scissor.py
 runtime/tests/test_vka_sparse_buffers.py
 runtime/tests/test_vka_sparse_events.py
 runtime/tests/test_vka_sparse_flag.py

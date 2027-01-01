@@ -67,8 +67,6 @@ VkBlendFactor bfac(int f) {
     }
     return VK_BLEND_FACTOR_ONE;
 }
-static int is_src1(int f) { return f >= NVN_BLEND_FUNC_SRC1_COLOR && f <= NVN_BLEND_FUNC_ONE_MINUS_SRC1_ALPHA; }
-int uses_src1(const blend_st *b) { return is_src1(b->src_rgb) || is_src1(b->dst_rgb) || is_src1(b->src_a) || is_src1(b->dst_a); }
 // DM_NVN_DUAL_WANT=<file>: appends the key of each pixel shader a pipeline blends with a SRC1 factor
 // while it has no MOD_DUAL module, once per key in this run, for the profile's dual_want.tsv
 // ponytail: a linear scan of up to 1024 keys, and no reading of the file's earlier keys (a key listed twice is harmless); a set if a game needs more
