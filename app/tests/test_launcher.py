@@ -1,4 +1,5 @@
 """Compile the launcher once with the SDK, then run each subject in a fresh JVM."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -15,10 +16,13 @@ SDK = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT', 
 
 def resources(out):
     """Assign distinct IDs from the default resources without running Gradle."""
+    strings = {}
     groups = {'string': ['app_name']}   # supplied by Gradle
     for file in sorted((RES / 'values').glob('*.xml')):
         for row in ET.parse(file).getroot():
             kind = 'array' if row.tag == 'string-array' else row.tag
+            if kind == 'string':
+                strings[row.attrib['name']] = (row.text or '').replace("\\'", "'").replace('\\n', '\n')
             groups.setdefault(kind, []).append(row.attrib['name'].replace('.', '_'))
     for folder in sorted(RES.glob('drawable*')) + [RES / 'font']:
         groups.setdefault(folder.name.split('-')[0], []).extend(sorted(f.stem for f in folder.glob('*.*')))
@@ -31,7 +35,10 @@ def resources(out):
                 index += 1
                 print(f'public static final int {name} = {index};', file=f)
             print('}', file=f)
-        print('}', file=f)
+        print('public static String text(int id) { switch (id) {', file=f)
+        for name, value in strings.items():
+            print(f'case string.{name}: return {json.dumps(value)};', file=f)
+        print('default: throw new AssertionError(id); } } }', file=f)
 
 
 def compile_launcher(out):
@@ -41,7 +48,7 @@ def compile_launcher(out):
     subprocess.run([*javac, '-cp', SDK, out / 'R.java', JAVA / 'BuildConfig.java', *sources], check=True)
     classpath = os.pathsep.join(map(str, (out, SDK)))
     tests = sorted(JAVA.rglob('*Test.java'))
-    subprocess.run([*javac, '-cp', classpath, *JAVA.glob('android/**/*.java'), *tests], check=True)
+    subprocess.run([*javac, '-cp', classpath, *JAVA.rglob('*.java')], check=True)
     return classpath, tests
 
 

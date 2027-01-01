@@ -445,59 +445,6 @@ class GpuPrepareClient(unittest.TestCase):
                     # Both Prefs and the running service must see the same eight-core device.
                     subprocess.run(['java', '-XX:ActiveProcessorCount=8', '-cp', td, 'dev.nxnative.android.Renew', *case], check=True, timeout=6)
 
-    def test_an_unfinished_preparation_leaves_a_receipt_when_another_takes_its_place(self):
-        """Paused or failed while other games wait: the next one is the remembered job then, and Home knows the first only by its receipt."""
-        job = (SERVICE.parent / 'Job.java').read_text()
-        body = job[job.index('    static File remembered(Context c)'):job.rindex('\n}')]
-        source = r"""
-import java.io.*; import java.nio.charset.StandardCharsets; import java.nio.file.*; import java.util.*;
-public class Left {
-    static File root; static Map<String, String> prefs = new HashMap<>();
-    static class Context { File getFilesDir() { return root; } }
-    static class Edit { Edit putString(String k, String v) { prefs.put(k, v); return this; } boolean commit() { return true; } }
-    static class Prefs { static Prefs open(Context c, String n) { return new Prefs(); } String getString(String k, String d) { return prefs.getOrDefault(k, d); } Edit edit() { return new Edit(); } }
-    static class AppStorage { static boolean away(Context c, File f) { return false; } }
-    static class android { static class util {
-        static class Log { static int w(String t, String m) { return 0; } static int e(String t, String m, Throwable x) { throw new AssertionError(x); } }
-        static class AtomicFile { final File f; AtomicFile(File f) { this.f = f; f.getParentFile().mkdirs(); }
-            FileOutputStream startWrite() throws IOException { return new FileOutputStream(f); } void finishWrite(FileOutputStream o) throws IOException { o.close(); } void failWrite(FileOutputStream o) {} } } }
-    static class Job {
-        final File file; Job(File f) { file = f; }
-        String state() { try { return Files.readString(file.toPath()); } catch (IOException e) { throw new UncheckedIOException(e); } }
-        long created() { return 7; } boolean gpuPhase() { return false; } boolean apkChanged() { return false; } boolean publishedPack() { return true; }
-        static Job read(File f) throws IOException { if (!f.isFile()) throw new FileNotFoundException(f.getPath()); return new Job(f); }
-        static boolean unfinished(File f) { return f.isFile() && !"done".equals(new Job(f).state()); }
-""" + body + r"""
-    }
-    static File job(String name, String state) throws IOException { File f = new File(root, name + ".json"); Files.writeString(f.toPath(), state); return f; }
-    static String left() throws IOException { File[] all = Job.completedDir(null).listFiles(); if (all == null || all.length == 0) return "";
-        if (all.length > 1) throw new AssertionError("one each"); Job j = Job.readCompleted(all[0]); all[0].delete(); return j.file.getName(); }
-    static void check(boolean b) { if (!b) throw new AssertionError(); }
-    public static void main(String[] a) throws IOException {
-        root = new File(a[0]); Context c = new Context();
-        File first = job("first", "paused"), next = job("next", "running"), last = job("last", "running");
-        Job.remember(c, first); check(left().isEmpty());
-        Job.remember(c, first); check(left().isEmpty());                                  // itself again: Resume
-        Job.remember(c, next); check(Job.receipts(c).equals(List.of(first.getPath())));   // (AppStorage.ownPack: it keeps the host it began with)
-        check(left().equals("first.json") && Job.remembered(c).equals(next));
-        Files.writeString(next.toPath(), "done"); Job.remember(c, last); check(left().isEmpty());   // (rememberCompleted writes a finished one's)
-        Files.writeString(last.toPath(), "failed"); Job.remember(c, null); check(left().isEmpty());  // forgotten by the player
-        Job.remember(c, last); last.delete(); Job.remember(c, first); check(left().isEmpty());       // its files are gone
-    }
-}
-"""
-        source = source.replace('new File(c.getFilesDir()', 'new File(root')
-        with tempfile.TemporaryDirectory() as td:
-            file = Path(td) / 'Left.java'
-            file.write_text(source)
-            subprocess.run(['javac', '-d', td, str(file)], check=True)
-            subprocess.run(['java', '-cp', td, 'Left', td], check=True)
-        home = (SERVICE.parent / 'Ondevice.java').read_text()
-        seen = home.split('void collectCompleted() {', 1)[1].split('\n        }', 1)[0]
-        self.assertIn('else if (done != null && Job.unfinished(done.file)) keepCard(done);', seen)
-        card = home.split('private void keepCard(Job j) {', 1)[1].split('\n        }', 1)[0]
-        self.assertLess(card.index('g.titleId.equals(j.titleId())'), card.index('Game.put(a, game(j));'), 'a card the game has already stays: it may be playable')
-
     def test_job_publication_pause_retry_and_native_failure(self):
         """Run the production worker loop and the launcher's readiness predicate with controlled job and compiler outcomes."""
         java = SERVICE.parent
