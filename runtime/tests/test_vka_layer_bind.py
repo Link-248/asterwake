@@ -99,7 +99,7 @@ static int nvn_prog_key_ready(const prog_t *p, unsigned i, uint8_t *key) { reads
 #define DRAW_COUNT_AS(...) ((void)0)
 #define VRED(...) printf(__VA_ARGS__), puts("")
 """ + take(parts, "vertex_key_mask") + r"""
-static int draw(prog_t *v, prog_t *f) { DRAW_SKIP_VERTEX(1, v, f); }
+static int draw(prog_t *v, prog_t *f) { DRAW_SKIP_VERTEX(v, f); }
 int main(void) {
     prog_t v = {22, 2, 1}, f = {33, 1, 1};
     draw(NULL, &f); draw(&v, &f); v.ready = 3; draw(&v, &v);

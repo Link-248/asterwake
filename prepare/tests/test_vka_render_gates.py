@@ -58,8 +58,8 @@ class RenderGates(unittest.TestCase):
 #define rtl_counted_skip(...) ((void)0)
 void graphics(int p, int wait, unsigned bad) {
     enum { skip_dispatch = 0 };
-    if (bad) { DRAW_BAD(1, bad); return; }
-    if (!p) DRAW_NO_PIPELINE(2, wait);
+    if (bad) { DRAW_BAD(bad); return; }
+    if (!p) DRAW_NO_PIPELINE(wait);
 }
 """
         for name, start in [('compute', 'void vka_dispatch(')]:
