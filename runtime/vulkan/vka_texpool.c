@@ -412,28 +412,30 @@ VkSampler vka_samp_default(void) {
 
 static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSwizzle)(n + 1) : VK_COMPONENT_SWIZZLE_IDENTITY; }   // NVN ZERO ONE R G B A = Vulkan's minus 1
 
-// The view a registered texture ID stands for: its view_t (levels, layers, format, target, swizzle, depth-stencil mode) over the texture's image. vt: the view type, or -1 for
-// the registration's own target; storage: a storage image view (no sRGB decode, no swizzle)
-// The attachments of the open render pass (vka_draw.c rp_begin): a sampled view of the same image whose levels start below an attached level and include it is cut to the
-// levels below ("Mip-chain pass sampling the level it renders" in docs/reference/rendering.md). DKB fills its environment cube's mip chain level by level,
-// each drawn from the one above through a view of the whole chain; sampling the attached level is a feedback loop Vulkan leaves undefined (on Adreno: NaN texels, which bloom
-// spread into white blotches and black speckles over the whole level)
-VkImage g_fb_im[9];
-static uint32_t g_fb_lv[9];
-int g_nfb;
-uint64_t g_fb_bits;
-void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) {
-    g_nfb = n > 9 ? 9 : n;
-    for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]->img; g_fb_lv[i] = levels[i]; }
-    if (V.replay_hot && g_nfb > 1) {
-        g_fb_bits = 0;
-        for (int i = 0; i < g_nfb; i++) g_fb_bits |= fb_bit(g_fb_im[i]);
+// A mip-chain pass may sample level n-1 through a view of all levels while
+// writing level n. Exclude the attached level only for overlapping layers.
+// A 3D sampler sees every slice of its mip.
+static inline uint32_t feedback_levels(const vka_img *im, uint32_t l0, uint32_t nl, uint32_t a0, uint32_t na) {
+    for (int i = 0; i < g_nfb; i++) {
+        if (g_fb_im[i] != im->img) continue;
+        const VkImageSubresourceLayers *r = &g_fb_sub[i];
+        if (r->mipLevel <= l0 || r->mipLevel >= l0 + nl) continue;
+        int separate = im->d.target != NVN_TEXTURE_TARGET_3D && (a0 >= r->baseArrayLayer + r->layerCount || a0 + na <= r->baseArrayLayer);
+        static _Atomic int seen[2];
+        if (!atomic_load_explicit(&seen[separate], memory_order_relaxed) && !atomic_exchange(&seen[separate], 1))
+            VLOG("a pass samples the texture it renders (serial %llu level %u layers %u+%u) through levels %u+%u layers %u+%u: %s",
+                 (unsigned long long)im->serial, r->mipLevel, r->baseArrayLayer, r->layerCount, l0, nl, a0, na,
+                 separate ? "separate layers, all levels kept" : "sampled through the levels below it");
+        if (!separate) nl = r->mipLevel - l0;
     }
+    return nl;
 }
 VkImageAspectFlags view_aspect(const treg_ent *e, const vka_img *im) {   // what texture e's view reads: colour, depth, or stencil under DEPTH_STENCIL_MODE_STENCIL
     return im->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : (im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) && (e->t.stencil || (e->has_v && e->v.set_dsmode && e->v.dsmode)) ? VK_IMAGE_ASPECT_STENCIL_BIT :
            im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_STENCIL_BIT;
 }
+// The view a registered texture ID stands for: its view_t (levels, layers, format, target, swizzle, depth-stencil mode) over the texture's image. vt: the view type, or -1 for
+// the registration's own target; storage: a storage image view (no sRGB decode, no swizzle)
 VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, VkFormat ovr, VkFormat *actual) {
     vka_fmt f; const view_t *v = e->has_v ? &e->v : NULL;
     if (!vka_fmt_of(v && v->set_format ? v->format : e->t.d.format, &f)) f = im->f;
@@ -494,9 +496,7 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     if (nl > mip_count - l0) nl = mip_count - l0;
     l0 += im->lvk;   // (a level child: from its parent's level lvk)
     if (slice) { a0 = v && v->set_layers ? v->min_layer : 0; nl = 1; if (a0 >= (im->depth >> l0 ? im->depth >> l0 : 1)) return VK_NULL_HANDLE; }
-    if (vt_want >= 0 && !storage) for (int i = 0; i < g_nfb; i++) if (g_fb_im[i] == im->img && g_fb_lv[i] > l0 && g_fb_lv[i] < l0 + nl) {
-        static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("a pass samples the texture it renders (serial %llu level %u) through levels %u+%u: sampled through the levels below it", (unsigned long long)im->serial, g_fb_lv[i], l0, nl);
-        nl = g_fb_lv[i] - l0; }
+    if (vt_want >= 0 && !storage) nl = feedback_levels(im, l0, nl, a0, na);
     VkImageUsageFlags need = storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
     return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, view_aspect(e, im), l0, nl, a0, na, storage ? NULL : &m, actual, need);
 }

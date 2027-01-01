@@ -22,7 +22,7 @@ class MipViews(unittest.TestCase):
             take('runtime/vulkan/vka_tex.c', 'view_type'),
             take('runtime/vulkan/vka_tex.c', 'sub_range sparse_base'),
             take('runtime/vulkan/vka_tex.c', 'sparse_layers'),
-            take('runtime/vulkan/vka_tex.c', 'swz1 g_fb_im g_fb_lv g_nfb g_fb_bits fb_bit vka_tex_feedback view_aspect view_of'),
+            take('runtime/vulkan/vka_tex.c', 'swz1 g_fb_im g_fb_sub g_nfb g_fb_bits fb_bit vka_tex_feedback feedback_levels view_aspect view_of'),
             take('runtime/vulkan/vka_tex.c', 'in_fb_image in_fb'),
             take('runtime/vulkan/vka_tex.c', 'vmemo g_vm g_sm vm_slot vm_current vm_hit'),
             take('runtime/vulkan/vka_tex.c', 'isamp img_samp g_slots g_slot_hit slot_of vka_slot_ready vka_slot_class vka_slot_img_samp vka_slot_stats'),
@@ -214,6 +214,45 @@ static void slice_views(void) {
     e.v.min_layer=4; assert(!view_of(&e,&im,flat,0,VK_FORMAT_UNDEFINED,NULL));
     e.v.min_layer=0; im.cflags=0; assert(!view_of(&e,&im,flat,0,VK_FORMAT_UNDEFINED,NULL));   // a driver without 2D views of volumes
     assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_3D,0,VK_FORMAT_UNDEFINED,NULL) && view_kind==VK_IMAGE_VIEW_TYPE_3D);
+    vka_img *target=&im;
+    VkImageSubresourceLayers sub={im.aspect,1,2,1};
+    e.has_v=0;
+    vka_tex_feedback(&target,&sub,1);
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_3D,0,VK_FORMAT_UNDEFINED,NULL) && view_count==1);
+    vka_tex_feedback(NULL,NULL,0);
+}
+// Sampling another layer of a texture never reads the attached subresource.
+static void layer_feedback(void) {
+    vka_img im={.img=(VkImage)(uintptr_t)1,.aspect=VK_IMAGE_ASPECT_COLOR_BIT,.samples=1,
+                .w=128,.h=128,.layers=12,.levels=4,.cflags=VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT};
+    im.d=(nvn_texdesc){.target=NVN_TEXTURE_TARGET_2D_ARRAY,.levels=4,.depth=12};
+    vka_img *target=&im;
+    VkImageSubresourceLayers sub={im.aspect,1,0,1};
+    vka_tex_feedback(&target,&sub,1); // render to level 1 of layer 0
+    treg_ent e={.has_v=1}; e.t.d=im.d;
+    e.v=(view_t){.set_layers=1,.min_layer=1,.nlayers=1};
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_2D,0,VK_FORMAT_UNDEFINED,NULL));
+    assert(view_layer==1 && view_start==0 && view_count==4);
+    e.v.min_layer=0;
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_2D,0,VK_FORMAT_UNDEFINED,NULL));
+    assert(view_layer==0 && view_start==0 && view_count==1);
+    // The first cube ends just before the attachment. The second overlaps it.
+    sub.baseArrayLayer=6; sub.layerCount=2;
+    vka_tex_feedback(&target,&sub,1);
+    e.v.nlayers=6;
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_CUBE,0,VK_FORMAT_UNDEFINED,NULL) && view_count==4);
+    e.v.min_layer=6;
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_CUBE,0,VK_FORMAT_UNDEFINED,NULL) && view_count==1);
+    e.v.min_layer=7; e.v.nlayers=2;
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_2D_ARRAY,0,VK_FORMAT_UNDEFINED,NULL) && view_count==1);
+    e.v.min_layer=8;
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_2D_ARRAY,0,VK_FORMAT_UNDEFINED,NULL) && view_count==4);
+    // Both targets are in range by level. Only the second overlaps the sampled layers.
+    VkImageSubresourceLayers pair[2]={sub,{im.aspect,3,8,1}};
+    vka_img *both[]={&im,&im};
+    vka_tex_feedback(both,pair,2);
+    assert(view_of(&e,&im,VK_IMAGE_VIEW_TYPE_2D_ARRAY,0,VK_FORMAT_UNDEFINED,NULL) && view_count==3);
+    vka_tex_feedback(NULL,NULL,0);
 }
 static void sparse_views(void) {
     uint8_t limits[]={0,1,0,0,0,0,2,2,2,2,2,2};
@@ -353,6 +392,7 @@ static void sparse_views(void) {
 }
 int main(void) {
     slice_views();
+    layer_feedback();
     sparse_views();
     cube_views(0); cube_views(1); cube_views(0);
     vka_img p={.img=(VkImage)(uintptr_t)1,.aspect=VK_IMAGE_ASPECT_DEPTH_BIT,.levels=4,.layers=1};
@@ -373,11 +413,12 @@ int main(void) {
     expect_view(&c,-1,0,1,2); expect_view(&c,1,0,2,1);
     vka_img *attachment=&c;
     level=0; assert(vka_img_lv(&c,&level));
-    vka_tex_feedback(&attachment,&level,1);
-    V.replay_hot = 1; vka_tex_feedback(&attachment,&level,1);
+    VkImageSubresourceLayers sub={p.aspect,level,0,1};
+    vka_tex_feedback(&attachment,&sub,1);
+    V.replay_hot = 1; vka_tex_feedback(&attachment,&sub,1);
     assert(in_fb(&p)); expect_view(&p,-1,0,0,1);
     vka_img other={.img=(VkImage)(uintptr_t)2}, outside={.img=(VkImage)(uintptr_t)65};
-    vka_img *two[2]={&other,&c}; uint32_t levels[2]={0,level};
+    vka_img *two[2]={&other,&c}; VkImageSubresourceLayers levels[2]={{p.aspect,0,0,1},sub};
     vka_tex_feedback(two,levels,2);
     assert(in_fb(&p) && in_fb(&other) && !in_fb(&outside));
     vka_tex_feedback(NULL,NULL,0);
@@ -423,7 +464,7 @@ int main(void) {
     assert(vka_slot_img_samp(0, 3, 0, 1, 0, &frame, &fence, &view, &sampler));
     assert(sampler == (VkSampler)(uintptr_t)4);
     attachment = &p;
-    vka_tex_feedback(&attachment,&level,1);
+    vka_tex_feedback(&attachment,&sub,1);
     assert(!vka_slot_img_samp(0, 3, 1, 1, 0, &frame, &fence, &view, &sampler));
     vka_tex_feedback(NULL,NULL,0);
     assert(vksm_put(&map,3,&c));
@@ -450,7 +491,7 @@ int main(void) {
         case 1: atomic_fetch_add(&g_tgen, 1); break;
         case 2: ++samp_versions[1 + rand() % 2]; break;
         case 3: assert(vksm_put(&map, 3, &c)); vksm_del(&map, 3); break;
-        case 4: attachment = &p; vka_tex_feedback(&attachment, &level, 1); break;
+        case 4: attachment = &p; vka_tex_feedback(&attachment, &sub, 1); break;
         case 5: vka_tex_feedback(NULL, NULL, 0); break;
         case 6: recording_fence++; break;
         case 7: case 8: slot->ver = atomic_load(&g_tver[3]); slot->gen = atomic_load(&g_tgen); slot->epoch = vksm_stamp_of(g_map_epochs, 3).value; break;   // resolved again

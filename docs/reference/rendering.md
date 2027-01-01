@@ -488,6 +488,12 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 - **Cause:** a mip-chain pass renders level n while its fragment shader samples level n − 1 through a view that covers the whole chain (explicit level, linear mip filter). On NVIDIA that reads level n − 1 only.
 - **Found on:** [Donkey Kong Bananza](../../titles/040074A01BF12000/README.md#rendering): its environment cube (128×128, 8 levels, R11G11B10F, levels 1–7 drawn by `d1a506c1a94ffdfa` and `89dfaeb53f85920a`) got NaN texels; copied into the sources of the prefiltered cube (`62dc9b15931e0290`) and fed back through reflections and the cube capture every frame, they reached 59,592 NaN pixels of the first gameplay frame's scene (0 with the fix).
 
+### Sampling a different layer of the render target
+
+- **Symptom:** A texture jumps to a sharper mip level when another layer of the same array or a different cube in the same image becomes a target.
+- **Cause:** The feedback check remembered the image and mip but lost the attached layer range. Rendering to mip 1 of layer 0 cut a four-level sample of layer 1 down to level 0. These are separate Vulkan image subresources.
+- **Fix:** Carry the attachment view's layer range into `feedback_levels` and compare it with the final sampled view. Keep all requested levels for separate layers. The [mip-chain protection](#mip-chain-pass-sampling-the-level-it-renders) still applies to overlapping views, including a 3D view of a volume with a slice attached. `test_vk_mip_views.py` covers both boundaries, cubes and two attachments of the same image.
+
 ### Lower-left window origin
 
 - **Symptom:** text a game renders into textures for the title and the menus comes out upside down, while the scene looks right.

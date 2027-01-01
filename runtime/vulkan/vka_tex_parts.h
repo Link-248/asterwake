@@ -535,6 +535,7 @@ VkSamplerAddressMode wrap(int w);
 VkSampler sampler_of(const samp_par *p, int expanded);
 VkSampler vka_samp_default(void);
 extern VkImage g_fb_im[9];
+extern VkImageSubresourceLayers g_fb_sub[9];
 extern int g_nfb;
 extern uint64_t g_fb_bits;
 static inline uint64_t fb_bit(VkImage img) {

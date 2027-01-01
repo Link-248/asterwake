@@ -64,6 +64,19 @@ VkImageView vka_tex_id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage
     if (layout) *layout = VK_IMAGE_LAYOUT_GENERAL;
     return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, NULL, NULL);
 }
+// Keep the slot and barrier checks at image granularity. Only a sampled view needs the exact range.
+VkImage g_fb_im[9];
+VkImageSubresourceLayers g_fb_sub[9];
+int g_nfb;
+uint64_t g_fb_bits;
+void vka_tex_feedback(vka_img *const *ims, const VkImageSubresourceLayers *ranges, int n) {
+    g_nfb = n > 9 ? 9 : n;
+    for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]->img; g_fb_sub[i] = ranges[i]; }
+    if (V.replay_hot && g_nfb > 1) {
+        g_fb_bits = 0;
+        for (int i = 0; i < g_nfb; i++) g_fb_bits |= fb_bit(g_fb_im[i]);
+    }
+}
 static int in_fb_image(VkImage img) {
     if (V.replay_hot) {
         if (!g_nfb) return 0;

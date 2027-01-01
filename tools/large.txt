@@ -303,7 +303,7 @@ runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
 runtime/vulkan/vka_texpool.c 1307  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
 runtime/vulkan/vka_texpool.c slot_late_locked 62
-runtime/vulkan/vka_texpool.c view_of 66
+runtime/vulkan/vka_texpool.c view_of 64
 runtime/vulkan/vka_texpool.c write_tex 74
 runtime/vulkan/vka_texsparse.c upload_sparse_parts 104
 runtime/vulkan/vka_texup.c 1021  # failed shaders are tried again with a newer converter, buffer textures straight from guest memory
