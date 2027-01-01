@@ -264,6 +264,12 @@ class SplitDecoder(unittest.TestCase):
             self.assertEqual(retry.cached(1, 1)[0][0], 'ok')
 
 
+def oodle_cache():
+    """A UE3 package with one Oodle fill block producing eight zeroes."""
+    from test_ue3_cache import chunk, cooked
+    return cooked(0x80, chunk((8, b'\x8c\x0a\x07\xff\xff\0')))[0]
+
+
 class DecoderCheckpoints(PackageCase):
     def test_missing_decoder_summary_blocks_publication(self):
         shared(self.rom, 'Game.utoc', LIB, pixel(1), compressed=True)
@@ -372,7 +378,7 @@ class DecoderCheckpoints(PackageCase):
         a, b = inline(pixel(1)), inline(pixel(2))
         pak_file(self.rom / 'Game.pak', [('A.uexp', a)], compressed=['A.uexp'])
         # The loose package needs the decoder again after the archive is verified.
-        (self.rom / 'Cache.xxx').write_bytes(ue3.UE3_TAG + struct.pack('<I', 1) + ue3.UE3_TAG + struct.pack('<5I', 16, 3, 8, 3, 8) + b'zip')
+        (self.rom / 'Cache.xxx').write_bytes(oodle_cache())
         services = self.decoder_replies([[a, a], [b], [bytes(8)]])
         scan = prepare_split.PrepareScan(None, 1, None)
         with patch.object(split_config, 'PREPARE_SCAN', scan):
@@ -430,13 +436,33 @@ class DecoderCheckpoints(PackageCase):
     def test_last_decoder_stream_can_be_left_out(self):
         pak_file(self.rom / 'Game.pak', [('A.uexp', inline(pixel(1)))])
         # A loose Unreal 3 package with one compressed block reaches scan_file after the pak job.
-        (self.rom / 'Cache.xxx').write_bytes(ue3.UE3_TAG + struct.pack('<I', 1) + ue3.UE3_TAG + struct.pack('<5I', 16, 3, 8, 3, 8) + b'zip')
+        (self.rom / 'Cache.xxx').write_bytes(oodle_cache())
         services = self.decoder_replies([[None]])
         with patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1', DM_PACKER_COMMIT='old', NX_SPLIT_READER='1234567890abcdef'), patch.object(split_config, 'GENERIC', True):
             self.assertEqual([r[3] for r in self.publish()], ['39bded2c92589b48'])
         self.assertEqual(len(services), 1)
         self.assertIn('unreadable\t1\nreader\told\n', self.marker.read_text())
         self.assertEqual(list((self.root / 'resume').iterdir()), [])
+
+    def test_unsupported_ue3_block_is_an_unreadable_file(self):
+        from test_ue3_cache import chunk, cooked
+        pak_file(self.rom / 'Game.pak', [('A.uexp', inline(pixel(1)))])
+        data = bytes(range(20))
+        (self.rom / 'Cache.xxx').write_bytes(cooked(4, chunk((64, data)))[0])
+        with patch.object(split_config, 'GENERIC', True):
+            with self.assertRaisesRegex(SystemExit, 'complete shader survey: 1 unreadable.*Cache.xxx'):
+                self.publish()
+            self.assertFalse(self.marker.exists())
+            with patch.dict(os.environ, DM_SPLIT_INCOMPLETE='1', DM_PACKER_COMMIT='old'):
+                self.assertEqual(len(self.publish()), 1)
+        self.decode.assert_not_called()
+        self.assertIn('unreadable\t1\nreader\told\n', self.marker.read_text())
+        lines = [line for line in self.log.getvalue().splitlines() if 'LZX' in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn('unreadable: /Cache.xxx:', lines[0])
+        self.assertIn('0x4', lines[0])
+        self.assertIn(data[:16].hex(' '), lines[0])
+        self.assertNotIn(data[:17].hex(' '), lines[0])
 
     def test_a_killed_decoder_costs_no_file(self):
         a, b = inline(pixel(1)), inline(pixel(2))

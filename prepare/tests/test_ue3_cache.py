@@ -3,12 +3,15 @@ import os
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 os.environ.setdefault('DM_GAME', '010015100B514000')
 sys.path.insert(0, str(Path(__file__).resolve().parents[2])); import prepare  # noqa: F401 (its folders)
-import hashlib, shader_key, shader_program, shader_unreal, split_config, ue3
+import hashlib, scan_files, shader_key, shader_program, shader_unreal, split_config, split_decoder, ue3
+from test_lzo1x import END, literals
 
 
 def shader(seed, code_len=0x100):
@@ -33,12 +36,51 @@ def package(body, block=0x40, compress=None):
     return summary + chunk + b''.join(stored), summary
 
 
+def chunk(*blocks, size=None):
+    """Each block is (output length, bytes on disk)."""
+    raw = sum(n for n, _ in blocks)
+    data = b''.join(b for _, b in blocks)
+    table = b''.join(struct.pack('<II', len(b), n) for n, b in blocks)
+    return ue3.UE3_TAG + struct.pack('<III', size or blocks[0][0], len(data), raw) + table + data
+
+
+def cooked(flags, *chunks, version=864):
+    # TotalHeaderSize, folder, package flags, names/exports/imports, dependencies,
+    # optional GUID and thumbnail offsets, GUID, a generation, engine and cooker versions.
+    prefix = ue3.UE3_TAG + struct.pack('<HHIi', version, 0, 0, 5) + b'None\0'
+    prefix += struct.pack('<I', 0x02000000) + bytes(28 + 12 * (version >= 623) + 4 * (version >= 584))
+    prefix += bytes(16) + struct.pack('<6I', 1, 0, 0, 0, 1000, 7)
+    prefix += struct.pack('<II', flags, len(chunks))
+    tail = bytes(8)   # package source and no additional packages to cook
+    offset = raw_at = len(prefix) + 16 * len(chunks) + len(tail)
+    prefix = prefix[:8] + struct.pack('<I', offset) + prefix[12:]
+    for part in chunks:
+        raw, = struct.unpack_from('<I', part, 12)
+        prefix += struct.pack('<IIII', raw_at, raw, offset, len(part))
+        offset += len(part)
+        raw_at += raw
+    return prefix + tail + b''.join(chunks), prefix + tail
+
+
+def lzo_block(data):
+    # A 256-byte match at distance one, with literal runs on either side.
+    pos = data.index(bytes(257), 19) + 1
+    return len(data), literals(data[:pos]) + b'\x20\xdf\0\0' + literals(data[pos + 256:]) + END
+
+
+def lzo_header(first, prefix):
+    # Any first byte above 17 can start a literal run. The first few literals
+    # can then look like another format's header. Finish with M3 at distance one.
+    data = prefix.ljust(first - 17, b'K')
+    return data + b'K' * 33, bytes([first]) + data + b'\x3f\0\0' + END
+
+
 class Ue3CacheTests(unittest.TestCase):
     def setUp(self):
         self.real_skip = split_config.KEY_SKIP
         self.calls = []
-        def fake_oodle(comp, n):   # stands in for the game's decoder in the host (DM_OODLE_SERVE): the "compressed" block is the raw one behind a two-byte header
-            self.calls.append(len(comp)); self.assertEqual(comp[:2], b'\x8c\x0a'); return comp[2:2 + n]
+        def fake_oodle(comp, n):   # raw bytes behind a block header and a quantum length
+            self.calls.append(len(comp)); self.assertEqual(comp[:2], b'\x8c\x0a'); return comp[5:5 + n]
         self.oodle = fake_oodle
 
     def tearDown(self):
@@ -50,7 +92,7 @@ class Ue3CacheTests(unittest.TestCase):
 
     def test_chunks_zlib_stored_and_oodle(self):
         body = b''.join(record(*shader(i)) for i in range(3))
-        for compress, oodle_calls in ((zlib.compress, 0), (None, 0), (lambda b: b'\x8c\x0a' + b + b'pad', None)):
+        for compress, oodle_calls in ((zlib.compress, 0), (None, 0), (lambda b: b'\x8c\x0a' + (len(b) - 1).to_bytes(3, 'big') + b, None)):
             self.calls.clear()
             d, summary = package(body, compress=compress)
             self.assertEqual(ue3.ue3_body(d, 'p.xxx', self.oodle), summary + body)
@@ -61,6 +103,117 @@ class Ue3CacheTests(unittest.TestCase):
         d, _ = package(record(*shader(1)))
         with self.assertRaisesRegex(SystemExit, 'no compressed chunk'):
             ue3.ue3_body(d + b'trailing', 'p.xxx', self.oodle)
+
+    def test_lzo_shader_across_blocks_and_chunks(self):
+        code, ctl = shader(34)
+        body = (bytes(128) + record(code, ctl)).ljust(4096, b'\0')
+        blocks = [lzo_block(body[i:i + 1024]) for i in range(0, len(body), 1024)]
+        d, summary = cooked(2, chunk(*blocks[:2]), chunk(*blocks[2:]))
+        self.assertEqual(ue3.ue3_body(d, 'cache.xxx', self.oodle), summary + body)
+        with tempfile.TemporaryDirectory() as folder, patch.object(split_decoder, 'oodle') as host:
+            path = Path(folder, 'cache.xxx')
+            path.write_bytes(d)
+            with patch.object(split_config, 'GENERIC', True):
+                _, keys, _, extra = scan_files.scan_file((str(path), path.name))
+            self.assertEqual(extra, {})
+            self.assertEqual(list(keys), [shader_program.skey(ctl, code)])
+            self.assertIn('#UE3@', next(iter(keys.values()))[0])
+            host.assert_not_called()
+
+    def test_summary_controls_lookalike_streams(self):
+        # This is also an Oodle block header with a quantum of exactly 125 bytes.
+        raw, data = lzo_header(0x8c, b'\x0a\0\0\x7c')
+        for version in (576, 864):
+            for flags in (2, 0x12, 0x22):
+                d, summary = cooked(flags, chunk((len(raw), data)), version=version)
+                self.assertEqual(ue3.ue3_body(d, 'p.xxx', self.oodle), summary + raw)
+        self.assertEqual(self.calls, [])
+
+    def test_size_and_offset_must_agree_before_using_the_flags(self):
+        raw, data = lzo_header(0x8c, b'\x0a\0\0\x7c')
+        d, summary = cooked(2, chunk((len(raw), data)))
+        # Count, raw length, physical offset and physical size. Without a
+        # reliable array, the two possible interpretations must stay unresolved.
+        for offset in (-28, -20, -16, -12):
+            broken = bytearray(d)
+            broken[len(summary) + offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaisesRegex(SystemExit, 'ambiguous'):
+                ue3.ue3_body(broken, 'p.xxx', self.oodle)
+        self.assertEqual(self.calls, [])
+
+    def test_zlib_flag_with_a_smaller_window_and_a_stored_block(self):
+        raw = bytes(512)
+        data = zlib.compress(raw, wbits=11)
+        self.assertNotEqual(data[0], 0x78)
+        tail = b'\x8c\x0a\x07\xff\xffA'
+        d, summary = cooked(1, chunk((len(raw), data), (len(tail), tail)))
+        self.assertEqual(ue3.ue3_body(d, 'p.xxx', self.oodle), summary + raw + tail)
+        for size in (1, len(raw) - 1, len(raw) + 1):
+            with self.assertRaisesRegex(ue3.BlockError, 'invalid zlib stream or length'):
+                ue3.ue3_body(cooked(1, chunk((size, data)))[0], 'p.xxx', self.oodle)
+        self.assertEqual(self.calls, [])
+
+    def test_ambiguous_block_without_summary_is_unreadable(self):
+        raw, data = lzo_header(0x8c, b'\x0a\0\0\x7c')
+        d = ue3.UE3_TAG + struct.pack('<I', 864) + chunk((len(raw), data))
+        for decoder in (ue3.lzo1x.decoder(), None):
+            with patch.object(ue3.lzo1x, 'decoder', return_value=decoder), self.assertRaisesRegex(SystemExit, 'ambiguous.*flags.*unknown'):
+                ue3.ue3_body(d, 'p.xxx', self.oodle)
+        self.assertEqual(self.calls, [])
+        d, summary = cooked(0x80, chunk((len(raw), data)))
+        with patch.object(split_decoder, 'oodle', return_value=bytes(len(raw))) as host:
+            self.assertEqual(ue3.ue3_body(d, 'p.xxx', host), summary + bytes(len(raw)))
+            host.assert_called_once_with(data, len(raw))
+
+    def test_custom_oodle_and_lzx_with_the_same_header(self):
+        # A complete Mermaid quantum, even though the last bytes resemble an LZO end marker.
+        data = b'\x8c\x0a\0\0\x02' + END
+        part = chunk((32, data))
+        d, _ = cooked(4, part)
+        with self.assertRaisesRegex(SystemExit, 'LZX'):
+            ue3.ue3_body(d, 'p.xxx', self.oodle)
+        self.assertEqual(self.calls, [])
+        d, summary = cooked(0x80, part)
+        with patch.object(split_decoder, 'oodle', return_value=bytes(32)) as host:
+            self.assertEqual(ue3.ue3_body(d, 'p.xxx', host), summary + bytes(32))
+            host.assert_called_once_with(data, 32)
+            host.side_effect = split_decoder.DecoderServiceError('service stopped')
+            with self.assertRaisesRegex(split_decoder.DecoderServiceError, 'service stopped'):
+                ue3.ue3_body(d, 'p.xxx', host)
+
+    def test_missing_flags_and_literal_prefixes(self):
+        # Even a complete zlib stream of the requested output length can be
+        # just the start of the literal run. The stream must consume the block.
+        for first, prefix in ((0x78, b'\x9c'), (0x78, zlib.compress(bytes(136))[1:]), (0x8c, b'\x0a'), (0xcc, b'\x06')):
+            raw, data = lzo_header(first, prefix)
+            summary = ue3.UE3_TAG + struct.pack('<I', 864)
+            d = summary + chunk((len(raw), data))
+            self.assertEqual(ue3.ue3_body(d, 'p.xxx', self.oodle), summary + raw)
+        data = zlib.compress(bytes(256), wbits=11)
+        self.assertEqual(ue3.ue3_body(chunk((256, data)), 'p.xxx', self.oodle), bytes(256))
+        self.assertEqual(self.calls, [])
+
+    def test_whole_file_chunk(self):
+        raw, data = lzo_header(0x78, b'\x9c')
+        for size in (256, 0x8000, 0x20000):
+            part = chunk((len(raw), data), size=size)
+            self.assertTrue(ue3.ue3_package(part[:16]))
+            self.assertEqual(ue3.ue3_body(part, 'p.xxx', self.oodle), raw)
+
+    def test_unknown_lzx_and_bad_lzo_never_ask_the_host(self):
+        data = bytes(range(20))
+        for flags in (2, 4, 0x100):
+            d, _ = cooked(flags, chunk((80, data)))
+            with self.assertRaisesRegex(SystemExit, rf'p\.xxx: .*{flags:#x}.*{data[:16].hex(" ")}'):
+                ue3.ue3_body(d, 'p.xxx', self.oodle)
+        self.assertEqual(self.calls, [])
+
+    def test_no_directory_requires_a_whole_stream(self):
+        for data in (b'zip', b'\x8c\x0a\0\0\x20short', b'\x8c\x0a\0\0\x01more', b'\x78\x9cbad'):
+            d, _ = package(bytes(32), compress=lambda _, value=data: value)
+            with self.assertRaisesRegex(SystemExit, 'unknown UE3 compression, flags unknown'):
+                ue3.ue3_body(d, 'p.xxx', self.oodle)
+        self.assertEqual(self.calls, [])
 
     def test_records_of_both_caches(self):
         shaders = [shader(i, 0x100 + 0x80 * (i % 2)) for i in range(4)]

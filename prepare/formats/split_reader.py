@@ -18,7 +18,7 @@ def built_sources():
 def native_digest():
     """The app supplies its reader stamp. A source checkout also has native files and optional library overrides."""
     h = hashlib.sha256(os.fsencode(os.environ.get('NX_SPLIT_READER', '')))
-    local = (REPO / 'prepare/formats' / name for name in ('cra_unscramble.c', 'aes_ecb.c', 'piece_lengths.c', 'lzham.c'))
+    local = (REPO / 'prepare/formats' / name for name in ('cra_unscramble.c', 'aes_ecb.c', 'piece_lengths.c', 'lzham.c', 'lzo1x.c'))
     for path in (*built_sources(), *local):
         if path.is_file(): h.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
     for name in ('DM_CPK_LIB', 'DM_CRA_LIB', 'DM_ZBIC_LIB', 'DM_AES_LIB', 'DM_OODLE_OOZ_LIB'):

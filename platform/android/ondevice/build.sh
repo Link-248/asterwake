@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Builds the on-device packer's native side, the stage the APK takes (build.gradle -PnxPackStage=<work dir>/stage):
 #   python: the official CPython 3.14 Android build, Capstone 5 and python-lz4 built with the NDK, libnxpack.so (dm_pack.c), libzbicdec.so (third_party/zstd-zbic)
-#           libcra.so (prepare/formats/cra_unscramble.c) and libnxaes.so (prepare/formats/aes_ecb.c, piece_lengths.c and lzham.c)
+#           libcra.so (prepare/formats/cra_unscramble.c) and libnxaes.so (prepare/formats/aes_ecb.c, piece_lengths.c, lzham.c and lzo1x.c)
 #   tools:  the translator (prepare/shaders/dmsh_xlate_android/build.sh lib: libdmsh_xlate.so, NativeAOT, .NET 10 SDK) and SPIRV-Tools' validator
 #           (build_spirv_tools.sh: libSPIRV-Tools-shared.so), which vk_android_build.py loads through ctypes on the phone
 # Usage: build.sh <work dir> [all|python|tools|zbic]   (default all; zbic adds only libzbicdec.so, libcra.so and libnxaes.so to an existing stage; downloads and intermediate files go into the work dir: put it on the dump drive, not in the home folder)
@@ -77,7 +77,7 @@ if [[ $WHAT == all || $WHAT == python || $WHAT == zbic ]]; then
   if grep -qaF "$HOME" $S/lib/libcra.so; then echo "[RED] $S/lib/libcra.so names this machine's home folder"; exit 1; fi
   # The archive primitives and the shader length search share a ctypes library.
   $=CC -shared -fPIC -O2 -Wall -Werror -march=armv8-a+crypto -ffile-prefix-map=$HERE/../../..=. -Wl,-soname,libnxaes.so -Wl,-z,max-page-size=16384 -o $S/lib/libnxaes.so \
-    $HERE/../../../prepare/formats/aes_ecb.c $HERE/../../../prepare/formats/piece_lengths.c $HERE/../../../prepare/formats/lzham.c
+    $HERE/../../../prepare/formats/aes_ecb.c $HERE/../../../prepare/formats/piece_lengths.c $HERE/../../../prepare/formats/lzham.c $HERE/../../../prepare/formats/lzo1x.c
   $BIN/llvm-strip --strip-debug $S/lib/libnxaes.so
   if grep -qaF "$HOME" $S/lib/libnxaes.so; then echo "[RED] $S/lib/libnxaes.so names this machine's home folder"; exit 1; fi
 fi

@@ -1,6 +1,6 @@
 """Unreal pak and IoStore jobs, inline shaders and shader code archives."""
 import collections, contextlib, itertools, nup, posixpath, re, split_config, split_decoder, split_progress, struct, sys, uepak
-from archive_fields import red
+from archive_fields import red, unreadable_why
 from decomp import ZLIB_HEAD, zlib_block
 from romfs import os
 from scan_errors import Lost
@@ -8,10 +8,10 @@ from scan_windows import whole, finditer
 from shader_key import CTL_MAGIC, NVN2_KEY_CTL, nvn2_ctl
 from shader_program import CS_MAGIC, GFX_MAGIC, check, nvn2_stage, sph_stage
 from split_decoder import DecoderServiceError, ForParent
-from ue3 import UE3_TAG, ue3_body
+from ue3 import UE3_TAG, BlockError, ue3_body
 
 
-#   · Unreal Engine 3 (Batman: Arkham Knight): shader records in its global shader cache (BMSG) and in the packages (the combined shader cache), whose compressed chunks are Oodle blocks decoded by the game's own decoder in the host, see ue3_body and ue3_shaders
+# Unreal Engine 3 stores shader records in the global cache (BMSG) and in cooked packages.
 
 def ue3_shaders(d, label):
     """Shader records of an Unreal Engine 3 game's shader caches (Batman: Arkham Knight: GlobalShaderCache-Switch.bin, 'BMSG', 1,847 shaders; CombinedShaderCache-Switch.xxx, a package holding
@@ -476,4 +476,7 @@ def ue_record(label, i, fr, s):
 
 def ue3_file(path, rel, found):   # an Unreal Engine 3 global shader cache or package (ue3_body, ue3_shaders)
     d = whole(path)
-    found += ue3_shaders(ue3_body(d, '/' + rel, split_decoder.oodle) if d[:4] == UE3_TAG else d, '/' + rel)
+    if d[:4] == UE3_TAG:
+        try: d = ue3_body(d, '/' + rel, split_decoder.oodle)
+        except BlockError as e: return 'unreadable', unreadable_why(e, rel)
+    found += ue3_shaders(d, '/' + rel)
