@@ -1,5 +1,9 @@
-"""A large mapped file is searched in windows that go back to the system (Red Dead Redemption, 2026-12-24: a 6 GB archive stayed in the process whole, and Android ended the
-preparation for lack of memory). The searches find what re and find do, at every place around a window's end, and every page is given back. No game files."""
+"""Window boundaries, mapping lifetimes and memory use across the archive dispatch table."""
+import contextlib
+import io
+import os
+import tracemalloc
+from pathlib import Path
 import mmap, random, re, struct, tempfile, unittest
 from unittest import mock
 
@@ -7,7 +11,15 @@ import prepare  # noqa: F401 (its folders)
 
 with mock.patch.dict('os.environ', DM_GAME='01007BB017812000'):
     import bundle_members, decomp, scan_files, scan_windows, shader_blob, shader_generic, shader_glslc, shader_key, shader_objects, shader_program, split_config
+    from game_archives import PKZL, VZIP, ZIP
+    from game_freak import ONEPACK
+    from kpka import KPKA
+    from kt_archive import IDRK, PDRK
+    from mvgl import MVGL
+    from shader_archives import CPK, CRA, SMASH_ARC
+    from shader_resources import PDAT
 import romfs
+from split_samples import bnsh, vs, ps
 
 
 class Windows(unittest.TestCase):
@@ -110,7 +122,7 @@ class Windows(unittest.TestCase):
                     self.assertEqual(scan_windows.find_magic(d, magic, start, end), self.data.find(magic, start, end))
 
     def test_accepted_sections_outlive_the_mapping(self):
-        from prepare.tests.test_split_generic import nvn1, nvn2
+        from prepare.tests.split_samples import nvn1, nvn2
         from prepare.tests.test_unity_text_glslc import GLSLC_MAGIC
         for stage, count in ((nvn1, 1), (nvn1, 2), (nvn2, 1), (nvn2, 2)):
             with self.subTest(stage=stage.__name__, count=count), tempfile.TemporaryFile() as f:
@@ -131,7 +143,7 @@ class Windows(unittest.TestCase):
                 self.assertEqual(shader_program.var_pairs(got), {tuple(shader_program.skey(*p) for p in pair)} if count == 2 else set())
 
     def test_partition_probes_do_not_copy_unrelated_data(self):
-        from prepare.tests.test_split_generic import nvn1, record, zstd
+        from prepare.tests.split_samples import nvn1, record, zstd
         from prepare.tests.test_unity_text_glslc import GLSLC_MAGIC
         class Partition(romfs._Map):
             longest = largest_copy = 0
@@ -164,4 +176,56 @@ class Windows(unittest.TestCase):
                 self.assertLessEqual(d.longest, self.window + 16)
 
 
-if __name__ == '__main__': unittest.main()
+SIZE, MOST = 64 << 20, 16 << 20
+MAGICS = {magic: reader.__name__ for magic, reader in scan_files.ARCHIVES.items()}
+# Also probe indexed files without a range job, including their fallback to the loose file scan.
+for magic in (MVGL, ONEPACK, PDAT, ZIP, VZIP, PKZL, CRA, CPK, KPKA, SMASH_ARC, b'BDF3', b'\0\0\1\0', IDRK, PDRK):
+    MAGICS[magic] = repr(magic)
+
+
+class LargeFiles(unittest.TestCase):
+    def peak(self, magic, name):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, name)
+            with open(path, 'wb') as f: f.write(magic); f.truncate(SIZE)   # no disk space: the rest is a hole
+            with mock.patch.object(split_config, 'LARGE_FILE', 1 << 20), mock.patch.object(scan_windows, 'SCAN_WINDOW', 1 << 20), contextlib.redirect_stdout(io.StringIO()):
+                tracemalloc.start()
+                try: scan_files.scan_file((path, name)); return tracemalloc.get_traced_memory()[1]
+                finally: tracemalloc.stop()
+
+    def test_none_is_read_whole(self):
+        self.assertGreater(len(MAGICS), 15)
+        for magic, what in MAGICS.items():
+            with self.subTest(what): self.assertLess(self.peak(magic, 'big.bin'), MOST)
+        with self.subTest('unknown'): self.assertLess(self.peak(b'\1\2\3\4', 'big.bin'), MOST)
+        with self.subTest('chunked zlib'): self.assertLess(self.peak(b'\0\0\1\0', 'big.gz'), MOST)
+
+    def test_same_bytes_either_way(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'f'); data = os.urandom(5000)
+            with open(path, 'wb') as f: f.write(data)
+            for large in 1 << 20, 100:
+                with mock.patch.object(split_config, 'LARGE_FILE', large): b = scan_windows.whole(path)
+                self.assertEqual((b[:], len(b), b[4999], b.find(data[4000:4010])), (data, 5000, data[4999], data.find(data[4000:4010])))
+
+    def test_a_large_file_is_not_copied_into_memory(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = folder / 'movie.bin'
+        path.write_bytes(bytes(16 << 20) + bnsh(vs(900), ps(900)) + bytes(16 << 20))
+        broken = path.with_name('broken.bin')   # an exception's traceback holds searches of the mapping
+        broken.write_bytes(b'UnityFS\0' + bytes(4 << 20))
+        for generic in (False, True):
+            with self.subTest(generic=generic), mock.patch.object(split_config, 'GENERIC', generic), mock.patch.object(split_config, 'WORKER_FILE', 2 << 20):
+                split_config._pool_init(None, {}, {})
+                tracemalloc.start()
+                try: got = scan_files.scan_file((str(path), path.name)); peak = tracemalloc.get_traced_memory()[1]
+                finally: tracemalloc.stop()
+                self.assertEqual(len(got[1]), 2)
+                self.assertLess(peak, 8 << 20)
+                with contextlib.redirect_stdout(io.StringIO()): why = scan_files.scan_file((str(broken), broken.name))[3]
+                self.assertNotIn('BufferError', repr(why))
+                self.assertTrue(why)
+
+
+if __name__ == '__main__':
+    unittest.main()

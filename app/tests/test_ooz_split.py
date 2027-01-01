@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import launcher_src
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / 'prepare/tests'), str(Path(__file__).resolve().parents[2] / 'app/tests')]
-from test_split_shared import archive, packed, pak_file, pixel, shader_table, split_android
+from split_packages import archive, packed, pak_file, pixel, shader_table, split_android
 import scan_jobs, shader_program, shader_split, shader_unreal, split_config, split_decoder
 from test_unoodle import build, LOAD
 

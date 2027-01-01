@@ -42,7 +42,7 @@ class Prepare(unittest.TestCase):
                 self.assertIsNone(scan.submit((str(path), 'p.zs')))
 
     def test_split_cache_replaces_changed_content_and_rejects_a_torn_entry(self):
-        from prepare.tests.test_split_targeted import bnsh, ps, vs
+        from prepare.tests.split_samples import bnsh, ps, vs
         scan = prepare_split.PrepareScan(None, 1, self.root)
         def read(n):
             return scan.buffer(bnsh(vs(1), ps(n)), 'shader.zs', 'shader.zs', decomp.ZSTD_MAGIC, shader_program.Shaders(), {})

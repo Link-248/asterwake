@@ -80,7 +80,7 @@ class StoredBlocks(unittest.TestCase):
         from unittest import mock
         with mock.patch.dict('os.environ', DM_GAME='01007BB017812000'):
             import scan_files, shader_program, split_config
-            from prepare.tests.test_split_generic import nvn2, record
+            from prepare.tests.split_samples import nvn2, record
         pair = [nvn2('vs', 1), nvn2('ps', 2)]
         want, program = {shader_program.skey(*p) for p in pair}, record(pair)
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(split_config, 'GENERIC', True):

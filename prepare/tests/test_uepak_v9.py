@@ -172,7 +172,7 @@ class PakV9(unittest.TestCase):
                     self.assertEqual([b[a['code'] + o:a['code'] + o + s] for o, s, _, _ in a['shaders']], self.raws)
 
     def test_shared_reader_decodes_pak_blocks(self):
-        from test_split_shared import archive, pixel
+        from split_packages import archive, pixel
         import shader_program, shader_shared, split_decoder
 
         path = 'Content/Global.ushaderbytecode'

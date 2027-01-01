@@ -1,7 +1,4 @@
-"""shader_split DM_SPLIT_TARGETED=1 (the phone's split, pack_android.py's): when main's build is one of the profile's, only the RomFS files its shader_map.tsv names
-(a member's source reduced to its RomFS file) are scanned, and the result is kept only when its tables are the profile's byte for byte; otherwise every file is scanned,
-with a line saying why. Either way the outputs are the full split's. A file that holds only shaders found earlier but pairs them anew makes the targeted pairs differ,
-so that dump takes the full scan; with DM_SPLIT_RESUME a stopped fall back resumes as the full scan. No game files needed: a synthetic RomFS and profile."""
+"""Targeted searches, profile fallback, archive probes and path lists in the split CLI."""
 import contextlib
 import io
 import os
@@ -16,51 +13,14 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'app/tests'), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
-_had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-import decomp, game_archives, romfs, scan_files, scan_jobs, shader_archives, shader_key, shader_program, shader_resources, time   # its magics and skey; the splits below run it as a program, on this test's own profile
-if _had is None: del os.environ['DM_GAME']
-else: os.environ['DM_GAME'] = _had
+from split_samples import bnsh, vs, ps, sarc
+import shader_split, decomp, game_archives, romfs, scan_files, scan_jobs
+import shader_archives, shader_program, shader_resources, time
 
+ODD = 'Sample, Name [0001] (夜、灯す), v0'
 GAME = '0100F00DF00D0000'   # a profile only this test has (DM_GAMES_DIR)
 BUILD = bytes(range(0x10, 0x20))
 TABLES = ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')
-
-
-def sarc(members):   # a SARC of (name, bytes) members (tools/fuzz/fuzz_shader_split.py's)
-    names = b''.join(n + b'\0' + bytes(-(len(n) + 1) % 4) for n, _ in members)
-    sfat = b'SFAT' + struct.pack('<HHI', 0xc, len(members), 0x65)
-    data, at, offs = b'', 0, []
-    for n, m in members:
-        offs.append(at); data += m + bytes(-len(m) % 0x100); at = len(data)
-    noff = 0
-    for (n, m), o in zip(members, offs):
-        sfat += struct.pack('<IIII', 0, 0x01000000 | noff // 4, o, o + len(m)); noff += len(n) + 1 + (-(len(n) + 1) % 4)
-    head = 0x14 + len(sfat) + 8 + len(names); doff = (head + 0xff) & ~0xff
-    d = b'SARC' + struct.pack('<HHII', 0x14, 0xfeff, doff + len(data), doff) + bytes(4) + sfat + b'SFNT' + struct.pack('<HH', 8, 0) + names
-    return d + bytes(doff - len(d)) + data
-
-
-def stage(sph_type, n):
-    """(control section, code area) of one stage as tools/fuzz/fuzz_shader_split.py's stage makes it, with n in an instruction word so each n is another shader"""
-    code = bytearray(shader_program.GFX_MAGIC + bytes(0x2c)); code += struct.pack('<I', sph_type) + bytes(0x4c); code += bytes.fromhex('0f00000000000000') * 7 + struct.pack('<Q', n)
-    ctl = bytearray(0x880); ctl[:4] = shader_key.CTL_MAGIC; struct.pack_into('<I', ctl, 0x20, 0x880); struct.pack_into('<I', ctl, 0x704, len(code))
-    return bytes(ctl), bytes(code)
-
-
-def vs(n): return stage(0x0461, n)
-def ps(n): return stage(0x1462, n)
-
-
-def bnsh(v, p):
-    """A BNSH of one variation: vertex v, pixel p (tools/fuzz/fuzz_shader_split.py's layout)"""
-    d = bytearray(0x300); d[:8] = b'BNSH\0\0\0\0'; d[0x60:0x64] = b'grsc'
-    struct.pack_into('<IQ', d, 0x7c, 1, 0x100); struct.pack_into('<Q', d, 0x110, 0x140)
-    for si, desc, (ctl, code) in ((0, 0x200, v), (4, 0x240, p)):
-        struct.pack_into('<Q', d, 0x148 + 8 * si, desc)
-        at = len(d); d += ctl + code
-        struct.pack_into('<QQII', d, desc + 8, at, at + len(ctl), len(code), len(ctl))
-    struct.pack_into('<I', d, 0x1c, len(d))
-    return bytes(d)
 
 
 class Dictionaries(unittest.TestCase):
@@ -72,35 +32,49 @@ class Dictionaries(unittest.TestCase):
         self.assertEqual(decomp.zs_dicts(data, '/Pack/ZsDic.pack.zs'), {1: header, 2: full})
 
 
-class Targeted(unittest.TestCase):
+class SplitCLI(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp()); self.addCleanup(lambda: shutil.rmtree(self.tmp))
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.prof = self.tmp / 'profiles' / GAME
+        self.prof.mkdir(parents=True)
+        self.game_tsv(BUILD.hex())
+
+    def game_tsv(self, build):
+        (self.prof / 'game.tsv').write_text(f'title_id\t{GAME}\nbuild\tv0\t1.0.0\tmain={build}\nshader_groups\t/Shader/=shader\nshader_note\tTest shaders\n')
+
+    def run_split(self, out, rom, main, *extra, **options):
+        env = dict(os.environ, DM_GAME=GAME, DM_GAMES_DIR=str(self.tmp / 'profiles'), J='1',
+                   DM_SPLIT_SELECTED='0', PYTHONUTF8='1')
+        for key in ('DM_SPLIT_RESUME', 'DM_SPLIT_TARGETED', 'DM_SPLIT_FILES'):
+            env.pop(key, None)
+        env.update(options)
+        cmd = [sys.executable, REPO / 'prepare/shaders/shader_split.py', rom, main,
+               out / 'pkg', *[out / name for name in TABLES], *extra]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+
+class Targeted(SplitCLI):
+    def setUp(self):
+        super().setUp()
         self.rom = self.tmp / 'romfs'
         self.write('Shader/a.bnsh', bnsh(vs(1), ps(1)))
         self.write('Shader/pack.sarc', sarc([(b'b.bnsh', bnsh(vs(2), ps(2)))]))   # a member: its source is /Shader/pack.sarc/b.bnsh#...
         for i in range(20): self.write(f'Model/m{i:02}.bin', b'no shaders here %d' % i)
         self.write('Zdup/dup.bnsh', bnsh(vs(1), ps(1)))   # only copies of shaders found earlier, paired the same way: named by no map row
         self.main = self.tmp / 'main'; self.main.write_bytes(b'NSO0' + bytes(0x3c) + BUILD + bytes(0x100 - 0x50))
-        self.prof = self.tmp / 'profiles' / GAME; self.prof.mkdir(parents=True)
-        self.game_tsv(BUILD.hex())
 
     def write(self, rel, data):
         p = self.rom / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(data)
 
-    def game_tsv(self, build):
-        (self.prof / 'game.tsv').write_text(f'title_id\t{GAME}\nbuild\tv0\t1.0.0\tmain={build}\nshader_groups\t/Shader/=shader\nshader_note\tTest shaders\n')
-
     def split(self, name, targeted, resume=None, files=None):
         out = self.tmp / name
-        env = dict(os.environ, DM_GAME=GAME, DM_GAMES_DIR=str(self.tmp / 'profiles'), J='1', DM_SPLIT_SELECTED='0')
-        for k in ('DM_SPLIT_RESUME', 'DM_SPLIT_TARGETED', 'DM_SPLIT_FILES'): env.pop(k, None)
-        if files: env['DM_SPLIT_FILES'] = str(files)
-        if targeted: env['DM_SPLIT_TARGETED'] = '1'
-        if resume: env['DM_SPLIT_RESUME'] = str(resume)
-        r = subprocess.run([sys.executable, REPO / 'prepare/shaders/shader_split.py', self.rom, self.main, out / 'pkg', *[out / t for t in TABLES]],
-                           capture_output=True, text=True, env=env)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return out, r.stdout
+        options = {}
+        if files: options['DM_SPLIT_FILES'] = str(files)
+        if targeted: options['DM_SPLIT_TARGETED'] = '1'
+        if resume: options['DM_SPLIT_RESUME'] = str(resume)
+        return out, self.run_split(out, self.rom, self.main, **options)
 
     def profile_from(self, out):   # the profile's tables: a full split's
         for t in TABLES: shutil.copyfile(out / t, self.prof / t)
@@ -118,7 +92,7 @@ class Targeted(unittest.TestCase):
 
     def test_patch_deletes_last_predecoded_library(self):
         from test_uepak_deleted import pak
-        from test_split_shared import archive, pixel, uepak
+        from split_packages import archive, pixel, uepak
         library = 'Content/Old.ushaderbytecode'
         pak(self.rom / 'Game.pak', {library: archive(pixel(7))})
         job = str(self.tmp / 'job')
@@ -139,11 +113,10 @@ class Targeted(unittest.TestCase):
         self.assertIn("targeted split: its tables are the profile's, byte for byte", said)
         self.same(full, t, counts=False)
 
-    def test_older_comment_lines_still_take_the_targeted_scan(self):   # Orbitals Deluxe Edition: its map's first line named the title ID; the split now writes the game's name
-        full, _ = self.split('full', False); self.profile_from(full)
+        # Older maps name a different title in a comment. Only a changed data row invalidates them.
         m = self.prof / 'shader_map.tsv'
         m.write_text(''.join('# an older split wrote this line\n' if ln.startswith('#') else ln for ln in m.read_text().splitlines(keepends=True)))
-        t, said = self.split('targeted', True)
+        t, said = self.split('comments', True)
         self.assertIn("targeted split: its tables are the profile's, byte for byte", said)
         self.same(full, t, counts=False)
         m.write_text(m.read_text().replace('\t0\t', '\t9\t', 1))   # a data line that differs still sends the dump to the full scan
@@ -176,22 +149,26 @@ class Targeted(unittest.TestCase):
         self.assertIn("its tables are the profile's, byte for byte", said)
         self.same(full, t)
 
-    def test_another_build_takes_the_full_scan(self):
-        full, _ = self.split('full', False); self.profile_from(full)
+    def test_fallback_for_missing_map_wrong_build_or_missing_file(self):
+        full, _ = self.split('full', False)
+        t, said = self.split('no_map', True)
+        self.assertIn('not taken, the profile has no shader_map.tsv', said)
+        self.same(full, t)
+
+        self.profile_from(full)
         self.game_tsv('00' * 16)
-        t, said = self.split('targeted', True)
+        t, said = self.split('wrong_build', True)
         self.assertIn(f"targeted split: not taken, main's build {BUILD.hex()} is not one the profile was made from", said)
         self.same(full, t)
 
-    def test_a_named_file_missing_takes_the_full_scan(self):
-        full, _ = self.split('full', False); self.profile_from(full)
+        self.game_tsv(BUILD.hex())
         (self.rom / 'Shader/a.bnsh').unlink()
         full2, _ = self.split('full2', False)
-        t, said = self.split('targeted', True)
+        t, said = self.split('missing', True)
         self.assertIn("names /Shader/a.bnsh#BNSH", said); self.assertIn('and the dump has no such file: every file is scanned', said)
         self.same(full2, t)
 
-    def test_a_build_without_optional_keys_takes_the_targeted_scan(self):   # shader_optional.tsv: Mario Kart World 1.8.0 as update 917504 lacks one shader of the map
+    def test_a_build_without_optional_keys_takes_the_targeted_scan(self):
         self.write('Shader/pack.sarc', sarc([(b'a0.bnsh', bnsh(vs(3), ps(3))), (b'b.bnsh', bnsh(vs(2), ps(2)))]))   # the extra shaders come first: later rows renumber
         full, _ = self.split('full', False); self.profile_from(full)
         gone = (self.key(vs(3)), self.key(ps(3)))
@@ -212,7 +189,7 @@ class Targeted(unittest.TestCase):
         self.assertIn('not taken', said)
         self.same(full2, t)
 
-    def test_the_zip_probe_opens_only_wanted_files(self):   # a large RomFS (Mario Kart World: 206,326 files) is not opened file by file before the targeted scan
+    def test_the_zip_probe_opens_only_wanted_files(self):
         files = [(str(self.tmp / 'missing' / f'f{i}'), f'f{i}') for i in range(3)] + [(str(self.rom / 'Shader/a.bnsh'), 'Shader/a.bnsh')]
         big, todo = scan_jobs.scan_jobs(files, {'Shader/a.bnsh'})   # the missing files would raise if they were opened
         self.assertEqual((big, [f[1] for f in todo]), ([], ['Shader/a.bnsh']))
@@ -326,14 +303,58 @@ class Targeted(unittest.TestCase):
         with contextlib.redirect_stdout(out): scan_jobs.archive_candidates(files[:999])   # a small RomFS: no lines
         self.assertEqual(out.getvalue(), '')
 
-    def test_no_map_takes_the_full_scan(self):
-        full, _ = self.split('full', False)
-        t, said = self.split('targeted', True)
-        self.assertIn('not taken, the profile has no shader_map.tsv', said)
-        self.same(full, t)
-
     @staticmethod
     def key(s): return shader_program.skey(*s)
 
 
-if __name__ == '__main__': unittest.main()
+class PathList(SplitCLI):
+    def dump(self, name, n):   # <tmp>/<name>/romfs with one BNSH of shader n, and <tmp>/<name>/exefs/main
+        d = self.tmp / name
+        (d / 'romfs' / 'Shader').mkdir(parents=True); (d / 'romfs' / 'Shader' / f's{n}.bnsh').write_bytes(bnsh(vs(n), ps(n)))
+        (d / 'exefs').mkdir(); (d / 'exefs' / 'main').write_bytes(b'NSO0' + bytes(0x3c) + BUILD + bytes(0x100 - 0x50))
+        return str(d / 'romfs'), str(d / 'exefs' / 'main')
+
+    def split(self, out, *lists):
+        out = self.tmp / out
+        self.run_split(out, *lists)
+        return [l.split('\t')[4] for l in (out / 'shader_map.tsv').read_text(encoding='utf-8').splitlines() if l.startswith(('vs_', 'ps_', 'cs_')) or '.bin\t' in l]
+
+    def test_path_list(self):
+        a, b = str(self.tmp / 'one, two'), str(self.tmp / 'three')
+        self.assertEqual(shader_split.path_list(f'{a},{b}'), [str(self.tmp / 'one'), ' two', b], 'neither is there: parted at every comma, as before')
+        os.mkdir(a)
+        self.assertEqual(shader_split.path_list(a), [a], 'a path that is there is one path, whatever it holds')
+        self.assertEqual(shader_split.path_list(a + shader_split.LIST_SEP + b), [a, b], 'the separator parts a list, and a comma is then a character of a path')
+        self.assertEqual(shader_split.path_list('x/romfs,y/romfs'), ['x/romfs', 'y/romfs'])
+
+    def test_one_dump_named_with_a_comma(self):   # what pack_android.py and the phone's split pass: one RomFS, one main
+        rom, main = self.dump(ODD, 1)
+        plain = self.split('plain', *self.dump('plain-dump', 1))
+        self.assertEqual(len(plain), 2)
+        self.assertEqual(self.split('odd', rom, main), plain, 'the same shaders from the same files under another name')
+
+    def test_split_reads_only_selected_compiler_outputs(self):
+        from prepare.tests.test_unity_text_glslc import glslc_output
+        rom, main = self.dump('dump', 1)
+        captures = Path(rom).parent / 'glslc_capture'
+        captures.mkdir()
+        wanted = captures / '12ab000000000000.glslc'
+        wanted.write_bytes(glslc_output())
+        sources = self.split('all', rom, main)
+        self.assertIn(f'/glslc_capture/{wanted.name}#GLSLC@0x0', sources)
+        (captures / '0000000000000000.glslc').touch()
+        self.assertEqual(self.split('selected', rom, main, '', str(wanted)), sources)
+
+    def test_two_versions_and_dlc_named_with_commas(self):
+        r0, m0 = self.dump(ODD, 1)
+        r1, m1 = self.dump('v65536, update', 2)
+        dlc = self.tmp / 'dlc, [0001]' / '1'; (dlc / 'Shader').mkdir(parents=True); (dlc / 'Shader' / 's3.bnsh').write_bytes(bnsh(vs(3), ps(3)))
+        sep = shader_split.LIST_SEP
+        src = self.split('both', r0 + sep + r1, m0 + sep + m1, str(dlc))   # one DLC root that is there: whole
+        self.assertEqual(len(src), 6)
+        self.assertTrue(any(s.startswith('/v65536, update/Shader/s2.bnsh') for s in src), src)
+        self.assertTrue(any(s.startswith('/aoc/1/Shader/s3.bnsh') for s in src), src)
+
+
+if __name__ == '__main__':
+    unittest.main()

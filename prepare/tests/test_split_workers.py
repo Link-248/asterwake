@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO), str(REPO / 'prepare/tests')]; import prepare  # noqa: F401 (its folders)
 with patch.dict(os.environ, DM_GAME='0400486024DEC000'):
     import prepare_split
-from test_split_targeted import bnsh, ps, vs
+from split_samples import bnsh, ps, vs
 import decomp, scan_cache, scan_errors, scan_files, scan_pool, split_config, split_decoder
 
 
@@ -44,20 +44,28 @@ class FileProgress(unittest.TestCase):
 
 @unittest.skipUnless(hasattr(prepare_split.concurrent.futures, 'InterpreterPoolExecutor'), 'needs interpreters (Python 3.14)')
 class Workers(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root, self.cache = Path(tmp.name) / 'romfs', Path(tmp.name) / 'cache'
+        cls.addClassCleanup(tmp.cleanup)
+        root = cls.rom = Path(tmp.name) / 'romfs'
         root.mkdir()
-        self.files = []
+        cls.samples = []
         for i in range(prepare_split.MIN_FILES + 5):
             data = bnsh(vs(i), ps(i))
             if i % 2: data = decomp.zstd_mod().compress(data)
             name = f'{i:03}.bnsh' + '.zs' * (i % 2)
             (root / name).write_bytes(data)
-            self.files.append((str(root / name), name))
+            cls.samples.append((str(root / name), name))
         (root / 'zz.bin').write_bytes(bytes(4 << 20))   # over DM_SPLIT_LARGE below: the main interpreter reads it
-        self.files.append((str(root / 'zz.bin'), 'zz.bin'))
+        cls.samples.append((str(root / 'zz.bin'), 'zz.bin'))
+
+    def setUp(self):
+        # The common RomFS stays read-only. Damaged inputs and caches belong to one scan.
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.cache = self.work / 'cache'
+        self.files = self.samples.copy()
+        root = self.rom
         env = patch.dict(os.environ, DM_GAME='0400486024DEC000', DM_SPLIT_LARGE=str(2 << 20))
         argv = patch.object(sys, 'argv', ['shader_split.py', str(root), 'main'])
         for p in (env, argv): p.start(); self.addCleanup(p.stop)
@@ -92,7 +100,7 @@ class Workers(unittest.TestCase):
     def test_large_files_go_to_as_many_workers_as_there_is_memory_for(self):
         data = Path(self.files[0][0]).read_bytes()
         for i in (3, 9, 20):
-            path = Path(self.files[i][0]).with_suffix('.big')
+            path = self.work / f'{i}.big'
             path.write_bytes(data + bytes((2 << 20) + i))
             self.files[i] = str(path), path.name
         self.files.pop()
@@ -160,8 +168,8 @@ class Workers(unittest.TestCase):
     def test_a_file_with_lz4_goes_to_the_main_interpreter(self):
         # lz4's C module does not load in a second interpreter, and the generic finder took that for a Python without it: the file's programs were lost
         import lz4.frame
-        from test_split_generic import junk, nvn2, record
-        path = Path(self.files[0][0]).parent / 'packed.dat'
+        from split_samples import junk, nvn2, record
+        path = self.work / 'packed.dat'
         path.write_bytes(junk(50) + lz4.frame.compress(record([nvn2('vs', 62), nvn2('ps', 63)])) + junk(50))
         files = self.files + [(str(path), path.name)]
         with patch.object(split_config, 'GENERIC', True):
@@ -172,28 +180,10 @@ class Workers(unittest.TestCase):
         self.assertNotIn('lz4', said)
         self.assertNotIn('the file workers stopped', said)
 
-    def test_a_large_file_is_not_copied_into_memory(self):
-        # Kirby Air Riders' 4 GB movie file, searched as one copy, had Android stop the preparation at every try
-        path = Path(self.files[0][0]).parent / 'movie.bin'
-        path.write_bytes(bytes(16 << 20) + bnsh(vs(900), ps(900)) + bytes(16 << 20))
-        broken = path.with_name('broken.bin')   # an exception's traceback holds searches of the mapping
-        broken.write_bytes(b'UnityFS\0' + bytes(4 << 20))
-        for generic in (False, True):
-            with self.subTest(generic=generic), patch.object(split_config, 'GENERIC', generic), patch.object(split_config, 'WORKER_FILE', 2 << 20):
-                split_config._pool_init(None, {}, {})
-                tracemalloc.start()
-                try: got = scan_files.scan_file((str(path), path.name)); peak = tracemalloc.get_traced_memory()[1]
-                finally: tracemalloc.stop()
-                self.assertEqual(len(got[1]), 2)
-                self.assertLess(peak, 8 << 20)
-                with contextlib.redirect_stdout(io.StringIO()): why = scan_files.scan_file((str(broken), broken.name))[3]
-                self.assertNotIn('BufferError', repr(why))
-                self.assertTrue(why)
-
     def test_large_packs_of_materials_are_not_held_twice(self):
-        # Metroid Prime 4 on the phone: its packs went to the workers, whose results came back in copies (4.7 GB), because the size was asked for after the pack's reader took the file
-        from test_split_generic import mtrl_pak, nvn2, rfrm, snvn_chunk
-        folder = Path(self.files[0][0]).parent
+        # The parent must keep only one copy of the programs shared by all six packs.
+        from split_samples import mtrl_pak, nvn2, rfrm, snvn_chunk
+        folder = self.work
         programs = [[nvn2('vs', 1000 + i, 0x40000), nvn2('ps', 2000 + i, 0x40000)] for i in range(16)]   # 8 MB of shaders
         res = b'RFRM' + bytes(16) + b'MTRL' + bytes(8) + decomp.zstd_mod().compress(rfrm(b'MTRL', [(b'NVN2', snvn_chunk(programs))]))
         files = list(self.files)
@@ -217,23 +207,27 @@ class Workers(unittest.TestCase):
         self.assertLess(peak, 40 << 20)   # six packs held file by file: 48 MB before anything is copied
 
     def test_unreadable_file_is_named_once(self):
-        bad = Path(self.files[1][0])
+        bad = self.work / self.files[1][1]
+        self.files[1] = str(bad), bad.name
         bad.write_bytes(decomp.zstd_mod().compress(b'BNSH' + bytes(64))[:-9])
         one, _, said_one = self.scan(1)
         many, _, said = self.scan(3)
         self.assertEqual(many, one)
         self.assertEqual([l for l in said.splitlines() if '[RED]' in l], [l for l in said_one.splitlines() if '[RED]' in l])
 
-    def test_workers_that_cannot_start_leave_the_scan_to_one(self):
+    def test_worker_failures_retry_in_the_parent(self):
         one, _, _ = self.scan(1)
-        with patch.object(prepare_split, 'WORKER_SETUP', 'raise ImportError("no such module here")'):
-            many, _, said = self.scan(3)
-        self.assertEqual(many, one)
-        self.assertIn('split: the file workers stopped', said)
+        for name, value in (('WORKER_SETUP', 'raise ImportError("no such module here")'),
+                            ('scan_in_worker', threading.Lock())):  # cannot pass a lock to another interpreter
+            with self.subTest(name=name), patch.object(prepare_split, name, value):
+                many, _, said = self.scan(3)
+                self.assertEqual(many, one)
+                self.assertIn('split: the file workers stopped', said)
+                self.assertLess(max(map(len, said.splitlines())), 400)
 
     def test_workers_start_as_on_the_phone(self):
         # There prepare_split.py is __main__ and runs split_android.py, which takes that name: the workers' function must be found by a name that stays
-        tmp = Path(self.files[0][0]).parents[1]
+        tmp = self.work
         (tmp / 'stand_in.py').write_text(
             'import sys, scan_pool, split_config\n'
             f'files = {self.files!r}\n'
@@ -245,19 +239,11 @@ class Workers(unittest.TestCase):
             'import runpy, sys\n'
             'real = runpy.run_path\n'
             f'runpy.run_path = lambda path, **k: real({str(tmp / "stand_in.py")!r}, **k)\n'
-            f'sys.argv = ["prepare_split.py", "3", "", "split_android.py", {str(tmp / "romfs")!r}, "main", {str(tmp)!r}]\n'
+            f'sys.argv = ["prepare_split.py", "3", "", "split_android.py", {str(self.rom)!r}, "main", {str(tmp)!r}]\n'
             f'real({prepare_split.__file__!r}, run_name="__main__")\n')
         ran = subprocess.run([sys.executable, '-B', tmp / 'phone.py'], capture_output=True, text=True)
         self.assertIn('SAME', ran.stdout, ran.stderr[-600:])
         self.assertNotIn('the file workers stopped', ran.stdout)
-
-    def test_work_a_worker_refuses_is_done_here(self):
-        one, _, _ = self.scan(1)
-        with patch.object(prepare_split, 'scan_in_worker', threading.Lock()):   # nothing another interpreter can be given
-            many, _, said = self.scan(3)
-        self.assertEqual(many, one)
-        self.assertIn('split: the file workers stopped', said)
-        self.assertLess(max(map(len, said.splitlines())), 400)
 
     def test_a_stop_drops_the_batches_not_begun(self):
         class Stop(Exception): pass
@@ -272,4 +258,38 @@ class Workers(unittest.TestCase):
             with scan_errors.Lost().part('entry'): split_decoder.oodle_ask(b'stream', 9)
 
 
-if __name__ == '__main__': unittest.main()
+def fake_scan(job):   # stands in for scan_file: a result that names its job, with a set (ResultUnpickler must build it)
+    return job[1], {job[1]: ('w', 'vs', b'c' * 1000, b'k')}, {('a', 'b')}, {}
+
+
+class Spill(unittest.TestCase):
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.jobs = [(f'/rom/f{i}', f'f{i}') for i in range(5)]
+
+    def roundtrip(self, spill):
+        with patch.object(scan_files, 'scan_file', side_effect=fake_scan), patch.object(split_config, 'SPILL', spill), \
+             patch.object(tempfile, 'tempdir', self.tmp):
+            v = scan_pool.scan_batch_spilled(self.jobs)
+            return v, scan_pool.unspill(v)
+
+    def test_result_transport_and_cleanup(self):
+        for threshold, kind in ((1 << 30, 'b'), (0, 'f')):
+            with self.subTest(kind=kind):
+                stored, result = self.roundtrip(threshold)
+                self.assertEqual(stored[0], kind)
+                self.assertEqual(result, [fake_scan(job) for job in self.jobs])
+                if kind == 'f':
+                    self.assertFalse(os.path.exists(stored[1]))
+                self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_pool_uses_the_file_path(self):   # real worker processes; DM_SPLIT_SPILL=0 makes every result go through a file
+        jobs = [(str(REPO / 'README.md'), 'README.md')]
+        with patch.dict(os.environ, {'DM_SPLIT_SPILL': '0', 'DM_GAME': '01007BB017812000'}), patch.object(split_config, 'SPILL', 0), contextlib.redirect_stdout(io.StringIO()):
+            with scan_pool.pool(1, None, {}, {}) as ex: want = scan_pool.pooled(ex, jobs, 1)
+            with scan_pool.pool(2, None, {}, {}) as ex: got = scan_pool.pooled(ex, jobs, 1)
+        self.assertEqual(got, want)
+
+
+if __name__ == '__main__':
+    unittest.main()

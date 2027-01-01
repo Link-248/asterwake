@@ -27,7 +27,7 @@ def fake_scan(job):   # stands in for scan_file: a result that names its job
 
 class Resume(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp()); self.addCleanup(lambda: __import__('shutil').rmtree(self.tmp))
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.d = str(self.tmp / 'scan')
         self.jobs = [(f'/rom/f{i}', f'f{i}') for i in range(100)]
 
@@ -159,6 +159,7 @@ class Resume(unittest.TestCase):
         names = {os.path.basename(p) for p in scan_cache.digest_sources()}
         for want in ('shader_split.py', 'romfs.py', 'unityfs.py', 'uepak.py', 'cpk.py', 'frostbite.py', 'smash_arc.py', 'profile_guess.py', 'game.py', 'nso.py', 'game.tsv'):
             self.assertIn(want, names)
+        for no in ('README.md', 'shader_map.tsv', 'shader_facts.tsv', 'c1_full.tsv', 'cb_extent.tsv'): self.assertNotIn(no, names)
         mod = self.tmp / 'romfs.py'; mod.write_text('A = 1\n')
         a = scan_cache.scan_digest(['x'], [], [str(mod)])
         mod.write_text('A = 2\n')
@@ -218,11 +219,6 @@ class Resume(unittest.TestCase):
         # a MemoryError (Android's allocator refusing) left the file out as unreadable and the scan went on short of shaders; it stops the split instead
         with mock.patch.object(scan_files, 'scan_file_in', side_effect=MemoryError), mock.patch.object(split_config, 'GENERIC', True), self.assertRaises(MemoryError):
             scan_files.scan_file(('/rom/a.pak', 'a.pak'))
-
-    def test_profile_tables_the_scan_does_not_read_are_not_hashed(self):
-        names = {os.path.basename(p) for p in scan_cache.digest_sources()}
-        self.assertIn('game.tsv', names)
-        for no in ('README.md', 'shader_map.tsv', 'shader_facts.tsv', 'c1_full.tsv', 'cb_extent.tsv'): self.assertNotIn(no, names)
 
     def test_unity_trees_load(self):   # what a Unity scan result holds goes through the allow-list
         import unityfs
