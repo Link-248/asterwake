@@ -314,7 +314,9 @@ int vka_tex_id_class(int id) {
     int r = 0;
     const treg_ent *e = direct_texture(id);
     if (id > 0 && e && e->t.serial) { vka_fmt f;
-        if (vka_fmt_of(e->has_v && e->v.set_format ? e->v.format : e->t.d.format, &f)) r = f.kind == 1 ? 1 : f.kind == 2 ? 2 : 0;
+        int nf = e->has_v && e->v.set_format ? e->v.format : e->t.d.format;
+        if ((e->has_v && e->v.set_target ? e->v.target : e->t.d.target) == NVN_TEXTURE_TARGET_BUFFER) nf = vka_tbuf_words(nf, 0);
+        if (vka_fmt_of(nf, &f)) r = f.kind == 1 ? 1 : f.kind == 2 ? 2 : 0;
     }
     pthread_mutex_unlock(&g_tmu);
     return r;

@@ -25,8 +25,9 @@ enum { ROW = TBUF_ROW, NVIEW = 4096, NIMG = 4096, NBUCKET = 4096, IDLE = 300 };
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 
-static int tb_of(int id, tb_t *t) {
+static int tb_of(int id, uint8_t dim, tb_t *t) {
     if (!vka_tex_id_buffer(id, &t->addr, &t->elems, &t->format) || !t->elems) return 0;
+    t->format = vka_tbuf_words(t->format, dim & DMSH_VK_DIM_SINT);
     if (!vka_fmt_of(t->format, &t->f)) return 0;   // (logged by vka_fmt_of)
     if (t->f.bw != 1 || t->f.bh != 1 || t->f.kind >= 3 || !t->f.bpb) { VRED_ONCE("buffer texture of NVN format %#x: not a plain colour format, not bound", t->format); return 0; }
     t->id = id; t->bytes = (uint64_t)t->elems * t->f.bpb;
@@ -70,10 +71,11 @@ static VkDeviceSize view_align(uint32_t bpb) {
     VkDeviceSize u = V.tb_align_u1 && texel < V.tb_align_u ? texel : V.tb_align_u, st = V.tb_align_s1 && texel < V.tb_align_s ? texel : V.tb_align_s;
     return u > st ? u : st;   // (powers of two: the larger is a multiple of the smaller)
 }
-VkBufferView vka_tbuf_view(int id, int writes) {
+VkBufferView vka_tbuf_view(int id, int writes, uint8_t dim) {
     int mode = tbuf_mode(); if (!mode || (writes && mode == 2)) return VK_NULL_HANDLE;
     tb_t t = {.id = id};
     if (!vka_tex_id_buffer(id, &t.addr, &t.elems, &t.format) || !t.elems) return VK_NULL_HANDLE;
+    t.format = vka_tbuf_words(t.format, dim & DMSH_VK_DIM_SINT);
     VkFormatFeatureFlags features = vka_texel_format(t.format, &t.f);
     VkFormatFeatureFlags need = writes ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;
     if (!(features & need)) {
@@ -243,7 +245,7 @@ static int g_force;   // (the replay thread: a refresh from a dispatch under DM_
 void vka_tbuf_refresh_force(int id, uint8_t dim, VkCommandBuffer cb) { g_force = 1; vka_tbuf_refresh(id, dim, cb); g_force = 0; }
 int vka_tbuf_pending(int id, uint8_t dim) {
     tb_t t; int is2d;
-    if (!vka_tex_id_is_buffer(id) || !tbuf_mode() || !tb_of(id, &t)) return 0;
+    if (!vka_tex_id_is_buffer(id) || !tbuf_mode() || !tb_of(id, dim, &t)) return 0;
     VkBuffer b; VkDeviceSize o; uint64_t at; vka_buffer_run(t.addr, t.bytes, &b, &o, &at);   // (deferred updates hold the pages' own addresses)
     if (vka_ub_overlaps(at, t.bytes)) return 1;  // make_images checks again after the deferred copies reach the command buffer
     if (!shape(dim, &is2d) || (is2d && vka_tbuf_direct(&t, NULL))) return 0;
@@ -255,7 +257,7 @@ int vka_tbuf_pending(int id, uint8_t dim) {
 }
 void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) {
     tb_t t; int is2d;
-    if (!cb || !tb_of(id, &t)) return;
+    if (!cb || !tb_of(id, dim, &t)) return;
     if (!shape(dim, &is2d)) { VRED_ONCE("buffer texture ID %d read as an image of shape %#x (not 1D or 2D): not bound", id, dim); return; }
     if (is2d && vka_tbuf_direct(&t, NULL)) return;
     pthread_mutex_lock(&g_mu);
@@ -307,7 +309,7 @@ void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) {
 VkImageView vka_tbuf_image_view_format(int id, uint8_t dim, VkFormat *fmt) {
     tb_t t; int is2d;
     if (fmt) *fmt = VK_FORMAT_UNDEFINED;
-    if (!shape(dim, &is2d) || !tb_of(id, &t)) return VK_NULL_HANDLE;
+    if (!shape(dim, &is2d) || !tb_of(id, dim, &t)) return VK_NULL_HANDLE;
     VkImageView v = is2d ? vka_tbuf_direct(&t, NULL) : VK_NULL_HANDLE;
     if (v) { if (fmt) *fmt = t.f.view; return v; }
     pthread_mutex_lock(&g_mu);
@@ -345,7 +347,7 @@ int vka_tbuf_pool_id(int k) {   // the k-th of them, 0 at the end; an ID registe
 static uint8_t pool_dim(const tb_t *t) { return 1 | (t->f.kind == 1 ? DMSH_VK_DIM_UINT : t->f.kind == 2 ? DMSH_VK_DIM_SINT : 0); }
 // The view for its slot, its content copied in cb; none when no shader read it lately (the slot goes back to the null view before the image goes, IDLE)
 VkImageView vka_tbuf_pool_view(int id, VkCommandBuffer cb, uint64_t prep, uint64_t last_read) {
-    tb_t t; int live = vka_tex_id_is_buffer(id) && tbuf_mode() && tb_of(id, &t);
+    tb_t t; int live = vka_tex_id_is_buffer(id) && tbuf_mode() && tb_of(id, 0, &t);
     VkImageView direct = live ? vka_tbuf_direct(&t, cb) : VK_NULL_HANDLE; if (direct) return direct;
     int i = 0; while (i < g_npool_id && g_pool_id[i].id != id) i++;
     if (i == g_npool_id) return VK_NULL_HANDLE;
@@ -378,7 +380,7 @@ void vka_tbuf_pool_refresh(VkCommandBuffer cb) {
     atomic_store_explicit(&g_pool_stale, 0, memory_order_relaxed);
     for (int k = 0; k < g_npool_id; k++) {
         int id = g_pool_id[k].id;
-        tb_t t; if (!tb_of(id, &t)) continue;
+        tb_t t; if (!tb_of(id, 0, &t)) continue;
         pthread_mutex_lock(&g_mu);
         const timg *x = img_find(&t, 1); int again = x && pool_bound(x) && x->dirty;
         pthread_mutex_unlock(&g_mu);

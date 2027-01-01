@@ -1116,7 +1116,7 @@ static inline __attribute__((always_inline)) int stage_write_descriptors(const v
             break; }
         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: {   // a buffer texture over guest memory (vka_tbuf.c)
             int storage = r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
-            VkBufferView bv = r[i].tid ? vka_tbuf_view(r[i].tid, storage) : VK_NULL_HANDLE;
+            VkBufferView bv = r[i].tid ? vka_tbuf_view(r[i].tid, storage, r[i].dim) : VK_NULL_HANDLE;
             if (r[i].tid && !bv && !vka_tex_id_is_buffer(r[i].tid)) VRED_ONCE("shader %016llx binding %u: texture ID %d in a buffer texture's slot is none, it reads as zeros", (unsigned long long)sh->key, r[i].binding, r[i].tid);
             if (!bv && !V.null_desc) { VRED_ONCE("an unbound texel buffer and no null descriptors: the draw is skipped"); g_skip_dev[VKS_FEATURE]++; return 0; }
             g_w.bv[k] = bv; w->pTexelBufferView = &g_w.bv[k];

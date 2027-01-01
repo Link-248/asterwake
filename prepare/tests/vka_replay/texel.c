@@ -44,14 +44,14 @@ int main(void) {
     vk.vkCreateBufferView = make_view;
     V.props.limits.maxTexelBufferElements = 65536;
     V.props.limits.minTexelBufferOffsetAlignment = 16;
-    assert(vka_tbuf_view(NVN_FORMAT_RGB32F, 0) == (VkBufferView)1);
+    assert(vka_tbuf_view(NVN_FORMAT_RGB32F, 0, 0) == (VkBufferView)1);
     assert(!stores && !reds);
-    assert(vka_tbuf_view(NVN_FORMAT_RGB32F, 1) == (VkBufferView)1);
+    assert(vka_tbuf_view(NVN_FORMAT_RGB32F, 1, 0) == (VkBufferView)1);
     assert(stores == 1 && created == 1 && queries == 1);
     tb_t t;
-    assert(!tb_of(NVN_FORMAT_RGB32F, &t) && reds == 1);
-    assert(tb_of(NVN_FORMAT_R32UI, &t));
-    assert(!vka_tbuf_view(NVN_FORMAT_R32UI, 1) && reds == 2 && stores == 1 && created == 1);
-    assert(!vka_tbuf_view(NVN_FORMAT_RGB32I, 0) && reds == 3 && created == 1);
-    assert(vka_tbuf_view(NVN_FORMAT_RGB32F, 0) == (VkBufferView)1 && created == 1);
+    assert(!tb_of(NVN_FORMAT_RGB32F, 0, &t) && reds == 1);
+    assert(tb_of(NVN_FORMAT_R32UI, 0, &t));
+    assert(!vka_tbuf_view(NVN_FORMAT_R32UI, 1, 0) && reds == 2 && stores == 1 && created == 1);
+    assert(!vka_tbuf_view(NVN_FORMAT_RGB32I, 0, 0) && reds == 3 && created == 1);
+    assert(vka_tbuf_view(NVN_FORMAT_RGB32F, 0, 0) == (VkBufferView)1 && created == 1);
 }

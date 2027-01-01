@@ -35,7 +35,7 @@ void draw_probe(draw_ctx *x, uint64_t tstats) {
                 uint64_t addr = 0; uint32_t elems = 0; int fmt = 0;
                 vka_tex_id_buffer(g_res[i].tid, &addr, &elems, &fmt);
                 uint32_t limit = V.props.limits.maxTexelBufferElements;
-                uint32_t visible = vka_tbuf_view(g_res[i].tid, 0) ? (elems < limit ? elems : limit) : 0;
+                uint32_t visible = vka_tbuf_view(g_res[i].tid, 0, g_res[i].dim) ? (elems < limit ? elems : limit) : 0;
                 VLOG("tex stats: fragment %016llx input binding %u texture ID %d: uniform texel buffer at %#llx format %#x, %u/%u elements visible",
                      (unsigned long long)tstats, g_res[i].binding, g_res[i].tid, (unsigned long long)addr, fmt, visible, elems);
             }

@@ -357,6 +357,9 @@ static void cases(void) {
     CHECK(has(1, 0, (vka_gkey){0}) && has(1, 0, (vka_gkey){.vp_swz = 1}));
     CHECK(has(1, 3, (vka_gkey){0}) && has(1, 3, (vka_gkey){.alpha_func = 5}) && has(1, 3, (vka_gkey){.alpha_func = 3, .a2c = 2}));
     plan(pair, 2, 7, 0);
+    // A form learned with signed words keeps its part and brings the one with all of them unsigned, which the draws ask for now (vka_tbuf_words)
+    reset(); add(1, 3, (vka_gkey){.samples = 1, .tex_u = {1}, .tex_s = {2}});
+    plan(pair, 1, 4, 4); CHECK(has(1, 0, (vka_gkey){.tex_u = {1}, .tex_s = {2}}) && has(1, 0, (vka_gkey){.tex_u = {3}}));
     // Move both the records and the jobs after some are queued. Keep the first 511 distinct swizzles and their plain one.
     reset();
     for (int i = 1; i <= 1024; i++) add(1, 3, (vka_gkey){.samples = 1, .vp_swz = i & 511});

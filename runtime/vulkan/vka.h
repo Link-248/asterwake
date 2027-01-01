@@ -670,7 +670,7 @@ int vka_tex_id_can_cube(int id);                    // 1 when texture ID id's im
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format);   // a buffer texture: its storage's guest address, elements and NVN format; 0 = not one
 int vka_tex_id_is_buffer(int id);                   // texture ID id was registered as a buffer texture (dense IDs are lock-free)
 extern VkImageView vka_pool_zero[3];              // the sampled 2D placeholders (float, signed, unsigned) for retired buffer textures
-VkBufferView vka_tbuf_view(int id, int storage);     // a texel buffer view over buffer texture id's guest memory; VK_NULL_HANDLE = none (logged)
+VkBufferView vka_tbuf_view(int id, int storage, uint8_t dim);   // a texel buffer view over buffer texture id's guest memory; VK_NULL_HANDLE = none (logged)
 uint64_t vka_ub_write_epoch(void);
 int vka_ub_overlaps(uint64_t addr, uint64_t size);   // an inline update to this range awaits the end of the render pass
 int vka_tbuf_pending(int id, uint8_t dim);           // first end the pass to flush a deferred write or refresh a sampled image copy
@@ -690,7 +690,7 @@ VkImageView vka_tex_id_view_bits(int id, VkCommandBuffer cb, VkImageLayout *layo
 int vka_tex_id_pending_rec(int id, uint8_t dim, int sampled);
 int vka_tex_ahead(const int *ids, int n);
 void vka_tex_ahead_end(void);
-int vka_tex_id_class(int id);                       // the numeric class of texture ID id's view format: 1 uint, 2 sint, 0 other
+int vka_tex_id_class(int id);                       // the numeric class texture ID id is viewed in: 1 uint (also a buffer texture's signed 32-bit words, vka_tbuf_words), 2 sint, 0 other
 int vka_tex_id_bits16(int id);                      // that format has 16-bit integers (R16, RG16, RGBA16 UINT / SINT)
 int vka_tex_id_class_rec(int id);                   // the same, memoized for the recording thread (by the ID's registration version)
 VkSampler vka_samp_id_rec(int id);

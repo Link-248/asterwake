@@ -85,7 +85,7 @@ static void gpu_done(void) { for (int i = 0; i < nafter; i++) after[i].fn(after[
 
 static void numeric(void) {
     tb_t tex;
-    assert(tb_of(7, &tex));
+    assert(tb_of(7, 0, &tex));
     frame = 9;
     int dims[] = {1, 1 | DMSH_VK_DIM_UINT, 1 | DMSH_VK_DIM_SINT};
     assert(vka_tbuf_pending(7, 1));
@@ -102,10 +102,11 @@ static void numeric(void) {
     assert(vka_tbuf_pending(7, 0));
     vka_tbuf_wrote(tex.addr + tex.bytes, 4); assert(!vka_tbuf_pending(7, 1));
     vka_tbuf_wrote(tex.addr + 4, 4); assert(vka_tbuf_pending(7, dims[1]));
-    format = NVN_FORMAT_R32I; assert(!vka_tbuf_image_view_format(7, dims[1], NULL));
+    format = NVN_FORMAT_R32I; assert(vka_tbuf_image_view_format(7, dims[1], NULL) == g_i[0].v);   // (signed words are read as unsigned ones, unless the shader names them)
+    assert(!vka_tbuf_image_view_format(7, dims[1] | DMSH_VK_DIM_SINT, NULL));
 }
 
-static timg *img_of(int id) { tb_t t; tb_of(id, &t); return img_find(&t, 1); }
+static timg *img_of(int id) { tb_t t; tb_of(id, 0, &t); return img_find(&t, 1); }
 static void read_tex(int id) {   // as a draw: the copy when one is pending, then the view
     if (vka_tbuf_pending(id, 1)) vka_tbuf_refresh(id, 1, (VkCommandBuffer)(uintptr_t)1);
     const timg *x = img_of(id); assert(x && vka_tbuf_image_view_format(id, 1, NULL) == (VkImageView)x->img);

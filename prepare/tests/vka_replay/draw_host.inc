@@ -13,7 +13,7 @@ void vka_part_split(void) { abort(); }
 uint64_t nvn_new_serial(void) { abort(); }
 VkImageView vka_tbuf_image_view(int id, uint8_t dim) { abort(); }
 VkImageView vka_tbuf_image_view_format(int id, uint8_t dim, VkFormat *fmt) { abort(); }
-VkBufferView vka_tbuf_view(int id, int storage) { abort(); }
+VkBufferView vka_tbuf_view(int id, int storage, uint8_t dim) { abort(); }
 int vka_tbuf_pool_stale(void) { abort(); }
 void vka_tbuf_pool_refresh(VkCommandBuffer cb) { abort(); }
 int vka_tbuf_pending(int id, uint8_t dim) { abort(); }

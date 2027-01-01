@@ -34,6 +34,7 @@ void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {
     switch (f->kind) {
     case PT_RECIPE:
         memcpy(k, f->recipe, offsetof(vka_gkey, att));   // vka_pw_rec_ok checked at least this much
+        if (f->buffers) for (int r = 0; r < 5; r++) { k->tex_u[r] |= k->tex_s[r]; k->tex_s[r] = 0; }
         if (V.vin_raw) k->vin_u = k->vin_s = k->vin_u & k->vin_s;
         if (V.tex_raw) for (int i = 0; i < 5; i++) if (sh[i]) {
             int r = vka_shader_tex_range(sh[i]);
@@ -144,6 +145,11 @@ static int pt_queue(ptplan *a, ptpair p, vka_shader *const sh[VKA_NSTAGE], const
     }
     return first;
 }
+// A recipe learned before signed words were read as unsigned ones (vka_tbuf_words): the draws ask for its unsigned form now
+static int pt_signed(const uint8_t *recipe) {
+    vka_gkey k; memcpy(&k, recipe, offsetof(vka_gkey, att));
+    return (k.tex_s[0] | k.tex_s[1] | k.tex_s[2] | k.tex_s[3] | k.tex_s[4]) != 0;
+}
 static int pt_forms(ptplan *a, ptpair p, const uint8_t *recipe) {
     vka_shader *sh[VKA_NSTAGE] = {0}; vka_layout lay;
     if (vka_pso_prep_skip(p.vs) || (p.fs && vka_pso_prep_skip(p.fs)) || !pt_pair(&p, sh, &lay)) return 1;
@@ -208,7 +214,7 @@ static int pt_forms(ptplan *a, ptpair p, const uint8_t *recipe) {
     }
     if (recipe) {
         ptform f = {.kind = PT_RECIPE, .recipe = recipe};
-        a->recipes++; REQUEST(stages, f);
+        a->recipes++; REQUEST(stages, f); if (pt_signed(recipe)) { f.buffers = 1; REQUEST(stages, f); }
     }
     #undef REQUEST
     ok = 1;

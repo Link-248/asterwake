@@ -4,6 +4,7 @@
 #include "vka_samptable.h"
 #include "vka.h"
 #include "vka_poolslot.h"
+#include "vka_tbuf_parts.h"
 #include "gpu/nvn_mtl.h"
 #include "gpu/nvn_pools.h"
 #include "gpu/nvn_sparse.h"
@@ -525,7 +526,7 @@ extern uint8_t *g_pfb_st;   // high two bits hold a buffer view's placeholder cl
 static inline int buffer_class_locked(int id, const treg_ent *e) {
     if (V.null_desc && V.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY) return 1;
     vka_fmt f;
-    int fmt = e->has_v && e->v.set_format ? e->v.format : e->t.d.format;
+    int fmt = vka_tbuf_words(e->has_v && e->v.set_format ? e->v.format : e->t.d.format, 0);   // (as vka_tbuf.c views it)
     int cls = vka_fmt_of(fmt, &f) ? (f.kind == 1 ? 2 : f.kind == 2) : 0;
     if (!vka_pool_zero[cls]) { VRED_ONCE("buffer texture ID %d: no zero image for its pool slot", id); return 0; }
     g_pfb_st[id] = (g_pfb_st[id] & 63) | (cls << 6);
