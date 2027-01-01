@@ -106,6 +106,7 @@ static int renderer_errors;
 #include "vulkan/vka_texover.c"
 #include "vulkan/vka_texpool.c"
 #include "vulkan/vka_texdraw.c"
+#include "vulkan/vka_texkeep.c"
 #include "vulkan/vka_texread.c"
 #include "vulkan/vka_texgrid.c"
 #pragma clang diagnostic pop
