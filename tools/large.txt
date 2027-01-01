@@ -207,7 +207,7 @@ runtime/vulkan/vka_draw.c 2552
 runtime/vulkan/vka_draw.c draw_body 884
 runtime/vulkan/vka_draw.c vin_bind 69
 runtime/vulkan/vka_draw.c vka_state_op 162
-runtime/vulkan/vka_drawbind.c 1801  # a few lines from the joined area branches
+runtime/vulkan/vka_drawbind.c 1802  # an unplaced pool is placed at the first draw that misses it
 runtime/vulkan/vka_drawbind.c __attribute__ 159
 runtime/vulkan/vka_drawbind.c geometry_gather 75
 runtime/vulkan/vka_drawmesh.c vka_memu_batch 134

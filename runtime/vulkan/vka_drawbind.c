@@ -462,6 +462,7 @@ static __attribute__((cold, noinline)) void ssbo_origin(const vka_shader *sh, in
          (unsigned long long)res->addr, (unsigned long long)sh->key, st, res->binding, res->elem, name, src ? src->reg : -1,
          src ? src->off : -1, !!(res->flags & DMSH_VK_BF_RW), V.null_desc ? "null" : "sink", pool);
 }
+__attribute__((weak)) void late_use(uint64_t a, uint64_t n) { (void)a; (void)n; }   // hle_nvnpool.c; the weak default is for the replay tools
 static __attribute__((cold, noinline)) void ssbo_unplaced(uint64_t addr, uint64_t size, int mapped) {
     static _Atomic int once;
     if (atomic_exchange(&once, 1)) return;
@@ -493,7 +494,7 @@ int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi, uint64_t
         VRED_ONCE("storage buffer at %#llx spans separate physical ranges: it is not bound", (unsigned long long)addr);
         return 0;
     }
-    if (!run) { ssbo_unplaced(addr, size, *physical != addr); return 0; }
+    if (!run) { late_use(addr, size); ssbo_unplaced(addr, size, *physical != addr); return 0; }   // (a pool left unplaced is there from the next draw on)
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }
 static vka_c2_src g_c2[VKA_NSTAGE];   // the handles g_dm[st][1].b was made from (kept across submissions: only the span is forgotten)

@@ -208,7 +208,7 @@ void shp_report(uint64_t presents) {
 // ---------- Pools only textures use ----------
 // An engine asks a large pool for its address when it makes it, whatever goes in. Placed for that, the whole pool is GPU memory Android cannot take back, though the host reads textures
 // with the CPU: 202 MiB from the first frames on for 86 MiB of textures in Ocarina of Time. With RAM saver Strong on 8 GB (vka_pool_late) the ask only notes it here, and the pool is placed
-// whole when a buffer is made in it or a command names it. An address that reaches the GPU in no other way than the game's own data is not seen
+// whole when a buffer is made in it or a command names it. One only the game's own data holds: at the first draw that misses it (ssbo_desc)
 enum { NLATE = 16 };
 static struct { _Atomic uint64_t lo, hi; int asked; } g_late[NLATE];   // (lo 0: free. Written under g_late_mu)
 static pthread_mutex_t g_late_mu = PTHREAD_MUTEX_INITIALIZER;
