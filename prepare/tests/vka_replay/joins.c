@@ -16,7 +16,7 @@ static int remaps, exports, fd_probes;
 #include "vka_memgeo.c"
 #define M (1ULL<<20)
 #define BUF(n) ((VkBuffer)(uintptr_t)(n))
-static int real_tail, queue_ready, idles, reject, errors, calls, exported, retired, reject_prot;
+static int real_tail, queue_ready, idles, reject, errors, calls, exported, retired;
 static uint64_t bytes;
 static size_t copied;
 static _Atomic int hold;
@@ -59,15 +59,7 @@ static VkResult export_buffer(size_t n, vka_fd_memory *ex) {
 
 uint64_t g_maps_lines, g_ram_avail;
 int give_async(void) { return 1; }
-int prot_runs(uintptr_t a, uintptr_t b, prun *pr, int n) {
-    pr[0] = (prun){a,b,PROT_READ|PROT_WRITE}; return !reject_prot;
-}
-void prot_warm(uintptr_t a, uintptr_t b) {}
-void nvn_dirty_hold(const void *p, size_t n) {}
-void nvn_dirty_unhold(void) {}
-void swap_begin(uintptr_t a, uintptr_t b) {}
-void swap_end_ok(int ok) {}
-void swap_end(void) {}
+#include "swap_host.h"
 void sw_hole_check(uintptr_t a, size_t n, int freed, const char *what) {}
 long sw_mprotect(uintptr_t a, size_t n, int prot) { return real_tail ? mprotect((void *)a, n, prot) : 0; }
 static VkResult create(VkDevice d, const VkBufferCreateInfo *i, const VkAllocationCallbacks *c, VkBuffer *b) { *b = BUF(i->size); return VK_SUCCESS; }

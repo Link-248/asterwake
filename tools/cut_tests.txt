@@ -23,5 +23,4 @@ app/tests/test_android_touch_hidden.py
 app/tests/test_android_update_install.py
 app/tests/test_console_defaults.py
 app/tests/test_shader_library.py
-runtime/tests/test_vka_fileback.py
 runtime/tests/test_vka_gmem_kept.py

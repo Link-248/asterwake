@@ -48,13 +48,7 @@ int dm_guest_as_contains(uintptr_t a) { uintptr_t b = (uintptr_t)g_as; return g_
 __attribute__((weak)) void dm_gfx_guest_region(void *base, size_t size, const char *name) { (void)base; (void)size; (void)name; }
 #if PLAT_ANDROID
 static int g_alias_trial;
-static int fresh_alias_enabled(size_t pg) {
-    const char *saver = getenv("DM_VK_RAM_SAVER"), *trial = getenv("DM_MEM_ALIAS_TRIAL");
-    if (pg != 4096 || !saver) return 0;
-    if (!trial) return !strcmp(saver, "2");
-    // Allow an isolated comparison on Normal without changing its default or Off.
-    return !strcmp(trial, "1") && (!strcmp(saver, "1") || !strcmp(saver, "2"));
-}
+#include "mem_alias.h"
 extern int dm_gfx_fresh_alias(uintptr_t lo, size_t n) __attribute__((weak));
 #endif
 __attribute__((weak)) void dm_host_shutdown(const char *why, int request_exit) { (void)why; (void)request_exit; _exit(0); }   // for programs without hle_lifecycle.c

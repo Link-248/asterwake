@@ -158,7 +158,7 @@ runtime/gpu/nvn_dirty.c nvn_dirty_add_range 61
 runtime/gpu/nvn_dirty.c nvn_dirty_protect 65
 runtime/guest/arm32_svc.c dispatch 213
 runtime/guest/crash.c on_crash 112
-runtime/guest/hle_svc.c 1287  # its size on 2026-12-30, when the limits became exact
+runtime/guest/hle_svc.c 1281  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_svc.c svc_dispatch 374  # its size on 2026-12-30, when the limits became exact
 runtime/guest/hle_thread.c 1955
 runtime/guest/hle_thread.c svc_thread_dump 91
