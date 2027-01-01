@@ -1,6 +1,5 @@
 #include "memory_host.h"
 int plat_maps_count(int *max);
-void plat_mem_name_guest(void *p, size_t n);
 #include "vka_mem_parts.h"
 
 static int pressed, saver, step = -1, calls, queries;

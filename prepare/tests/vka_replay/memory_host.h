@@ -12,3 +12,5 @@ typedef off_t off64_t;
 #define syscall(...) (abort(), -1L)
 #define mincore(p, n, v) mincore(p, n, (char *)(v))
 #endif
+enum { PLAT_MMAP = 1, PLAT_MUNMAP, PLAT_MPROTECT, PLAT_MREMAP };
+void plat_mem_name_guest(void *p, size_t n);
