@@ -45,7 +45,7 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Symptom:** Add game says the app does not include an AArch64 Switch title. A generated pack for the same title reaches the native error `invalid selected title ID`.
 - **Cause:** the launcher, on-device survey and native generic profile reader each admitted only `0400` program IDs.
 - **Fix:** all three admit `0100` and `0400`. Discovery checks the selected NPDM and NSO identities before registration. A generated Switch pack needs a complete prepared shader library for its build.
-- **Found on:** the synthetic Switch fixtures in `prepare/tests/test_android_discovery.py`, `GameListJvmTest` and `t_generic_profile.c`.
+- **Found on:** the synthetic Switch fixtures in `prepare/tests/test_android_discovery.py`, `GameListProbe` and `t_generic_profile.c`.
 
 ### Android rejects valid NCA sections listed out of disk order
 
@@ -117,7 +117,7 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Symptom:** The launcher cannot find a generated pack through `/sdcard` when the same file was prepared under `/storage/emulated/0`.
 - **Cause:** The registry hashed the literal path while the game list already treated shared storage aliases as equivalent.
 - **Fix:** Use the frontend's normalized path for registration and lookup. Read a previous literal record only when a normalized record is absent. Keep each title and volume separate.
-- **Found on:** [Pokémon Legends Z-A](../../titles/0100F43008C44000/README.md#found-on-this-game). Checked for both generations in `GameListJvmTest`.
+- **Found on:** [Pokémon Legends Z-A](../../titles/0100F43008C44000/README.md#found-on-this-game). Checked for both generations in `GameListProbe`.
 
 ### An automatically prepared NUP reports an unknown display version
 
@@ -179,7 +179,7 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 - **Symptom:** Fire Emblem Fortune's Weave stops at its first game frame, right after `[dm] [nvn] DLSS network …: the Vulkan stand-in draws it`, with `CRASH sig=11 addr=0 pc=main+0x13e5d8` (`lr` the same: the return of a virtual call that gave a null data pointer, `ldr w8, [x0]`), on every driver. The log's header says `version 0`, `game build ID: DB93B0125F485060` (update 131072's code) and `DM_ROMFS …/base/romfs`. Players whose `DM_ROMFS` is `updates/131072/romfs` get past that frame.
 - **Cause:** the pack was made on a PC from a folder whose `base/` held 131072's code (no `updates/`): `pack_android.py` packed version 0 with 131072's build IDs and `base/romfs`, the launcher found that build in `base/` (the same build under another version, as `DumpLayout` allows) and mounted `base/romfs`. The game's `Fs.bin.zst` (its own index of its files: per-file content and release, a zstd-compressed MessagePack map) names the release its RomFS is; 131072's says `ReleaseName` `"002"`, `ReleaseVersions` `[2, 0]`. The profile had only `romfs_marker Fs.bin.zst`, which every release has, so no check told 131072's data from another's. That #417's `base/romfs` holds another release is likely but not proven: no base RomFS here to read its `ReleaseName`, and the player sent none.
 - **Fix:** a `romfs_check` row may read a MessagePack key, `<path> key:<name> <expected>` (`RomfsCheck.key`, zstd-decoded first; `prepare/survey/game.py` accepts the form), and the profile has `romfs_check Fs.bin.zst key:ReleaseName 002`. Prepare (`DumpLayout.find`), the card and Play (`BuildCheck.build`) now refuse a RomFS that does not name release 002 before the game starts, and the message names the version of the build's own profile row (131072), not the folder the code was found in (`base/`, version 0).
-- **Check:** `GameListJvmTest` `romfsKeyChecks` (through `test_android_gamelist.py`): the key read through a zstd frame and from a plain file, release 000 and a missing file refused, and #417's shape (131072's code in `base/` with release 000's RomFS refused by Prepare and the card, with 002's passing). Checked by hand on the real 131072 `.nup` and on its `Fs.bin.zst` as a folder file: `002`.
+- **Check:** `GameListProbe` `romfsKeyChecks` (through `test_android_gamelist.py`): the key read through a zstd frame and from a plain file, release 000 and a missing file refused, and #417's shape (131072's code in `base/` with release 000's RomFS refused by Prepare and the card, with 002's passing). Checked by hand on the real 131072 `.nup` and on its `Fs.bin.zst` as a folder file: `002`.
 - **Found on:** [Fire Emblem Fortune's Weave](../../titles/04007EF01F8AE000/README.md#found-on-this-game) (#417, Galaxy Z Fold 8; open: the player's `Fs.bin.zst` or a run with this check).
 
 ### A dump tool's `.listing` files in the game's folders

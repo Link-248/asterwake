@@ -13,7 +13,7 @@ import java.util.function.Predicate;
  * One card per game on Home. Two list entries are the same game when their dump paths name the same file (canon: the shared storage's aliases, "//", a trailing
  * '/', symbolic links), or when they are of the same title and both their builds can be told (BuildCheck.gameKey): an updated copy of a game is that game, not another
  * one. An add goes through {@link #winner} and an older list is collapsed by {@link #collapse}; both keep the entry that is ready to play, else the newest version,
- * else the one played last, else the one added last; no file is touched. No Android classes: the JVM test (GameListJvmTest) runs it.
+ * else the one played last, else the one added last; no file is touched. No Android classes: the JVM test (GameListProbe) runs it.
  */
 public final class GameList {
     private GameList() {}

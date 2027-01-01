@@ -7,6 +7,7 @@ import java.util.Map;
 public class Context {
     public ContentResolver resolver = new ContentResolver();
     public ContentResolver getContentResolver() { return resolver; }
+    public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
     private static final Map<File,SharedPreferences> files = new HashMap<>();
     public final android.os.PowerManager power = new android.os.PowerManager();
     public final android.app.ActivityManager processes = new android.app.ActivityManager();
@@ -16,6 +17,7 @@ public class Context {
     public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) { return null; }
     public void unregisterReceiver(BroadcastReceiver receiver) {}
     public File getExternalFilesDir(String type) { return new File("external"); }
+    public File getCacheDir() { return new File("cache").getAbsoluteFile(); }
     public File getNoBackupFilesDir() { return getFilesDir(); }
     public Object getSystemService(String name) { if ("activity".equals(name)) return processes; throw new AssertionError(name); }
     public String getPackageName() { return "test"; }

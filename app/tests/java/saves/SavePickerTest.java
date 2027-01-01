@@ -34,6 +34,14 @@ public class SavePickerTest {
         return next;
     }
 
+    public static List<SaveStore.Backup> backups(Screen screen, Game card) { return copies(screen, card); }
+
+    public static void checkRestore(Screen a, Game card, boolean allowed) {
+        a.error = null;
+        importPick(a, card);
+        assert (a.error == null) == allowed : a.error;
+    }
+
     static void stale(int op) {
         for (String key : List.of("user", "save", "game", "pack", "title", "owner", "cancel", "lost", "missing", "wrong", "empty")) {
             Screen a = pick(op);

@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.util.*;
 
 public class ProfileTest {
+    public static final List<String> GENERAL = Profile.GENERAL;
+
     static void check(boolean ok, String message) { assert ok : message; }
 
     public static void main(String[] args) throws Exception {

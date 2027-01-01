@@ -18,7 +18,7 @@ import java.util.Map;
  * Where a dump keeps each version's code and RomFS. Dumps come in three layouts: the base alone (base/, or a .nup's base package: a game whose version is its
  * base, such as Mario Kart World 1.8.0), an update alone that carries the whole ExeFS and RomFS (updates/&lt;v&gt;/, or a .nup with only update/&lt;v&gt;: a
  * "merged" dump), or both. A version is one that has an exefs/main of its own (the base is version 0); its ExeFS and its RomFS are its own when it has them, else
- * the base's (an update overrides the base, part by part). No Android classes: GameListJvmTest runs it on the Mac.
+ * the base's (an update overrides the base, part by part). No Android classes: GameListProbe runs it on the Mac.
  */
 public final class DumpLayout {
     private DumpLayout() {}

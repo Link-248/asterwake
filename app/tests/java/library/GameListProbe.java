@@ -1,9 +1,10 @@
-package dev.nxnative.android;
+package dev.nxnative.android.library;
 
+import dev.nxnative.android.BuildConfig;
+import dev.nxnative.android.formats.*;
+import dev.nxnative.android.home.PartText;
 import dev.nxnative.android.settings.Profile;
-import dev.nxnative.android.library.PackCheck;
-import dev.nxnative.android.library.PrepareQueue;
-import dev.nxnative.android.library.Pack;
+import static dev.nxnative.android.settings.ProfileTest.GENERAL;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -16,8 +17,7 @@ import java.util.Map;
 /**
  * Home's list on the JVM (no Android): one card per game (GameList: the same file by any spelling or link, the same title and build, collapsing an older list's
  * duplicates) and the build check of a pack against a dump (BuildCheck: a folder and the .nup made from it, the build IDs that differ, a missing update, a build
- * the app does not support). Compiled with BuildCheck, GameList, Frontend, Nup, Zstd, Pack, Profile, ShaderLibs and a stub BuildConfig by
- * app/tests/test_android_gamelist.py, which also gives the stub's profile row of the fixture's title (FIX_TID, version 65536, main and sdk of seeds 2 and 3).
+ * the app does not support). Run by app/tests/test_android_gamelist.py.
  * <ul>
  * <li>{@code <repo> <scratch folder> <python>}: makes two dump folders and .nup files of them (nup_pack.py --raw), then every case; prints "ok &lt;n&gt;" and exits 0,
  *     or the first failure and exits 1</li>
@@ -25,7 +25,7 @@ import java.util.Map;
  *     (read only); prints "real ok" when the check passes, else its detail and exits 1</li>
  * </ul>
  */
-public final class GameListJvmTest {
+public final class GameListProbe {
     private static int n;
 
     static void check(boolean ok, String what) {
@@ -35,12 +35,12 @@ public final class GameListJvmTest {
 
     static final String FIX_TID = "0100000000AB0000";
 
-    static void write(File f, byte[] b) throws IOException {
+    public static void write(File f, byte[] b) throws IOException {
         f.getParentFile().mkdirs();
         Files.write(f.toPath(), b);
     }
 
-    static void write(File f, String s) throws IOException { write(f, s.getBytes(StandardCharsets.UTF_8)); }
+    public static void write(File f, String s) throws IOException { write(f, s.getBytes(StandardCharsets.UTF_8)); }
 
     /** An NSO-like file: NSO0 and a build ID at 0x40 (byte i = seed * 31 + i), then a body */
     static byte[] nso(int seed, int size) {
@@ -51,7 +51,7 @@ public final class GameListJvmTest {
         return b;
     }
 
-    static String id(int seed) {
+    public static String id(int seed) {
         StringBuilder s = new StringBuilder();
         for (int i = 0; i < 16; i++) s.append(String.format("%02x", (seed * 31 + i) & 0xff));
         return s.toString();
@@ -84,7 +84,7 @@ public final class GameListJvmTest {
     static final String FIX2 = "0100000000AC0000";   // a game whose one supported build is its base, "1.8.0" (main seed 11), as Mario Kart World
 
     /** One version's files of a dump: exefs (main of this seed, sdk seed 3, main.npdm of tid) when main >= 0, a RomFS file when romfs */
-    static void version(File dir, String tid, int main, boolean romfs) throws IOException {
+    public static void version(File dir, String tid, int main, boolean romfs) throws IOException {
         if (main >= 0) {
             write(new File(dir, "exefs/main"), nso(main, 4096 + main));
             write(new File(dir, "exefs/sdk"), nso(3, 4096));
@@ -389,7 +389,7 @@ public final class GameListJvmTest {
     }
 
     /** A pack folder (pack.tsv with these build rows, empty patched.bin files) */
-    static Pack pack(File dir, String tid, String version, String... builds) throws IOException {
+    public static Pack pack(File dir, String tid, String version, String... builds) throws IOException {
         StringBuilder t = new StringBuilder("format\t1\ntitle_id\t" + tid + "\nname\tFixture\nversion\t" + version + "\ntarget\tandroid\n");
         List<String> mods = new ArrayList<>();
         for (String b : builds) { t.append("build\t").append(b).append('\n'); mods.add(b.substring(0, b.indexOf('='))); }
@@ -436,7 +436,23 @@ public final class GameListJvmTest {
         }
     }
 
+    static void profiles() {
+        BuildConfig.NX_PROFILES = FIX_TID + "\tFixture\t0\tunknown\t65536 main=" + id(2) + " sdk=" + id(3)
+                + "\n040074A01BF12000\tDonkey Kong Bananza\t0\tunknown\t458752 main=e25c90c1c136638885659fd55bf8a03b sdk=18265daea2105b31f25346adfbbd09b5\t\t\t\t\t\tSystem/RegionLangMask.txt|4|main"
+                + "\n" + FIX2 + "\tFixture Two\t0\tunknown\t0 @1.8.0 main=" + id(11) + " sdk=" + id(3)
+                + "\n" + FIX3 + "\tFixture Three\t0\tunknown\t65536 main=" + id(2) + " sdk=" + id(3) + "\t\t\t\t\t\tSystem/RegionLangMask.txt|4|main"
+                + "\n0400000000CA0001\tFixture Edition\t0\tunknown\t0"
+                + "\n0100000000AF0000\tTwo builds\t0\tunknown\t0 main=" + id(2) + " sdk=" + id(3) + ";65536 main=" + id(2) + " sdk=" + id(4)
+                + "\n" + FIX4 + "\tFixture Four\t0\tunknown\t131072 main=" + id(2) + " sdk=" + id(3) + "\t\t\t\t\t\tFs.bin.zst|key:ReleaseName|002";
+        for (String id : GENERAL) BuildConfig.NX_PROFILES += "\n" + id + "\tGeneral\t0\tunknown\t0";
+    }
+
     public static void main(String[] a) throws Exception {
+        profiles();
+        if (a[0].equals("general")) {
+            check(!GENERAL.isEmpty() && List.of(a).containsAll(GENERAL), "missing general game");
+            return;
+        }
         if (a.length > 0 && a[0].equals("registered")) {
             Profile.registry = new File(a[1]);
             String key = Profile.dumpKey(new File(a[2]), a[3]);
@@ -549,10 +565,10 @@ public final class GameListJvmTest {
         check(marker.delete(), "the choice is in its file");
         f = DumpLayout.find(mixed);
         check(f.error == null && f.version == 917504 && f.build == 917504 && f.profile.generated && f.buildIds.get("main").startsWith(id(12)), "a new game's newest version is taken, not the older one the profile lists: " + f.error);
-        check(Profile.GENERAL.stream().allMatch(Profile::canGenerate), "every game of the list is a title the generic host takes: " + Profile.GENERAL);
+        check(GENERAL.stream().allMatch(Profile::canGenerate), "every game of the list is a title the generic host takes: " + GENERAL);
         // the choice at the start of a process: a Switch 2 Edition's program always, a game registered without a profile before the app had one, no other
         String p1 = "0400000000CA0001";
-        String oot = Profile.GENERAL.get(0);
+        String oot = GENERAL.get(0);
         Profile.owned = id -> id.equals(p1) || id.equals(oot);
         Profile.chooseHosts();
         check(Profile.curated(p1) != null, "an Edition's pack made on a computer keeps its host");
@@ -560,7 +576,7 @@ public final class GameListJvmTest {
         Profile.owned = id -> false;
         write(new File(Profile.registry, FIX3 + "/title"), "Fixture Three");
         Profile.chooseHosts();
-        for (String g : Profile.GENERAL) check(Profile.curated(g) == null, g + " starts without its profile");
+        for (String g : GENERAL) check(Profile.curated(g) == null, g + " starts without its profile");
         // on Home with nothing registered: the pack its own host made was removed, or the list came from another phone
         for (String g : List.of(oot, "0100000000990000")) check(Profile.missing(g, null) == null && Profile.of(g).generated && Profile.shownName(g, "Its name").equals("Its name"), g + " can be prepared again");
         Profile.owned = id -> id.equals(oot);
@@ -748,7 +764,7 @@ public final class GameListJvmTest {
         check(Pack.libraryProblem(pack.dir, tid) == null && Pack.profileFor(pack.dir, tid).openGl, "one that draws with OpenGL gets Mesa");
         write(stamp, "game\t" + tid + "\ninputs\t123456abcdef\ncount\t3\n");
         Process fresh = new ProcessBuilder(new File(System.getProperty("java.home"), "bin/java").getPath(), "-cp", System.getProperty("java.class.path"),
-                GameListJvmTest.class.getName(), "registered", Profile.registry.getPath(), nup.getPath(), tid).inheritIO().start();
+                GameListProbe.class.getName(), "registered", Profile.registry.getPath(), nup.getPath(), tid).inheritIO().start();
         check(fresh.waitFor() == 0, "fresh process lookup");
         damaged(pack.dir, nup, tid, initial.profile.buildKey, stamp);
         pendingUpdate(repo, run, python, tid);

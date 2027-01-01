@@ -1,4 +1,3 @@
-app/tests/test_android_gamelist.py
 app/tests/test_android_gametask.py
 app/tests/test_android_home_actions.py
 app/tests/test_android_launch_log.py

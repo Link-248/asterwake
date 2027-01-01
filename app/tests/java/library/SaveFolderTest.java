@@ -11,6 +11,13 @@ public class SaveFolderTest {
     static boolean asked;
     static final Game current = new Game("040074A01BF12000", "Game", "game", "pack");
 
+    public static void copy(Screen a, Game card, File to) throws Exception {
+        SaveFolder.pick(a, card, Folders.save(a, card), to, () -> {});
+        AlertDialog.last.accept();
+        a.complete();
+        assert a.error == null : a.error;
+    }
+
     static void savePicked(Screen a, File to) throws Exception {
         AlertDialog.last = null;
         String key = "save_" + current.titleId;
