@@ -18,7 +18,21 @@ static int may_point(uint32_t op, uint32_t j) {
     return op == OpAccessChain || op == OpInBoundsAccessChain || op == OpLoad || op == OpCopyObject ? j == 3 : op == OpStore || op == OpCopyMemory ? j <= 2 :
            op == OpCall ? j >= 4 : op == OpExtInst || op == OpSelect ? j >= 5 : op == OpPhi && j >= 3;
 }
-// With least, inspect only: the smallest primitive every read fits, none where an index is computed or an array's length unknown. A draw is rewritten in both cases: its game picked the primitive
+// A translated register is a variable. Its largest stored constant that names a vertex, UINT32_MAX when anything else is stored: a predicated move the game never takes
+// leaves a constant no primitive has. Just a prediction, as a draw names its own primitive
+static uint32_t stored_index(const uint32_t *w, size_t nw, uint32_t id, const uint32_t *cv, const uint8_t *literal, uint8_t mark) {
+    uint32_t bound = w[3], var = 0, top = UINT32_MAX; int known = 0;
+    for (int pass = 0; pass < 3; pass++) for (size_t i = 5; i + 3 < nw && w[i] >> 16; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff; const uint32_t *x = w + i;
+        if (!pass && op == OpLoad && x[2] == id) var = x[3];
+        if (pass == 1 && op == OpVariable && x[2] == var) known = x[0] >> 16 == 4;
+        if (pass != 2 || op != OpStore || x[1] != var) continue;
+        if (!known || x[2] >= bound || !(literal[x[2]] & mark)) return UINT32_MAX;
+        if (cv[x[2]] < 6 && (top == UINT32_MAX || cv[x[2]] > top)) top = cv[x[2]];
+    }
+    return top;
+}
+// With least, inspect only: the smallest primitive every read fits, none where an index is computed (stored_index) or an array's length unknown. A draw is rewritten in both cases: its game picked the primitive
 static uint32_t *gs_input(int *least, const uint32_t *w, size_t nw, uint32_t n, size_t *out_nw, char *err, size_t errn) {
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
     enum { OpExecutionMode = 16, OpTypeArray = 28, OpConst = 43, OpConstNull = 46, IsArray = 1, IsInput = 2, IsOther = 4, IsVar = 8, Literal = 16, Unknown = 32 };
@@ -48,11 +62,10 @@ static uint32_t *gs_input(int *least, const uint32_t *w, size_t nw, uint32_t n, 
         // Any other use of the array pointer (copy, call, whole load) or a nonliteral first index
         // could select any vertex. Later indices address members within that vertex.
         if (body) for (uint32_t j = 1; j < len; j++) if (may_point(op, j) && x[j] < bound && (f[x[j]] & IsVar)) {
-            if ((op != OpAccessChain && op != OpInBoundsAccessChain) || len < 5 || x[4] >= bound || !(f[x[4]] & Literal)) {
-                if (least) FAIL("unknown geometry input index");
-                continue;
-            }
-            uint32_t v = cv[x[4]];
+            int chain = (op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 5 && x[4] < bound, literal = chain && f[x[4]] & Literal;
+            if (!literal && !least) continue;
+            uint32_t v = literal ? cv[x[4]] : chain ? stored_index(w, nw, x[4], cv, f, Literal) : UINT32_MAX;
+            if (v == UINT32_MAX && !literal) FAIL("unknown geometry input index");
             if (v >= (least ? 6 : n)) FAIL("it reads vertex %u of a primitive of %u", v, n);
             if (minimum <= v) minimum = v + 1;
         }

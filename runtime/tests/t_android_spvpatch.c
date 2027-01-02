@@ -444,6 +444,20 @@ int main(void) {
                 free(g);
             }
         }
+        // A translated index is a variable: 0, and 1, 0x80000000 or a computed value from a predicated move.
+        static const uint32_t moved[] = {1, 0x80000000u, 0}; static const int stored[] = {2, 1, 0};
+        for (int j = 0; j < 3; j++) {
+            const uint32_t head[] = {4u << 16 | 32, 32, 7, 14, 4u << 16 | 43, 14, 33, moved[j]}, var[] = {4u << 16 | 59, 32, 34, 7};
+            const uint32_t move[] = {5u << 16 | 128, 14, 36, 15, 15, 3u << 16 | 62, 34, 15, 3u << 16 | 62, 34, j == 2 ? 36 : 33, 4u << 16 | 61, 14, 35, 34};
+            size_t body = fn, at = fn; while ((GS_FIRST[body] & 65535) != 248) body += GS_FIRST[body] >> 16;
+            body += 2; memcpy(w, GS_FIRST, fn * 4); w[3] = 37;
+            #define APPEND(a, n) do { memcpy(w + at, a, (n) * 4); at += n; } while (0)
+            APPEND(head, 8); APPEND(GS_FIRST + fn, body - fn); APPEND(var, 4); APPEND(GS_FIRST + body, use - body); APPEND(move, 15);
+            uint32_t index = at + 4; APPEND(GS_FIRST + use, gn - use); w[index] = 35;
+            #undef APPEND
+            CHECK(!val || validate(w, at, "stored index"), "valid stored index %d", j);
+            CHECK(vka_spv_gs_min(w, at) == stored[j], "smallest primitive of stored index %d", j);
+        }
         for (size_t i = 0; i < gn; i++) CHECK(!vka_spv_gs_min(GS_FIRST, i), "truncated at %zu", i);
         static const int nv[] = {1, 2, 4, 6};
         for (int i = 0; i < 4; i++) {
