@@ -539,11 +539,12 @@ public final class DumpLayout {
         String own = Nup.versionSelector(v);
         if (v == 0) return own;
         try {
-            nup = Nup.holder(nup, own);   // an update that is an NSP of its own (beside the game's)
-            Nup n = Nup.open(nup);
-            Nup.Pkg p = n.find(own), b = n.base();
+            Nup n = Nup.open(Nup.holder(nup, own));   // an update can be a file of its own beside the game's, which then has the base
+            Nup.Pkg p = n.find(own);
             if (p != null && (romfs ? hasRomfs(n, p) : p.exefsDir != Nup.NONE)) return own;
-            if (p != null && b != null && (romfs ? hasRomfs(n, b) : b.exefsDir != Nup.NONE)) return "base";   // only for a version the .nup has
+            n = Nup.open(Nup.holder(nup, "base"));
+            Nup.Pkg b = n.base();
+            if (p != null && b != null && (romfs ? hasRomfs(n, b) : b.exefsDir != Nup.NONE)) return "base";   // only for a version the game has
         } catch (IOException e) {
             // the version's own: reading it reports the error
         }

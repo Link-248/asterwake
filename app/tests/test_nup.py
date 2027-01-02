@@ -417,14 +417,17 @@ def one_version(root, sub, tid, data='own', left_out=None):
 
 
 def data_fixtures(root):
-    """Files whose record leaves out the data folder"""
+    """Files whose record leaves out the data folder, an update without data beside the base's file"""
     for name, sub, tid, left_out in [('edition', 'base', EDITION, 'program/1'), ('game', 'base', SWITCH, 'program/0'), ('update', f'updates/{VER}', SWITCH, 'program/0'), ('root', 'base', SWITCH, '')]:
         one_version(root / name, sub, tid, left_out=left_out)
+    one_version(root / 'beside', 'base', SWITCH, 'base')
+    one_version(root / 'only-update', f'updates/{VER}', SWITCH, None)
+    shutil.copy(root / 'only-update/Game.nup', root / 'beside/Update.nup')
     return root
 
 
 class DataLeftOut(unittest.TestCase):
-    """Good files that were refused for missing data: the three readers find the RomFS beside the ExeFS the record names"""
+    """Good files that were refused for missing data: the three readers find the RomFS beside the ExeFS the record names, and an update without data of its own uses the base's"""
     def setUp(self): self.root = data_fixtures(Path(self.enterContext(tempfile.TemporaryDirectory())).resolve())
 
     def test_tools(self):
@@ -433,6 +436,11 @@ class DataLeftOut(unittest.TestCase):
                 f = self.root / name / 'Game.nup'; n = nup.open_nup(f)
                 self.assertEqual(n.read(n.node(f'{selector}/romfs/which')), b'own')
                 gamedump.scan(f)
+        game = self.root / 'beside/Game.nup'
+        _, vers, _ = gamedump.scan(game)
+        self.assertEqual([str(gamedump.version_part(game, vers, VER, part)) for part in ('exefs', 'romfs')],
+                         [f'{self.root}/beside/Update.nup:update/{VER}/exefs', f'{game}:base/romfs'])
+        with self.assertRaisesRegex(gamedump.Error, 'no RomFS'): gamedump.scan(self.root / 'only-update/Game.nup')
 
     @unittest.skipUnless(shutil.which('cc') or shutil.which('clang'), 'no C compiler')
     def test_host(self):

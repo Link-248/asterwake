@@ -157,7 +157,7 @@ works (`/proc/self/fd/<n>` reopened by path is not reliable on every provider). 
   works. `Pack.romfsProgramPaths` resolves the indexed mounts of every program against the current NUP.
   `DM_AOC_DIR/<index>.nup` links each add-on to the archive holding it.
 - `DumpLayout` accepts a base, a complete update or both. A version can use the base's ExeFS or RomFS when
-  the update lacks it. `DumpCheck` checks the selected version's code, module build IDs and RomFS markers.
+  the update lacks it, also when the update is a file of its own beside the game's. `DumpCheck` checks the selected version's code, module build IDs and RomFS markers.
   For program n, `PackService` passes `--program n` to the packer and splits shaders using the edition's
   `exefs/main` and the original game's latest RomFS.
 - Readiness: a "Game files" row per game (a `.nup` must open and pass its TOC hash).

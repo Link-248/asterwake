@@ -22,7 +22,7 @@ import java.util.Random;
  * <li>{@code <repo> <scratch folder> [<python with zstandard>]}: makes a small dump folder in the scratch folder, packs it raw (python3 -I nup_pack.py --raw)
  *     and, given that python, with zstd too, then every case; prints "ok <n>" and exits 0, or the first failure and exits 1</li>
  * <li>{@code editions <scratch folder>}: checks the two-base fixtures supplied by test_nup.py</li>
- * <li>{@code data <scratch folder>}: checks test_nup.py's data_fixtures: data the record leaves out</li>
+ * <li>{@code data <scratch folder>}: checks test_nup.py's data_fixtures: data the record leaves out, an update without data beside its base</li>
  * <li>{@code real <file.nup> <dump folder>}: reads a real .nup made from that dump folder (read only): its packages, each exefs file of each package whole
  *     (checked against the folder's file and its SHA-256) and the first files of each RomFS</li>
  * </ul>
@@ -316,7 +316,7 @@ public final class NupJvmTest {
         check(!Pack.isDump(new File(t, "missing.nup")), "a .nup that is not there");
     }
 
-    // ---- Data the record leaves out ----
+    // ---- Data the record leaves out, and data in the base's own file ----
 
     static void data(File t) throws IOException {
         Profile.registry = new File(t, "profiles");
@@ -330,6 +330,13 @@ public final class NupJvmTest {
                 Nup.Pkg p = nup.newest();
                 check(p.found && new String(nup.read(nup.lookup(p, "romfs/which"), -1), StandardCharsets.UTF_8).equals("own"), name + ": its own data");
             }
+            File game = new File(t, "beside/Game.nup"), update = new File(t, "beside/Update.nup");
+            DumpLayout.Found found = DumpLayout.find(game);
+            check(found.error == null && found.version == 458752, "a base with its update in a file of its own: " + found.error);
+            check(DumpLayout.path(game, 458752, "romfs").equals(game + ":base/romfs") && DumpLayout.path(game, 458752, "exefs/main").equals(update + ":update/458752/exefs/main"), "the update's code, the base's data");
+            Pack p = Pack.read(packDir(t, "pack-beside", update.getName() + ":update/458752/romfs", null));
+            check(p.romfsPath(game).equals(game + ":base/romfs"), "Play mounts the base's data: " + p.romfsPath(game));
+            check(!Nup.open(game).base().found, "a record that names its data is taken as it is");
         } finally { Profile.registry = null; }
     }
 

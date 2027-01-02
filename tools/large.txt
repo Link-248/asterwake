@@ -27,7 +27,7 @@ app/src/main/java/dev/nxnative/android/home/GroupsHome.java buildInfo 63
 app/src/main/java/dev/nxnative/android/home/HomeDock.java dock 63
 app/src/main/java/dev/nxnative/android/home/SettingsPage.java buildSettingsInto 251
 app/src/main/java/dev/nxnative/android/home/StartGame.java launch 115
-app/src/main/java/dev/nxnative/android/library/DumpLayout.java 909
+app/src/main/java/dev/nxnative/android/library/DumpLayout.java 910  # an update's file beside the game's uses the base's data
 app/src/main/java/dev/nxnative/android/library/DumpLayout.java DumpLayout 94
 app/src/main/java/dev/nxnative/android/library/DumpLayout.java find 141
 app/src/main/java/dev/nxnative/android/library/GameCopy.java start 122
