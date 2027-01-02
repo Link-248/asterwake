@@ -735,6 +735,7 @@ typedef struct vka_shader {
     uint8_t srgb_opaque;                // a compute shader: 1 its module decodes sRGB into opaque texels, 2 it does not, 0 not read yet (vka_shader_srgb_opaque)
     uint16_t pixel_cuts;                // a pixel shader: vka_spv_pixel_cuts of its module + 1, 0 not read yet (vka_shader_pixel_cuts)
     _Atomic uint8_t int_known, first_group;   // integer masks read, first workgroup sets up the rest (1 yes, 2 no, 0 unread)
+    uint16_t part_whole;                // a pixel shader, parts pass only: vka_spv_whole_outputs of its module + 1, 0 not read yet
     uint8_t part_centroid, int_optional;      // centroid mark at import (1 yes, 2 no), optional pixel binding plus one (0 none)
     uint64_t int_all, int_buf, int_unmixed;   // vka_shader_int_uses
     uint8_t fcomp[8];                   // a pixel shader: the components of each colour output its module can write (vka_spv_fout_comps), for the write mask; all 0xf when not read
@@ -873,6 +874,7 @@ uint64_t vka_shader_writes(const vka_shader *s);   // the images a shader writes
 // one bound to a view of ints is still made at its draw). With V.tex_raw only images it writes, the only ones that can need one. 0 when there are none. Read once; any thread
 int vka_shader_int_uses(vka_shader *s, uint64_t *all, uint64_t *buf);
 int vka_shader_vin_uses(vka_shader *s, uint32_t *u, uint32_t *i);   // the vertex inputs a library module uses as integers only
+int vka_shader_whole_form(vka_shader *s, int v);   // whether a draw can need the pinned pixel shader's library module v (MOD_UINT, MOD_UINT_MIXED)
 int vka_shader_part_twins(vka_shader *s);   // the pinned pixel module's selectable centroid and late forms (VKPT_*)
 // Whether the preparation's passes make those second versions for this game. A game prepared before they existed gets them only once it is played again, not with every game after an app update:
 // TYPED_ASK, TYPED_PASS (a pass begins: yes for a game nothing was made for yet), TYPED_PLAY (a start: from the next pass on; 0 = not until now)

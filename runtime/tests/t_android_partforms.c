@@ -11,7 +11,7 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "forms line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 enum { VKA_NSTAGE = 8, TYPED_ASK, VK_POLYGON_MODE_FILL = 0, PT_STARTS = 32 };
 typedef struct { uint64_t id; } vka_layout;
-typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed; dmsh_vk_entry *e; int lib, twins, int_optional; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
+typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed; dmsh_vk_entry *e; int lib, twins, colour, int_optional; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
 static struct { int dev, cache_ctl, ssbo_units, memu, clip_ctl, vin_raw, vin_dyn, tex_raw, sample_shading, dual_src, raw_pages, paired_fs, twin_fs;
                 struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t framebufferColorSampleCounts, framebufferDepthSampleCounts; } limits; } props; } V;
 enum { FIRST = 100, MANY = 720, OVER = 4097 };
@@ -45,6 +45,7 @@ static vka_layout part_layout_of(vka_shader *const *sh, const vka_layout *lay, i
 static int held;
 static void vka_shader_pin(vka_shader **sh, int n) { CHECK(sh[0] && n == (sh[2] || sh[4] ? 5 : 2) && !held); held = n; }
 static void vka_shader_unpin(vka_shader **sh, int n) { CHECK(sh[0] && held && n == held); held = 0; }
+static int vka_shader_whole_form(vka_shader *s, int v) { CHECK(held); return !s->colour && !(v == DMSH_VK_MOD_UINT && s->e->uint_mask); }
 static int vka_shader_part_twins(vka_shader *s) { CHECK(held); return s->twins; }
 static int vka_shader_vin_uses(vka_shader *v, uint32_t *u, uint32_t *s) { vin_reads++; *u = v->u; *s = v->s; return (*u | *s) != 0; }
 static int vka_shader_int_uses(vka_shader *s, uint64_t *all, uint64_t *buf) { *all = s->tex; *buf = s->buf; s->int_unmixed = s->tex & ~s->joined; return *all != 0; }
@@ -447,6 +448,7 @@ static void cases(void) {
         plan(pair, 2, n, n);
         for (int i = 1; i <= 3; i++) CHECK(has(1, 3, (vka_gkey){.fs_variant = i}) == ((mask >> (i - 1) & 1) && (i < 3 || dual) && (i > 1 || !(mask & 2))));
     }
+    reset(); shs[3].lib = 7; shs[3].colour = 1; plan(pair, 2, 2, 2); CHECK(!has(1, 3, (vka_gkey){.fs_variant = 1}) && !has(1, 3, (vka_gkey){.fs_variant = 2}));   // an ordinary colour
     reset(); equal_modules = 1; shs[3].lib = 15;
     a = plan(pair, 2, 3, 3); CHECK(a.links == 2 && g_pt_n == 5);   // two stored names for base and two for the same output module
     for (int i = 0; i < 4; i++) CHECK(has(1, 3, (vka_gkey){.fs_variant = i}));

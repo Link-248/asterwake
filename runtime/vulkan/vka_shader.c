@@ -848,6 +848,7 @@ static VkShaderModule spv_module_(VkDevice dev, const vka_shlib *L, const dmsh_v
         if (u) { snprintf(err, errn, "a binding the build could not place (%u, descriptor type %u)", u->binding, u->desc); *why = err; free(w); return VK_NULL_HANDLE; }
     }
     if (inspect && vka_importing && e->stage == DMSH_VK_STAGE_FS && !VKA_ENV("DM_VK_CENTROID", 0)) inspect->part_centroid = part_centroid(w, nb);
+    if (inspect && vka_importing && e->stage == DMSH_VK_STAGE_FS) inspect->part_whole = (uint16_t)(vka_spv_whole_outputs(w, nb / 4) + 1);
     if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp, &inspect->varyings)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw_rules.h)
     if (vin) {
         vka_spv_vin_arrays(w, nb / 4, &vin->vin_mask, &vin->vin_types, &inspect->varyings);
@@ -1300,6 +1301,14 @@ int vka_shader_vin_uses(vka_shader *s, uint32_t *u, uint32_t *i) {
 }
 // Look for a candidate before making modules. The selector knows whether the pool read actually gained early tests,
 // whether a centroid was stripped and whether the driver accepted the twins. No pipeline is made here.
+int vka_shader_whole_form(vka_shader *s, int v) {
+    if (v == DMSH_VK_MOD_UINT && s->e->uint_mask) return 0;   // draws take the mixed form (draw_variant)
+    if (!s->part_whole) {   // made before import (two threads at once read the same answer)
+        size_t nb = 0; char err[256] = ""; uint32_t *w = base_words(s, &nb, err, sizeof err);
+        s->part_whole = (uint16_t)((w ? vka_spv_whole_outputs(w, nb / 4) : 0xff) + 1); free(w);
+    }
+    return ((s->part_whole - 1) & (v == DMSH_VK_MOD_UINT_MIXED ? s->e->uint_mask : s->e->fout_mask)) != 0;   // not when every output is an ordinary colour
+}
 int vka_shader_part_twins(vka_shader *s) {
     int pool = 0;
     if (vka_tex_pfb_flags() & VKA_PFB_EARLY) for (unsigned i = 0; i < s->e->bind_count; i++) if (s->b[i].kind == DMSH_VK_KIND_TEX_POOL) pool = 1;

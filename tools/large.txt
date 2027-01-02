@@ -187,7 +187,7 @@ runtime/services/hle_sf.c sf_send_locked 65
 runtime/shell/main.c host_preload 75
 runtime/shell/probe.c 819
 runtime/shell/probe.c watch_fault 69
-runtime/vulkan/vka.h 1108  # levels the GPU copied in keep their content
+runtime/vulkan/vka.h 1110  # which whole-number forms of a pixel shader the preparation needs
 runtime/vulkan/vka_bind.c __attribute__ 77
 runtime/vulkan/vka_compute_lanes.c compute_lanes 69
 runtime/vulkan/vka_compute_lanes.c lc_plan 73
@@ -257,7 +257,7 @@ runtime/vulkan/vka_psolib.c 882
 runtime/vulkan/vka_psolib.c lib_make 69
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
-runtime/vulkan/vka_shader.c 2704  # the reason an item is left out is noted where it arises; the list itself is vka_leftout.h
+runtime/vulkan/vka_shader.c 2713  # which whole-number forms of a pixel shader the preparation needs
 runtime/vulkan/vka_shader.c lib_load 66
 runtime/vulkan/vka_shader.c vka_prog_shaders 90
 runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66

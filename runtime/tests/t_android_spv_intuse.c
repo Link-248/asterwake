@@ -1,4 +1,4 @@
-// Which float textures a module treats as whole numbers (vka_spv_int_uses), from GLSL through glslangValidator (skipped without it), and every cut of each module
+// Which float textures a module treats as whole numbers (vka_spv_int_uses) and which outputs can hold them (vka_spv_whole_outputs), from GLSL through glslangValidator (skipped without it), and every cut of each module
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,6 +41,16 @@ static const struct { use_case test; uint64_t optional; int optimize; } F[] = {
     {{"two uncertain bindings", TERMS "u[0] = b0 == 0u || floatBitsToUint(texelFetch(q, ivec2(0), 0).x) != 1u ? a << 2 : 0u;", 49, 0, 49}, 0, 0},
     {{"equality through a reused variable", "float x = texelFetch(r, ivec2(0), 0).x; uint y = floatBitsToUint(texelFetch(t, ivec2(0), 0).x); u[0] = floatBitsToUint(x) != 2u ? y << 1 : 0u; if (u[1] != 0u) x = f[1]; if (u[1] != 0u) f[2] = x + 1.0;", 1, 0, 1}, 16, 0},
 };
+// Outputs 0 and 1 of a pixel shader, written component by component as the translator does
+static const struct { const char *name, *body; uint32_t whole; } O[] = {
+    {"a lit colour beside an identifier", "vec4 c = texelFetch(t, ivec2(0), 0); o.x = c.x * f[0]; o.y = c.y * f[0]; o.z = c.z * f[0]; o.w = 1.0; n.x = uintBitsToFloat(u[1] >> 3); n.y = 0.0; n.z = 0.0; n.w = 0.0;", 0xfe},
+    {"a colour through a branch and a variable", "vec3 c = texelFetch(t, ivec2(0), 0).xyz; if (u[1] != 0u) c = c * 2.0; uint r = floatBitsToUint(c.y); o.x = c.x; o.y = uintBitsToFloat(r); o.z = c.z;", 0xfe},
+    {"copies of a texture", "vec4 c = texelFetch(t, ivec2(0), 0); o.x = c.x; o.y = c.y; o.z = c.z; o.w = c.w;", 0xff},
+    {"two floats packed into words", "o.x = uintBitsToFloat(packHalf2x16(vec2(f[0] * 2.0))); o.y = f[1] * 3.0; o.z = f[2] * 3.0; o.w = f[3] * 3.0;", 0xff},
+    {"one integer component", "o.x = f[0] * 2.0; o.y = f[1] * 2.0; o.z = f[2] * 2.0; o.w = uintBitsToFloat(u[1] & 7u);", 0xff},
+    {"a component chosen while drawing", "o.x = f[0] * 2.0; o.y = f[1] * 2.0; o.z = f[2] * 2.0; o[u[1] & 3u] = 1.0 + f[3];", 0xff},
+    {"a depth and a mask", "o.x = f[0] * 2.0; o.y = f[1] * 2.0; o.z = 0.0; o.w = 0.0;", 0xff},
+};
 int main(void) {
     if (system("glslangValidator --version >/dev/null 2>&1")) { puts("no glslangValidator: skipped"); return 0; }
     int fails = 0; char dir[] = "/tmp/intuseXXXXXX", src[64], out[64], cmd[256]; if (!mkdtemp(dir)) return 1;
@@ -62,6 +72,16 @@ int main(void) {
         srand(1); for (int k = 0; k < 3000; k++) { uint32_t *c = malloc(nw * 4); memcpy(c, w, nw * 4); for (int j = 0; j < 3; j++) c[5 + (size_t)rand() % (nw - 5)] ^= 1u << rand() % 32; vka_spv_int_uses(c, nw, 0, &a, &b); free(c); }   // damaged words
         free(w);
     }
+    for (size_t i = 0; i < sizeof O / sizeof *O; i++) {
+        FILE *f = fopen(src, "w"); fprintf(f, HEAD "layout(location=0) out vec4 o; layout(location=1) out vec4 n; void main() { %s }\n", O[i].body); fclose(f);
+        snprintf(cmd, sizeof cmd, "glslangValidator -V --target-env vulkan1.1 -S frag -o %s %s >/dev/null", out, src);
+        if (system(cmd)) { printf("FAIL %s: does not compile\n", O[i].name); fails++; continue; }
+        f = fopen(out, "rb"); fseek(f, 0, SEEK_END); size_t nw = (size_t)ftell(f) / 4; rewind(f); uint32_t *w = malloc(nw * 4); if (fread(w, 4, nw, f) != nw) return 1; fclose(f);
+        uint32_t m = vka_spv_whole_outputs(w, nw); if (m != O[i].whole) { printf("FAIL %s: outputs %#x\n", O[i].name, m); fails++; }
+        for (size_t cut = 0; cut < nw; cut++) { uint32_t *c = malloc(cut * 4 + 1); memcpy(c, w, cut * 4); vka_spv_whole_outputs(c, cut); free(c); }
+        srand(1); for (int k = 0; k < 3000; k++) { uint32_t *c = malloc(nw * 4); memcpy(c, w, nw * 4); for (int j = 0; j < 3; j++) c[5 + (size_t)rand() % (nw - 5)] ^= 1u << rand() % 32; vka_spv_whole_outputs(c, nw); free(c); }
+        free(w);
+    }
     remove(src); remove(out); remove(dir);
-    printf("spv_intuse: %zu cases, %d failed\n", n, fails); return fails != 0;
+    printf("spv_intuse: %zu cases, %d failed\n", n + sizeof O / sizeof *O, fails); return fails != 0;
 }
