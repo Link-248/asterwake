@@ -682,8 +682,10 @@ static void unnamed_geometry(void) {
     vka_gkey plain = {.gl_depth = 1, .samples = 1, .topo = 3};
     draw(plain); draw_program(6, 0, plain);
     CHECK(!prepare(0) && !builds && !reads && g_pt_n == 8 && pt_forms_done(0) == done);
-    // The search also runs without ordinary pairs, and retains the smaller input primitives.
+    // No search where a part depends on its whole program. With free parts it keeps the smaller input primitives.
     vka_free_parts = 0; shs[6].gs_min = 1;
+    CHECK(pt_geo_begin() && !discovery.interfaces);
+    vka_free_parts = 1;
     CHECK(!prepare(5) && builds == 2 && g_pt_n == 10 && !memcmp(old, g_pt, sizeof old));
     f = fopen("stage-programs.tsv", "w"); CHECK(f && fputs("1\t6\t0\t0\t3\t1\n", f) >= 0 && !fclose(f));
     CHECK(pt_geo_begin() && !discovery.interfaces);   // named programs take precedence
