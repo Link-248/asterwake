@@ -15,6 +15,7 @@ uint64_t vka_fence_use(void) { return 1; }
 void vka_after(uint64_t f, void (*fn)(void *), void *data) { abort(); }
 void vka_tex_gw_opaque(uint64_t dst, uint64_t size) { assert(dst == 0x10000 && size == 192); stores++; }
 void vka_mem_describe(uint64_t a, char *out, size_t n) { abort(); }
+int vka_tex_id_components(int id, VkFormat vk, VkComponentMapping *m) { *m = (VkComponentMapping){0}; return 1; }
 int vka_tex_id_buffer(int id, uint64_t *a, uint32_t *n, int *fmt) {
     *a = 0x10000; *n = 16; *fmt = id;
     return 1;

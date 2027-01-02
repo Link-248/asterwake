@@ -576,6 +576,7 @@ static inline uint32_t feedback_levels(const vka_img *im, uint32_t l0, uint32_t 
     return nl;
 }
 VkImageAspectFlags view_aspect(const treg_ent *e, const vka_img *im);
+VkComponentMapping vka_tex_components(const treg_ent *e, VkFormat vk);
 VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, VkFormat ovr, VkFormat *actual);
 int storage_able(const vka_img *im, VkFormat need);
 // The present thread publishes a slot only after it stops reading img and

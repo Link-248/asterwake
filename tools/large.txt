@@ -293,9 +293,8 @@ runtime/vulkan/vka_texmem.c 1256  # what a game needs counts its textures in sto
 runtime/vulkan/vka_texmem.c img_drain_blocks 180
 runtime/vulkan/vka_texmem.c img_limit_update 172
 runtime/vulkan/vka_texmem.c vka_tex_prune_locked 198
-runtime/vulkan/vka_texpool.c 1294  # lists read in place at any address
+runtime/vulkan/vka_texpool.c 1280  # lists read in place at any address
 runtime/vulkan/vka_texpool.c slot_late_locked 62
-runtime/vulkan/vka_texpool.c view_of 64
 runtime/vulkan/vka_texpool.c write_tex 75  # lists read in place at any address
 runtime/vulkan/vka_texsparse.c upload_sparse_parts 104
 runtime/vulkan/vka_texup.c 1037  # levels the GPU copied in keep their content

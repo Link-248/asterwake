@@ -414,8 +414,6 @@ VkSampler vka_samp_default(void) {
     return s;
 }
 
-static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSwizzle)(n + 1) : VK_COMPONENT_SWIZZLE_IDENTITY; }   // NVN ZERO ONE R G B A = Vulkan's minus 1
-
 VkImageAspectFlags view_aspect(const treg_ent *e, const vka_img *im) {   // what texture e's view reads: colour, depth, or stencil under DEPTH_STENCIL_MODE_STENCIL
     return im->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : (im->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) && (e->t.stencil || (e->has_v && e->v.set_dsmode && e->v.dsmode)) ? VK_IMAGE_ASPECT_STENCIL_BIT :
            im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_STENCIL_BIT;
@@ -432,21 +430,9 @@ VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int storage, Vk
     if (a0 >= im->layers) return VK_NULL_HANDLE;
     if (na > im->layers - a0) na = im->layers - a0;
     int tgt = v && v->set_target ? v->target : e->t.d.target;
-    VkComponentMapping m = {0};
     if (vt_want < 0 && e->img) storage = 1;   // a RegisterImage slot is a storage descriptor too
     if (storage) nl = 1;
-    else if (v && v->set_swizzle) m = (VkComponentMapping){swz1(v->swz[0]), swz1(v->swz[1]), swz1(v->swz[2]), swz1(v->swz[3])};
-    else if (e->t.set_swz) m = (VkComponentMapping){swz1(e->t.swz & 7), swz1(e->t.swz >> 3 & 7), swz1(e->t.swz >> 6 & 7), swz1(e->t.swz >> 9 & 7)};
-    // A format without alpha reads 1 there; Vulkan's image has the unused bits. (The enum's identity stands for the component's own channel.)
-    int vf_ = v && v->set_format ? v->format : e->t.d.format;
-    if (!storage && (vf_ == NVN_FORMAT_RGBX8_SRGB || vf_ == NVN_FORMAT_RGB5 || vf_ == NVN_FORMAT_BGR5 || (vf_ >= NVN_FORMAT_RGBX8 && vf_ <= NVN_FORMAT_RGBX32I) || vf_ == NVN_FORMAT_BGRX8 || vf_ == NVN_FORMAT_BGRX8_SRGB)) {
-        VkComponentSwizzle *c[4] = {&m.r, &m.g, &m.b, &m.a};
-        for (int i = 0; i < 4; i++) if (*c[i] == VK_COMPONENT_SWIZZLE_A || (i == 3 && *c[i] == VK_COMPONENT_SWIZZLE_IDENTITY)) *c[i] = VK_COMPONENT_SWIZZLE_ONE;
-    }
-    if (!storage && f.vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16 && (vf_ == NVN_FORMAT_RGB5 || vf_ == NVN_FORMAT_RGB5A1)) {   // (fmt_ent_of: the format with red low is missing)
-        VkComponentSwizzle *c[4] = {&m.r, &m.g, &m.b, &m.a};
-        for (int i = 0; i < 4; i++) { VkComponentSwizzle s = *c[i] == VK_COMPONENT_SWIZZLE_IDENTITY ? (VkComponentSwizzle)(VK_COMPONENT_SWIZZLE_R + i) : *c[i]; *c[i] = s == VK_COMPONENT_SWIZZLE_R ? VK_COMPONENT_SWIZZLE_B : s == VK_COMPONENT_SWIZZLE_B ? VK_COMPONENT_SWIZZLE_R : s; }
-    }
+    VkComponentMapping m = storage ? (VkComponentMapping){0} : vka_tex_components(e, f.vk);
     VkImageViewType vt = vt_want >= 0 ? (VkImageViewType)vt_want : view_type(tgt, na);
     // An array can have one cube. Expand a plain cube at layer 0 + 1 only when it unambiguously names that first cube.
     if (V.cube_views && !storage && !e->img && (im->cflags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) {

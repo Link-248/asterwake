@@ -14,7 +14,7 @@
 #include "vka_spvpatch.h"
 
 typedef struct { VkDeviceMemory mem; VkDeviceSize off, room; uint64_t physical, serial; } place_t;   // serial: the segment's, never used again
-typedef struct { int id, format, refused, whole; uint32_t elems, start, segments; uint64_t addr, bytes, pages; place_t at; VkImage img; VkImageView v; } direct_t;
+typedef struct { int id, format, refused, whole, lost /* no place when its slot was written */; uint32_t elems, start, segments; uint64_t addr, bytes, pages; VkComponentMapping order; place_t at; VkImage img; VkImageView v; } direct_t;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static direct_t **g_by_id, **g_all; static int g_n, g_cap;   // (g_mu held) one entry an ID, kept for its next registration
 
@@ -79,7 +79,7 @@ static int make(direct_t *e, const tb_t *t) {
     // Turnip asks for the memory of four whole rows, room its attachments need: a list near the end of its pool has less behind it, and a texel read takes none of it
     uint64_t need = turnip() ? before + t->bytes : mr.size; VkDeviceSize at = e->at.off - before;
     int fits = V.guest_type < 32 && mr.memoryTypeBits >> V.guest_type & 1 && !(at % mr.alignment) && !l.offset && (h == 1 || l.rowPitch == (VkDeviceSize)TBUF_ROW * t->f.bpb) && need <= e->at.room + before;
-    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = e->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = t->f.view, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = e->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = t->f.view, .components = t->order, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
     if (fits && !vk.vkBindImageMemory(V.dev, e->img, e->at.mem, at) && !vk.vkCreateImageView(V.dev, &vi, NULL, &e->v)) return 1;
     static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)
         VLOGQ(tex, "buffer texture ID %d (%u elements of format %#x, %#llx in its memory, %#llx bytes behind it): not read in place (alignment %#llx, size %#llx, row %#llx, types %#x): copied",
@@ -99,11 +99,14 @@ VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) {
     uint32_t segments = atomic_load(&vka_seg_gen); uint64_t pages = nvn_sparse_gen();   // (before the lookups: a change meanwhile is seen at the next one)
     pthread_mutex_lock(&g_mu);
     direct_t *e = cb ? entry(t->id) : g_by_id ? g_by_id[t->id] : NULL; VkImageView v = VK_NULL_HANDLE; place_t p;
-    int same = e && e->addr == t->addr && e->elems == t->elems && e->format == t->format;
+    int same = e && e->addr == t->addr && e->elems == t->elems && e->format == t->format && vka_tbuf_order_same(&e->order, &t->order);
     if (same && e->v && stands(e, segments, pages)) v = e->v;
     else if (e && cb) { drop(e); if (!same) e->addr = 0; }   // (the ID names another list now, or this one moved: it may have no place, and a copy must not be read with the old start)
-    if (!v && e && cb && placed(t->addr, t->bytes, &p) && !(same && e->refused && p.serial == e->at.serial && p.physical == e->at.physical)) {
-        e->addr = t->addr; e->bytes = t->bytes; e->elems = t->elems; e->format = t->format; e->segments = segments; e->pages = pages; e->at = p;
+    const int there = !v && e && cb && placed(t->addr, t->bytes, &p);
+    if (!v && e && cb && !there) { e->addr = t->addr; e->bytes = t->bytes; e->elems = 0; }   // (elems: this is no image's, nor a refusal's)
+    if (!v && e && cb) e->lost = !there;
+    if (there && !(same && e->refused && p.serial == e->at.serial && p.physical == e->at.physical)) {
+        e->addr = t->addr; e->bytes = t->bytes; e->elems = t->elems; e->format = t->format; e->order = t->order; e->segments = segments; e->pages = pages; e->at = p;
         e->refused = !make(e, t);
         if (!e->refused) {
             to_general(cb, e->img); v = e->v;
@@ -114,8 +117,8 @@ VkImageView vka_tbuf_direct(const tb_t *t, VkCommandBuffer cb) {
     pthread_mutex_unlock(&g_mu);
     return v;
 }
-uint32_t vka_tbuf_list_word(int id) {   // for ID id's slot as it is now: the list's length << 6 | its start, in texels
-    pthread_mutex_lock(&g_mu); const direct_t *e = g_by_id ? g_by_id[id] : NULL; uint32_t r = e && e->v ? e->elems << 6 | e->start : VKA_NO_LIST; pthread_mutex_unlock(&g_mu);
+uint32_t vka_tbuf_list_word(int id) {   // for ID id's slot as it is now: the list's length << 6 | its start, in texels. One too long for the word is whole (make), so its image's own bounds do
+    pthread_mutex_lock(&g_mu); const direct_t *e = g_by_id ? g_by_id[id] : NULL; uint32_t r = e && e->v && e->elems < VKA_NO_LIST >> 6 ? e->elems << 6 | e->start : VKA_NO_LIST; pthread_mutex_unlock(&g_mu);
     return r;
 }
 // ID id's slot names an image over guest memory
@@ -124,14 +127,19 @@ int vka_tbuf_is_direct(int id) {
     pthread_mutex_lock(&g_mu); int r = g_by_id && g_by_id[id] && g_by_id[id]->v; pthread_mutex_unlock(&g_mu);
     return r;
 }
-// As a submission begins: the next ID (up to max of them) whose image's memory went or moved, so that its slot is written again. Its image goes. 0 = none more
+// As a submission begins: the next ID (up to max of them) whose image's memory went, moved or is back, so that its slot is written again. An image of memory that went or moved goes.
+// 0 = none more
 int vka_tbuf_direct_moved(int *ids, int max) {
-    static uint32_t seen; static uint64_t seen_pages; static int at;
-    uint32_t segments = atomic_load(&vka_seg_gen); uint64_t pages = nvn_sparse_gen(); int n = 0;
-    if (segments == seen && pages == seen_pages && !at) return 0;
+    static uint64_t seen, seen_pages; static int at;
+    uint32_t segments = atomic_load(&vka_seg_gen); uint64_t pages = nvn_sparse_gen(), memory = vka_mem_gen() + segments; int n = 0;   // (vka_mem_gen: memory that came. A segment leaves its table before segments counts it)
+    if (memory == seen && pages == seen_pages && !at) return 0;
     pthread_mutex_lock(&g_mu);
-    if (!at) { seen = segments; seen_pages = pages; }
-    for (; at < g_n && n < max; at++) if (g_all[at]->v && !stands(g_all[at], segments, pages)) { drop(g_all[at]); ids[n++] = g_all[at]->id; }
+    if (!at) { seen = memory; seen_pages = pages; }
+    for (; at < g_n && n < max; at++) {
+        direct_t *e = g_all[at]; place_t p;
+        if (e->v ? stands(e, segments, pages) : !e->lost || !placed(e->addr, e->bytes, &p)) continue;
+        e->lost = 0; drop(e); ids[n++] = e->id;   // (its slot's next writing sets lost where there is no place)
+    }
     if (at == g_n) at = 0;
     pthread_mutex_unlock(&g_mu);
     return n;

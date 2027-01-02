@@ -31,7 +31,7 @@ static int tb_of(int id, uint8_t dim, tb_t *t) {
     if (!vka_fmt_of(t->format, &t->f)) return 0;   // (logged by vka_fmt_of)
     if (t->f.bw != 1 || t->f.bh != 1 || t->f.kind >= 3 || !t->f.bpb) { VRED_ONCE("buffer texture of NVN format %#x: not a plain colour format, not bound", t->format); return 0; }
     t->id = id; t->bytes = (uint64_t)t->elems * t->f.bpb;
-    return 1;
+    return vka_tex_id_components(id, t->f.view, &t->order);
 }
 static int not_placed(const tb_t *t, const char *as) {
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) { char seg[400]; vka_mem_describe(t->addr, seg, sizeof seg);
@@ -121,7 +121,7 @@ VkBufferView vka_tbuf_view(int id, int writes, uint8_t dim) {
 // not made. The ones not read for IDLE frames go at the sweep as a frame begins (vka_tbuf_frame), with or without a new one to make. Their
 // memory is the shared image memory's (vka_imgmem.c), in the blocks of the images made from the game's storage, which an area change lets go together: 4,096
 // allocations of their own beside the textures' would run into the device's maxMemoryAllocationCount
-typedef struct { uint64_t addr, last, copied_sub, first, pool, asked; uint32_t elems, w, h; int format, is2d, laid, dirty, next; VkImage img; vka_imem m; VkImageView v; } timg;   // first: the first fence allowed to read it through the pool; pool: the prepare whose slots name it; asked: the last prepare that copied it for the pool
+typedef struct { uint64_t addr, last, copied_sub, first, pool, asked; uint32_t elems, w, h; int format, is2d, laid, dirty, next; VkComponentMapping order; VkImage img; vka_imem m; VkImageView v; } timg;   // first: the first fence allowed to read it through the pool; pool: the prepare whose slots name it; asked: the last prepare that copied it for the pool
 static timg g_i[NIMG]; static _Atomic int g_ni;
 static uint64_t g_ibytes;   // (g_mu held) the images' memory: the sum of img_mem
 // What an image's memory holds: its run's 256-byte units in a shared block, or its own allocation (one that held another image before can be an eighth larger than asked)
@@ -196,7 +196,7 @@ static int shape(uint8_t dim, int *is2d) {
     return 0;
 }
 static timg *img_find(const tb_t *t, int is2d) {   // (g_mu held)
-    for (int i = *bucket(t->addr, t->elems, t->format, is2d); i; i = g_i[i - 1].next) { timg *x = &g_i[i - 1]; if (x->addr == t->addr && x->elems == t->elems && x->format == t->format && x->is2d == is2d) return x; }
+    for (int i = *bucket(t->addr, t->elems, t->format, is2d); i; i = g_i[i - 1].next) { timg *x = &g_i[i - 1]; if (x->addr == t->addr && x->elems == t->elems && x->format == t->format && x->is2d == is2d && vka_tbuf_order_same(&x->order, &t->order)) return x; }
     return NULL;
 }
 static timg *img_make(const tb_t *t, int is2d) {   // (g_mu held)
@@ -214,7 +214,7 @@ static timg *img_make(const tb_t *t, int is2d) {   // (g_mu held)
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = t->f.vk != t->f.view ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0, .imageType = is2d ? VK_IMAGE_TYPE_2D : VK_IMAGE_TYPE_1D,
                             .format = t->f.vk, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    timg x = {.addr = t->addr, .elems = t->elems, .w = w, .h = h, .format = t->format, .is2d = is2d, .dirty = 1};
+    timg x = {.addr = t->addr, .elems = t->elems, .w = w, .h = h, .format = t->format, .order = t->order, .is2d = is2d, .dirty = 1};
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &x.img);
     if (!r) {
         VkMemoryRequirements mr; vk.vkGetImageMemoryRequirements(V.dev, x.img, &mr);
@@ -222,7 +222,7 @@ static timg *img_make(const tb_t *t, int is2d) {   // (g_mu held)
         r = ty == UINT32_MAX ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vka_imem_bind_kind(x.img, ty, &mr, 0, &x.m);   // kind 0: its content is a copy of the game's memory, as a texture's
     }
     if (!r) {
-        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = x.img, .viewType = is2d ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_1D, .format = t->f.view,
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = x.img, .viewType = is2d ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_1D, .format = t->f.view, .components = t->order,
                                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         r = vk.vkCreateImageView(V.dev, &vi, NULL, &x.v);
     }

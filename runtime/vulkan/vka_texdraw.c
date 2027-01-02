@@ -619,6 +619,29 @@ int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSwizzle)(n + 1) : VK_COMPONENT_SWIZZLE_IDENTITY; }   // NVN ZERO ONE R G B A = Vulkan's minus 1
+// The order in which shaders get the components of texture e, read as format vk: the view's, or the texture's own
+VkComponentMapping vka_tex_components(const treg_ent *e, VkFormat vk) {
+    const view_t *v = e->has_v ? &e->v : NULL; VkComponentMapping m = {0}; VkComponentSwizzle *c[4] = {&m.r, &m.g, &m.b, &m.a};
+    if (v && v->set_swizzle) m = (VkComponentMapping){swz1(v->swz[0]), swz1(v->swz[1]), swz1(v->swz[2]), swz1(v->swz[3])};
+    else if (e->t.set_swz) m = (VkComponentMapping){swz1(e->t.swz & 7), swz1(e->t.swz >> 3 & 7), swz1(e->t.swz >> 6 & 7), swz1(e->t.swz >> 9 & 7)};
+    // A format without alpha reads 1 there; Vulkan's image has the unused bits. (The enum's identity stands for the component's own channel.)
+    int vf_ = v && v->set_format ? v->format : e->t.d.format;
+    if (vf_ == NVN_FORMAT_RGBX8_SRGB || vf_ == NVN_FORMAT_RGB5 || vf_ == NVN_FORMAT_BGR5 || (vf_ >= NVN_FORMAT_RGBX8 && vf_ <= NVN_FORMAT_RGBX32I) || vf_ == NVN_FORMAT_BGRX8 || vf_ == NVN_FORMAT_BGRX8_SRGB) {
+        for (int i = 0; i < 4; i++) if (*c[i] == VK_COMPONENT_SWIZZLE_A || (i == 3 && *c[i] == VK_COMPONENT_SWIZZLE_IDENTITY)) *c[i] = VK_COMPONENT_SWIZZLE_ONE;
+    }
+    if (vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16 && (vf_ == NVN_FORMAT_RGB5 || vf_ == NVN_FORMAT_RGB5A1)) {   // (fmt_ent_of: the format with red low is missing)
+        for (int i = 0; i < 4; i++) { VkComponentSwizzle s = *c[i] == VK_COMPONENT_SWIZZLE_IDENTITY ? (VkComponentSwizzle)(VK_COMPONENT_SWIZZLE_R + i) : *c[i]; *c[i] = s == VK_COMPONENT_SWIZZLE_R ? VK_COMPONENT_SWIZZLE_B : s == VK_COMPONENT_SWIZZLE_B ? VK_COMPONENT_SWIZZLE_R : s; }
+    }
+    return m;
+}
+int vka_tex_id_components(int id, VkFormat vk, VkComponentMapping *m) {
+    pthread_mutex_lock(&g_tmu);
+    const treg_ent *e = direct_texture(id); int r = id > 0 && e && e->t.serial;
+    if (r) *m = vka_tex_components(e, vk);
+    pthread_mutex_unlock(&g_tmu);
+    return r;
+}
 // The format a sampled binding of shape dim reads texture e in: its view's, or that one's twin in the shader's numeric class (UNDEFINED: none)
 static VkFormat sampled_format(const treg_ent *e, const vka_img *im, uint8_t dim) {
     vka_fmt f = view_fmt(e, im); int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0, have = f.kind == 1 ? 1 : f.kind == 2 ? 2 : 0;

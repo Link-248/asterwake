@@ -9,6 +9,8 @@ seg_t *g_sg = &pool;
 pthread_rwlock_t g_rw = PTHREAD_RWLOCK_INITIALIZER; _Atomic uint32_t vka_seg_gen; uint32_t *vka_list_word; static uint64_t pages, mapped = 0x140000;
 int sg_find(uintptr_t a) { return a >= g_sg[0].lo ? 0 : -1; }
 uint64_t nvn_sparse_gen(void) { return pages; }
+static uint64_t placements;
+uint64_t vka_mem_gen(void) { return placements; }
 uint64_t vka_buffer_run(uint64_t a, uint64_t n, VkBuffer *b, VkDeviceSize *o, uint64_t *at) {
     (void)b; (void)o; if (a >= 0x9000000) a = a - 0x9000000 + mapped;
     *at = a; return a >= g_sg[0].hi ? 0 : a + n > g_sg[0].hi ? g_sg[0].hi - a : n;
@@ -32,6 +34,36 @@ static VkResult create_view(VkDevice d, const VkImageViewCreateInfo *c, const Vk
 static void destroy_view(VkDevice d, VkImageView v, const VkAllocationCallbacks *a) {}
 
 static tb_t list(int id, uint64_t addr, uint32_t elems) { return (tb_t){id, 11, addr, 4ull * elems, elems, {.vk = VK_FORMAT_R32_UINT, .view = VK_FORMAT_R32_UINT, .bpb = 4}}; }
+static void remap(VkCommandBuffer cb) {
+    int ids[2];
+    tb_t far = list(4001, 0x9000110, 60);
+    assert(vka_tbuf_direct(&far, cb) && vka_tbuf_list_word(4001) == (60 << 6 | 4));
+    // One prepare between unmap and remap. No registration or feedback in between.
+    pages++; mapped = pool.hi;
+    assert(vka_tbuf_direct_moved(ids, 2) == 1 && ids[0] == far.id);
+    assert(!vka_tbuf_direct(&far, cb) && vka_tbuf_list_word(4001) == VKA_NO_LIST);
+    assert(!vka_tbuf_direct_moved(ids, 2));
+    pages++; assert(!vka_tbuf_direct_moved(ids, 2));   // still a hole
+    pages++; mapped = 0x160000;
+    assert(vka_tbuf_direct_moved(ids, 2) == 1 && ids[0] == far.id && !vka_tbuf_direct_moved(ids, 2));
+    assert(vka_tbuf_direct(&far, cb) && bound == 0x60100 && vka_tbuf_list_word(4001) == (60 << 6 | 4));
+    // Registration before placement. Only the current lists with a complete run come back, in batches.
+    tb_t a = list(4010, 0x909ff80, 64);
+    for (int i = 0; i < 5; i++) { a.id = 4010 + i; assert(!vka_tbuf_direct(&a, cb)); }
+    tb_t other = list(4014, 0x120000, 60);
+    assert(vka_tbuf_direct(&other, cb));   // the ID has a different list before the page arrives
+    placements++; pool.hi += 4096;
+    int count = 0, mask = 0, n;
+    while ((n = vka_tbuf_direct_moved(ids, 2))) for (int k = 0; k < n; k++) {
+        assert(++count <= 4 && ids[k] >= 4010 && ids[k] <= 4013);
+        mask |= 1 << (ids[k] - 4010);
+        a.id = ids[k]; assert(vka_tbuf_direct(&a, cb));
+    }
+    assert(count == 4 && mask == 15);
+    // A slot rewrite can also find a hole before the next scan. Retract the old start immediately.
+    pages++; mapped = pool.hi;
+    assert(!vka_tbuf_direct(&far, cb) && vka_tbuf_list_word(4001) == VKA_NO_LIST);
+}
 int main(void) {
     V.driver_id = VK_DRIVER_ID_MESA_TURNIP;   // (on by itself there)
     vk.vkGetPhysicalDeviceImageFormatProperties = props; vk.vkCreateImage = create; vk.vkDestroyImage = destroy; vk.vkGetImageMemoryRequirements = needs;
@@ -66,9 +98,7 @@ int main(void) {
     odd.addr += 48; assert(vka_tbuf_direct(&odd, cb) && vka_tbuf_direct(&odd, NULL) && vka_tbuf_list_word(5010) == 60 << 6);
     // The end of the memory: Turnip's texel reads take only the list, other drivers get the room they ask for
     tb_t end = list(5001, 0x1fff00, 64); assert(vka_tbuf_direct(&end, cb)); V.driver_id = 0; end.id = 5002; assert(!vka_tbuf_direct(&end, cb));
-    end = list(5003, 0x1fff00, 80); assert(!vka_tbuf_direct(&end, cb));   // past it
-    // A list whose place is gone gives up its image at once: a copy read with the old start would be other texels
-    V.driver_id = VK_DRIVER_ID_MESA_TURNIP; far.id = 4001; far.addr += 16; assert(vka_tbuf_direct(&far, cb) && vka_tbuf_list_word(4001) == (60 << 6 | 4));
-    pages++; mapped = 0x200000; assert(!vka_tbuf_direct(&far, cb) && vka_tbuf_list_word(4001) == VKA_NO_LIST);
+    end = list(5003, 0x1fff00, 2048); assert(!vka_tbuf_direct(&end, cb));   // past it even after the next page is placed
+    V.driver_id = VK_DRIVER_ID_MESA_TURNIP; remap(cb);
     return 0;
 }

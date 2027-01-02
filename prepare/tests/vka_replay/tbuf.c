@@ -27,6 +27,7 @@ uint64_t vka_done(void) { return done; }
 int vka_ub_overlaps(uint64_t addr, uint64_t len) { return 0; }
 static int plain;   // an ID given to an ordinary texture
 int vka_tex_id_is_buffer(int id) { return id > 0 && id != plain; }
+int vka_tex_id_components(int id, VkFormat vk, VkComponentMapping *m) { *m = (VkComponentMapping){0}; return 1; }
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *fmt) {
     *addr = 0x10000ull * id;
     *elems = id == 20 ? 16384 + 5 : id == 21 ? 2 * 16384 : id == 22 || id == 23 ? 5u << 20 : 16u * id;

@@ -897,6 +897,10 @@ static void g_texahead(void) {   // (sizes, not texels: SwiftShader does not unp
     w = pooled(NVN_FORMAT_RGB_DXT1, 1); T(w == 64, "a new texture once one was read: width %u at its first read", w);
     unsetenv("DM_VK_TEX_AHEAD"); nxhost_env_changed();
 }
+static void list_read(uint32_t *b, uint32_t id, uint32_t at) {   // a job of its own: 16 texels of the list of pool ID id from texel at on into b[8], its size into b[0]
+    memset(b, 0xEE, 512); b[4] = id; b[5] = at; begin(); P(nvnCommandBufferBindProgram)(&cmd, program(-1, -1, S_CSPL), NVN_SHADER_STAGE_COMPUTE_BIT);
+    P(nvnCommandBufferBindStorageBuffer)(&cmd, NVN_SHADER_STAGE_COMPUTE, 0, (uintptr_t)b, 4 * K); ubo(NVN_SHADER_STAGE_COMPUTE, (int[4]){0}, 16); P(nvnCommandBufferDispatchCompute)(&cmd, 1, 1, 1); barrier(); submit();
+}
 // Lists (buffer textures) only the shader names, at any address, read in the first job after their registration. An image begins at 64 bytes and ends with a whole row: a list that did
 // not was copied, and zeros to that job. Past its end lie other bytes, and a read there gives 0
 static void g_poollists(void) {
@@ -910,12 +914,18 @@ static void g_poollists(void) {
         const int at[] = {0, N[n] / 2, 16384 - 8, N[n] - 8, N[n] + 300}; int bad = 0;
         for (int k = 0; k < 5; k++) {
             if (at[k] < 0) continue;
-            memset(b, 0xEE, 512); b[4] = id; b[5] = (uint32_t)at[k]; begin(); P(nvnCommandBufferBindProgram)(&cmd, program(-1, -1, S_CSPL), NVN_SHADER_STAGE_COMPUTE_BIT);
-            P(nvnCommandBufferBindStorageBuffer)(&cmd, NVN_SHADER_STAGE_COMPUTE, 0, (uintptr_t)b, 4 * K); ubo(NVN_SHADER_STAGE_COMPUTE, (int[4]){0}, 16); P(nvnCommandBufferDispatchCompute)(&cmd, 1, 1, 1); barrier(); submit();
+            list_read(b, id, (uint32_t)at[k]);
             for (int i = 0; i < 16; i++) { uint32_t want = 0; if (at[k] + i < N[n]) memcpy(&want, m + (at[k] + i) * w, w < 4 ? (size_t)w : 4); bad += b[8 + 4 * i] != want; }
             T(b[0] == (uint32_t)N[n], "list of %d texels of %d bytes at %d: width %u", N[n], w, off[o], b[0]);
         }
         T(!bad, "list of %d texels of %d bytes at %d, read by the shader alone: %d of 80 wrong", N[n], w, off[o], bad); free(t);
+    }
+    // The component order its texture sets, and 1 for an alpha its format lacks
+    for (int k = 0; k < 2; k++) {
+        NVNtexture *t = TEX(k ? NVN_FORMAT_RGBX32UI : NVN_FORMAT_RGBA32UI, .target = NVN_TEXTURE_TARGET_BUFFER, .w = 100, .swz = k ? NULL : (int[4]){NVN_TEXTURE_SWIZZLE_B, NVN_TEXTURE_SWIZZLE_G, NVN_TEXTURE_SWIZZLE_R, NVN_TEXTURE_SWIZZLE_A}); CHECK(t);
+        uint32_t *m = (uint32_t *)(uintptr_t)P(nvnTextureGetTextureAddress)(t), *b = out(0), want[2][4] = {{42, 41, 40, 43}, {40, 41, 42, 1}}; for (uint32_t i = 0; i < 400; i++) m[i] = i;
+        list_read(b, (uint32_t)handle(t, NULL, nearest()) & 0xFFFFF, 10);
+        T(!memcmp(b + 8, want[k], 16), "list %s: %u %u %u %u, expected %u %u %u %u", k ? "without alpha" : "whose texture swaps red and blue", b[8], b[9], b[10], b[11], want[k][0], want[k][1], want[k][2], want[k][3]); free(t);
     }
 }
 static void g_firstreport(void) {   // samples passed reported with no reset before it (so it runs before any other group): the difference of two reports is what was drawn between them
