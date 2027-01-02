@@ -41,9 +41,11 @@ static uint32_t pl_part(const pl_t *s, uint32_t id, uint32_t op, uint32_t k) {  
     id = pl_bare(s, id); uint32_t c = pl_bare(s, rl_w(&s->m, id, 4));
     return rl_op(&s->m, id) == op && rl_op(&s->m, c) == OpConstant && rl_w(&s->m, c, 3) == k ? pl_bare(s, rl_w(&s->m, id, 3)) : 0;
 }
-static int pl_list(const pl_t *s, const uint32_t *in) {   // a fetch at the two parts of one number
-    uint32_t c = in[4]; if (rl_op(&s->m, c) != OpCompositeConstruct || rl_w(&s->m, c, 0) >> 16 != 5) return 0;
-    return pl_part(s, rl_w(&s->m, c, 3), PF_BitwiseAnd, 0x3fff) && pl_part(s, rl_w(&s->m, c, 4), PF_ShiftRightLogical, 14) && pl_index(s, in[3]);
+static int pl_const(const pl_t *s, uint32_t id) { return rl_op(&s->m, pl_bare(s, id)) == OpConstant; }
+static int pl_list(const pl_t *s, const uint32_t *in) {   // a fetch at the two parts of one number, or at a fixed place: the translator has worked both parts out then
+    uint32_t c = in[4], op = rl_op(&s->m, c); if ((op != OpCompositeConstruct && op != OpConstantComposite) || rl_w(&s->m, c, 0) >> 16 != 5) return 0;
+    uint32_t a = rl_w(&s->m, c, 3), b = rl_w(&s->m, c, 4);
+    return ((pl_const(s, a) && pl_const(s, b)) || (pl_part(s, a, PF_BitwiseAnd, 0x3fff) && pl_part(s, b, PF_ShiftRightLogical, 14))) && pl_index(s, in[3]);
 }
 static int pl_size(const pl_t *s, const uint32_t *in) { uint32_t op = in[0] & 0xffff; return (op == OpImageQuerySizeLod || op == OpImageQuerySize) && rl_op(&s->m, in[1]) == OpTypeVector && pl_index(s, in[3]); }
 static uint32_t pl_op2(pl_t *s, uint32_t op, uint32_t t, uint32_t a, uint32_t b) { uint32_t r = s->nb++; PLE(RLI(5, op), t, r, a, b); return r; }
@@ -55,7 +57,7 @@ static uint32_t pl_entry(pl_t *s, uint32_t img) {
 }
 static void pl_fetch(pl_t *s, const uint32_t *in) {
     const rl_mod *m = &s->m; uint32_t c = in[4], a = rl_w(m, c, 3), b = rl_w(m, c, 4), vt = rl_w(m, c, 1), t = rl_w(m, vt, 2), x = pl_part(s, a, PF_BitwiseAnd, 0x3fff);
-    if (x == pl_part(s, b, PF_ShiftRightLogical, 14)) x = pl_uint(s, x);
+    if (x && x == pl_part(s, b, PF_ShiftRightLogical, 14)) x = pl_uint(s, x);
     else x = pl_op2(s, PL_BitwiseOr, s->u32, pl_uint(s, a), pl_op2(s, PF_ShiftLeftLogical, s->u32, pl_uint(s, b), s->c14));
     uint32_t e = pl_entry(s, in[3]), in_list = pl_op2(s, RL_ULessThan, s->tbool, x, pl_op2(s, PF_ShiftRightLogical, s->u32, e, s->c6));
     uint32_t at = pl_op2(s, OpIAdd, s->u32, x, pl_op2(s, PF_BitwiseAnd, s->u32, e, s->c63)), y = s->nb++;
