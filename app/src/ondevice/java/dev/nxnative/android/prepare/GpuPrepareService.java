@@ -3,6 +3,7 @@ package dev.nxnative.android.prepare;
 import dev.nxnative.android.BuildConfig;
 import dev.nxnative.android.Native;
 import dev.nxnative.android.library.Pack;
+import dev.nxnative.android.PackNative;
 import dev.nxnative.android.PackService;
 import dev.nxnative.android.formats.Nup;
 import dev.nxnative.android.formats.PickedPath;
@@ -102,6 +103,7 @@ public final class GpuPrepareService extends Service {
                 env.add("DM_TEMP=" + temp); env.add("TMPDIR=" + getCacheDir());   // the driver cache and private scratch, as in play
                 env.add("DM_VK_IMPORT_PROGRESS=" + ComputeProgress.file(this, temp, title));
                 env.add("DM_VK_SHLIB=" + library);
+                if (request.getString("first") != null) env.add("DM_VK_PARTS_FIRST=" + request.getString("first"));
                 env.add("DM_VK_PREWARM=0");
                 env.add("DM_VK_PREWARM_SEED=0");   // nothing is made from the profile's list here, and it would be saved as the game's own, which the next start waits for (Ocarina: 6,279 pipelines)
                 env.add("DM_VK_PSO_ASYNC=0");
@@ -356,6 +358,10 @@ public final class GpuPrepareService extends Service {
         data.putString("pack", job.pack().getPath());
         File log = new File(new File(job.dir(), "logs"), "gpu.log");
         data.putString("log", log.getPath());
+        try {   // the shaders the game is known to use: their parts are made first
+            File seen = new File(PackNative.repo(), "titles/" + job.titleId() + "/" + ShaderLibs.SELECTED);
+            if (seen.isFile()) data.putString("first", seen.getPath());
+        } catch (IOException e) { /* no unpacked tools (a simulated packer): the library's order */ }
         long started = System.currentTimeMillis();
         Result result = run(context, data, () -> {
             if (cancelled.getAsBoolean()) return true;

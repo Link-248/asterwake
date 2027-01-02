@@ -396,6 +396,8 @@
     X(DM_VK_PACE_PROF,           16, live, perf, "", 0, "=<n>: with DM_VK_PACE_LOG, one draw in n is timed by phase for the [vk] pace cost line (ten counter reads in...") \
     X(DM_VK_PARTLOG,             0, live, sync, "", 0, "1: one line for each part a submission goes to the queue in (its draws, when it ended) and for each part the...") \
     X(DM_VK_PARTS,               0, restart, pso, "", 0, "1: both shader parts of every pair the game's files name are compiled before play and kept on disk; a new pipeline is joined...") \
+    X(DM_VK_PARTS_FIRST,         VKS_AT_USE, env, pso, "", 0, "=<file>: rows that begin with a shader key (shader_seen.tsv); their parts are made before the others") \
+    X(DM_VK_PARTS_FIRST_ONLY,    0, restart, pso, "", 0, "1: with DM_VK_PARTS_FIRST only the parts of those shaders are made before play, the others in play") \
     X(DM_VK_PARTS_FRAME_MS,      8, live, pso, "", 0, "=<ms>: how long the draws of one frame may load shader parts made before play; a draw past that is left out until a...") \
     X(DM_VK_PARTS_KEEP,        VKS_AT_USE, live, pso, "", 0, "=<n> newest shader parts to keep. Under pressure keep 2048, or after a large prewarm 512 on Strong and 8 GB Normal, 1024 on other Normal setups. An explicit count always applies. -1 keeps all") \
     X(DM_VK_PARTS_MB,            4096, restart, pso, "", 0, "=<MiB> (default 4096): the most the store of shader parts may hold; 0 no limit") \

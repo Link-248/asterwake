@@ -432,6 +432,21 @@ static void cases(void) {
     free(list);
     reset(); list = calloc(PT_GUESSED, sizeof *list); n = pt_any(&list, PT_GUESSED);
     a = plan(list, n, 6, 6); CHECK(a.starts == 2); free(list);
+    // The shaders a game is known to use come first, and the same parts are made. Rows after a long comment count, its rest does not.
+    reset(); list = NULL; loaded = 0; n = pt_any(&list, 0); CHECK(loaded == 4);
+    ptpair *order = malloc(n * sizeof *order); memcpy(order, list, n * sizeof *order);
+    FILE *f = fopen("first", "w"); CHECK(f); fputc('#', f); for (int i = 0; i < 254; i++) fputc(' ', f);
+    fputs("0000000000000003\n0000000000000004\tfs\n0000000000000001\tvs\nnot a key\n", f); CHECK(!fclose(f));
+    CHECK(pt_front(list, n) == n && !memcmp(list, order, n * sizeof *order));
+    CHECK(!setenv("DM_VK_PARTS_FIRST", "first", 1) && pt_front(list, n) == n && !g_pt_only);
+    uint32_t known = 0; while (known < n && (list[known].vertex ? list[known].vs == 1 : list[known].fs == 4)) known++;
+    CHECK(known == 3); for (uint32_t i = known; i < n; i++) CHECK(list[i].vertex ? list[i].vs != 1 : list[i].fs != 4);
+    a = plan(list, n, 6, 6); CHECK(a.listed);
+    // Only those: the others' stored parts must not count as unused.
+    reset(); CHECK(!setenv("DM_VK_PARTS_FIRST_ONLY", "1", 1)); memcpy(list, order, n * sizeof *order);
+    CHECK(pt_front(list, n) == known && g_pt_only); a = plan(list, known, 4, 4); CHECK(!a.listed);   // (with the vertex shader of its other start)
+    CHECK(has(1, 4, (vka_gkey){0}) && has(2, 4, (vka_gkey){0}) && !has(1, 3, (vka_gkey){0}));
+    CHECK(!unsetenv("DM_VK_PARTS_FIRST_ONLY") && !unsetenv("DM_VK_PARTS_FIRST") && !unlink("first")); g_pt_only = 0; free(order); free(list);
     // A library with only vertex shaders still has depth-only draws.
     reset(); depth_only = 1; list = NULL; n = pt_any(&list, 0);
     a = plan(list, n, 2, 2); CHECK(has(1, 0, (vka_gkey){0}) && has(2, 0, (vka_gkey){0}));

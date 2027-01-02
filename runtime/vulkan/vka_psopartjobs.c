@@ -6,6 +6,7 @@ enum { PT_STAGE_LIMIT = 4096 };
 #include "vka_partid.h"
 // The parts pass's queue (vka_psoparts.c). One visit per pair or recipe, one request per distinct stored name.
 // A job keeps a pointer into the immutable recipe list or the masks of one inferred form, never a whole graphics key.
+static int g_pt_only;   // the plan leaves out shaders of the library, so it cannot tell which stored parts are unused
 static uint32_t pt_first_start = 1;   // smallest usable pad_start_of in the library
 
 // The pixel shaders of the console's 2D layouts: layout-shaders.tsv beside the library (shader_split.py layout_shader), a key a line. The parts pass reads it once, on its own thread
@@ -298,7 +299,7 @@ static int pt_ordinary(ptplan *a, const ptpair *all, uint32_t n) {
 int pt_jobs(ptplan *a, const ptpair *all, uint32_t n, int retry, int renew, uint8_t *seen) {
     *a = (ptplan){.had = g_pt_n, .retry = retry, .renew = renew, .seen = seen, .typed = vka_pass_typed(TYPED_ASK)};
     if (!pt_ordinary(a, all, n)) return 0;
-    a->listed = a->total != 0;   // at least one usable pair from the list or library, before adding recipes
+    a->listed = a->total != 0 && !g_pt_only;   // at least one usable pair from the list or library, before adding recipes
     size_t o = 0; int ok, more = 0; pwrec r; const uint8_t *kb;
     if (g_pw_load_len) {
         size_t cap = 16; while (cap < 4 * (size_t)g_pw_load_n) cap *= 2;
@@ -376,6 +377,34 @@ uint32_t pt_copies(ptplan *a) {
 // partners. Keep all starts for shaders with no list, as before. The 20,000 guesses are not a list.
 static int pt_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return (x > y) - (x < y); }
 enum { PT_GUESSED = 20000 };
+// The shaders to prepare first: DM_VK_PARTS_FIRST, a file of rows that begin with a key (the profile's shader_seen.tsv). A store at its size limit then holds the ones the game is known to use
+static uint64_t *pt_first_keys(uint32_t *n) {
+    const char *path = getenv("DM_VK_PARTS_FIRST"); char line[256]; uint32_t cap = 0; uint64_t *k = NULL; *n = 0;
+    FILE *f = path && *path ? fopen(path, "r") : NULL;
+    for (int start = 1; f && fgets(line, sizeof line, f);) {
+        int row = start; start = strchr(line, '\n') != NULL;   // (a comment can be longer than the buffer: its rest is no row)
+        if (!row || strspn(line, "0123456789abcdef") != 16) continue;
+        if (*n == cap) { uint64_t *q = realloc(k, (cap = cap ? 2 * cap : 1024) * sizeof *q); if (!q) break; k = q; }
+        uint64_t x = strtoull(line, NULL, 16); vka_shader_same(&x, NULL); k[(*n)++] = x;
+    }
+    if (f) fclose(f);
+    if (*n > 1) qsort(k, *n, sizeof *k, pt_u64);
+    return k;
+}
+// The pairs of those shaders to the front. All of a pixel shader's pairs move together and nothing else changes place, so the parts and their names are the same. Returns how many stay
+static uint32_t pt_front(ptpair *p, uint32_t n) {
+    uint32_t nk, front = 0, rest = 0; uint64_t *k = pt_first_keys(&nk); ptpair *back = nk && n ? malloc(n * sizeof *back) : NULL;
+    g_pt_only = 0;
+    for (uint32_t i = 0; back && i < n; i++) {
+        const uint64_t key = p[i].vertex ? p[i].vs : p[i].fs;
+        if (bsearch(&key, k, nk, sizeof *k, pt_u64)) p[front++] = p[i]; else back[rest++] = p[i];
+    }
+    if (rest) memcpy(p + front, back, rest * sizeof *back);
+    free(k); free(back);
+    if (front) VLOG("shader parts before play: %u pairs of the %u shaders the game is known to use come first, %u others after them", front, nk, rest);
+    g_pt_only = front && rest && VKA_ENV("DM_VK_PARTS_FIRST_ONLY", 0);
+    return g_pt_only ? front : n;
+}
 uint32_t pt_any(ptpair **list, uint32_t n) {
     uint64_t *vs, *fs, at[PT_STARTS] = {0}, first = 0, few = 0;
     uint32_t nvs, nfs = vka_shader_lib_graphics(&vs, &nvs, &fs), start = 0, starts = 0, small = 0, m = n == PT_GUESSED ? 0 : n;
@@ -418,6 +447,7 @@ uint32_t pt_pairs(ptpair **out) {
     }
     if (f) fclose(f);
     if (vka_free_parts) n = pt_any(&p, n);
+    if (n != UINT32_MAX) n = pt_front(p, n);
     *out = p;
     return n;
 }
