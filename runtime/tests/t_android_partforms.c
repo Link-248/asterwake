@@ -11,7 +11,7 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "forms line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 enum { VKA_NSTAGE = 8, TYPED_ASK, VK_POLYGON_MODE_FILL = 0, PT_STARTS = 32 };
 typedef struct { uint64_t id; } vka_layout;
-typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed, part_code[2]; dmsh_vk_entry *e; int lib, twins, colour, int_optional; uint32_t u, s; int gs_fx, tf, gs_in, gs_min, memu; } vka_shader;
+typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed, *part_code; dmsh_vk_entry *e; int lib, twins, colour, int_optional; uint32_t u, s; int gs_fx, tf, gs_in, gs_min, memu; } vka_shader;
 static struct { int dev, cache_ctl, ssbo_units, memu, clip_ctl, vin_raw, vin_dyn, tex_raw, sample_shading, dual_src, raw_pages, paired_fs, twin_fs;
                 struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t framebufferColorSampleCounts, framebufferDepthSampleCounts; } limits; } props; } V;
 enum { FIRST = 100, MANY = 720, OVER = 4097 };
@@ -63,7 +63,7 @@ static int mock_pick(vka_shader *const *sh, const vka_layout *lay, const vka_gke
         if (equal_modules) v = v == 2 ? 1 : v == 3 ? 0 : v;
         uint64_t m[] = {v, *picked, fs ? 0 : k->vp_swz, fs ? 0 : k->vin_u, fs ? 0 : k->vin_s, k->tex_u[4 * fs], k->tex_s[4 * fs]};
         *code = 0;
-        whole_picks += fs && k->fs_variant == DMSH_VK_MOD_UINT;
+        whole_picks += fs && (k->fs_variant == DMSH_VK_MOD_UINT || k->tex_u[4]);
         for (unsigned i = 0; i < sizeof m / sizeof *m; i++) if (m[i]) { *code = vka_pw_fnv(m, sizeof m, VKA_PW_FNV0); break; }
     }
     return 1;
@@ -271,7 +271,7 @@ static void *allocate(size_t n, size_t size) {
 #include "vulkan/vka_psoparts.h"
 #define __ANDROID__ 1
 int g_pt_workers;   // (vka_partwarm.c only makes modules earlier)
-void pt_warm(const ptpair *p, uint32_t n) { CHECK(n && n <= PT_WARM && p->vs); }
+void pt_warm(const ptpair *p, uint32_t n, int all_forms) { (void)all_forms; CHECK(n && n <= PT_WARM && p->vs); }
 static uint32_t warmed;
 void pt_warm_base(vka_shader *const *sh, uint32_t n) {
     CHECK(n > 1 && n <= 1 + PT_WARM && sh[0]->e->stage == DMSH_VK_STAGE_GS);
@@ -314,6 +314,7 @@ static void add(uint64_t vs, uint64_t fs, vka_gkey k) {
 }
 static uint32_t twins;
 static ptplan plan(const ptpair *pairs, size_t n, unsigned total, unsigned left) {
+    for (int i = 0; i < 12; i++) { free(shs[i].part_code); shs[i].part_code = NULL; }   // each plan is a process of its own
     ptplan a; uint8_t *seen = calloc(g_pt_n + 1, 1);
     CHECK(pt_jobs(&a, pairs, (uint32_t)n, 0, 0, seen));
     CHECK(a.total == total && a.left == left && !held);
@@ -466,6 +467,8 @@ static void cases(void) {
     // At a second start of its descriptors the form has its own part, and its module is not made again to name it
     reset(); shs[3].lib = 3; whole_picks = 0;
     plan((ptpair[]){{.vs = 1, .fs = 3}, {.vs = 2, .fs = 3}}, 2, 6, 6); CHECK(has(1, 3, (vka_gkey){.fs_variant = 1}) && has(2, 3, (vka_gkey){.fs_variant = 1}) && whole_picks == 1);
+    reset(); typed = 1; shs[3].tex = 1; whole_picks = 0;
+    plan((ptpair[]){{.vs = 1, .fs = 3}, {.vs = 2, .fs = 3}}, 2, 6, 6); CHECK(whole_picks == 1);   // and so is one with whole-number textures
     reset(); equal_modules = 1; shs[3].lib = 15;
     a = plan(pair, 2, 3, 3); CHECK(a.links == 2 && g_pt_n == 5);   // two stored names for base and two for the same output module
     for (int i = 0; i < 4; i++) CHECK(has(1, 3, (vka_gkey){.fs_variant = i}));

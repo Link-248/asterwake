@@ -17,7 +17,7 @@ void pt_alive(void) {
     if (!base || now - was < 30000000000ull || !atomic_compare_exchange_strong(&last, &was, now) || snprintf(path, sizeof path, "%s.plan", base) >= (int)sizeof path) return;
     vka_cache_replace(path, "1\n", 2);
 }
-static struct { vka_shader *sh[2 * PT_WARM]; int n; _Atomic int next; } g_warm;   // the planning thread's; the workers run only inside pt_warm and pt_warm_base
+static struct { vka_shader *sh[2 * PT_WARM]; int n, typed; _Atomic int next; } g_warm;   // the planning thread's; the workers run only inside pt_warm and pt_warm_base
 static void *base_main(void *a) {
     (void)a;
     for (int i; (i = atomic_fetch_add(&g_warm.next, 1)) < g_warm.n;) vka_shader_module(g_warm.sh[i], DMSH_VK_MOD_BASE);
@@ -26,9 +26,11 @@ static void *base_main(void *a) {
 static void *warm_main(void *a) {
     (void)a;
     for (int i; (i = atomic_fetch_add(&g_warm.next, 1)) < g_warm.n;) {
-        vka_shader *s = g_warm.sh[i]; uint64_t tex[2] = {0};
-        if (vka_shader_int_uses(s, &tex[0], &tex[1])) for (int k = 0; k < 2; k++) if (tex[k] && (!k || tex[1] != tex[0]))
+        vka_shader *s = g_warm.sh[i]; uint64_t tex[PT_MASKS] = {0};
+        if (g_warm.typed) pt_masks(s, tex);
+        for (int k = 0; k < PT_MASKS; k++) if (tex[k] && (!k || tex[k] != tex[PT_ALL]))   // (one made twice is found the second time)
             vka_shader_tex_module(s, &(vka_texmod_key){.variant = DMSH_VK_MOD_BASE, .frz = -1, .tex_u = tex[k]});
+        if (tex[PT_ALL]) vka_shader_module(s, DMSH_VK_MOD_BASE);   // (pt_pick compares)
         if (vka_nvn_stage(s->e->stage) != 1) continue;
         for (int v = DMSH_VK_MOD_UINT; v < DMSH_VK_MOD_DUAL; v++) if (vka_shlib_module(s->lib, s->e, v) && vka_shader_whole_form(s, v)) { vka_shader_module(s, v); vka_shader_module(s, DMSH_VK_MOD_BASE); }   // (pt_pick compares the two)
         vka_shader_part_twins(s);
@@ -38,18 +40,19 @@ static void *warm_main(void *a) {
 static int warm_order(const void *a, const void *b) { uintptr_t x = (uintptr_t)*(vka_shader *const *)a, y = (uintptr_t)*(vka_shader *const *)b; return (x > y) - (x < y); }
 void pt_warm_end(void) { if (g_warm.n) vka_shader_unpin(g_warm.sh, g_warm.n); g_warm.n = 0; }
 // The shaders of these pairs (at most PT_WARM) that no plan has read yet. Their modules stay until pt_warm_end
-void pt_warm(const ptpair *p, uint32_t n) {
+void pt_warm(const ptpair *p, uint32_t n, int typed) {
     pt_warm_end();
     if (g_pt_workers < 2) return;
     int all = 0;
     for (uint32_t i = 0; i < n; i++) for (int k = 0; k < 2; k++) {
         const uint64_t key = k ? p[i].fs : p[i].vs; vka_shader *s = key && !vka_pso_prep_skip(key) ? vka_shader_by_key(key) : NULL;
-        if (s && !s->int_known && !s->gen && !s->own_mod && (s->e->stage == DMSH_VK_STAGE_VS || s->e->stage == DMSH_VK_STAGE_FS)) g_warm.sh[all++] = s;
+        if (s && !s->part_warm && !s->gen && !s->own_mod && (s->e->stage == DMSH_VK_STAGE_VS || s->e->stage == DMSH_VK_STAGE_FS)) g_warm.sh[all++] = s;
     }
     qsort(g_warm.sh, (size_t)all, sizeof *g_warm.sh, warm_order);
     for (int i = 0; i < all; i++) if (!i || g_warm.sh[i] != g_warm.sh[g_warm.n - 1]) g_warm.sh[g_warm.n++] = g_warm.sh[i];
     if (!g_warm.n) return;
-    vka_shader_pin(g_warm.sh, g_warm.n); atomic_store(&g_warm.next, 0);
+    vka_shader_pin(g_warm.sh, g_warm.n); g_warm.typed = typed; atomic_store(&g_warm.next, 0);
+    for (int i = 0; i < g_warm.n; i++) g_warm.sh[i]->part_warm = 1;
     on_workers(warm_main, NULL, (uint32_t)g_warm.n);
 }
 // The plain modules of a geometry shader and its next vertex shaders (at most PT_WARM), which name their programs (pt_geo_programs)

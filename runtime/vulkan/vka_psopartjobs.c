@@ -30,8 +30,7 @@ static uint8_t pt_samples(void) {
 }
 // The first two distinct pixel forms can share the plain part's compile (pt_twins). Keep the earlier mask as well
 // when a texel with an integer use can also reach float arithmetic through a reassigned variable.
-enum { PT_ALL, PT_BUFFERS, PT_UNMIXED, PT_OPTIONAL, PT_MASKS };
-static void pt_masks(vka_shader *s, uint64_t m[PT_MASKS]) {
+void pt_masks(vka_shader *s, uint64_t m[PT_MASKS]) {
     vka_shader_int_uses(s, &m[PT_ALL], &m[PT_BUFFERS]);
     m[PT_UNMIXED] = s->int_unmixed;
     m[PT_OPTIONAL] = m[PT_ALL];
@@ -89,9 +88,14 @@ static int pt_grow(void) {
     for (uint32_t i = 0; i < g_pt_n; i++) *pt_find(g_pt[i].id) = i + 1;
     return 1;
 }
-// pt_pick, but a whole-number colour form is the same module at every start of its descriptors: made once to name it
-static int pt_form_id(int kind, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, int fs, uint8_t *picked, uint64_t *code) {
-    uint64_t *known = fs && (kind == PT_UINT || kind == PT_MIXED) && !sh[7] && !sh[0]->memu ? &sh[1]->part_code[kind - PT_UINT] : NULL;
+// pt_pick, but a pixel shader's form with whole-number colours or textures is the same module at every start of its descriptors: made once to name it
+static int pt_form_id(const ptform *f, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, int fs, uint8_t *picked, uint64_t *code) {
+    int form = f->kind == PT_TEXTURE ? f->texture : f->kind == PT_UINT || f->kind == PT_MIXED ? PT_MASKS + f->kind - PT_UINT : -1;
+    uint64_t *known = NULL;
+    if (fs && form >= 0 && !sh[7] && !sh[0]->memu) {
+        if (!sh[1]->part_code) sh[1]->part_code = calloc(PT_MASKS + 2, sizeof *known);
+        if (sh[1]->part_code) known = sh[1]->part_code + form;
+    }
     if (known && *known) { *code = *known; return 1; }
     int ok = pt_pick(sh, lay, k, fs, picked, code);
     if (known && ok > 0 && !*picked) *known = *code;
@@ -114,7 +118,7 @@ static int pt_queue(ptplan *a, ptpair p, vka_shader *const sh[VKA_NSTAGE], const
         }
         uint8_t picked = 0; uint64_t code = 0;
         if (more || f.kind != PT_PLAIN) {
-            int ok = pt_form_id(f.kind, sh, lay, &k, i, &picked, &code);
+            int ok = pt_form_id(&f, sh, lay, &k, i, &picked, &code);
             if (ok < 0) return -1;
             if (!ok) { if (more) break; continue; }
         }
@@ -326,7 +330,7 @@ int pt_stage_list(ptplan *a) {
 }
 static int pt_ordinary(ptplan *a, const ptpair *all, uint32_t n) {
     int ok = 1;
-    for (uint32_t i = 0; i < n && ok; i++) { if (!(i % PT_WARM)) { pt_alive(); pt_warm(all + i, n - i < PT_WARM ? n - i : PT_WARM); } ok = pt_forms(a, all[i], NULL); }
+    for (uint32_t i = 0; i < n && ok; i++) { if (!(i % PT_WARM)) { pt_alive(); pt_warm(all + i, n - i < PT_WARM ? n - i : PT_WARM, a->typed); } ok = pt_forms(a, all[i], NULL); }
     pt_warm_end();
     return ok;
 }

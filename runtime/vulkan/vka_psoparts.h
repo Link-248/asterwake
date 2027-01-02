@@ -11,6 +11,8 @@ static inline uint64_t pt_id(vka_shader *const pair[VKA_NSTAGE], uint64_t layout
     return pt_module_id(pair, layout, k, fs, picked, V.raw_pages);
 }
 int pt_pick(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, int fs, uint8_t *picked, uint64_t *code);
+enum { PT_ALL, PT_BUFFERS, PT_UNMIXED, PT_OPTIONAL, PT_MASKS };
+void pt_masks(vka_shader *s, uint64_t m[PT_MASKS]);
 uint32_t *pt_find(uint64_t id);
 vka_part_options vka_parts_options(void);
 extern uint8_t *g_pt_tried;
@@ -32,7 +34,7 @@ typedef struct {
 } ptplan;
 enum { PT_WARM = 128 };   // pairs whose shaders are read ahead of the plan at once (vka_partwarm.c)
 extern int g_pt_workers;
-void pt_warm(const ptpair *p, uint32_t n);
+void pt_warm(const ptpair *p, uint32_t n, int typed);   // typed: the forms with whole-number textures too
 void pt_warm_base(vka_shader *const *sh, uint32_t n);
 void pt_warm_end(void);
 void pt_load(const uint64_t *keys, uint32_t n);   // these shaders of the library made on all workers

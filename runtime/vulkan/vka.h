@@ -734,9 +734,9 @@ typedef struct vka_shader {
     uint8_t multi_vp;                  // a stage before the rasterizer: 1 its module picks a viewport, 2 it does not, 0 not read yet (vka_shader_multi_vp)
     uint8_t srgb_opaque;                // a compute shader: 1 its module decodes sRGB into opaque texels, 2 it does not, 0 not read yet (vka_shader_srgb_opaque)
     uint16_t pixel_cuts;                // a pixel shader: vka_spv_pixel_cuts of its module + 1, 0 not read yet (vka_shader_pixel_cuts)
-    _Atomic uint8_t int_known, first_group, part_twins;   // integer masks read, first workgroup sets up the rest (1 yes, 2 no, 0 unread), vka_shader_part_twins (0 unread)
+    _Atomic uint8_t int_known, first_group, part_twins, part_warm;   // integer masks read, first workgroup sets up the rest (1 yes, 2 no, 0 unread), vka_shader_part_twins (0 unread), pt_warm has seen it
     uint16_t part_whole;                // a pixel shader, parts pass only: vka_spv_whole_outputs of its module + 1, 0 not read yet
-    uint64_t part_code[2];              // ... the ID of its module with whole-number colours, and with both kinds (pt_form_id), 0 not made yet or the plain one
+    uint64_t *part_code;                // ... the IDs of its modules with whole-number colours or textures (pt_form_id), 0 not made yet or the plain one
     uint64_t int_all, int_buf, int_unmixed; uint8_t int_optional;   // vka_shader_int_uses; the optional pixel binding plus one, 0 none
     uint8_t fcomp[8];                   // a pixel shader: the components of each colour output its module can write (vka_spv_fout_comps), for the write mask; all 0xf when not read
     struct vka_memu_sh *memu_d;         // a task / mesh shader drawn through compute: its layout and compute / vertex forms (vka_memu.c), made at its first draw
