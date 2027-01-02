@@ -11,6 +11,11 @@ from spv_module import VK_COMBINED, VK_SAMPLED_IMAGE, VK_SAMPLER, VK_UNIFORM_TEX
 
 
 class RenderGates(unittest.TestCase):
+    def test_screenshot_reports_the_present_crop_before_selecting_the_copy_region(self):
+        lines = run_replay("skips", "screenshot", capture=True).splitlines()
+        self.assertEqual(lines, ['[dm] [vk] ctl: present source 32x16 VkFormat 37, crop 3,2 31x15',
+                                 '[dm] [vk] ctl: present source 32x16 VkFormat 44, crop 4,5 9x7'])
+
     def test_capture_separates_skipped_draws_and_dispatches(self):
         lines = run_replay("skips", capture=True).splitlines()
         self.assertEqual(lines, ['[dm] [vk] ctl: skips frame 127 draw refused-shader=1 compiling=2',

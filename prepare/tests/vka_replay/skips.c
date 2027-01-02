@@ -36,7 +36,37 @@ static void compute(unsigned bad) {
     g_draw_cb = (VkCommandBuffer)1;
     vka_dispatch(&d, &(p_dispatch){0});
 }
-int main(void) {
+
+// The screenshot command in vka_ctl.c reuses its readback buffer. Observe the copy it records.
+uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) { abort(); }
+void vka_barrier_at(VkCommandBuffer cb, const char *file, int line) {}
+int vka_origin_ll(void) { return 0; }
+uint64_t vka_frame(void) { return 42; }
+static VkBufferImageCopy copied;
+static void copy_image(VkCommandBuffer cb, VkImage im, VkImageLayout layout, VkBuffer buf, uint32_t n, const VkBufferImageCopy *regions) {
+    assert(n == 1);
+    copied = regions[0];
+}
+static void barrier(VkCommandBuffer cb, VkPipelineStageFlags src, VkPipelineStageFlags dst, VkDependencyFlags flags,
+                    uint32_t n, const VkMemoryBarrier *m, uint32_t b, const VkBufferMemoryBarrier *buf, uint32_t i, const VkImageMemoryBarrier *im) {}
+static void screenshot(void) {
+    VkCommandBuffer cb = (VkCommandBuffer)1;
+    vka_img im = {.w=32, .h=16, .samples=1, .inited=1, .aspect=VK_IMAGE_ASPECT_COLOR_BIT, .f.vk=VK_FORMAT_R8G8B8A8_UNORM};
+    vk.vkCmdCopyImageToBuffer = copy_image;
+    vk.vkCmdPipelineBarrier = barrier;
+    g_ssize = im.w * im.h * 4;
+    vka_ctl_shot_record(cb, &im, 0, 0, 0, 32, 16);  // No request.
+    assert(!copied.imageExtent.width);
+    dm_gfx_shot_at(1, NULL);
+    vka_ctl_shot_record(cb, &im, 0, 3, 2, 31, 15);
+    assert(!copied.imageOffset.x && !copied.imageOffset.y && copied.imageExtent.width == 32 && copied.imageExtent.height == 16);
+    dm_gfx_shot_at(1, NULL);
+    vka_ctl_shot_record(cb, &im, VK_FORMAT_B8G8R8A8_UNORM, 4, 5, 9, 7);
+    assert(copied.imageOffset.x == 4 && copied.imageOffset.y == 5 && copied.imageExtent.width == 9 && copied.imageExtent.height == 7);
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "screenshot")) { screenshot(); return 0; }
     graphics(0, 0, 0);  // Outside the capture.
     assert(vka_draw_skip_counts(&g_reasons[127 % NREC]) == 1);
     graphics(0, 1, 0);
