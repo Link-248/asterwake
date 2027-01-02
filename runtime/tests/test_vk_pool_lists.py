@@ -48,8 +48,8 @@ class PoolLists(unittest.TestCase):
                 self.assertIn('Offset 196608', code)   # behind the bitmap and the locks
                 self.assertEqual(code.count('OpSelect'), 3)   # the read, the size and the read at a fixed place, not the other fetch
                 self.assertEqual(code.count('DescriptorSet 2'), 2)   # no binding of its own, so no other pipeline layout
-            compiled('vulkan1.1', 'uvec4(0)')   # no list read: left alone
-            self.assertEqual(subprocess.run([d / 't', d / 'a.spv', d / 'b.spv']).returncode, 3)
+            for reads in 'uvec4(0)', 'uvec4(textureSize(pool[id], 0), 0, 0)':   # no list read, and a texture's size: left alone
+                compiled('vulkan1.1', reads); self.assertEqual(subprocess.run([d / 't', d / 'a.spv', d / 'b.spv']).returncode, 3)
 
 
 if __name__ == '__main__': unittest.main()

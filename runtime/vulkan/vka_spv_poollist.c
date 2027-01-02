@@ -2,7 +2,8 @@
 // and a linear image over the guest memory has the list's texels there (vka_tbuf_direct.c). But an image starts at a multiple of 64 bytes and ends with a whole row, a list does
 // neither. So each such read takes the list's word from a table, by the same ID: where the list starts in its image (low 6 bits, in texels) and how many texels it has (the rest).
 // A read past the end goes outside the image, which gives 0. An ID that names no list has VKA_NO_LIST: start 0, no end, the read stays as it was.
-// A size asked of a pool image is the list's length the same way
+// A size asked of a pool image is the list's length the same way, in a module that reads a list: elsewhere it is an ordinary texture's, and the lookup for nothing cost Kirby Air
+// Riders, whose pixel shaders ask two sizes each, 4.7 ms of GPU time a frame
 #include "vka_spvpatch_parts.h"
 enum { PL_CompositeInsert = 82, PL_BitwiseOr = 197, PL_NonWritable = 24, PL_Restrict = 19 };
 typedef struct {
@@ -95,10 +96,10 @@ static void pl_declare(pl_t *s) {
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) PLE(RLI(4, OpConstant), s->u32, c[i][0], c[i][1]);
 }
 uint32_t *vka_spv_pool_lists(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_binding, uint32_t tab_set, uint32_t tab_binding, uint32_t tab_at, size_t *out_nw, int *sites) {
-    pl_t st = {0}, *s = &st; int n = 0; uint32_t *r = NULL;
+    pl_t st = {0}, *s = &st; int reads = 0, sizes = 0; uint32_t *r = NULL;
     if (nw < 5 || w[0] != 0x07230203 || !pl_open(s, w, nw, set, tex_binding)) goto done;
-    for (size_t i = s->m.first_fn; i < nw; i += w[i] >> 16) n += ((w[i] & 0xffff) == OpImageFetch && pl_list(s, w + i)) || pl_size(s, w + i);
-    if (!n) goto done;
+    for (size_t i = s->m.first_fn; i < nw; i += w[i] >> 16) reads += (w[i] & 0xffff) == OpImageFetch && pl_list(s, w + i), sizes += pl_size(s, w + i);
+    if (!reads) goto done;
     pl_names(s); s->bad |= !put_n(&s->o, w, 5);
     for (size_t i = 5; i < nw && !s->bad; i += w[i] >> 16) {
         const uint32_t *in = w + i; uint32_t op = in[0] & 0xffff, len = in[0] >> 16;
@@ -109,7 +110,7 @@ uint32_t *vka_spv_pool_lists(const uint32_t *w, size_t nw, uint32_t set, uint32_
         else if (i > s->m.first_fn && pl_size(s, in)) pl_length(s, in);
         else s->bad |= !put_n(&s->o, in, len);
     }
-    if (!s->bad) { s->o.w[3] = s->nb; r = s->o.w; *out_nw = s->o.n; if (sites) *sites = n; }
+    if (!s->bad) { s->o.w[3] = s->nb; r = s->o.w; *out_nw = s->o.n; if (sites) *sites = reads + sizes; }
 done:
     if (!r) free(s->o.w);
     free(s->m.at); free(s->pool); return r;
