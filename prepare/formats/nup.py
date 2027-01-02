@@ -256,6 +256,7 @@ class Nup:
             if moff and (moff < SB.size or moff + msize > fsize or moff < toc_off + toc_size and toc_off < moff + msize): raise Error(f'{path}: package {i} meta block out of bounds')
             self.packages.append(Package(i, tid, root, exe, rom, ver, kind, pflags))
         self._check_dirs(); self._check_files((toc_off, toc_size)); self._check_tree()
+        self._data_beside()
         self._classify_bases()
 
     def _classify_bases(self):
@@ -277,13 +278,17 @@ class Nup:
         if any(p.kind == UPDATE and p.title_id not in (app, app | 0x800) for p in self.packages):
             raise Error(f'{self.path}: update does not belong to the application {app:016X}')
         for p in bases:
-            if p.romfs != NONE: continue
-            try:
-                root = self.find(f'program/{p.title_id & 0xff}', p.root)
-                rom = self.lookup(root, 'romfs') if self.lookup(root, 'exefs') == p.exefs else None
-                if rom is not None and rom < self.nd: p.romfs = rom
-            except (FileNotFoundError, NotADirectoryError): pass
             if p.kind == PROGRAM and p.romfs == NONE: raise Error(f'{self.path}: program {p.title_id:016X} has no matching RomFS')
+
+    def _data_beside(self):
+        """A record may name only its package's code and leave out its data, in a base, an update or another program alike. The data is then the romfs/ beside exactly
+        the exefs/ the record names: in the package's root, or in its program/<n>/ (Nup.dataBeside is the launcher's, nup_data_beside the host's)"""
+        for p in self.packages:
+            if p.kind not in (BASE, UPDATE, PROGRAM) or p.romfs != NONE or p.exefs == NONE: continue
+            programs = self.lookup(p.root, 'program')
+            for root in [p.root, *(self._dir_kids(programs) if programs is not None and programs < self.nd else ())]:
+                rom = self.lookup(root, 'romfs') if root < self.nd and self.lookup(root, 'exefs') == p.exefs else None
+                if rom is not None and rom < self.nd: p.romfs = rom; break
 
     def _base_id(self, p):
         """A base package's program ID from its main.npdm, checked against its record"""

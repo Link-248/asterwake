@@ -63,6 +63,7 @@ public final class Nup {
         public long needs;   // an NSP's DLC: the game's version it asks for (its content meta); 0: none, or not told (a .nup)
         long metaOffset, metaSize;   // where its meta block is (icon, name, version...), 0 if it has none
         byte[] meta;   // an NSP's, made from its Control content (Nsp.build); null: none, or a .nup's (metaOffset)
+        public boolean found;   // its record leaves out its data folder, which lies beside its code (dataBeside)
         private long compressedMax = -1;   // Only the summary lives as long as this verified archive.
 
         Pkg(int index, long titleId, long rootDir, long exefsDir, long romfsDir, long version, int kind, int flags) {
@@ -370,6 +371,7 @@ public final class Nup {
                 pk.add(p);
             }
             Nup n = new Nup(f, r.key, len, tocOff, tocSize, blob, dirs, files, poolOff, poolSize, pk);
+            if (verify) n.dataBeside();
             n.classifyBases(verify);
             return n;
         }
@@ -409,12 +411,27 @@ public final class Nup {
         for (Pkg p : of(UPDATE))
             if (p.titleId != app && p.titleId != (app | 0x800))
                 throw new IOException("Update " + p.titleIdHex() + " does not belong to the application " + String.format(Locale.ROOT, "%016X", app) + ".");
-        // A nested program may only index ExeFS. Its sibling RomFS must be under that same program.
-        for (Pkg p : bases) if (p.romfsDir == NONE) {
-            String root = "program/" + (p.titleId & 0xff);
-            Node exe = lookup(p, root + "/exefs"), rom = lookup(p, root + "/romfs");
-            if (exe != null && exe.dir && exe.index == p.exefsDir && rom != null && rom.dir) p.romfsDir = rom.index;
-            if (p.kind == PROGRAM && p.romfsDir == NONE) throw new IOException("Program " + p.titleIdHex() + " has no matching RomFS.");
+        for (Pkg p : bases) if (p.kind == PROGRAM && p.romfsDir == NONE) throw new IOException("Program " + p.titleIdHex() + " has no matching RomFS.");
+    }
+
+    /**
+     * A record may name only its package's code and leave out its data (RomFS), in a base, an update or another program alike. The data is then the romfs/ beside
+     * exactly the exefs/ the record names: in the package's root, or in its program/&lt;n&gt;/
+     */
+    private void dataBeside() throws IOException {
+        for (Pkg p : packages) {
+            if (p.kind != BASE && p.kind != UPDATE || p.romfsDir != NONE || p.exefsDir == NONE) continue;
+            List<Node> roots = new ArrayList<>(List.of(dir(p.rootDir)));
+            Node programs = lookup(p, "program");
+            if (programs != null) roots.addAll(children(programs));
+            for (Node root : roots) {
+                Node exe = null, rom = null;
+                for (Node c : children(root)) if (c.dir && c.name.equals("exefs")) exe = c; else if (c.dir && c.name.equals("romfs")) rom = c;
+                if (exe == null || rom == null || exe.index != p.exefsDir) continue;
+                p.romfsDir = rom.index;
+                p.found = true;
+                break;
+            }
         }
     }
 

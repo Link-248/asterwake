@@ -170,7 +170,8 @@ public final class NxPlayback {
         try {
             Pack pack = Pack.read(new File(g.packDir));
             // The original's pack is single-program even when its NUP also holds the application's other programs.
-            return g.titleId.equals(pack.titleId) && supports(pack) && Nup.open(file).of(Nup.PROGRAM).isEmpty();
+            return g.titleId.equals(pack.titleId) && supports(pack) && Nup.open(file).of(Nup.PROGRAM).isEmpty()
+                    && Nup.open(file).packages.stream().noneMatch(p -> p.found);   // the converter reads only the folders the records name
         } catch (IOException e) {
             return false;
         }

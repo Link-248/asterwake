@@ -398,6 +398,53 @@ def write_toc(out, b):
     out.write_bytes(b)
 
 
+def one_version(root, sub, tid, data='own', left_out=None):
+    """A .nup of one package. data: its RomFS's one file, None for no RomFS. left_out: its exefs/ and romfs/ lie there in its root, and its record names only the exefs/"""
+    d = root / 'src' / sub
+    (d / 'exefs').mkdir(parents=True); (d / 'exefs/main').write_bytes(module(sub.encode())); meta = bytearray(npdm(tid)); meta[0xc] = 1; (d / 'exefs/main.npdm').write_bytes(meta)
+    if data: (d / 'romfs').mkdir(); (d / 'romfs/which').write_text(data)
+    if left_out is not None:   # inside the writer's RomFS, which becomes the package's root, as two_bases does
+        inner = d / 'inner' / left_out; inner.mkdir(parents=True)
+        for part in ('exefs', 'romfs'): (d / part).rename(inner / part)
+        (d / 'inner').rename(d / 'romfs')
+        shutil.copytree(d / 'romfs' / left_out / 'exefs', d / 'exefs')
+    out = write_nup(root / 'src', root / 'Game.nup', '--raw')
+    if left_out is not None:
+        n, b = nup.Nup(out), bytearray(out.read_bytes()); top = n.packages[0].romfs
+        struct.pack_into('<III', b, 0x80 + nup.TOC.size + 8, top, n.find(f'{left_out}/exefs'.lstrip('/'), top), nup.NONE)
+        write_toc(out, b)
+    return out
+
+
+def data_fixtures(root):
+    """Files whose record leaves out the data folder"""
+    for name, sub, tid, left_out in [('edition', 'base', EDITION, 'program/1'), ('game', 'base', SWITCH, 'program/0'), ('update', f'updates/{VER}', SWITCH, 'program/0'), ('root', 'base', SWITCH, '')]:
+        one_version(root / name, sub, tid, left_out=left_out)
+    return root
+
+
+class DataLeftOut(unittest.TestCase):
+    """Good files that were refused for missing data: the three readers find the RomFS beside the ExeFS the record names"""
+    def setUp(self): self.root = data_fixtures(Path(self.enterContext(tempfile.TemporaryDirectory())).resolve())
+
+    def test_tools(self):
+        for name, selector in [('edition', 'base'), ('game', 'base'), ('update', f'update/{VER}'), ('root', 'base')]:
+            with self.subTest(name):
+                f = self.root / name / 'Game.nup'; n = nup.open_nup(f)
+                self.assertEqual(n.read(n.node(f'{selector}/romfs/which')), b'own')
+                gamedump.scan(f)
+
+    @unittest.skipUnless(shutil.which('cc') or shutil.which('clang'), 'no C compiler')
+    def test_host(self):
+        tests = REPO / 'runtime/tests'
+        subprocess.run(['make', '-C', str(tests), 'GAME=040074A01BF12000', 'build/t_nup_dump'], check=True, capture_output=True, text=True)
+        for name, selector, folder in [('edition', 'base', 'base/romfs/program/1/romfs'), ('game', 'base', 'base/romfs/program/0/romfs'),
+                                       ('update', f'update/{VER}', f'updates/{VER}/romfs/program/0/romfs'), ('root', 'base', 'base/romfs/romfs')]:
+            with self.subTest(name):
+                r = subprocess.run([str(tests / 'build/t_nup_dump'), f'{self.root / name}/Game.nup:{selector}', str(self.root / name / 'src' / folder)], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class Editions(unittest.TestCase):
     def test_package_labels_are_not_program_ids(self):
         for label, reverse, nested in [(SWITCH, True, False), (0, False, False), (EDITION, True, True), (SWITCH, False, True)]:
@@ -767,6 +814,8 @@ public final class BuildConfig {
             jvm = ['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest']
             block_fixtures(t / 'blocks')
             r = subprocess.run(['java', '-Xmx96m', *jvm[1:], 'blocks', str(t / 'blocks')], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
+            r = subprocess.run(jvm + ['data', str(data_fixtures(t / 'data'))], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
             r = subprocess.run(jvm + ['editions', str(t / 'run')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])

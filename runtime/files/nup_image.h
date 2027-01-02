@@ -244,6 +244,23 @@ done:
     return pid;
 }
 
+// A record may name only its package's code and leave out its data, in a base, an update or another program alike. The data is then the romfs beside exactly the
+// exefs the record names: in the package's root, or in its program/<n> (Nup.dataBeside, nup.py _data_beside)
+static void nup_data_beside(const nup_tables *t, uint8_t *p, uint32_t npk) {
+    for (; npk--; p += 0x40) {
+        uint32_t root = nup_u32(p + 8), exe = nup_u32(p + 0xc), programs = nup_child(t, root, "program");
+        if (p[0x18] > 1 || nup_u32(p + 0x10) != NUP_NONE || exe >= t->nd) continue;
+        uint64_t first = 0, count = 0;
+        if (programs < t->nd) { const uint8_t *d = t->dirs + 0x18ull * programs; first = nup_u32(d + 8); count = nup_u32(d + 12); }
+        if (first + count > t->nkids) continue;
+        for (uint64_t i = 0; i <= count; i++) {
+            if (i) root = nup_u32(t->kids + 4 * (first + i - 1));
+            uint32_t rom = nup_child(t, root, "romfs");
+            if (rom < t->nd && nup_child(t, root, "exefs") == exe) { memcpy(p + 0x10, &rom, 4); break; }
+        }
+    }
+}
+
 // Normalize only the private TOC copy, keeping every selector tied to its own physical package. An NSP's TOC has no ExeFS: its records carry the program IDs
 static int nup_resolve_base(const nup_tables *t, int fd, int nsp, uint8_t *p) {
     if (nsp) return 1;
@@ -251,13 +268,6 @@ static int nup_resolve_base(const nup_tables *t, int fd, int nsp, uint8_t *p) {
     uint64_t label = nup_u64(p), pid = nup_program_id(t, fd, exe);
     if (!pid || (label && ((label ^ pid) & 0x00ffffffffffff00ull))) return 0;
     memcpy(p, &pid, 8);
-    if (nup_u32(p + 0x10) == NUP_NONE) {
-        uint32_t programs = nup_child(t, nup_u32(p + 8), "program");
-        char index[4]; snprintf(index, sizeof index, "%u", (unsigned)(pid & 0xff));
-        uint32_t root = nup_child(t, programs, index);
-        uint32_t rom = nup_child(t, root, "romfs");
-        if (rom < t->nd && nup_child(t, root, "exefs") == exe) memcpy(p + 0x10, &rom, 4);
-    }
     return !(pid & 0xff) || nup_u32(p + 0x10) < t->nd;
 }
 
@@ -302,7 +312,7 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     uint32_t bases = 0; uint64_t app = 0, low = 0;
     for (uint32_t i = 0; i < npk; i++) { const uint8_t *p = toc + o_pk + 0x40ull * i; if (p[0x18] == 0) { bases++; low = nup_u64(p) & 0xff; } }
     nup_tables t = {toc + o_dir, toc + o_file, toc + o_kids, pool, nd, nf, nkids, pool_size, blob, fsize};
-    int several = bases > 1;
+    int several = bases > 1; if (!nsp) nup_data_beside(&t, toc + o_pk, npk);
     if (several || low) for (uint32_t i = 0; i < npk; i++) {
         const uint8_t *p = toc + o_pk + 0x40ull * i;
         uint64_t id = p[0x18] != 1 ? 0 : nsp ? nup_u64(p) & ~0x800ull : nup_u32(p + 0xc) < nd ? nup_program_id(&t, fd, nup_u32(p + 0xc)) : 0;

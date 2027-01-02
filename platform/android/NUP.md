@@ -64,8 +64,8 @@ They require a Switch application (`0100…000`) and its matching Switch 2 progr
 a nonempty `exefs/main`. Both records can name the application, or a package ID can be zero. A conflicting
 title, duplicate program or unrelated pair stops import. Order and filename have no effect.
 
-If a base omits its RomFS index, the reader accepts `program/<index>/romfs` only when the adjacent `exefs`
-is the exact directory referenced by that base. The edition must have its own RomFS.
+If a base or an update omits its RomFS index, the readers accept the `romfs` beside the `exefs` that the record names, in
+the package's root or in its `program/<index>/`. The edition must have its own RomFS. Such a file is not converted to NX.
 Updates in a pair must belong to the original application. Program 1 uses its own base code and
 RomFS at version 0, plus the original game's latest RomFS and add-ons. The indexed mounts in `pack.tsv` keep the two
 RomFS paths distinct. A single base keeps its usual meaning, even when that base is a standalone Switch 2 program.

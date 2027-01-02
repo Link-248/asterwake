@@ -14,8 +14,8 @@ app/src/main/java/dev/nxnative/android/formats/Nsp.java addPackage 90
 app/src/main/java/dev/nxnative/android/formats/Nsp.java build0 117
 app/src/main/java/dev/nxnative/android/formats/Nsp.java nca 76
 app/src/main/java/dev/nxnative/android/formats/Nsp.java writeNup 90
-app/src/main/java/dev/nxnative/android/formats/Nup.java 1025
-app/src/main/java/dev/nxnative/android/formats/Nup.java read 73
+app/src/main/java/dev/nxnative/android/formats/Nup.java 1042  # game data that a file's own record leaves out
+app/src/main/java/dev/nxnative/android/formats/Nup.java read 74  # game data that a file's own record leaves out
 app/src/main/java/dev/nxnative/android/home/AddGames.java added 82
 app/src/main/java/dev/nxnative/android/home/GameChecks.java check 143
 app/src/main/java/dev/nxnative/android/home/GameChecks.java problem 75
@@ -69,7 +69,7 @@ prepare/formats/decomp.py decompress 111
 prepare/formats/game_archives.py vfs3_members 65
 prepare/formats/nro_collect.py main 65
 prepare/formats/nsp.py _packages 61
-prepare/formats/nup.py 1025
+prepare/formats/nup.py 1030  # game data that a file's own record leaves out
 prepare/formats/nup_pack.py main 112
 prepare/formats/uepak.py 1485  # its size on 2026-12-30, when the limits became exact
 prepare/formats/uepak.py _index 74

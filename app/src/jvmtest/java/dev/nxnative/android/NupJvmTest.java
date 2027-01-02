@@ -22,6 +22,7 @@ import java.util.Random;
  * <li>{@code <repo> <scratch folder> [<python with zstandard>]}: makes a small dump folder in the scratch folder, packs it raw (python3 -I nup_pack.py --raw)
  *     and, given that python, with zstd too, then every case; prints "ok <n>" and exits 0, or the first failure and exits 1</li>
  * <li>{@code editions <scratch folder>}: checks the two-base fixtures supplied by test_nup.py</li>
+ * <li>{@code data <scratch folder>}: checks test_nup.py's data_fixtures: data the record leaves out</li>
  * <li>{@code real <file.nup> <dump folder>}: reads a real .nup made from that dump folder (read only): its packages, each exefs file of each package whole
  *     (checked against the folder's file and its SHA-256) and the first files of each RomFS</li>
  * </ul>
@@ -253,6 +254,7 @@ public final class NupJvmTest {
     public static void main(String[] args) throws Exception {
         if (args[0].equals("blocks")) { blocks(new File(args[1])); System.out.println("ok " + n); return; }
         if (args[0].equals("editions")) { editions(new File(args[1])); System.out.println("ok " + n); return; }
+        if (args[0].equals("data")) { data(new File(args[1])); System.out.println("ok " + n); return; }
         if (args[0].equals("real")) { real(new File(args[1]), new File(args[2])); System.out.println("ok " + n); return; }
         File repo = new File(args[0]), t = new File(args[1]);
         names();
@@ -312,6 +314,23 @@ public final class NupJvmTest {
         check(Nup.open(nu).base() == null && Pack.isDump(nu) && DumpLayout.versions(nu).equals(List.of(458752L)), "an update-only .nup that carries the whole game (its exefs and RomFS): a dump of that update (DumpLayout)");
         check(Pack.isDump(new File(t, "game-raw.nup")), "a .nup with the base and an update: a dump");
         check(!Pack.isDump(new File(t, "missing.nup")), "a .nup that is not there");
+    }
+
+    // ---- Data the record leaves out ----
+
+    static void data(File t) throws IOException {
+        Profile.registry = new File(t, "profiles");
+        try {
+            for (String name : new String[] {"edition", "game", "update", "root"}) {
+                File f = new File(t, name + "/Game.nup");
+                long v = DumpLayout.newest(f);
+                DumpLayout.Found found = DumpLayout.find(f);
+                check(found.error == null && found.version == v, name + ": " + found.error);
+                Nup nup = Nup.open(f);
+                Nup.Pkg p = nup.newest();
+                check(p.found && new String(nup.read(nup.lookup(p, "romfs/which"), -1), StandardCharsets.UTF_8).equals("own"), name + ": its own data");
+            }
+        } finally { Profile.registry = null; }
     }
 
     // ---- Paired editions ----
