@@ -113,6 +113,22 @@ static void hid_resources(void) {
     CHECK(a && a->size == 0x40000, "client keeps its page after service close");
     dm_object_release(a);
 }
+// The infrared camera's client reads its status page right after it connected: nine cameras, none connected, and the applet table up to the page's end
+static void irs_status_page(void) {
+    uint32_t h = 0, m[0x40];
+    CHECK(!h_sf_Connect(&h, "irs") && h, "infrared camera service");
+    CHECK(!request(h, m, 302) && !m[6] && !(m[1] >> 31), "activate without a handle");
+    CHECK(!request(h, m, 304) && !m[6] && m[1] >> 31 && m[2] == 2 && m[3], "status page: one copied handle");
+    dm_shared_memory *a = dm_handle_take(m[3], DM_SHARED_MEMORY);
+    CHECK(!request(h, m, 304) && m[3], "status page again");
+    dm_shared_memory *b = dm_handle_take(m[3], DM_SHARED_MEMORY);
+    CHECK(a && a == b && a->size == 0x8000, "both handles name the same page");
+    static uint8_t page[0x8000], want[0x8000];
+    for (int i = 0; i < 9; i++) want[i * 0xe30] = 2;
+    CHECK(a && pread(a->fd, page, sizeof page, 0) == sizeof page && !memcmp(page, want, sizeof page), "every camera is unconnected, no samples, no applet");
+    dm_object_release(a); dm_object_release(b);
+    h_sf_Close(h);
+}
 static _Alignas(4096) uint8_t hid_ring[0x4000];
 static unsigned prepared, released;
 static uint32_t during_write;
@@ -264,6 +280,7 @@ int main(void) {
     h_sf_Close(notif);
     session_lifetime();
     hid_resources();
+    irs_status_page();
     hid_mouse();
     for (unsigned i = 1; i < MAX_H; i++) if (g_h[i].type) CHECK(0, "session left open");
     printf("t_sf: %d checks, %d failed\n", checks, fails);

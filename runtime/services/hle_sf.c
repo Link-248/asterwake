@@ -14,6 +14,7 @@
 #include "guest/arm32_hooks.h"
 #include "media/audren_service.h"
 #include "sf_hid.h"
+#include "sf_irs.h"
 #include <pthread.h>
 
 // A service's own answer to a command: its result, and a kernel handle to copy to the client in *copy (0: none). NULL: success, zeroed output (olsc:u)
@@ -148,6 +149,7 @@ HLE_FORCE("_ZN2nn2sf4hipc20ConnectToHipcServiceEPNS_3svc6HandleEPKc", "connect t
         pthread_mutex_unlock(&g_sf_mu);
         return *out ? RES_OK : AUD_FAILED;
     }
+    if (!strncmp(name, "irs", 8)) { *out = sf_new("irs", 0, 1, irs_answer, NULL); return *out ? RES_OK : 0xd201u; }
     for (size_t k = 0; k < sizeof sf_served / sizeof *sf_served; k++)
         if (!strncmp(name, sf_served[k], 8)) { *out = dm_sf_host_session(sf_served[k]); return *out ? RES_OK : 0xd201; }
     const char *refuse = getenv("DM_SF_REFUSE");

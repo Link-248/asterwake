@@ -1791,6 +1791,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Check:** `t_sf` covers both kinds of session, duplicate and stale handles, domain closes and failed delivery. The ARM and Thumb programs take the page through the kernel calls from the client's message buffer to a read-only mapping, then unmap and close it.
 - **Open:** live samples on the shared page. The SDK hooks for controllers and mouse input have their own state.
 
+### A game that holds the infrared camera client itself
+
+- **Symptom:** a game ends at its start after `[RED] sf: the game connects to service irs itself`, with a read fault 0x7fb0 bytes into the address it gave `MapSharedMemory`.
+- **Cause:** the client (`nn::irsensor`) is linked into `main`. Command 304 answered success without a handle, so nothing was mapped, and the client read the page's applet table.
+- **Fix:** `sf_irs.h` serves `irs`: command 304 gives a copy of a read-only 0x8000-byte status page with its nine cameras unconnected and no samples. Every other command succeeds with zeroed output, since the client aborts when a processor's configuration fails.
+- **Check:** `t_sf` (the handles and the page's bytes). The mapping itself is the one of [a service page](memory.md#a-mapped-service-page-has-no-backing).
+- **Found on:** nxnative: L.A. Noire 1.2, which passed its start there with such a page. Not run with this change. What a console without the camera answers to each command was not measured.
+
 ### A direct HID client reads old data as new mouse samples
 
 - **Symptom:** a linked HID client can see a nonempty mouse ring immediately after `InitializeJcms`, even with no mouse connected.
