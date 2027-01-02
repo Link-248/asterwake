@@ -36,7 +36,7 @@ app/src/main/java/dev/nxnative/android/library/SaveStore.java 923
 app/src/main/java/dev/nxnative/android/library/StorageScan.java scan 84
 app/src/main/java/dev/nxnative/android/play/GameEnv.java settingsEnv 109  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/LowerStats.java LowerStats 76
-app/src/main/java/dev/nxnative/android/play/Overlay.java tick 64
+app/src/main/java/dev/nxnative/android/play/Overlay.java tick 66  # the overlay's power line
 app/src/main/java/dev/nxnative/android/play/SidePanel.java 1348  # its size on 2026-12-30, when the limits became exact
 app/src/main/java/dev/nxnative/android/play/SidePanel.java SidePanel 61
 app/src/main/java/dev/nxnative/android/play/SidePanel.java build 103  # its size on 2026-12-30, when the limits became exact
@@ -47,6 +47,7 @@ app/src/main/java/dev/nxnative/android/play/TouchControls.java onToggle 65
 app/src/main/java/dev/nxnative/android/play/WebPage.java open 103
 app/src/main/java/dev/nxnative/android/saves/UsersUi.java players 86
 app/src/main/java/dev/nxnative/android/settings/AdvancedTable.java AdvancedTable 83
+app/src/main/java/dev/nxnative/android/settings/Prefs.java 801  # the overlay's power line
 app/src/main/java/dev/nxnative/android/settings/Profile.java 959  # each prepared game is searched once more when the search finds more
 app/src/main/java/dev/nxnative/android/ui/Ui.java 1244
 app/src/main/java/dev/nxnative/android/updates/ReleaseNotes.java inline 64

@@ -8,6 +8,7 @@ With the [overlay](Settings-Performance#stats-while-playing) on (default), the t
 
 - A **throttle dot**: **green** when nothing limits the phone; **yellow** for thermal status light, thermal headroom of 0.85 or more, or the main CPU cluster capped below 85 % of its top clock; **red** for thermal status moderate or worse, headroom of 1.0 or more, or the main cluster capped below 65 %. Grey when nothing could be read.
 - **CPU clock caps** and **Battery temperature and level** as separate items.
+- **Battery (W)**, off by default: the power the whole device draws from its battery, updated every 2 seconds. Not shown while the device is plugged in.
 - Frame rate, frame time and GPU time per frame.
 
 One log shows how it reads on a phone: on one handheld (Honor PNM-N49) a game ran at 30 fps with the main cluster at 2.5 GHz or more and dropped to 20 fps when the phone, once warm, capped it at 2.0 to 2.23 GHz (55 to 61 % of the top clock), while the thermal status still read light. That read red. The 2.5 GHz cap the phone keeps even when cool (69 %) reads yellow.

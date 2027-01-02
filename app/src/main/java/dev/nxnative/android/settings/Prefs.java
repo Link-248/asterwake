@@ -54,6 +54,7 @@ public final class Prefs {
         switch (key) {
             case "game_fps": case "presented": case "frame": case "fg": return p.getBoolean("overlay_fps", true);
             case "charge": case "temp": return p.getBoolean("overlay_battery", true);
+            case "power": return false;
             case "app_ram": case "system_ram": return p.getBoolean("overlay_memory", true);
             case "fsr4_mode": case "fsr4_time": case "fsr4_size": return p.getBoolean("overlay_fsr4", true);
             default: return true;

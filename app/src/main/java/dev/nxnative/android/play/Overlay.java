@@ -75,6 +75,7 @@ public final class Overlay {
             {"cpu", Tx.s(R.string.game_cpu_clock_caps)},
             {"charge", Tx.s(R.string.ready_battery) + " (%)"},
             {"temp", Tx.s(R.string.ready_battery) + " (°C)"},
+            {"power", Tx.s(R.string.ready_battery) + " (W)"},
             {"tag", Tx.s(R.string.game_build_tag)},
             {"app_ram", Tx.s(R.string.ready_memory) + " · " + Tx.s(R.string.game_game)},
             {"system_ram", Tx.s(R.string.ready_memory) + " · " + Tx.s(R.string.common_system)},
@@ -148,8 +149,9 @@ public final class Overlay {
     private final Context ctx;
     private final PowerManager power;
     private List<Cluster> clusters;   // read once: /sys/devices/system/cpu/cpufreq/policy*, main cluster first
-    private int ticks, thermal = -1, level = -1, noted = -2, batLevel = -1;
+    private int ticks, thermal = -1, level = -1, noted = -2, batLevel = -1, batMillivolts;
     private float headroom = Float.NaN, batTemp = Float.NaN;
+    private String drawn;   // the power line
     private boolean charging;
     private long notedAt;
     private final float[] rate = new float[6];
@@ -223,8 +225,15 @@ public final class Overlay {
         int st = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
         batLevel = l >= 0 && s > 0 ? l * 100 / s : -1;
         batTemp = t != Integer.MIN_VALUE ? t / 10f : Float.NaN;
+        batMillivolts = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
         // plugged in counts: the PNM-N49 reports "discharging" on a 5 V charger that only holds the level
         charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL || b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+    }
+
+    /** What the device draws from its battery; null while it is plugged in (the current is then the charger's too) or when the device does not say */
+    private String powerText() {
+        BatteryManager m = charging ? null : ctx.getSystemService(BatteryManager.class);
+        return m == null ? null : PowerText.watts(m.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW), batMillivolts);
     }
 
     /** The lower screen samples the same device readings once a second. */
@@ -316,9 +325,9 @@ public final class Overlay {
         boolean game = Prefs.overlayItem(p, "game_fps"), presented = Prefs.overlayItem(p, "presented");
         boolean frame = Prefs.overlayItem(p, "frame"), fg = Prefs.overlayItem(p, "fg");
         boolean dot = Prefs.overlayItem(p, "throttle"), gpu = Prefs.overlayItem(p, "gpu"), cpu = Prefs.overlayItem(p, "cpu");
-        boolean charge = Prefs.overlayItem(p, "charge"), temp = Prefs.overlayItem(p, "temp");
+        boolean charge = Prefs.overlayItem(p, "charge"), temp = Prefs.overlayItem(p, "temp"), watts = Prefs.overlayItem(p, "power");
         boolean app = Prefs.overlayItem(p, "app_ram"), system = Prefs.overlayItem(p, "system_ram");
-        boolean fps = game || presented, bat = charge || temp, mem = app || system;
+        boolean fps = game || presented, bat = charge || temp || watts, mem = app || system;
         pollPipelines();
         boolean labels = Prefs.layerLabel(ctx) != LayerLabel.LABEL_OFF;
         String warm = labels && ((pipelines >= 0 && pipelines < 100) || android.os.SystemClock.elapsedRealtime() < pipelinesUntil)
@@ -331,6 +340,7 @@ public final class Overlay {
         if (dot || cpu) readCpu();
         if (dot) { readThermal(ticks % 4 == 1); level = level(); note(); }
         if (bat) readBattery(ticks % 4 == 1);
+        if (watts && ticks % 4 == 1) drawn = powerText();
         boolean fresh = (fps || frame || fg || gpu) && Native.fps(rate);
 
         // One short item a line, so that the block fits in the black bar right of the game's 16:9 picture on a wide phone and stays off the game's own HUD
@@ -359,6 +369,7 @@ public final class Overlay {
         if (bat) {
             String battery = batteryText(charge, temp);
             if (battery != null) line(s, battery);
+            if (watts && drawn != null) line(s, drawn);
         }
         if (app && rss >= 0) line(s, MemText.app(rss));
         if (system && memTotal > 0) {
