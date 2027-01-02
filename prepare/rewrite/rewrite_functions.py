@@ -4,7 +4,7 @@ import re
 import struct
 
 import nso_code
-from rewrite_exclusive import find_windows, retry_block
+from rewrite_exclusive import entries_into_windows, find_windows
 from rewrite_x18 import num, select_scratch, select_x18, writes_reg
 
 
@@ -312,30 +312,8 @@ def analyze_functions(rw):
                     assert tgt, f'jump table {ins.address:x}: {why}'
                     tabjumps[ins.address] = tgt; continue
                 jumps[ins.address] = (base, width)
-        # No jump may land in the middle of a window, except a retry block's branch onto the window's store-exclusive (retry_block), which gets a copy of its own
         inwin = {x.address for wseg in ws for x in wseg}; heads = {wseg[0].address for wseg in ws}
-        rmid = set()
-        for k, x in enumerate(insl) if ws else ():
-            if x.mnemonic in ('b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or x.mnemonic.startswith('b.'):
-                t = x.operands[-1].imm
-                if t in inwin and t not in heads:
-                    wseg = next(w for w in ws if any(y.address == t for y in w))
-                    if x.mnemonic != 'bl' and any(y.address == x.address for y in wseg):
-                        newly_accepted.add(wseg[0].address)
-                        continue
-                    rb = retry_block(insl, k, wseg) if x.mnemonic not in ('b', 'bl') else None
-                    assert rb, f'branch into window {x.address:x}'
-                    assert not any(y.address in done for y in rb[0]), f'retry block overlaps a window {rb[0][0].address:x}'
-                    tail_addrs = {y.address for y in rb[1]}
-                    for y in rb[1]:
-                        if y.mnemonic in ('cbz', 'cbnz', 'tbz', 'tbnz') or y.mnemonic.startswith('b.'):
-                            dest = y.operands[-1].imm
-                            assert dest not in inwin or dest in heads or dest in tail_addrs, f'retry copy branches into window {y.address:x}'
-                    retries.append([(rb[0], x.address + 4), (rb[1], wseg[-1].address + 4)])
-                    done |= {y.address for y in rb[0]}; rmid |= {y.address for y in rb[0][1:]}
-        for x in insl if rmid else ():
-            if x.mnemonic in ('b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or x.mnemonic.startswith('b.'):
-                assert x.operands[-1].imm not in rmid, f'branch into retry block {x.address:x}'
+        rmid = entries_into_windows(insl, ws, done, retries, newly_accepted) if ws else set()
         for a_, tgt in tabjumps.items():
             if fa <= a_ < fb: assert not any(t in inwin and t not in heads for t in tgt), f'jump table target into window {a_:x}'
         rmid_all |= rmid

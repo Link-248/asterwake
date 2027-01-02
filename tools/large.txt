@@ -89,7 +89,7 @@ prepare/rewrite/arm32_xlate.c translate_uncond_simd 642
 prepare/rewrite/arm32_xlate.c translate_vfp 336
 prepare/rewrite/jump_solver.py data 92
 prepare/rewrite/rewrite_engines.py patch_engines 126
-prepare/rewrite/rewrite_functions.py analyze_functions 123
+prepare/rewrite/rewrite_functions.py analyze_functions 101
 prepare/rewrite/rewrite_functions.py tail_call 86
 prepare/rewrite/rewrite_gates.py place_gates 72
 prepare/rewrite/rewrite_output.py write_files 80

@@ -344,7 +344,9 @@ To enroll a cut for any game's own module:
 
 - **Symptom:** `branch into window <addr>` assertion.
 - **Cause:** the compiler moved an atomic update's retry path out of line: the failed `stxr` branches to a block `ldxr; cmp; b.eq <the stxr>` that re-enters the window at its store. That block cannot jump into the window's patch copy (the `x18` stand-in would be loaded between its exclusive load and the store).
-- **Fix:** the retry block gets a copy of its own: the retry block and the window's tail from the store on, under one prologue (`retry_block` / `site_retry_window`).
+- **Fix:** the retry block gets a copy of its own: the retry block and the window's tail from the branch's target on, under one prologue (`entries_into_windows` / `site_retry_window` in `rewrite_exclusive.py`).
+- **Forms taken:** the block may leave for elsewhere before its last branch (`ldxr; cmp; b.ne <out>; b <the stxr>`), and may come in a few instructions before the store. A branch to a part of the window that never reaches the store (another loop's failed compare that shares the `clrex`) gets a copy of that part, and the word there becomes a branch to it.
+- **Any other form** still stops the preparation, because its store would run without a reservation. The message shows the instructions before the branch and the window.
 - **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../titles/0100F2C0115B6000/README.md) 1.4.3 `main`, 8 sites.
 
 ### A window never spans a second exclusive load

@@ -91,19 +91,72 @@ def site_window(rw, seg):
         rw.emit(STRX(S, T)); rw.emit(LDP(S, T, 31, -16)); rw.emit(rw.bx(rw.here(), t)); rw.emit(NOP)
     return start, lo, hi
 
-def retry_block(insl, k, wseg):
-    """The branch insl[k] lands in the middle of window wseg. Accepted only when it ends an out-of-line retry block that re-enters the window at its store-exclusive:
-    an exclusive load, then instructions that do not branch, then this branch. Tears of the Kingdom main+0x18598: ldxr w17,[x10]; cmp w15,w17; b.eq 0x181fc,
-    where 0x181fc is the stxr w17,w18,[x10] of the window 0x181ec..0x18200, whose failed stxr branches back to 0x18598 (same shape at 0x185e8 → 0x18244).
-    Returns (the retry block, the window from that store on), or None"""
-    t = insl[k].operands[-1].imm
-    tail = [y for y in wseg if y.address >= t]
-    if not tail or tail[0].mnemonic not in EXCL_ST: return None
+def is_branch(x): return x.mnemonic in ('b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or x.mnemonic.startswith('b.')
+
+def stores_first(tail):
+    """Whether code that enters a window at tail[0] can reach its store-exclusive, and so has to bring a reservation"""
+    at = {y.address: y for y in tail}; pending, seen = [tail[0].address], set()
+    while pending:
+        a = pending.pop()
+        if a in seen or a not in at: continue
+        seen.add(a); m = at[a].mnemonic
+        if m in EXCL_ST: return True
+        if m in EXCL_LD or m == 'clrex': continue
+        if is_branch(at[a]): pending.append(at[a].operands[-1].imm)
+        if m != 'b': pending.append(a + 4)
+    return False
+
+def retry_block(insl, k, tail):
+    """The branch insl[k] lands in the middle of a window, at tail[0], on the way to its store-exclusive. Accepted only when it ends an out-of-line retry block: an exclusive load,
+    then instructions that may leave for elsewhere, then this branch. Tears of the Kingdom main+0x18598: ldxr w17,[x10]; cmp w15,w17; b.eq 0x181fc,
+    where 0x181fc is the stxr w17,w18,[x10] of the window 0x181ec..0x18200, whose failed stxr branches back to 0x18598 (same shape at 0x185e8 → 0x18244). A compiler that
+    finds no place beside the block writes b.ne <out>; b <the store> instead. Returns the block, or None"""
     for p in range(k - 1, max(-1, k - 8), -1):
         q = insl[p]
-        if q.mnemonic in EXCL_LD: return insl[p:k + 1], tail
-        if q.mnemonic in ('b', 'bl', 'br', 'blr', 'ret', 'cbz', 'cbnz', 'tbz', 'tbnz') or q.mnemonic.startswith('b.') or q.mnemonic in EXCL_ST: return None
+        if q.address != insl[k].address - 4 * (k - p): return None
+        if q.mnemonic in EXCL_LD: return insl[p:k + 1]
+        if q.mnemonic in ('b', 'bl', 'br', 'blr', 'ret', 'clrex') or q.mnemonic in EXCL_ST: return None
     return None
+
+def entries_into_windows(insl, ws, done, retries, newly_accepted):
+    """Finds the branches of a function that land in the middle of a window of ws, whose words are only valid as one copy. Two forms get a copy of their own (site_retry_window), which goes
+    to retries: a retry block that goes on to the window's store (retry_block), and a way in that never reaches the store, such as another loop's failed compare that shares the
+    clrex. Any other stops the rewrite. → the addresses inside retry blocks, where no branch may land either"""
+    inwin = {x.address for wseg in ws for x in wseg}; heads = {wseg[0].address for wseg in ws}
+    rmid, entered = set(), set()
+    for k, x in enumerate(insl):
+        if not is_branch(x): continue
+        t = x.operands[-1].imm
+        if t not in inwin or t in heads: continue
+        wseg = next(w for w in ws if any(y.address == t for y in w))
+        if x.mnemonic != 'bl' and any(y.address == x.address for y in wseg):
+            newly_accepted.add(wseg[0].address)
+            continue
+        tail = [y for y in wseg if y.address >= t]; block = None
+        if x.mnemonic != 'bl':
+            if not stores_first(tail):
+                if t in entered: continue
+                entered.add(t)
+            else: block = retry_block(insl, k, tail)
+        if x.mnemonic == 'bl' or t not in entered and not block:
+            def text(seg): return '; '.join(f'{y.address:x} {y.mnemonic} {y.op_str}'.rstrip() for y in seg)
+            raise AssertionError(f'branch into window {x.address:x} (from {text(insl[max(0, k - 7):k + 1])} into {text(wseg)})')
+        inside = {y.address for y in tail}
+        if block:
+            assert not any(y.address in done for y in block), f'retry block overlaps a window {block[0].address:x}'
+            inside |= {y.address for y in block}
+        for y in tail:
+            if is_branch(y):
+                dest = y.operands[-1].imm
+                assert dest not in inwin or dest in heads or dest in inside, f'retry copy branches into window {y.address:x}'
+        end = (tail, wseg[-1].address + 4)
+        if block:
+            retries.append([(block, x.address + 4), end])
+            done |= {y.address for y in block}; rmid |= {y.address for y in block[1:]}
+        else: retries.append([end])
+    for x in insl if rmid else ():
+        if is_branch(x): assert x.operands[-1].imm not in rmid, f'branch into retry block {x.address:x}'
+    return rmid
 
 def site_retry_window(rw, parts):
     """A retry block (see retry_block) gets a patch copy of its own: it cannot jump into the window's copy, because the x18 stand-in would have to be loaded
@@ -126,12 +179,13 @@ def site_retry_window(rw, parts):
             w = struct.unpack('<I', x.bytes)[0]
             if has18(x): w = subst(rw, x, S)
             m, pc = x.mnemonic, rw.here()
-            if m in ('cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.'):
+            if m in ('b', 'cbz', 'cbnz', 'tbz', 'tbnz') or m.startswith('b.'):
                 tgt = x.operands[-1].imm
                 if tgt not in pos and tgt not in ex_targets: ex_targets.append(tgt)
                 newt = pos[tgt] if tgt in pos else exits + 16 * ex_targets.index(tgt)
                 off = (newt - pc) >> 2
-                if m in ('tbz', 'tbnz'): w = (w & 0xFFF8001F) | ((off & 0x3FFF) << 5)
+                if m == 'b': w = B(pc, newt)
+                elif m in ('tbz', 'tbnz'): w = (w & 0xFFF8001F) | ((off & 0x3FFF) << 5)
                 else: w = (w & 0xFF00001F) | ((off & 0x7FFFF) << 5)
                 dd = rw.dis(w, pc); assert dd.operands[-1].imm == newt and dd.mnemonic == m
             elif m == 'adrp': w = window_adrp(x, S, pc)

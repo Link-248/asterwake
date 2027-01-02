@@ -32,6 +32,7 @@ def cbz(reg, frm, to):
 LDAXRB = 0x085ffc00 | 1 << 5 | 18
 STLXRB = 0x0800fc00 | 2 << 16 | 1 << 5 | 3
 CLREX = 0xd5033f5f
+CBNZ = 1 << 24   # cbz as cbnz
 
 
 class ExclusiveWindows(unittest.TestCase):
@@ -56,6 +57,7 @@ class ExclusiveWindows(unittest.TestCase):
             run = subprocess.run([sys.executable, str(TOOLS / 'rewrite/patch_nso.py'), str(src), tmp, 'nro0'],
                                  env=os.environ | {'DM_GAME': '', 'DM_REWRITE_J': '1'},
                                  capture_output=True, text=True)
+            out = Path(tmp) / 'nro0.patched.bin'; self.out = out.read_bytes() if out.exists() else b''
             sites = Path(tmp) / 'nro0.sites.tsv'
             rows = [line.split('\t') for line in sites.read_text().splitlines()] if sites.exists() else []
             return run, rows
@@ -82,6 +84,34 @@ class ExclusiveWindows(unittest.TestCase):
         run, _ = self.rewrite({0x100: words})
         self.assertNotEqual(run.returncode, 0)
         self.assertIn('retry copy branches into window 114', run.stderr)
+
+    def entered(self, at, *code):
+        """A function with a window at 0x100 (its store at 0x110) and code at 0x200, rewritten; → where the branch now at `at` leads, as the instructions there"""
+        words = [LDAXRB, cbz(18, 0x104, 0x110), CLREX, nso_asm.B(0x10c, 0x118), STLXRB, CBNZ | cbz(2, 0x114, 0x200), 0xd65f03c0]
+        run, _ = self.rewrite({0x100: words + [nso_asm.NOP] * ((0x200 - 0x11c) // 4) + [*code, 0xd65f03c0]})
+        if run.returncode: return run.stderr
+        jump, = decode([struct.unpack_from('<I', self.out, at)[0]], at)
+        self.assertEqual(jump.mnemonic, 'b'); to = jump.operands[0].imm
+        return list(md.disasm(self.out[to:to + 0x80], to))
+
+    def test_retry_block_that_ends_in_a_plain_branch(self):   # ldaxrb; cbnz <out>; b <the window's store>, for a compiler that found no place beside the block
+        code = self.entered(0x200, LDAXRB, CBNZ | cbz(18, 0x204, 0x118), nso_asm.B(0x208, 0x110))
+        load = next(x for x in code if x.mnemonic == 'ldaxrb'); store = next(x for x in code if x.mnemonic == 'stlxrb')
+        go = next(x for x in code if x.address == load.address + 8); again = next(x for x in code if x.address == store.address + 4)
+        self.assertEqual((go.mnemonic, go.operands[0].imm), ('b', store.address))   # nothing between the load and the store leaves the copy
+        self.assertEqual((again.mnemonic, again.operands[-1].imm), ('cbnz', load.address))
+
+    def test_way_in_that_never_reaches_the_store(self):   # another loop's failed compare shares the clrex
+        for way in (cbz(5, 0x200, 0x108), nso_asm.B(0x200, 0x108)):
+            code = self.entered(0x108, way, nso_asm.NOP)
+            clear = next(i for i, x in enumerate(code) if x.mnemonic == 'clrex'); leave = code[clear + 1]
+            self.assertEqual(leave.mnemonic, 'b')
+            stub = [x for x in code if leave.operands[0].imm <= x.address < leave.operands[0].imm + 16]
+            self.assertEqual([x.mnemonic for x in stub], ['str', 'ldp', 'b', 'nop']); self.assertEqual(stub[2].operands[0].imm, 0x118)
+
+    def test_way_to_the_store_without_a_load_is_rejected_and_shown(self):
+        error = self.entered(0x200, cbz(5, 0x200, 0x110))
+        self.assertRegex(error, r'branch into window 200 \(from .*200 cbz w5, #0x110 into 100 ldaxrb w18, \[x1\]; .*110 stlxrb w2, w3, \[x1\]')
 
     def test_undecoded_gap_in_window_is_rejected(self):
         words = [LDAXRB, nso_asm.B(0x104, 0x10c), 0xffffffff, STLXRB,
