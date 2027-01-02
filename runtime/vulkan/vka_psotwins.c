@@ -13,27 +13,29 @@ void part_chain(VkGraphicsPipelineCreateInfo *ci, VkBaseInStructure *pair, int p
     while (t->next) t = t->next;
     t->next = (void *)ci->pNext; ci->pNext = t_part_twin;
 }
-// The plain job takes the records of these forms along: twin[0] with all of its textures as uints, twin[1] with its buffers. They were queued right after it. One with
-// bytes to try first (len) stays a job of its own.
+// Take the first two distinct pixel masks queued after the plain job. The buffer mask
+// often has no job of its own, leaving a slot for a different mask. A part with bytes
+// to try first (len) stays a job of its own.
 void pt_twins(ptplan *a) {
     ptjob *host = NULL;
     if (!V.twin_fs || !VKA_ENV("DM_VK_PART_TWINS", 1)) return;
     for (ptjob *j = a->job; j < a->job + a->n; j++) {
         if (!j->need[1] || g_pt[j->need[1] - 1].len) continue;
         if (j->form.kind == PT_PLAIN) { host = j; host->form.twin[0] = host->form.twin[1] = 0; }
-        else if (j->form.kind == PT_TEXTURE && j->form.texture < 2 && host && !memcmp(&host->p, &j->p, sizeof j->p)) { host->form.twin[j->form.texture] = j->need[1]; j->need[1] = 0; }
+        else if (j->form.kind == PT_TEXTURE && host && !memcmp(&host->p, &j->p, sizeof j->p)) {
+            int i = !!host->form.twin[0];
+            host->form.twin_mask[i] = j->form.texture;
+            host->form.twin[i] = j->need[1]; j->need[1] = 0;
+            if (i) host = NULL;
+        }
     }
-}
-ptform pt_twin_form(vka_shader *fs, int i) {
-    ptform f = {.kind = PT_TEXTURE, .depth = 1, .texture = (uint8_t)i}; uint64_t all = 0, buf = 0;
-    vka_shader_int_uses(fs, &all, &buf); f.tex[1] = i ? buf : all;
-    return f;
 }
 // Hand the next fragment library of this thread (G's) its twins. The driver takes everything but the module from the plain part, so one that differs in more, or whose
 // module is not the planned one, is left out here and compiled.
-void pt_twins_begin(pt_twin tw[2], const uint32_t twin[2], vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const gpl_parts *G) {
+void pt_twins_begin(pt_twin tw[2], const ptform *plain, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const gpl_parts *G) {
+    const uint32_t *twin = plain->twin;
     for (int i = 0; i < 2; i++) if (twin[i]) {
-        pt_twin *w = &tw[i]; const ptform f = pt_twin_form(sh[1], i); vka_gkey k; gpl_parts H; VkPipelineCacheCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        pt_twin *w = &tw[i]; const ptform f = pt_twin_form(sh[1], plain->twin_mask[i]); vka_gkey k; gpl_parts H; VkPipelineCacheCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         pt_state(&f, sh, &k);
         if (!(w->P = calloc(1, sizeof *w->P)) || !pstate_fill_parts(w->P, sh, lay, &k, 2)) continue;
         gpl_keys(w->P, &k, &H);

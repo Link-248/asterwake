@@ -540,7 +540,7 @@ static void pt_one(const ptjob *j, pt_group *g) {
         if (filled) pt_try(need, P, &G, g);
         for (int q = 0; q < 2; q++) if (need[q] && vk.vkCreatePipelineCache(V.dev, &ci, NULL, &t_part_pc[q]) != VK_SUCCESS) { t_part_pc[q] = VK_NULL_HANDLE; atomic_fetch_add(&g->failed, 1); need[q] = NULL; }
         pt_twin tw[2] = {0}; const uint32_t none[2] = {0}, *twin = j->form.kind == PT_PLAIN ? j->form.twin : none;
-        if (filled && need[1]) pt_twins_begin(tw, twin, sh, &lay, &G);
+        if (filled && need[1] && j->form.kind == PT_PLAIN) pt_twins_begin(tw, &j->form, sh, &lay, &G);
         t1 = now_ns();
         if (filled && (need[0] || need[1])) gpl_shader_parts(P, &G, part, &np, PART_STORE);
         atomic_fetch_add(&g->drv, now_ns() - t1);
@@ -554,7 +554,7 @@ static void pt_one(const ptjob *j, pt_group *g) {
         }
     }
     atomic_fetch_add(&g->busy, now_ns() - t0);
-    for (int i = 0; i < 2; i++) if (again[i]) pt_one(&(ptjob){.p = j->p, .form = pt_twin_form(sh[1], i), .need = {0, again[i]}, .bytes = j->bytes}, g);
+    for (int i = 0; i < 2; i++) if (again[i]) pt_one(&(ptjob){.p = j->p, .form = pt_twin_form(sh[1], j->form.twin_mask[i]), .need = {0, again[i]}, .bytes = j->bytes}, g);
 }
 static int pt_take(pt_group *g, int w) {   // worker w's next pair, -1 = no more
     int i = -1;

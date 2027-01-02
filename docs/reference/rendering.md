@@ -1860,6 +1860,13 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Fix:** For unfiltered pixel fetches, `iu_optional` in `vka_spv_int.c` singles out one equality-only binding beside integer arithmetic, or one isolated conversion beside multiple converted components. The plan keeps both masks. With two such candidates it makes no combinations. A mask already requested by another form adds no job.
 - **Check:** `t_android_spv_intuse` covers the two cases, equal evidence on both fetches and two weak candidates. `t_android_partforms` checks a new store and an update with an optional binding at the top of the range.
 
+### A second texture form compiles alone with a driver slot free (Android)
+
+- **Symptom:** On a driver with `[tu-twin-v1]`, preparation compiles a second whole-number texture form separately even when the plain pixel shader could supply both.
+- **Cause:** The two slots were reserved for the full and buffer-only masks. When there were no buffers, or the buffer mask repeated the full mask, the second slot stayed empty. A different mask from a reused variable or an optional binding could still need a part. The choice of integer colour outputs is independent.
+- **Fix:** `pt_twins` takes the first two distinct pixel texture jobs for the same pair and records each mask's index. Both the driver request and the separate compile of any form the driver declines use that index. Each part keeps its own name and bytes. A part with stored bytes to try keeps its own job.
+- **Check:** `t_android_partforms` counts the compiles, opens the resulting parts for a draw and checks a second pass with no work. It covers a missing or duplicate buffer mask, a third form, a disabled driver extension and partial or complete refusal.
+
 ### A link loses a stored shader part during another cache lookup (Android)
 
 - **Symptom:** The first draw can compile a shader part that is already in the store. The log can also count a stored part as unprepared while another thread is still loading it.

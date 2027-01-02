@@ -20,6 +20,7 @@ int pt_layout_key(uint64_t k);
 enum { PT_PLAIN, PT_TEXTURE, PT_RECIPE, PT_UINT, PT_MIXED, PT_DUAL, PT_CENTROID, PT_LATE, PT_BOTH, PT_VIN, PT_ALPHA, PT_REASONS };
 typedef struct {
     uint8_t kind, depth, texture, cp;   // texture: which mask to take from each shader (of a recipe: 1 its signed masks as unsigned)
+    uint8_t twin_mask[2];   // plain job: the texture form for each occupied driver slot
     union { const uint8_t *recipe; uint64_t tex[2]; struct { uint32_t u, s; } vin; uint8_t alpha; uint32_t twin[2]; };   // twin: of a plain job, see pt_twins
 } ptform;
 typedef struct { ptpair p; ptform form; uint32_t need[2], bytes; } ptjob;   // need: record number + 1, stable when the index grows
@@ -40,7 +41,7 @@ typedef struct { pstate *P; vka_part_twin t; uint32_t made; } pt_twin;   // a fo
 uint64_t pt_name(const pstate *P, const vka_gkey *k, const gpl_parts *G, int fs);
 void pt_twins(ptplan *a);
 ptform pt_twin_form(vka_shader *fs, int i);
-void pt_twins_begin(pt_twin tw[2], const uint32_t twin[2], vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const gpl_parts *G);
+void pt_twins_begin(pt_twin tw[2], const ptform *plain, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const gpl_parts *G);
 void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k);
 static inline int pt_order(const ptjob *j) {
     return !j->p.extra ? 0 : j->p.first || j->form.kind == PT_RECIPE ? 3 : j->p.vertices ? 2 : 1;

@@ -28,7 +28,7 @@ static uint8_t pt_samples(void) {
     uint32_t counts = V.props.limits.framebufferColorSampleCounts | V.props.limits.framebufferDepthSampleCounts;
     return counts & 2 ? 2 : counts & 4 ? 4 : 1;
 }
-// The first two forms can share the plain part's compile (pt_twins). Keep the earlier mask as well
+// The first two distinct pixel forms can share the plain part's compile (pt_twins). Keep the earlier mask as well
 // when a texel with an integer use can also reach float arithmetic through a reassigned variable.
 enum { PT_ALL, PT_BUFFERS, PT_UNMIXED, PT_OPTIONAL, PT_MASKS };
 static void pt_masks(vka_shader *s, uint64_t m[PT_MASKS]) {
@@ -39,6 +39,10 @@ static void pt_masks(vka_shader *s, uint64_t m[PT_MASKS]) {
         uint64_t full = m[PT_ALL] | (1ull << (s->int_optional - 1));
         if (full != m[PT_UNMIXED]) m[PT_OPTIONAL] = full;
     }
+}
+ptform pt_twin_form(vka_shader *fs, int i) {
+    uint64_t m[PT_MASKS]; pt_masks(fs, m);
+    return (ptform){.kind = PT_TEXTURE, .depth = 1, .texture = (uint8_t)i, .tex = {0, m[i]}};
 }
 // The key for both planning and making a job. A recipe contributes only the state of the shader parts on this device.
 void pt_state(const ptform *f, vka_shader *const sh[VKA_NSTAGE], vka_gkey *k) {

@@ -328,8 +328,8 @@ static ptplan plan(const ptpair *pairs, size_t n, unsigned total, unsigned left)
             CHECK(j->need[s] > a.had); count++;
         }
         for (int t = 0; j->form.kind == PT_PLAIN && t < 2; t++) if (j->form.twin[t]) {   // the same names, taken along by the plain job
-            ptform f = {.kind = PT_TEXTURE, .depth = 1}; uint64_t all, buf; uint8_t pick;
-            CHECK(V.twin_fs && j->need[1] && vka_shader_int_uses(sh[1], &all, &buf)); f.tex[1] = t ? buf : all;
+            ptform f = pt_twin_form(sh[1], j->form.twin_mask[t]); uint8_t pick;
+            CHECK(V.twin_fs && j->need[1] && f.tex[1]);
             pt_state(&f, sh, &k); CHECK(mock_pick(sh, &lay, &k, 1, &pick, NULL));
             CHECK(*pt_find(pt_id(sh, part_layout_of(sh, &lay, 1).id, &k, 1, pick)) == j->form.twin[t] && !requested[j->form.twin[t]]++);
             twins++; count++;
@@ -379,15 +379,19 @@ static void reassigned_texels(void) {
 static void optional_texel(void) {
     const ptpair pair = {.vs = 1, .fs = 3};
     reset(); typed = 1; V.twin_fs = 1; shs[3].tex = 1;
-    plan(&pair, 1, 3, 3);
+    plan(&pair, 1, 3, 3); CHECK(twins == 1); twins = 0;
     shs[3].tex = 5; shs[3].joined = 4; shs[3].int_optional = 64;
     plan(&pair, 1, 5, 2);   // one mask without the optional binding and one with it
     CHECK(has(1, 3, (vka_gkey){.tex_u = {[4] = 5}}));
     CHECK(has(1, 3, (vka_gkey){.tex_u = {[4] = (1ull << 63) | 5}}));
-    plan(&pair, 1, 5, 0);
+    plan(&pair, 1, 5, 0); CHECK(!twins);
     reset(); typed = 1; V.twin_fs = 1; shs[3].tex = 5; shs[3].joined = 4; shs[3].int_optional = 2;
     plan(&pair, 1, 5, 5);   // all the forms on a fresh store
     CHECK(has(1, 3, (vka_gkey){.tex_u = {[4] = 7}}));
+    CHECK(twins == 2); twins = 0;
+    reset(); typed = 1; V.twin_fs = 1; shs[3].tex = shs[3].buf = 1; shs[3].int_optional = 64;
+    ptplan a = plan(&pair, 1, 4, 4);
+    CHECK(twins == 2 && a.n == 1 && has(1, 3, (vka_gkey){.tex_u = {[4] = (1ull << 63) | 1}}));
     twins = 0;
 }
 static void cases(void) {
@@ -1224,11 +1228,15 @@ static void files(void) {
 }
 // One compile gives the plain pixel part and its two texture forms, each stored as if it had been compiled. What the driver does not make is compiled.
 static void twin_forms(void) {
-    char dir[] = "/tmp/asterwake-twins-XXXXXX"; int cwd = open(".", O_RDONLY); CHECK(cwd >= 0 && mkdtemp(dir) && !chdir(dir));
+    char dir[1024]; snprintf(dir, sizeof dir, "%s/twins.XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : ".");
+    int cwd = open(".", O_RDONLY); CHECK(cwd >= 0 && mkdtemp(dir) && !chdir(dir));
     CHECK(!setenv("DM_VK_IMPORT_PROGRESS", "cursor", 1));
     const vka_gkey plain = {.gl_depth = 1, .samples = 1}, all = {.gl_depth = 1, .samples = 1, .tex_u = {[4] = 3}}, buf = {.gl_depth = 1, .samples = 1, .tex_u = {[4] = 1}};
-    for (int mode = 0; mode < 5; mode++) {   // off, both, the first alone, none, and the plain one refused
-        reset(); typed = 1; vka_free_parts = 0; shs[3].tex = 3; shs[3].buf = 1; shs[3].lib = 3; V.twin_fs = mode != 0;
+    for (int mask = 0; mask < 3; mask++) for (int mode = 0; mode < 5; mode++) {   // off, both, the first alone, none, and the plain one refused
+        reset(); typed = 1; vka_free_parts = 0; shs[3].tex = mask == 2 ? 1 : 3; shs[3].lib = 3; V.twin_fs = mode != 0;
+        if (!mask) shs[3].buf = 1;
+        else if (mask == 1) shs[3].joined = 2;
+        else shs[3].int_optional = 2;   // same two parts in the opposite order
         no_twin = mode == 2 ? 2 : mode == 3 ? 1 : 0; refuse = mode == 4;
         FILE *f = fopen("source-programs.tsv", "w"); CHECK(f && fputs("1 3 1\n", f) >= 0 && !fclose(f));
         const int saved = (int[]){0, 2, 1, 0, 0}[mode];
