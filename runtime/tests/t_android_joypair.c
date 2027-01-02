@@ -56,7 +56,7 @@ void dm_focus_set(int f) { if (nfocus < 64) focus[nfocus++] = f; }
 void guest_clock_freeze_for(int why, int on) { (void)why; (void)on; }
 void vka_pso_clean_exit(void) {} void vka_sup_report(void) {} void vka_atlas_report(void) {}
 void dm_input_set(uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { (void)b; (void)lx; (void)ly; (void)rx; (void)ry; }
-void dm_touch_set(const dm_touch *t, int n) { (void)t; (void)n; }
+void dm_touch_set(const dm_touch *t, int n) { (void)t; (void)n; } void dm_touch_tapped(void) {}
 int dm_exit_section(void) { return exit_section; }
 int dm_exit_request(int ms) { (void)ms; exit_asked++; ran_in_exit = !guest_susp; silent_in_exit = audio_susp; exit_section = 0; return 1; }
 
@@ -196,6 +196,12 @@ int main(void) {
     nxhost_input_device_first(OTHER, "Pad"); nxhost_input_key(OTHER, AK_BUTTON_L1, true); nxhost_input_key(LEAD, AK_BUTTON_L1, true); CHECK(pad_b[0] == DM_BTN_ZR && pad_b[1] == DM_BTN_L, "it follows the controller to player 1");
     nxhost_input_key(OTHER, AK_BUTTON_L1, false); nxhost_input_key(LEAD, AK_BUTTON_L1, false); nxhost_input_device_first(LEAD, "Joy-Con (L/R)");
     nxhost_input_device_map(OTHER, ""); nxhost_input_key(OTHER, AK_BUTTON_L1, true); CHECK(pad_b[1] == DM_BTN_L, "taken back"); nxhost_input_key(OTHER, AK_BUTTON_L1, false);
+    // The launcher lays the on-screen controls out before the game's settings are set: DM_TOUCH_ROLL still counts
+    nxhost_touch_control c[32]; int n = nxhost_touch_controls(c, 32), y = -1, bb = -1; uint64_t on[32];
+    for (int i = 0; i < n; i++) { if (c[i].buttons == DM_BTN_Y) y = i; if (c[i].buttons == DM_BTN_B) bb = i; }
+    nxhost_touch_controls_enable(true); setenv("DM_TOUCH_ROLL", "1", 1);
+    nxhost_input_touch(AM_DOWN, 1, c[y].x, c[y].y); nxhost_input_touch(AM_MOVE, 1, c[bb].x, c[bb].y); nxhost_touch_controls_state(on, 32, NULL);
+    CHECK(on[y] && on[bb], "one finger holds two buttons, set after the layout"); nxhost_input_touch(AM_UP, 1, c[bb].x, c[bb].y); unsetenv("DM_TOUCH_ROLL");
     // Rumble: one vibrator plays both motors, two play one each
     nxhost_rumble_callback(vibrate, NULL);
     motors(0, 0, 1); CHECK(settles(0, 1), "one vibrator: the right motor is felt on it"); CHECK(!settles(DM_PLAYERS, 1), "and nothing goes to the right half");
