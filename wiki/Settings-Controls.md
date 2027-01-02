@@ -30,7 +30,7 @@ Each connected gamepad is a player of its own; a left and a right Joy-Con can sh
 - **What to expect:** tried in Kirby Air Riders on a 16 GB AYN Thor: its own controls and an Xbox Wireless Controller, in split screen. The game ran slower than with one player, and rumble for both players came from the Thor, not from the second controller. Three or more players, and devices with less memory, have not been tried. With an Xbox controller, OK on the L + R screen is a different button than in the game.
 
 ## Two Joy-Con as one player
-- **What it does:** a left and a right Joy-Con connected to the phone play together as one controller, in every game: buttons, sticks, motion and rumble of both. Settings > Controls.
+- **What it does:** a left and a right Joy-Con connected to the phone play together as one controller, in every game: buttons, sticks, motion and rumble of both. That includes Joy-Con 2 through a driver app that lists each one as its own gamepad. Settings > Controls.
 - **When to toggle:** off if two people each play with one Joy-Con. Then each Joy-Con is a player of its own.
 - **What to expect:** read when a game starts. If one Joy-Con disconnects, the other keeps the player; the game pauses when it is player 1's. Not tried with real Joy-Con yet.
 - **Default:** on.

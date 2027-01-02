@@ -58,6 +58,10 @@
         android:localeConfig="@xml/locales_config"
         android:dataExtractionRules="@xml/backup_rules"
         android:hasFragileUserData="true">
+        <!-- For driver apps: two gamepads named Joy-Con ... (L) and (R) are one player here (JOYCON-DRIVERS.md) -->
+        <meta-data
+            android:name="dev.asterwake.joycon_sides"
+            android:value="1" />
         <!-- FSR 4.1 Lite on the NPU: Qualcomm's FastRPC library (a vendor public library) that the QNN stub loads; an app of Android 12+ sees it only when it says so -->
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <service

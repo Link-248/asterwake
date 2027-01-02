@@ -16,6 +16,13 @@ public final class JoyConsJvmTest {
         check(JoyCons.sideOf(NINTENDO, 0x2006, true, true, true) == -1, "without the Linux driver");
         check(JoyCons.sideOf(NINTENDO, 0x2009, true, true, true) == -1 && JoyCons.sideOf(0x045e, 0x2006, true, false, false) == -1, "a Pro Controller, an Xbox controller");
 
+        // A driver app's: its name says the side, whatever numbers it has; a pair's name and the original ones' numbers do not count
+        check(JoyCons.sideOf(0x054c, 0x0ce6, "Joy-Con 2 (L)") == L && JoyCons.sideOf(0x054c, 0x0ce6, "Joy-Con 2 (R) Wireless Controller") == R, "a driver's left and right");
+        check(JoyCons.sideOf(0x054c, 0x0ce6, "Joy-Con (L/R)") == -1 && JoyCons.sideOf(0x054c, 0x0ce6, "Gamepad (L)") == -1 && JoyCons.sideOf(0x054c, 0x0ce6, null) == -1, "no side in the name");
+        check(JoyCons.sideOf(NINTENDO, 0x2006, "Joy-Con (L)") == -1, "an original one without the Linux driver stays as it is");
+        for (int a : new int[] {0, 1, 15, 16, 17, 23}) check(JoyCons.owns(L, a) && !JoyCons.owns(R, a), "left axis " + a);
+        for (int a : new int[] {11, 14, 12, 13, 18, 22}) check(JoyCons.owns(R, a) && !JoyCons.owns(L, a), "right axis " + a);
+
         // The buttons with Android's generic key layout: X / Y exchanged and a D-pad without a name
         key(R, 0x133, 99, true, 100); key(R, 0x134, 100, true, 99); key(R, 0x130, 96, true, 96); key(R, 0x131, 97, true, 97);
         key(L, 0x220, 0, true, 19); key(L, 0x221, 0, true, 20); key(L, 0x222, 0, true, 21); key(L, 0x223, 0, true, 22);

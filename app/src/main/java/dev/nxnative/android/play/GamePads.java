@@ -169,6 +169,7 @@ public final class GamePads {
         if (d == null) return;   // it is going too: its removal comes next
         if (order.plays(other)) { Native.deviceRemoved(other); order.removed(other); pads.remove(other); }
         halfLost = false;
+        deviceAxes.remove(lead); deviceAxes.remove(other);
         order.replace(pad(d));
         Native.devicePair(lead, true);
         if (rumble != null) rumble.reroute(pads, joys, lead);
@@ -177,7 +178,7 @@ public final class GamePads {
     }
     /** One Joy-Con of a pair went: the other keeps the player alone, or joins one that waits. lead: the id the host knew the pair by */
     private void halfGone(int gone, int lead, int stays, PadOrder.Pad one) {
-        deviceAxes.remove(gone); gameKeys.remove(gone); gameKeys.remove(stays);
+        deviceAxes.remove(gone); deviceAxes.remove(stays); gameKeys.remove(gone); gameKeys.remove(stays);
         if (padMotion != null) padMotion.detach(gone);
         InputDevice d = InputDevice.getDevice(stays);
         if (lead == gone) {
@@ -315,7 +316,8 @@ public final class GamePads {
         if (have != null) return have;
         int n = 0;
         int[] tmp = new int[AXES.length];
-        for (int a : AXES) if (d.getMotionRange(a, source) != null) tmp[n++] = a;
+        int half = joys.paired(d.getId()) ? joys.side(d.getId()) : -1;   // of a pair each sends its own half: a driver app's may have a whole pad's axes, at rest
+        for (int a : AXES) if (d.getMotionRange(a, source) != null && (half < 0 || JoyCons.owns(half, a))) tmp[n++] = a;
         have = Arrays.copyOf(tmp, n);
         deviceAxes.put(d.getId(), have);
         return have;
