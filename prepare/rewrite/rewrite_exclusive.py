@@ -1,4 +1,5 @@
 """Relocate an exclusive reservation and its retries as a unit."""
+import re
 import struct
 
 from nso_asm import ADRP, B, LDP, LDRX, NOP, STP, STRX
@@ -118,9 +119,17 @@ def retry_block(insl, k, tail):
         if q.mnemonic in ('b', 'bl', 'br', 'blr', 'ret', 'clrex') or q.mnemonic in EXCL_ST: return None
     return None
 
+def not_copyable(seg):
+    """The first instruction of seg that does something else in the copy of site_retry_window: it reads beside the program counter, moves sp (the copy keeps two registers below
+    it) or is a site of its own (a thread register's read, a system call)"""
+    for x in seg:
+        if x.mnemonic in ('mrs', 'msr', 'svc', 'adr') or x.mnemonic in ('ldr', 'ldrsw', 'prfm') and '[' not in x.op_str: return x
+        if re.match(r'w?sp\b', x.op_str) or re.search(r'\[sp\], |\[sp, [^]]*\]!', x.op_str): return x
+    return None
+
 def entries_into_windows(insl, ws, done, retries, newly_accepted):
     """Finds the branches of a function that land in the middle of a window of ws, whose words are only valid as one copy. Two forms get a copy of their own (site_retry_window), which goes
-    to retries: a retry block that goes on to the window's store (retry_block), and a way in that never reaches the store, such as another loop's failed compare that shares the
+    to retries: a retry block that goes on to the window's store (retry_block; one with a branch of its own is newly accepted and held to more), and a way in that never reaches the store, such as another loop's failed compare that shares the
     clrex. Any other stops the rewrite. → the addresses inside retry blocks, where no branch may land either"""
     inwin = {x.address for wseg in ws for x in wseg}; heads = {wseg[0].address for wseg in ws}
     rmid, entered = set(), set()
@@ -145,6 +154,10 @@ def entries_into_windows(insl, ws, done, retries, newly_accepted):
         if block:
             assert not any(y.address in done for y in block), f'retry block overlaps a window {block[0].address:x}'
             inside |= {y.address for y in block}
+        if not block or any(y.mnemonic == 'b' for y in block + tail) or tail[0].mnemonic not in EXCL_ST or any(is_branch(y) for y in block[:-1]):
+            bad = not_copyable((block or []) + tail)
+            assert not bad, f'way into window {t:x} cannot be copied: {bad.address:x} {bad.mnemonic} {bad.op_str}'
+            if block: newly_accepted |= {block[0].address, wseg[0].address}
         for y in tail:
             if is_branch(y):
                 dest = y.operands[-1].imm

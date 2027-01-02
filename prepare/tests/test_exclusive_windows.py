@@ -101,6 +101,35 @@ class ExclusiveWindows(unittest.TestCase):
         self.assertEqual((go.mnemonic, go.operands[0].imm), ('b', store.address))   # nothing between the load and the store leaves the copy
         self.assertEqual((again.mnemonic, again.operands[-1].imm), ('cbnz', load.address))
 
+    def test_retry_block_that_a_copy_would_change_is_rejected(self):
+        for name, word in (('ldrsw', 0x98ffffc3), ('add', nso_asm.ADDI(31, 31, 16)), ('str', 0xf81f0fe5), ('ldp', nso_asm.LDP_POST(5, 6, 31, 16)), ('mrs', nso_asm.MRS_TPIDRRO(5))):
+            with self.subTest(name):   # a literal beside the code, sp moved (three ways), a thread register
+                error = self.entered(0x200, LDAXRB, word, CBNZ | cbz(18, 0x208, 0x118), nso_asm.B(0x20c, 0x110))
+                self.assertRegex(error, f'way into window 110 cannot be copied: 204 {name}')
+        self.assertNotIsInstance(self.entered(0x200, LDAXRB, nso_asm.LDRX(5, 31, 1), CBNZ | cbz(18, 0x208, 0x118), nso_asm.B(0x20c, 0x110)), str)   # reading the stack is fine
+
+    def test_other_ways_into_a_retry_block_are_rejected(self):
+        block = [LDAXRB, CBNZ | cbz(18, 0x204, 0x118), nso_asm.B(0x208, 0x110), 0xd65f03c0]
+        words = [LDAXRB, cbz(18, 0x104, 0x110), CLREX, nso_asm.B(0x10c, 0x118), STLXRB, CBNZ | cbz(2, 0x114, 0x200), 0xd65f03c0]
+        words += [nso_asm.NOP] * ((0x200 - 0x11c) // 4) + block
+        for to, ok in ((0x200, True), (0x204, False), (0x110, False)):
+            with self.subTest(hex(to)):
+                run, _ = self.rewrite({0x100: words, 0x300: [nso_asm.B(0x300, to)]})
+                self.assertEqual(run.returncode == 0, ok, run.stderr)
+                if not ok: self.assertRegex(run.stderr, 'branch into (retry block|window) from another function 300')
+        from test_jump_solver import HI, bcond, cmp_w, ldr_w, ldrsw
+        for to, ok in ((0x200, True), (0x204, False)):   # the same through a jump table of the function itself, at 0x240 and relative to it
+            with self.subTest(table=hex(to)):
+                table = [nso_asm.ADRP(4, 0x210, 0x240), nso_asm.ADDI(4, 4, 0x240), ldr_w(18), cmp_w(18, 1), bcond(HI, 0x220, 0x230), ldrsw(18, 4, 18), nso_asm.ADDR(18, 18, 4),
+                         nso_asm.BR(18), 0xd65f03c0] + [nso_asm.NOP] * 3 + [0x230 - 0x240 & 0xffffffff, to - 0x240 & 0xffffffff, 0x1000]
+                run, _ = self.rewrite({0x100: words[:6] + [nso_asm.B(0x118, 0x210)] + words[7:] + table})
+                self.assertEqual(run.returncode == 0, ok, run.stderr)
+                if not ok: self.assertIn('jump table target into retry block 22c', run.stderr)
+        # the older form (no branch of its own, straight to the store) is not held to this: a data word can look like a branch, and games with it prepare today
+        old = words[:-4] + [LDAXRB, 0x6b04025f, nso_asm.BEQ(0x208, 0x110) | 0, 0xd65f03c0]
+        run, _ = self.rewrite({0x100: old, 0x300: [nso_asm.B(0x300, 0x204)]})
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_way_in_that_never_reaches_the_store(self):   # another loop's failed compare shares the clrex
         for way in (cbz(5, 0x200, 0x108), nso_asm.B(0x200, 0x108)):
             code = self.entered(0x108, way, nso_asm.NOP)

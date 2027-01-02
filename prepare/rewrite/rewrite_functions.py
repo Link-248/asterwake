@@ -337,6 +337,10 @@ def check_entries(rw, funcs, far_into, rmid_all, newly_accepted, solved, solve_f
         if w[0].address in newly_accepted:
             assert all(b.address == a.address + 4 for a, b in zip(w, w[1:])), f'noncontiguous window {w[0].address:x}'
     new_mid = {x.address for w in windows if w[0].address in newly_accepted for x in w[1:]}
+    # So were the ways into a newly accepted retry block: its own words still compare the host's x18. The older blocks are not held to this, a data word can look like a branch
+    new_block = {x.address for parts in rw.retries if len(parts) == 2 and parts[0][0][0].address in newly_accepted for x in parts[0][0][1:]}
+    for at, tgt in tabjumps.items(): assert not any(t in new_block for t in tgt), f'jump table target into retry block {at:x}'
+    new_mid |= new_block
     # A table's targets in another function (or piece) are entries there that its proof did not see: prove those functions again with them
     fstarts = [fa for fa, _ in funcs]
     def range_of(a):
@@ -365,4 +369,4 @@ def check_entries(rw, funcs, far_into, rmid_all, newly_accepted, solved, solve_f
                 elif t & 0x7C == 0x14: d = w & 0x3FFFFFF; d -= (d & 0x2000000) << 1
                 else: continue
                 dest = at + 4 * d
-                if dest in new_mid: assert func_of(at) == func_of(dest), f'branch into window from another function {at:x}'
+                if dest in new_mid: assert func_of(at) == func_of(dest), f'branch into {"retry block" if dest in new_block else "window"} from another function {at:x}'
