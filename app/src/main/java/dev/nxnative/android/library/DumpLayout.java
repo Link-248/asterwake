@@ -834,6 +834,12 @@ public final class DumpLayout {
         return Npdm.programId(n.read(x, -1), dump.getName() + ":" + sel + "/exefs/main.npdm");
     }
 
+    /** Why a version without game data can't be prepared; update: the files hold an update and no base game */
+    private static String noData(boolean update) {
+        return update ? Words.s("dump_update_without_data", "This is an update without the game data (RomFS). Pick a file that holds the base game and the update together. Or pick the original update file (NSP): the app then asks for the base game.")
+                : Words.s("dump_without_data", "The game data (RomFS) is missing from these game files. Make them again with the base game, its update and its DLC.");
+    }
+
     /**
      * A generated build uses the latest version's own complete ExeFS and the RomFS available to that version. Program n &gt; 0 (a folder dump's, programDir): its own
      * ExeFS (BuildCheck.mod's "program/&lt;n&gt;") and RomFS, and program 0's newest RomFS, which pack_android.py --program mounts beside it as "conorig"
@@ -842,7 +848,8 @@ public final class DumpLayout {
         File pd = program > 0 ? programDir(dump, program) : null;
         boolean romfs = program == 0 ? hasRomfs(dump, version)
                 : hasRomfs(dump, originalVersion(dump)) && (Nup.isNup(dump) || pd != null && new File(pd, "romfs").isDirectory());
-        if (version < 0 || version > 0xffffffffL || !romfs) throw new IOException("The selected version has no usable RomFS or version number.");
+        if (version < 0 || version > 0xffffffffL || !romfs) throw new IOException(romfs ? "The selected version has no usable version number."
+                : noData(program == 0 && version > 0 && !versions(dump).contains(0L)));
         byte[] npdm;
         List<String> names = new ArrayList<>();
         String label = null;

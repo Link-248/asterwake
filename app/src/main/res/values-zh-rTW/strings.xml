@@ -652,6 +652,8 @@
     <string name="home_edition_needs_pack">%1$s 需要自己的遊戲包（專屬的程式碼和著色器）。請在電腦上使用 prepare/pack/pack_android.py --program 1 準備，並放入應用程式的 packs/%2$s，或在遊戲頁面切換回原版本。</string>
     <string name="home_edition_choose">此遊戲有 Nintendo Switch 2 Edition。要啟動哪個版本？兩者使用同一個存檔。之後可以在遊戲頁面中變更。</string>
     <string name="prepare_no_edition_inside">此檔案只包含 Nintendo Switch 版本，不包含名稱中所寫的 Switch 2 Edition。</string>
+    <string name="dump_update_without_data">這是不含遊戲資料（RomFS）的更新。請選擇同時包含遊戲本體和更新的檔案。也可以選擇原始更新檔案（NSP），應用程式隨後會要求選擇遊戲本體。</string>
+    <string name="dump_without_data">這些遊戲檔案缺少遊戲資料（RomFS）。請連同遊戲本體、更新和 DLC 重新製作。</string>
     <string name="home_import_keeps_stopping">%1$s 的匯入在完成前停止了三次。請重新加入該檔案以再試一次。</string>
     <string name="home_import_parts_left_out">屬於此遊戲的某些內容（更新、DLC 或附加程式）無法讀取，已略過。</string>
     <string name="home_original_not_needed_title">不再需要原始檔案</string>

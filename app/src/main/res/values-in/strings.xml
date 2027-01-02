@@ -687,6 +687,8 @@
     <string name="home_edition_needs_pack">%1$s memerlukan paket sendiri (kode dan shader tersendiri) yang belum bisa dibuat di ponsel. Siapkan hanya membuat paket game dasar. Untuk memainkan versi Switch, nonaktifkan Switch 2 Edition di halaman game. Untuk memainkan edisi itu, buat paketnya di komputer dengan prepare/pack/pack_android.py --program 1 lalu letakkan di packs/%2$s dalam aplikasi.</string>
     <string name="home_edition_choose">Game ini memiliki Nintendo Switch 2 Edition. Versi mana yang ingin Anda mulai dengan Mainkan? Keduanya menggunakan data simpanan yang sama. Anda dapat mengubahnya nanti di halaman game.</string>
     <string name="prepare_no_edition_inside">File ini hanya berisi versi Nintendo Switch, bukan Switch 2 Edition seperti yang tertulis di namanya.</string>
+    <string name="dump_update_without_data">Ini adalah pembaruan tanpa data game (RomFS). Pilih file yang berisi game dasar dan pembaruannya sekaligus. Atau pilih file pembaruan asli (NSP): aplikasi lalu akan meminta game dasarnya.</string>
+    <string name="dump_without_data">Data game (RomFS) tidak ada di file game ini. Buat ulang dengan game dasar, pembaruan, dan DLC-nya.</string>
     <string name="home_import_keeps_stopping">Impor %1$s berhenti tiga kali sebelum selesai. Tambahkan lagi berkasnya untuk mencoba sekali lagi.</string>
     <string name="home_import_parts_left_out">Sesuatu yang termasuk dalam game ini (pembaruan, DLC, atau program tambahan) tidak dapat dibaca dan dilewati.</string>
     <string name="home_original_not_needed_title">File asli tidak diperlukan lagi</string>

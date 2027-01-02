@@ -720,6 +720,8 @@
     <string name="home_edition_needs_pack">%1$s needs its own pack (its own code and shaders), and the phone cannot make that one yet: Prepare makes the pack of the game itself only. To play the Switch version, turn the Switch 2 Edition switch off on the game\'s page. To play the Edition, make its pack on a computer with prepare/pack/pack_android.py --program 1 and put it in the app\'s packs/%2$s.</string>
     <string name="home_edition_choose">This game has a Nintendo Switch 2 Edition. Which version should Play start? Both use the same save. You can change this later on the game\'s page.</string>
     <string name="prepare_no_edition_inside">Only the Nintendo Switch version is in this file, not the Switch 2 Edition its name promises.</string>
+    <string name="dump_update_without_data">This is an update without the game data (RomFS). Pick a file that holds the base game and the update together. Or pick the original update file (NSP): the app then asks for the base game.</string>
+    <string name="dump_without_data">The game data (RomFS) is missing from these game files. Make them again with the base game, its update and its DLC.</string>
     <string name="home_import_keeps_stopping">The import of %1$s stopped three times before it was finished. Add the file again to try once more.</string>
     <string name="home_import_parts_left_out">Something that belongs to this game (an update, DLC or an extra program) could not be read and was left out.</string>
     <string name="home_original_not_needed_title">Original no longer needed</string>

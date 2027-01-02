@@ -654,6 +654,8 @@
     <string name="home_edition_needs_pack">%1$s kendi paketine ihtiyaç duyar (kendi kodu ve gölgelendiricileri). Onu bilgisayarda prepare/pack/pack_android.py --program 1 ile hazırlayıp uygulamanın packs/%2$s klasörüne koyun veya oyun sayfasında sürümü geri değiştirin.</string>
     <string name="home_edition_choose">Bu oyunun bir Nintendo Switch 2 Edition sürümü var. Hangi sürüm başlatılsın? İkisi de aynı kaydı kullanır. Bunu daha sonra oyunun sayfasından değiştirebilirsin.</string>
     <string name="prepare_no_edition_inside">Bu dosyada yalnızca Nintendo Switch sürümü var; adında yazan Switch 2 Edition yok.</string>
+    <string name="dump_update_without_data">Bu, oyun verilerini (RomFS) içermeyen bir güncelleme. Ana oyunu ve güncellemeyi birlikte içeren bir dosya seçin. Ya da özgün güncelleme dosyasını (NSP) seçin: uygulama ardından ana oyunu ister.</string>
+    <string name="dump_without_data">Bu oyun dosyalarında oyun verileri (RomFS) eksik. Ana oyun, güncellemesi ve DLC’leriyle yeniden oluşturun.</string>
     <string name="home_import_keeps_stopping">%1$s içe aktarımı bitmeden üç kez durdu. Yeniden denemek için dosyayı tekrar ekleyin.</string>
     <string name="home_import_parts_left_out">Bu oyuna ait bir şey (güncelleme, DLC veya ek program) okunamadı ve dışarıda bırakıldı.</string>
     <string name="home_original_not_needed_title">Özgün dosya artık gerekli değil</string>

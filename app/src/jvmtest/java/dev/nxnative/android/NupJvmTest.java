@@ -22,7 +22,7 @@ import java.util.Random;
  * <li>{@code <repo> <scratch folder> [<python with zstandard>]}: makes a small dump folder in the scratch folder, packs it raw (python3 -I nup_pack.py --raw)
  *     and, given that python, with zstd too, then every case; prints "ok <n>" and exits 0, or the first failure and exits 1</li>
  * <li>{@code editions <scratch folder>}: checks the two-base fixtures supplied by test_nup.py</li>
- * <li>{@code data <scratch folder>}: checks test_nup.py's data_fixtures: data the record leaves out, an update without data beside its base</li>
+ * <li>{@code data <scratch folder>}: checks test_nup.py's data_fixtures: data the record leaves out, an update without data beside its base, no data at all</li>
  * <li>{@code real <file.nup> <dump folder>}: reads a real .nup made from that dump folder (read only): its packages, each exefs file of each package whole
  *     (checked against the folder's file and its SHA-256) and the first files of each RomFS</li>
  * </ul>
@@ -337,6 +337,8 @@ public final class NupJvmTest {
             Pack p = Pack.read(packDir(t, "pack-beside", update.getName() + ":update/458752/romfs", null));
             check(p.romfsPath(game).equals(game + ":base/romfs"), "Play mounts the base's data: " + p.romfsPath(game));
             check(!Nup.open(game).base().found, "a record that names its data is taken as it is");
+            check(DumpLayout.find(new File(t, "only-update/Game.nup")).error.startsWith("This is an update without the game data"), "an update alone without data says so");
+            check(DumpLayout.find(new File(t, "no-data/Game.nup")).error.startsWith("The game data (RomFS) is missing"), "a game without data says so");
         } finally { Profile.registry = null; }
     }
 

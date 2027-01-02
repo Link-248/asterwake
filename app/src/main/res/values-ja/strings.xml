@@ -687,6 +687,8 @@
     <string name="home_edition_needs_pack">%1$sには専用のパック（独自のコードとシェーダー）が必要です。端末の「準備」で作成できるのはゲーム本体のパックのみです。Switch版をプレイするにはゲームのページでSwitch 2 Editionをオフにしてください。EditionをプレイするにはPCで prepare/pack/pack_android.py --program 1 を使ってパックを作成し、アプリのpacks/%2$sに配置してください。</string>
     <string name="home_edition_choose">このゲームにはNintendo Switch 2 Editionがあります。「プレイ」で起動するバージョンを選択してください。セーブは共通です。後でゲームのページから変更できます。</string>
     <string name="prepare_no_edition_inside">このファイルにはNintendo Switch版だけが入っています。名前にあるSwitch 2 Editionは入っていません。</string>
+    <string name="dump_update_without_data">これはゲームデータ（RomFS）を含まない更新データです。ゲーム本体と更新データが一緒に入ったファイルを選んでください。元の更新ファイル（NSP）を選ぶこともできます。その場合、続けてゲーム本体を選ぶよう求められます。</string>
+    <string name="dump_without_data">このゲームファイルにはゲームデータ（RomFS）がありません。ゲーム本体、更新データ、DLCを含めて作り直してください。</string>
     <string name="home_import_keeps_stopping">%1$s の読み込みが完了前に 3 回停止しました。もう一度試すには、ファイルを追加し直してください。</string>
     <string name="home_import_parts_left_out">このゲームに属するもの（更新データ、DLC、または追加プログラム）を読み取れなかったため、除外しました。</string>
     <string name="home_original_not_needed_title">元のファイルは不要になりました</string>

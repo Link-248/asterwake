@@ -656,6 +656,8 @@
     <string name="home_edition_needs_pack">%1$s richiede un pacchetto proprio (codice e shader propri), e il telefono non può ancora crearlo: «Prepara» crea solo il pacchetto del gioco stesso. Per giocare alla versione Switch, disattiva l\'interruttore «Switch 2 Edition» nella pagina del gioco. Per giocare alla Edition, crea il suo pacchetto su un computer con prepare/pack/pack_android.py --program 1 e mettilo in packs/%2$s dell\'app.</string>
     <string name="home_edition_choose">Questo gioco ha una Nintendo Switch 2 Edition. Quale versione vuoi avviare? Entrambe usano lo stesso salvataggio. Puoi cambiarlo più tardi nella pagina del gioco.</string>
     <string name="prepare_no_edition_inside">Questo file contiene solo la versione per Nintendo Switch, non la Switch 2 Edition indicata dal nome.</string>
+    <string name="dump_update_without_data">Questo è un aggiornamento senza i dati del gioco (RomFS). Scegli un file che contenga insieme il gioco base e l’aggiornamento. Oppure scegli il file originale dell’aggiornamento (NSP): l’app chiederà poi il gioco base.</string>
+    <string name="dump_without_data">In questi file mancano i dati del gioco (RomFS). Creali di nuovo con il gioco base, il suo aggiornamento e i suoi DLC.</string>
     <string name="home_import_keeps_stopping">L’importazione di %1$s si è interrotta tre volte prima della fine. Aggiungi di nuovo il file per riprovare.</string>
     <string name="home_import_parts_left_out">Qualcosa che appartiene a questo gioco (un aggiornamento, un DLC o un programma aggiuntivo) non è stato letto ed è stato escluso.</string>
     <string name="home_original_not_needed_title">Originale non più necessario</string>

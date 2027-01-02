@@ -656,6 +656,8 @@
     <string name="home_edition_needs_pack">%1$s a besoin de son propre pack (son propre code et ses shaders). Préparez-le sur un ordinateur avec prepare/pack/pack_android.py --program 1 et placez-le dans packs/%2$s de l\'app, ou rétablissez l\'édition sur la page du jeu.</string>
     <string name="home_edition_choose">Ce jeu a une Nintendo Switch 2 Edition. Quelle version voulez-vous lancer ? Les deux utilisent la même sauvegarde. Vous pourrez changer cela plus tard sur la page du jeu.</string>
     <string name="prepare_no_edition_inside">Ce fichier contient seulement la version Nintendo Switch, pas la Switch 2 Edition que son nom annonce.</string>
+    <string name="dump_update_without_data">Ceci est une mise à jour sans les données du jeu (RomFS). Choisissez un fichier qui contient à la fois le jeu de base et la mise à jour. Ou choisissez le fichier de mise à jour d’origine (NSP) : l’application demandera ensuite le jeu de base.</string>
+    <string name="dump_without_data">Les données du jeu (RomFS) manquent dans ces fichiers. Recréez-les avec le jeu de base, sa mise à jour et ses DLC.</string>
     <string name="home_import_keeps_stopping">L’importation de %1$s s’est arrêtée trois fois avant la fin. Ajoutez de nouveau le fichier pour réessayer.</string>
     <string name="home_import_parts_left_out">Un élément de ce jeu (une mise à jour, un DLC ou un programme supplémentaire) n’a pas pu être lu et a été laissé de côté.</string>
     <string name="home_original_not_needed_title">Original devenu inutile</string>
