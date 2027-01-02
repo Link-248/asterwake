@@ -115,6 +115,14 @@ class SlotImages(unittest.TestCase):
             with self.subTest(size=len(setup)):
                 self.assertCountEqual(self.images(setup + store(3)), [(abi.KIND_IMG_UBO, SLOT, off) for off in (0x20, 0x28)])
 
+    def test_a_guarded_handle_in_a_register_that_held_a_computed_value(self):
+        # R12 = R20 * 8; @P0 R12 = the handle; @P0 the access: one of the 32 stores of Unreal's GPU sort. It was removed
+        computed = TEST + inst(0x824, 12, 20, ((32, 32, 8), (64, 8, 255), (81, 3, 7)))
+        for handle in (load(0x20), direct(12)):
+            for op in (store(1), store(3), atomic(3)):
+                with self.subTest(op=op[:2], handle=handle[:2]):
+                    self.assertEqual(self.images(computed + under_guard(handle) + under_guard(op)), [(abi.KIND_IMG_UBO, SLOT, 0x20)])
+
     def test_unknown_alternatives_are_not_folded(self):
         for other in (255, 20):
             choice = TEST + direct(6) + select(6, other)

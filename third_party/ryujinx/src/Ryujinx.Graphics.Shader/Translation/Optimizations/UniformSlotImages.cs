@@ -98,6 +98,10 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 {
                     value = Cbuf(Constants.NxFirstUniformSlot + slot, offset);
                 }
+                else if (IsComputed(value))
+                {
+                    continue;
+                }
                 else
                 {
                     return false;
@@ -107,6 +111,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
 
             return words.Count != 0 && (!sawZero || (guardedLoad && words.Count == 1));
+        }
+
+        // What the register held before a guarded load: the access runs under the same guard, so its handle is never this value (as BindlessElimination.TryTableHandle takes it for reads).
+        // One of the 32 stores of Unreal's GPU sort (2bf575c1811a62a3) has such a handle. It was removed, and every eighth key of the sort with it.
+        private static bool IsComputed(Operand value)
+        {
+            return value.AsgOp is Operation { StorageKind: StorageKind.None, Inst: not (Instruction.Copy or Instruction.Load or Instruction.Call) } and not TextureOperation;
         }
 
         private static void AddWord(List<Operand> words, Operand value)

@@ -733,6 +733,13 @@ Finding, keying and translating shaders (`prepare/shaders/shader_split.py`, `sha
 - **Symptom:** a shader that chooses one image to update at run time can read zero, lose its store or fail translation on an image atomic.
 - **Cause:** a select lost its handle in bindless elimination. A merge of two loads could instead produce a 32-element image array without a slot. Issuing one operation for each candidate would write to every image.
 - **Fix:** when all paths lead to a finite set of known handle words, `UniformSlotImages.cs` binds those images. `ImageChoice.cs` compares the original handle with the candidates in the shader and branches to exactly one ordinary image operation. All result components, including the old value of an atomic, return to the caller. This needs no descriptor indexing feature. It leaves open handles from arbitrary memory without a known set of bindings.
+
+### A particle effect tears into giant flat shapes
+
+- **Symptom:** giant flat triangles in a particle effect, in other places at every start (Stellar Blade's ships in space).
+- **Cause:** the handle of a guarded store came from a register that held a computed value on the path where the store does not run. Bindless elimination took that for an unknown handle and removed the store. Unreal's GPU sort (`2bf575c1811a62a3`) lost one of its 32 stores that way, so every eighth key at the end of the sort kept what the buffer held before, and each draw took the sorted numbers of its neighbour.
+- **Fix:** `UniformSlotImages.cs` skips a computed value (`IsComputed`) among the sources of a handle, as `BindlessElimination.TryTableHandle` does for reads. A handle loaded from unknown memory is still left open.
+- **Check:** `DMSH_BINDLESS_TRACE=1 dmsh_xlate <job.json> <folder>` names every access it removes (`bindless … handle:`). `test_vk_slot_images.py` has the guarded store and atomic.
 - **Check:** `test_vk_slot_images.py` executes both choices after a select, a branch or a spill and checks the selected descriptor, the return value and both images.
 
 ### A storage image handle saved in local or shared memory
