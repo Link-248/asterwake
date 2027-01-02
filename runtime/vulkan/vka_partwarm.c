@@ -12,7 +12,7 @@ static void *warm_main(void *a) {
         if (vka_shader_int_uses(s, &tex[0], &tex[1])) for (int k = 0; k < 2; k++) if (tex[k] && (!k || tex[1] != tex[0]))
             vka_shader_tex_module(s, &(vka_texmod_key){.variant = DMSH_VK_MOD_BASE, .frz = -1, .tex_u = tex[k]});
         if (vka_nvn_stage(s->e->stage) != 1) continue;
-        for (int v = DMSH_VK_MOD_UINT; v < DMSH_VK_MOD_DUAL; v++) if (vka_shlib_module(s->lib, s->e, v)) vka_shader_module(s, v);
+        for (int v = s->e->uint_mask ? DMSH_VK_MOD_UINT_MIXED : DMSH_VK_MOD_UINT; v < DMSH_VK_MOD_DUAL; v++) if (vka_shlib_module(s->lib, s->e, v)) vka_shader_module(s, v);
         vka_shader_part_twins(s);
     }
     return NULL;

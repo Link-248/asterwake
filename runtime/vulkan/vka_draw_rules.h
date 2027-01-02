@@ -1,12 +1,13 @@
 // Pure draw decisions. The caller supplies the device and shader facts as they become available.
 #pragma once
 
-// A missing integer module can still fall through to the mixed module, then dual source.
+// The mixed module serves every draw whose integer targets are its own, whether or not the shader's float
+// targets are bound. So the preparation makes the all-integer module only for shaders without a mixed one.
 static inline int draw_variant(unsigned written, unsigned integer, unsigned bound, unsigned typed,
                                int have_uint, int have_mixed, int dual) {
     unsigned targets = integer & written;
+    if (targets && targets == (typed & bound) && have_mixed) return DMSH_VK_MOD_UINT_MIXED;
     if (targets && targets == (bound & written) && have_uint) return DMSH_VK_MOD_UINT;
-    if (targets && typed == targets && have_mixed) return DMSH_VK_MOD_UINT_MIXED;
     return dual ? DMSH_VK_MOD_DUAL : DMSH_VK_MOD_BASE;
 }
 

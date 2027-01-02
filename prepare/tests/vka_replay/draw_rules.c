@@ -5,8 +5,10 @@
 static void variants(void) {
     enum { BASE = DMSH_VK_MOD_BASE, UINT = DMSH_VK_MOD_UINT, MIX = DMSH_VK_MOD_UINT_MIXED, DUAL = DMSH_VK_MOD_DUAL };
     const struct { unsigned written, integer, bound, typed, have_uint, have_mix, dual, expected; } cases[] = {
-        {3, 3, 3, 3, 1, 1, 1, UINT}, {3, 3, 3, 3, 0, 1, 1, MIX},
+        {3, 3, 3, 3, 1, 0, 1, UINT}, {3, 3, 3, 3, 0, 1, 1, MIX},
         {3, 1, 3, 1, 1, 1, 1, MIX}, {3, 1, 3, 2, 1, 1, 1, DUAL},
+        {3, 1, 1, 1, 1, 1, 0, MIX}, {7, 1, 5, 3, 1, 1, 0, MIX},     // a float target, or an integer one, is not bound
+        {3, 3, 3, 1, 1, 1, 0, UINT}, {7, 1, 7, 3, 1, 1, 0, BASE},   // a float output in an integer target, and the reverse
         {3, 1, 3, 1, 1, 0, 0, BASE}, {3, 4, 7, 4, 1, 1, 0, BASE},
         {3, 1, 1, 0, 1, 0, 0, UINT}, {0, 0, 0, 0, 1, 1, 1, DUAL}
     };

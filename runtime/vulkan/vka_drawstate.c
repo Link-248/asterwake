@@ -57,17 +57,17 @@ static void draw_pixel_key(draw_ctx *x) {
     vka_shader **sh = x->sh;
     vka_gkey *k = &x->k;
     const vka_shader *fs = x->fs = d->rast_discard ? NULL : sh[1];
-    // The pixel shader's module (platform/android/SHADERS.md "Variants"): MOD_UINT when every target it writes is a UINT attachment, MOD_UINT_MIXED when the UINT ones are exactly its
-    // uint_mask, MOD_DUAL when target 0 blends with a SRC1 factor; else the base. The alpha test is the base's specialization constant in every variant
+    // The pixel shader's module (platform/android/SHADERS.md "Variants"): MOD_UINT_MIXED when the UINT ones are exactly the bound targets of its uint_mask, else
+    // MOD_UINT when every target it writes is a UINT attachment, MOD_DUAL when target 0 blends with a SRC1 factor; else the base. The alpha test is the base's specialization constant in every variant
     uint32_t umask = R.umask, amask = R.amask;
     int variant = DMSH_VK_MOD_BASE;
     if (fs && !g_fs_sub) {   // (prepass_draw's pixel shader has only its base module, moved inputs; it writes no colour)
         uint32_t fm = fs->e->fout_mask, typed = fs->e->uint_mask;
         // Probe only the selected module. In particular, adv_blend can log a warning.
         variant = draw_variant(fm, umask, amask, typed, 1, 1, 0);
-        if (variant == DMSH_VK_MOD_UINT && !vka_shlib_module(fs->lib, fs->e, variant))
-            variant = draw_variant(fm, umask, amask, typed, 0, 1, 0);
         if (variant == DMSH_VK_MOD_UINT_MIXED && !vka_shlib_module(fs->lib, fs->e, variant))
+            variant = draw_variant(fm, umask, amask, typed, 1, 0, 0);
+        if (variant == DMSH_VK_MOD_UINT && !vka_shlib_module(fs->lib, fs->e, variant))
             variant = DMSH_VK_MOD_BASE;
         if (variant == DMSH_VK_MOD_BASE && (d->color.blend_en & 1) && V.dual_src && vka_shader_dual(fs)) {
             blend_st b0 = adv_blend(d->blend[0]);

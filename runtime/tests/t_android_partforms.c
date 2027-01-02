@@ -442,10 +442,10 @@ static void cases(void) {
     reset(); V.sample_shading = 0; add(1, 4, (vka_gkey){.samples = 4, .a2c = 3, .alpha_func = 5}); plan(pair, 1, 3, 3);
     CHECK(!has(1, 4, (vka_gkey){.alpha_func = 5}));
     for (int mask = 0; mask < 8; mask++) for (int dual = 0; dual <= 1; dual++) {
-        reset(); V.dual_src = dual; shs[3].lib |= mask << 1;
-        int n = 2 + !!(mask & 1) + !!(mask & 2) + (dual && (mask & 4));
+        reset(); V.dual_src = dual; shs[3].lib |= mask << 1; ent[3].uint_mask = mask >> 1 & 1;   // a mixed module makes the all-integer form unneeded
+        int n = 2 + !!(mask & 3) + (dual && (mask & 4));
         plan(pair, 2, n, n);
-        for (int i = 1; i <= 3; i++) CHECK(has(1, 3, (vka_gkey){.fs_variant = i}) == ((mask >> (i - 1) & 1) && (i < 3 || dual)));
+        for (int i = 1; i <= 3; i++) CHECK(has(1, 3, (vka_gkey){.fs_variant = i}) == ((mask >> (i - 1) & 1) && (i < 3 || dual) && (i > 1 || !(mask & 2))));
     }
     reset(); equal_modules = 1; shs[3].lib = 15;
     a = plan(pair, 2, 3, 3); CHECK(a.links == 2 && g_pt_n == 5);   // two stored names for base and two for the same output module

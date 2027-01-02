@@ -183,8 +183,8 @@ A pixel shader's entry can hold several modules (`dmsh_vk_module.variant`, base 
 | Variant | Which shaders | Module | Pick it when |
 |---|---|---|---|
 | `MOD_BASE` 0 | all | as translated | otherwise |
-| `MOD_UINT` 1 | `F_INT_OUT` (an output written from integer bits) or a shader that writes only constants (a clear into an integer target): `fs_uint`'s rule | every float colour output retyped to the `uint` vector of its bits (`OpBitcast` at each store, back at each load) | every colour attachment is a `UINT` format |
-| `MOD_UINT_MIXED` 2 | the above when it also writes float outputs | only the outputs written from integer bits retyped; entry byte `uint_mask` names them | the `UINT` attachments are exactly `uint_mask` |
+| `MOD_UINT` 1 | `F_INT_OUT` (an output written from integer bits) or a shader that writes only constants (a clear into an integer target): `fs_uint`'s rule | every float colour output retyped to the `uint` vector of its bits (`OpBitcast` at each store, back at each load) | every colour attachment is a `UINT` format and `MOD_UINT_MIXED` does not fit |
+| `MOD_UINT_MIXED` 2 | the above when it also writes float outputs | only the outputs written from integer bits retyped; entry byte `uint_mask` names them | the `UINT` attachments are exactly the bound targets of `uint_mask`, whether or not the float outputs have one |
 | `MOD_DUAL` 3 | the profile's `dual_want.tsv` shaders that write exactly colours 0 and 1 (`fs_dual`); for any other shader that writes exactly float colours 0 and 1 the replay makes it from the base module when a pipeline needs it (`vka_spv_dual_source`), so the table is not needed on Android | output 1 at `Location 0, Index 1` | target 0 blends with a `SRC1` factor (`dualSrcBlend`) |
 
 The alpha test uses specialization constant `DMSH_VK_SPEC_ALPHA_FUNC`. The reference is supplied per draw.

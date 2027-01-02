@@ -209,7 +209,7 @@ static int pt_forms(ptplan *a, ptpair p, const uint8_t *recipe) {
     if (a->typed && first && !pt_textures(a, p, sh, &lay, layout, first, depth)) goto done;
     if (first & 2) {
         for (int v = DMSH_VK_MOD_UINT; v <= DMSH_VK_MOD_DUAL; v++) {
-            if (v == DMSH_VK_MOD_DUAL && !V.dual_src) continue;
+            if ((v == DMSH_VK_MOD_DUAL && !V.dual_src) || (v == DMSH_VK_MOD_UINT && sh[1]->e->uint_mask)) continue;   // draws take the mixed form (draw_variant)
             if (vka_shlib_module(sh[1]->lib, sh[1]->e, v)) REQUEST(2, (ptform){.kind = PT_UINT + v - DMSH_VK_MOD_UINT});
         }
         int t = vka_shader_part_twins(sh[1]);
