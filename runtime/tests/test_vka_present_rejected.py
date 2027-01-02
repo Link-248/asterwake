@@ -77,7 +77,7 @@ class RejectedPresent(unittest.TestCase):
         def cut(a, b):
             i = s.index(a)
             return s[i:s.index(b, i)]
-        destroy = cut('static void swap_destroy(int surface_too) {', 'static int swap_create(void)')
+        destroy = cut('static void swap_destroy(int surface_too) {', '// DM_VK_VIVID')
         slot = cut("    if (!g_fr[k].acq) {", '    if (g_fsr.mid[k]')
         sent = cut('    g_fr[k].held = im; g_fr[k].submitted', '    if (!r) vka_ctl_shot_done') + cut('    if (r) { static _Atomic int n;', '    if (pr == VK_ERROR_OUT_OF_DATE_KHR)')
         with tempfile.TemporaryDirectory() as tmp:
