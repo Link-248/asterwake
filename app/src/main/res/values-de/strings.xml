@@ -55,6 +55,8 @@
     <string name="common_folders">Ordner</string>
     <string name="common_frame_rate_cap">Bildrate</string>
     <string name="common_fsr_sharpness">FSR-Schärfe</string>
+    <string name="common_vivid">Kräftige Farben</string>
+    <string name="help_vivid">Kräftigere Farben auf einem Bildschirm mit großem Farbraum, ohne Tempo zu kosten; ab dem nächsten Start</string>
     <string name="common_game_pack_and_save_folders">Spiel-, Paket- und Speicherordner</string>
     <string name="common_gpu_driver">GPU-Treiber</string>
     <string name="common_help">Hilfe</string>

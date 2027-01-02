@@ -539,6 +539,7 @@ public final class GameSettings {
         if (perf && NpuSettings.enabled(a, id)) {
             NpuSettings.rows(a, id, picture::add, again);
         }
+        picture.add(ownSwitch(a, g, Setting.VIVID, again).note(Tx.s(R.string.help_vivid)));
         picture.add(Setting.STRETCH.row(a, v -> display(a, g, again)).value(Tx.arr(R.array.arr_display)[Setting.STRETCH.get(a, id) ? 1 : 0]).wrapValue().chevron(a));
         if (!aspects(prof).isEmpty())   // a profile with a native aspect mod (game.tsv variant rows labelled w:h)
             picture.add(Setting.ASPECT.row(a, v -> aspect(a, g, again)).value(aspectLabel(a, id)).chevron(a));
@@ -664,14 +665,10 @@ public final class GameSettings {
                 Tx.arr(R.array.arr_touch_mode)[Setting.TOUCH_CONTROLS.get(a)], w -> Setting.TOUCH_CONTROLS.set(a, id, w < 0 ? null : w), again))
                 .value(SettingLabels.ownLabel(Setting.TOUCH_CONTROLS.own(a, id), Tx.arr(R.array.arr_touch_mode)[Setting.TOUCH_CONTROLS.get(a, id)])).chevron(a));
         controls.add(Setting.BUTTON_MAP.row(a, v -> PadMapUi.forGame(a, g, again)).value(PadMapUi.label(a, id)).chevron(a));
-        controls.add(Setting.RUMBLE.row(a, v -> ownChoice(a, g, Tx.s(R.string.common_rumble), new String[] {Tx.s(R.string.game_on), Tx.s(R.string.game_off)}, Setting.RUMBLE.own(a, id) ? (Setting.RUMBLE.get(a, id) ? 0 : 1) : -1,
-                Setting.RUMBLE.get(a) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off), w -> Setting.RUMBLE.set(a, id, w < 0 ? null : w == 0), again))
-                .value(SettingLabels.ownLabel(Setting.RUMBLE.own(a, id), Setting.RUMBLE.get(a, id) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off))).chevron(a));
+        controls.add(ownSwitch(a, g, Setting.RUMBLE, again));
         controls.add(StickUi.deadzone(a, g, again));
         controls.add(StickUi.sensitivity(a, g, again));
-        controls.add(Setting.STICK_DPAD.row(a, v -> ownChoice(a, g, Setting.STICK_DPAD.title(), new String[] {Tx.s(R.string.game_on), Tx.s(R.string.game_off)}, Setting.STICK_DPAD.own(a, id) ? (Setting.STICK_DPAD.get(a, id) ? 0 : 1) : -1,
-                Setting.STICK_DPAD.get(a) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off), w -> Setting.STICK_DPAD.set(a, id, w < 0 ? null : w == 0), again))
-                .value(SettingLabels.ownLabel(Setting.STICK_DPAD.own(a, id), Setting.STICK_DPAD.get(a, id) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off))).note(Tx.s(R.string.help_stick_dpad)).chevron(a));
+        controls.add(ownSwitch(a, g, Setting.STICK_DPAD, again).note(Tx.s(R.string.help_stick_dpad)));
         controls.add(Setting.MOTION_SENSITIVITY.row(a, v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note(Tx.s(R.string.game_how_far_the_phone_s)).chevron(a));
         controls.add(Setting.XBOX_LABELS.row(a, v -> xbox(a, g, again)).value(Prefs.xboxLabel(Setting.XBOX_LABELS.get(a, id))).chevron(a));
         controls.add(Setting.PANEL_BUTTON.row(a, v -> ownChoice(a, g, Tx.s(R.string.common_open_the_in_game_panel), Tx.arr(R.array.arr_pad_open), Setting.PANEL_BUTTON.own(a, id) ? Setting.PANEL_BUTTON.get(a, id) : -1,
@@ -947,6 +944,14 @@ public final class GameSettings {
         System.arraycopy(names, 0, labels, 1, names.length);
         new PadFocus.Builder(a).setTitle(title + " · " + g.name).setSingleChoiceItems(labels, checked + 1, (x, w) -> { picked.accept(w - 1); x.dismiss(); done.run(); })
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+    }
+
+    /** The row of a switch that Settings has too: on, off, or as there */
+    private static Ui.Setting ownSwitch(MainActivity a, Game g, Setting<Boolean> s, Runnable done) {
+        String id = g.titleId, on = Tx.s(R.string.game_on), off = Tx.s(R.string.game_off);
+        boolean own = s.own(a, id);
+        return s.row(a, v -> ownChoice(a, g, s.title(), new String[] {on, off}, own ? (s.get(a, id) ? 0 : 1) : -1, s.get(a) ? on : off, w -> s.set(a, id, w < 0 ? null : w == 0), done))
+                .value(SettingLabels.ownLabel(own, s.get(a, id) ? on : off)).chevron(a);
     }
 
     /** radio with a first choice, own (none when null), that takes the player's pick back */

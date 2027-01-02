@@ -55,6 +55,8 @@
     <string name="common_folders">文件夹</string>
     <string name="common_frame_rate_cap">帧率</string>
     <string name="common_fsr_sharpness">FSR 锐度</string>
+    <string name="common_vivid">鲜艳色彩</string>
+    <string name="help_vivid">在广色域屏幕上显示更浓的色彩，不影响速度；下次启动时生效</string>
     <string name="common_game_pack_and_save_folders">游戏、游戏包和存档文件夹</string>
     <string name="common_gpu_driver">GPU 驱动</string>
     <string name="common_help">帮助</string>

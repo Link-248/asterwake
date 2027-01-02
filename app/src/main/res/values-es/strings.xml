@@ -55,6 +55,8 @@
     <string name="common_folders">Carpetas</string>
     <string name="common_frame_rate_cap">Fotogramas por segundo</string>
     <string name="common_fsr_sharpness">Nitidez de FSR</string>
+    <string name="common_vivid">Colores vivos</string>
+    <string name="help_vivid">Colores más intensos en una pantalla con gama amplia de colores, sin perder velocidad; desde el próximo inicio</string>
     <string name="common_game_pack_and_save_folders">Carpetas del juego, del paquete y de las partidas guardadas</string>
     <string name="common_gpu_driver">Controlador de GPU</string>
     <string name="common_help">Ayuda</string>

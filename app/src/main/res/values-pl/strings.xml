@@ -55,6 +55,8 @@
     <string name="common_folders">Foldery</string>
     <string name="common_frame_rate_cap">Klatki na sekundę</string>
     <string name="common_fsr_sharpness">Ostrość FSR</string>
+    <string name="common_vivid">Żywe kolory</string>
+    <string name="help_vivid">Mocniejsze kolory na ekranie o szerokiej gamie barw, bez utraty szybkości; od następnego uruchomienia</string>
     <string name="common_game_pack_and_save_folders">Foldery gry, pakietu i zapisów</string>
     <string name="common_gpu_driver">Sterownik GPU</string>
     <string name="common_help">Pomoc</string>

@@ -55,6 +55,8 @@
     <string name="common_folders">Klasörler</string>
     <string name="common_frame_rate_cap">Kare hızı</string>
     <string name="common_fsr_sharpness">FSR keskinliği</string>
+    <string name="common_vivid">Canlı renkler</string>
+    <string name="help_vivid">Geniş renk aralığına sahip ekranlarda hız kaybı olmadan daha güçlü renkler; sonraki başlatmadan itibaren</string>
     <string name="common_game_pack_and_save_folders">Oyun, paket ve kayıt klasörleri</string>
     <string name="common_gpu_driver">GPU sürücüsü</string>
     <string name="common_help">Yardım</string>

@@ -55,6 +55,8 @@
     <string name="common_folders">Thư mục</string>
     <string name="common_frame_rate_cap">Tốc độ khung hình</string>
     <string name="common_fsr_sharpness">Độ sắc nét FSR</string>
+    <string name="common_vivid">Màu sắc rực rỡ</string>
+    <string name="help_vivid">Màu đậm hơn trên màn hình có dải màu rộng, không làm giảm tốc độ; từ lần khởi động sau</string>
     <string name="common_game_pack_and_save_folders">Thư mục trò chơi, gói và dữ liệu lưu</string>
     <string name="common_gpu_driver">Trình điều khiển GPU</string>
     <string name="common_help">Trợ giúp</string>

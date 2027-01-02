@@ -18,6 +18,7 @@ A value is kept under its key, and a game's own value under `key@title ID`. The 
 | Dynamic resolution | The lowest size dynamic resolution may use, an index of Prefs.DRS | Settings, the game | 5 | `drs2` | `DM_DRS` |
 | Game image | How a picture is enlarged, an index of GameUpscaler.MODES | Settings, the game | 4 | `ndsr_choice2` | `DM_VK_NDSR` |
 | FSR sharpness | The upscaler's sharpness in stops, 0 the strongest, below 0 none | Settings, the game | 0.25 | `ndsr_sharp` | `DM_VK_NDSR_SHARP` |
+| Vivid colours | The picture is shown in the screen's wide colour range, which makes its colours stronger | Settings, the game | off | `vivid` | `DM_VK_VIVID` |
 | Game image (DLSS) | The upscaler of a game with DLSS, an index of DlssTune's modes | the game | 3 | `dlss_mode` | `DM_VK_DLSS` |
 | Motion clarity | How much a moving picture is kept sharp in a game with DLSS | the game | 2 | `gsr2_clarity` | `DM_VK_GSR2_CLARITY` |
 | (no row) | The sharpness of the upscaler of a game with DLSS | the game | 3 | `dlss_sharp` | `DM_VK_DLSS_SHARP` |

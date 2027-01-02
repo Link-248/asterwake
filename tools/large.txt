@@ -20,12 +20,12 @@ app/src/main/java/dev/nxnative/android/home/AddGames.java added 82
 app/src/main/java/dev/nxnative/android/home/GameChecks.java check 143
 app/src/main/java/dev/nxnative/android/home/GameChecks.java problem 75
 app/src/main/java/dev/nxnative/android/home/GameFilesPage.java gameTab 75
-app/src/main/java/dev/nxnative/android/home/GameSettings.java 1497  # the left stick as a D-pad
-app/src/main/java/dev/nxnative/android/home/GameSettings.java build 324  # the left stick as a D-pad
+app/src/main/java/dev/nxnative/android/home/GameSettings.java 1502  # vivid colours
+app/src/main/java/dev/nxnative/android/home/GameSettings.java build 321  # the left stick as a D-pad
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1026
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java buildInfo 63
 app/src/main/java/dev/nxnative/android/home/HomeDock.java dock 63
-app/src/main/java/dev/nxnative/android/home/SettingsPage.java buildSettingsInto 253  # holding two touch buttons with one thumb
+app/src/main/java/dev/nxnative/android/home/SettingsPage.java buildSettingsInto 254  # vivid colours
 app/src/main/java/dev/nxnative/android/home/StartGame.java launch 115
 app/src/main/java/dev/nxnative/android/library/DumpLayout.java 917  # the message that names the missing game data
 app/src/main/java/dev/nxnative/android/library/DumpLayout.java DumpLayout 94
@@ -34,7 +34,7 @@ app/src/main/java/dev/nxnative/android/library/GameCopy.java start 122
 app/src/main/java/dev/nxnative/android/library/PackZip.java module 63
 app/src/main/java/dev/nxnative/android/library/SaveStore.java 923
 app/src/main/java/dev/nxnative/android/library/StorageScan.java scan 84
-app/src/main/java/dev/nxnative/android/play/GameEnv.java settingsEnv 109  # its size on 2026-12-30, when the limits became exact
+app/src/main/java/dev/nxnative/android/play/GameEnv.java settingsEnv 110  # vivid colours
 app/src/main/java/dev/nxnative/android/play/LowerStats.java LowerStats 76
 app/src/main/java/dev/nxnative/android/play/Overlay.java tick 66  # the overlay's power line
 app/src/main/java/dev/nxnative/android/play/SidePanel.java 1348  # its size on 2026-12-30, when the limits became exact
@@ -242,11 +242,11 @@ runtime/vulkan/vka_ndsr.c ndsr_fsr4 84
 runtime/vulkan/vka_ndsr.c vka_dlss_fsr4 63
 runtime/vulkan/vka_pass.c 848
 runtime/vulkan/vka_pass.c rp_begin 246
-runtime/vulkan/vka_present.c 1298
+runtime/vulkan/vka_present.c 1308  # vivid colours
 runtime/vulkan/vka_present.c fsr_copy 76
 runtime/vulkan/vka_present.c ovl_draw 70
 runtime/vulkan/vka_present.c present_one 213
-runtime/vulkan/vka_present.c swap_create 67
+runtime/vulkan/vka_present.c swap_create 68  # vivid colours
 runtime/vulkan/vka_pso.c 933
 runtime/vulkan/vka_pso.c gfx_build 64
 runtime/vulkan/vka_pso.c gfx_obtain 75

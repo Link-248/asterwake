@@ -55,6 +55,8 @@
     <string name="common_folders">Dossiers</string>
     <string name="common_frame_rate_cap">Images par seconde</string>
     <string name="common_fsr_sharpness">Netteté FSR</string>
+    <string name="common_vivid">Couleurs vives</string>
+    <string name="help_vivid">Des couleurs plus intenses sur un écran à large gamme de couleurs, sans perte de vitesse ; dès le prochain démarrage</string>
     <string name="common_game_pack_and_save_folders">Dossiers du jeu, du pack et des sauvegardes de jeu</string>
     <string name="common_gpu_driver">Pilote GPU</string>
     <string name="common_help">Aide</string>

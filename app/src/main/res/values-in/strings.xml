@@ -55,6 +55,8 @@
     <string name="common_folders">Folder</string>
     <string name="common_frame_rate_cap">Laju bingkai</string>
     <string name="common_fsr_sharpness">Ketajaman FSR</string>
+    <string name="common_vivid">Warna cerah</string>
+    <string name="help_vivid">Warna lebih kuat di layar dengan rentang warna luas, tanpa mengurangi kecepatan; mulai dari start berikutnya</string>
     <string name="common_game_pack_and_save_folders">Folder game, paket, dan data simpanan</string>
     <string name="common_gpu_driver">Driver GPU</string>
     <string name="common_help">Bantuan</string>

@@ -55,6 +55,8 @@
     <string name="common_folders">폴더</string>
     <string name="common_frame_rate_cap">프레임 속도</string>
     <string name="common_fsr_sharpness">FSR 선명도</string>
+    <string name="common_vivid">선명한 색상</string>
+    <string name="help_vivid">넓은 색 영역을 지원하는 화면에서 속도 저하 없이 색이 더 진해져요. 다음 시작부터 적용돼요</string>
     <string name="common_game_pack_and_save_folders">게임, 팩, 세이브 폴더</string>
     <string name="common_gpu_driver">GPU 드라이버</string>
     <string name="common_help">도움말</string>

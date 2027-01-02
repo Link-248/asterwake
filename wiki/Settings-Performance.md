@@ -30,6 +30,7 @@ Not every game shows every row. The Ocarina of Time resolution presets and frame
 - **What to expect:** the row appears only for a game whose network the app can replace (it is learned the first time the game runs) and not at all for a game with Resolution presets unless Tester settings are on. Changes apply from the next frame in the in-game panel.
 - **Default:** SGSR 1.
 - **FSR sharpness** (shown only with FSR 1): Off, Softer, Soft, Default, Max. Default: Default.
+- **Vivid colours**: shows the game's colours stronger on a screen with a wide colour range (Display P3). It does not add HDR. On a screen without a wide colour range little or nothing changes. Also per game; read when a game starts. Default: off.
 - **A game on the DLSS stand-in** (Fire Emblem: Fortune's Weave, Star Fox, Fast Fusion) has **Game image (DLSS)** instead, the stand-in for the console's DLSS: **GSR 2 (smooth images)**, **FSR 1 (sharp, fast)**, **Bilinear (fastest, softest)**, **FSR 3.1 (sharp, steady)**, with **Motion clarity** and a sharpness row where the mode has them. Fire Emblem: Fortune's Weave recommends FSR 3.1 on any phone.
 - **Final screen scaling** (a game on the DLSS stand-in, right under its Game image): how the finished picture is scaled to the screen.
   - **Nearest neighbor**, **Bilinear**, **Bicubic** (sharper than Bilinear, one cheap pass), **FSR 1** (with **Screen sharpness**: Off, Softer, Soft, Default, Max), **SGSR 1** (Qualcomm's, one pass), **Device (power saving)** (the phone's display hardware scales the picture: the least GPU work).

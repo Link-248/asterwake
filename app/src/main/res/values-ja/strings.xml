@@ -55,6 +55,8 @@
     <string name="common_folders">フォルダ</string>
     <string name="common_frame_rate_cap">フレームレート</string>
     <string name="common_fsr_sharpness">FSRのシャープネス</string>
+    <string name="common_vivid">鮮やかな色</string>
+    <string name="help_vivid">広色域の画面で色を濃く表示します。速度は落ちません。次回起動時から反映されます</string>
     <string name="common_game_pack_and_save_folders">ゲーム、パック、セーブのフォルダ</string>
     <string name="common_gpu_driver">GPUドライバ</string>
     <string name="common_help">ヘルプ</string>

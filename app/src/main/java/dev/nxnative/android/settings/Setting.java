@@ -88,6 +88,8 @@ public final class Setting<T> {
             .row("🔍", R.string.common_upscaler).help(R.string.help_upscaler).becomes("DM_VK_NDSR");
     /** The upscaler's sharpness in stops, 0 the strongest, below 0 none */
     public static final Setting<Float> SHARPNESS = both("ndsr_sharp", 0.25f).row("✨", R.string.common_fsr_sharpness).becomes("DM_VK_NDSR_SHARP");
+    /** The picture is shown in the screen's wide colour range, which makes its colours stronger */
+    public static final Setting<Boolean> VIVID = both("vivid", false).row("🌈", R.string.common_vivid).about(R.string.help_vivid).passes("DM_VK_VIVID=1", null);
     /** The upscaler of a game with DLSS, an index of DlssTune's modes */
     public static final Setting<Integer> DLSS_MODE = game("dlss_mode", DlssTune.MODE_DEFAULT).row("🔍", R.string.common_game_upscaler).becomes("DM_VK_DLSS");
     /** How much a moving picture is kept sharp in a game with DLSS */

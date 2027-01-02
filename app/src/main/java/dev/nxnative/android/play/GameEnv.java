@@ -185,6 +185,7 @@ public final class GameEnv {
         if (!padMap.isEmpty()) env.add("DM_PAD_MAP=" + padMap);
         Prefs.stickEnv(act, id, env);   // the sticks' dead zone and sensitivity (env.txt lines come later and win)
         env.add("DM_MOTION_SENS=" + Prefs.motionFactor(act, id));   // Game settings › Controls › Motion sensitivity (the phone's gyro, 50 % unless the player chose; env.txt lines come later and win)
+        Setting.VIVID.env(act, id, env);
         Setting.STRETCH.env(act, id, env);   // Game settings › Display › Stretch to screen (or the in-game panel's Picture rows)
         String aspect = Setting.ASPECT.get(act, id), variant = aspect == null || Profile.of(id) == null ? null : Profile.of(id).aspectVariant(aspect);
         if (variant != null && ScreenShape.CHOICE.equals(aspect)) {   // Screen shape on a native-aspect variant that follows the shape (game.tsv variant label "screen", loader.c shape_apply): the window's shape, 1:1 to 16:9

@@ -55,6 +55,8 @@
     <string name="common_folders">المجلدات</string>
     <string name="common_frame_rate_cap">معدل الإطارات</string>
     <string name="common_fsr_sharpness">حدة FSR</string>
+    <string name="common_vivid">ألوان زاهية</string>
+    <string name="help_vivid">ألوان أقوى على الشاشات ذات النطاق اللوني الواسع دون التأثير في السرعة؛ من التشغيل التالي</string>
     <string name="common_game_pack_and_save_folders">مجلدات اللعبة والحزمة والحفظ</string>
     <string name="common_gpu_driver">تعريف GPU</string>
     <string name="common_help">مساعدة</string>

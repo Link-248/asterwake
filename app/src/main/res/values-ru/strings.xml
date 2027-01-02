@@ -55,6 +55,8 @@
     <string name="common_folders">Папки</string>
     <string name="common_frame_rate_cap">Частота кадров</string>
     <string name="common_fsr_sharpness">Резкость FSR</string>
+    <string name="common_vivid">Яркие цвета</string>
+    <string name="help_vivid">Более насыщенные цвета на экране с широким цветовым охватом, без потери скорости; со следующего запуска</string>
     <string name="common_game_pack_and_save_folders">Папки игр, пакетов и сохранений</string>
     <string name="common_gpu_driver">Драйвер GPU</string>
     <string name="common_help">Справка</string>

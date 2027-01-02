@@ -668,6 +668,15 @@ static void swap_destroy(int surface_too) {
     }
     if (surface_too && g_surf) { vk.vkDestroySurfaceKHR(V.inst, g_surf, NULL); g_surf = VK_NULL_HANDLE; }
 }
+// DM_VK_VIVID: the window's pictures are declared Display P3, whose red, green and blue are stronger than sRGB's, and their values stay as they are. The compositor does the rest, so it costs
+// this process nothing. Set after each swapchain (creating one sets sRGB)
+static void window_vivid(void) {
+    if (!VKA_ENV("DM_VK_VIVID", 0)) return;
+    void *h = dlopen("libnativewindow.so", RTLD_NOW);
+    int (*set)(ANativeWindow *, int32_t) = h ? (int (*)(ANativeWindow *, int32_t))dlsym(h, "ANativeWindow_setBuffersDataSpace") : NULL;
+    int r = set ? set(g_win, 143261696) : -1;   // ADATASPACE_DISPLAY_P3: DCI-P3 primaries, sRGB transfer, full range
+    VLOGQ(present, "vivid colours%s", r ? ": not taken by the window" : "");
+}
 static int swap_create(void) {
     VkSurfaceCapabilitiesKHR caps; VkResult r = vk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(V.pd, g_surf, &caps);
     if (r) { VRED("surface capabilities %d", r); return 0; }
@@ -717,6 +726,7 @@ static int swap_create(void) {
     if (dev || atomic_load(&g_dev_on)) VLOGQ(present, "device scaling %s: swapchain %ux%u for the window's %dx%d", dev ? "on" : "off", ext.width, ext.height, g_win_ew, g_win_eh);
     atomic_store(&g_dev_on, dev);
     g_nimg = MAXIMG; vk.vkGetSwapchainImagesKHR(V.dev, sw, &g_nimg, g_simg);
+    window_vivid();
     VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     if (rot_rotates(pre) || vka_swap_rb()) rot_ready(pick.format);
     for (uint32_t i = 0; i < g_nimg; i++) {

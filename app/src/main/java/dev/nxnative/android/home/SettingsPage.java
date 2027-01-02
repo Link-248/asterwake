@@ -371,6 +371,7 @@ public final class SettingsPage {
         sharpRow = Setting.SHARPNESS.row(a, v -> pick(Tx.s(R.string.common_fsr_sharpness), Tx.arr(R.array.arr_fsr_sharp), GameUpscaler.sharpIndex(Setting.SHARPNESS.get(a)),
                 w -> Setting.SHARPNESS.set(a, GameUpscaler.SHARPS[w]))).chevron(a);
         perf.addView(sharpRow.view);
+        perf.addView(Setting.VIVID.toggle(a, null).view);
         drsRow = Setting.DRS.row(a, v -> DrsSlider.dialog(a, "", Setting.DRS.get(a), null, true, w -> Setting.DRS.set(a, w),
                 this::refreshSettings)).chevron(a);
         perf.addView(drsRow.view);
