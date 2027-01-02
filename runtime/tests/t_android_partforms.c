@@ -272,6 +272,9 @@ static void *allocate(size_t n, size_t size) {
 int g_pt_workers;   // (vka_partwarm.c only makes modules earlier)
 void pt_warm(const ptpair *p, uint32_t n) { CHECK(n && n <= PT_WARM && p->vs); }
 void pt_warm_end(void) {}
+void pt_alive(void) {}
+static uint32_t loaded;
+void pt_load(const uint64_t *keys, uint32_t n) { CHECK(!n || keys[0]); loaded += n; }
 #include "vulkan/vka_psogeo.c"
 #define vka_shlib_module mock_module
 #include "vulkan/vka_psopartjobs.c"
@@ -471,7 +474,7 @@ static void cases(void) {
     a = plan(list, n, 5, 5);
     CHECK(a.starts == 1 && !has(2, 3, (vka_gkey){0}) && has(1, 4, (vka_gkey){0}) && has(2, 4, (vka_gkey){0}));
     free(list);
-    reset(); list = calloc(PT_GUESSED, sizeof *list); n = pt_any(&list, PT_GUESSED);
+    reset(); loaded = 0; list = calloc(PT_GUESSED, sizeof *list); n = pt_any(&list, PT_GUESSED); CHECK(loaded == 4);   // every shader of the library on the workers
     a = plan(list, n, 6, 6); CHECK(a.starts == 2); free(list);
     // Shader 2 behind the pixel shaders: each of those has one part, and 2 one for both of their sizes, also where the list names one partner only.
     vka_large_last = 1; reset(); list = malloc(sizeof *list); *list = *pair; n = pt_any(&list, 1);

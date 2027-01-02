@@ -356,10 +356,12 @@ public final class GpuPrepareService extends Service {
         data.putString("pack", job.pack().getPath());
         File log = new File(new File(job.dir(), "logs"), "gpu.log");
         data.putString("log", log.getPath());
+        // Before the shader parts are counted there is no progress to see: the compiler touches this while it reads the library and plans them (vka_partwarm.c pt_alive)
+        File plan = new File(ComputeProgress.file(context, GpuCacheLease.cacheDirectory(context.getExternalFilesDir(null), job.titleId(), job.buildKey()), job.titleId()) + ".plan");
         long started = System.currentTimeMillis();
         Result result = run(context, data, () -> {
             if (cancelled.getAsBoolean()) return true;
-            int step = stall.poll(job.gpuSeen(), SystemClock.elapsedRealtime());
+            int step = stall.poll(job.gpuSeen() + plan.lastModified(), SystemClock.elapsedRealtime());   // (either one moving is progress)
             if (step != 0) {
                 int pid = compilerPid(context);
                 stall.note += "; no progress for " + step / 60_000 + " min, threads (state, processor seconds): " + threads(new File("/proc/" + pid + "/task"));

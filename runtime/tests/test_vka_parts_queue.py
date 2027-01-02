@@ -22,6 +22,11 @@ class PartsQueue(unittest.TestCase):
             with self.subTest(n=n, workers=workers, stop=stop):
                 run_replay("parts", str(n), str(workers), str(stop), sources=(VKA / "vka_shader.c",), tsan=True)
 
+    def test_library_read_once_on_all_workers(self):
+        for n, workers in ((0, 7), (1, 7), (20000, 0), (20000, 1), (20000, 7)):
+            with self.subTest(n=n, workers=workers), tempfile.TemporaryDirectory() as d:
+                run_replay("load", str(n), str(workers), cwd=d, tsan=True)
+
     def test_store_progress_space_and_optimizer_order(self):
         with tempfile.TemporaryDirectory() as d:
             run_replay("parts", cwd=d, sources=(VKA / "vka_shader.c",))

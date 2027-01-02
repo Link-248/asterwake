@@ -1201,7 +1201,7 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 
 - **Symptom:** the preparation stays at the same percentage without an error. Nothing ends it, and the compiler process is still there.
 - **Cause:** not known for the report it comes from: a compile without an end, or a process that Android no longer lets run. Either way the app waited for as long as the process lived.
-- **Fix:** `GpuPrepareService.StallWatch` ends the process after 20 minutes in which no shader was finished, and a new one goes on with the saved work. It makes the shaders that were in work one at a time, and leaves out the one it gets stuck on again. Time in which the phone let neither process run does not count.
+- **Fix:** `GpuPrepareService.StallWatch` ends the process after 20 minutes in which no shader was finished, and a new one goes on with the saved work. It makes the shaders that were in work one at a time, and leaves out the one it gets stuck on again. Time in which the phone let neither process run does not count. Reading a big library and planning its shader parts finish no shader for minutes: the compiler touches a record while it gets on with them, and that counts as progress.
 - **Check:** `test_android_gpu_prepare.py`. In the job's log: `no progress for 5 min, threads` and `20 min`, with each thread's state and processor seconds: a thread that gained about 900 s between the two is in an endless compile, and no gain at all means the process did not run.
 
 ### A crash during a pipeline cache request hangs the process (Android)

@@ -674,6 +674,7 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     if (g_unf_blocked) return vka_cache_result(-3);   // (every shader counts as held back then, so no stored part would seem used)
     vka_pass_typed(TYPED_PASS);
     pt_layouts();
+    g_pt_workers = pt_slots(limit(arg), 0);   // (before the pairs: pt_any reads the whole library on them)
     ptpair *all = NULL; uint32_t n = pt_pairs(&all), todo = 0, at = 0, total = 0, left = 0, made = 0, none = 0, twins = 0, full = 0; int rc = 0, last = 0;
     if (n == UINT32_MAX) { VLOG("prepare limit: phase=parts reason=allocation object=pairs"); return pt_stop_planning(all, 1); }
     int opened = (n || g_pw_load_n || pt_stage_list(NULL) || vka_shader_geometry()) && gpl_on() && !g_pre_adapt ? pt_open(1) : 0;
@@ -694,7 +695,6 @@ __attribute__((visibility("default"))) int nxhost_vk_prepare_parts(int (*limit)(
     const uint64_t forms = g_pt_n ? pt_forms_done(0) : 1; int renew = !forms;
     uint32_t tried = retry || renew ? pt_tried_open(renew) : 0;
     ptplan plan = {0}; uint8_t *seen = calloc(g_pt_n + 1, 1);
-    g_pt_workers = pt_slots(limit(arg), 0);
     int planned = seen && pt_jobs(&plan, all, n, retry, renew, seen);
     uint64_t next = plan.staged ? plan.staged : 1;
     if (planned && forms != next) {

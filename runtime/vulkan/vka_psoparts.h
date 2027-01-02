@@ -33,6 +33,8 @@ enum { PT_WARM = 128 };   // pairs whose shaders are read ahead of the plan at o
 extern int g_pt_workers;
 void pt_warm(const ptpair *p, uint32_t n);
 void pt_warm_end(void);
+void pt_load(const uint64_t *keys, uint32_t n);   // these shaders of the library made on all workers
+void pt_alive(void);
 typedef struct { pstate *P; vka_part_twin t; uint32_t made; } pt_twin;   // a form the plain part's compile gives too (vka_psotwins.c)
 uint64_t pt_name(const pstate *P, const vka_gkey *k, const gpl_parts *G, int fs);
 void pt_twins(ptplan *a);

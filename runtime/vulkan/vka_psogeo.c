@@ -123,6 +123,7 @@ int pt_geo_programs(ptplan *a) {
     geo_group b = {.v = room, .f = room + n, .made = room + 2 * (size_t)n};
     int ok = room != NULL;
     for (uint32_t i = 0; ok && i < n && a->total < a->limit; i++) {
+        pt_alive();
         const dmsh_vk_entry *e = L->ent + i;
         if (e->stage != DMSH_VK_STAGE_GS || (e->flags & DMSH_VK_F_TF) || vka_pso_prep_skip(e->key) || !vka_shader_by_key(e->key)) continue;
         if (!geo_inspect(L, i)) ok = 0;

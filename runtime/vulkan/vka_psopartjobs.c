@@ -314,7 +314,7 @@ int pt_stage_list(ptplan *a) {
 }
 static int pt_ordinary(ptplan *a, const ptpair *all, uint32_t n) {
     int ok = 1;
-    for (uint32_t i = 0; i < n && ok; i++) { if (!(i % PT_WARM)) pt_warm(all + i, n - i < PT_WARM ? n - i : PT_WARM); ok = pt_forms(a, all[i], NULL); }
+    for (uint32_t i = 0; i < n && ok; i++) { if (!(i % PT_WARM)) { pt_alive(); pt_warm(all + i, n - i < PT_WARM ? n - i : PT_WARM); } ok = pt_forms(a, all[i], NULL); }
     pt_warm_end();
     return ok;
 }
@@ -436,6 +436,7 @@ uint32_t pt_any(ptpair **list, uint32_t n) {
     uint32_t nvs, nfs = vka_shader_lib_graphics(&vs, &nvs, &fs), start = 0, starts = 0, small = 0, large = 0, plain = 0, ends = 0, m = n == PT_GUESSED ? 0 : n;
     if (nfs == UINT32_MAX) return UINT32_MAX;
     if (!nvs) { free(vs); free(fs); return n; }
+    uint64_t t0 = now_ns(); pt_load(vs, nvs); pt_load(fs, nfs);
     for (uint32_t i = 0; i < nvs; i++) {
         const vka_shader *s = vka_shader_by_key(vs[i]);
         uint32_t c = pad_start_of(s);
@@ -464,7 +465,7 @@ uint32_t pt_any(ptpair **list, uint32_t n) {
         if (starts > 1 && (!listed || !bsearch(&fs[i], listed, m, sizeof *listed, pt_u64)))
             for (uint32_t c = start + 1; c < PT_STARTS; c++) if (at[c]) p[o++] = (ptpair){.vs = at[c], .fs = fs[i]};
     }
-    VLOG("shader parts before play: parts that fit every partner: %u vertex and %u pixel shaders, first descriptor start %u, %u pairs named", nvs, nfs, start * VKA_PAD_UNITS, m);
+    VLOG("shader parts before play: parts that fit every partner: %u vertex and %u pixel shaders, first descriptor start %u, %u pairs named (%.1f s to read them)", nvs, nfs, start * VKA_PAD_UNITS, m, (now_ns() - t0) / 1e9);
     free(vs); free(fs); free(listed); *list = p;
     return o;
 }

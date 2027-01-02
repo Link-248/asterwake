@@ -1,6 +1,8 @@
 package dev.nxnative.android.prepare;
 
 import android.os.Bundle;
+import dev.nxnative.android.library.ComputeProgress;
+import dev.nxnative.android.library.GpuCacheLease;
 import java.io.File;
 import java.nio.*;
 import java.nio.file.Files;
@@ -129,6 +131,28 @@ public class GpuClientTest {
         assert c.job.gpuLossStart() > 0;
     }
 
+    /** The compiler touches its plan's record while it reads a big library, before there is a count */
+    static void planning() throws Exception {
+        Compiler c = new Compiler();
+        File plan = new File(ComputeProgress.file(c, GpuCacheLease.cacheDirectory(c.getExternalFilesDir(null), c.job.titleId(), c.job.buildKey()), c.job.titleId()) + ".plan");
+        StallWatch watch = new StallWatch();
+        for (int sec = 0; sec < 1200; sec++) watch.poll(c.job.gpuSeen(), (sec - 1200) * 1000L);
+        plan.getParentFile().mkdirs();
+        Files.writeString(plan.toPath(), "1");
+        android.os.Process.kill = pid -> { throw new AssertionError("a pass that plans was ended"); };
+        AtomicBoolean cancel = new AtomicBoolean();
+        FutureTask<Result> pass = new FutureTask<>(() -> run(c, c.job, cancel::get, watch));
+        Thread worker = new Thread(pass);
+        worker.setDaemon(true);
+        worker.start();
+        await(c.requested);
+        Thread.sleep(1500);
+        cancel.set(true);
+        await(c.unbound);
+        c.binder.die();
+        assert pass.get(3, TimeUnit.SECONDS).message.indexOf("no progress for") < 0;
+    }
+
     static class Capture {
         Compiler process = new Compiler();
         AtomicBoolean play = new AtomicBoolean();
@@ -248,8 +272,10 @@ public class GpuClientTest {
     }
 
     public static void main(String[] args) throws Exception {
+        dev.nxnative.android.base.App.context = new android.app.Application();
         nativeResults();
         stalledCompiler();
+        planning();
         replies();
         binding();
         stalls();
