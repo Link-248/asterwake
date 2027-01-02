@@ -45,12 +45,12 @@ def module_headers(exe):
 
 
 def renderer(facts, nro_imports):
-    """Only game and registered NRO imports identify graphics. Unloaded GPU driver exports are unrelated."""
+    """Only game and registered NRO imports identify graphics. Unloaded GPU driver exports are unrelated. A game that imports NVN and Vulkan (an engine built for both) counts as
+    NVN: its files are searched for NVN shaders, a search that finds none is no error, and the host answers both interfaces, whichever the game calls (vka_guestvk.c)"""
     main = facts['mods']['main']['imports']
     nvn = 'nvnBootstrapLoader' in main or 'nvnBootstrapLoader' in nro_imports
-    vk = any(s in main or s in nro_imports for s in ('vkCreateInstance', 'vkCreateDevice', 'vkCreateGraphicsPipelines'))
+    vk = any(s in main or s in nro_imports for s in pg.VK_DRAWS)
     gl = 'eglCreateWindowSurface' in main and facts['gl_names']
-    if nvn and vk: return 'ambiguous'
     if nvn: return 'nvn'
     if vk: return 'vulkan'
     if gl: return 'gl'
@@ -71,6 +71,11 @@ SHADER_KEY_SKIP = '0x770+0x78'   # generic_profile.c accepts this range only
 def generator_revision():
     """The survey's version and the hooks of the host installed with this app"""
     return versions.SURVEY + '-' + hashlib.sha256('\n'.join(sorted(pg.host_hooks())).encode()).hexdigest()[:12]
+
+
+def outdated(g, revision=None):
+    """Whether the survey tools must make profile g again: made by others, or by those that refused a game with two graphics interfaces ('ambiguous')"""
+    return g.get('survey_revision', '') != (revision or generator_revision()) or g.get('graphics', '') == 'ambiguous'
 
 
 SPLIT_ROWS = ('survey_key', 'split_index', 'source_build', 'build', 'modules')   # what the shader split reads of the survey, besides the nvn_* and shader_* rows and the graphics
@@ -149,7 +154,7 @@ def discover(root, app, version, exe, romfs, control_roots, nros, *, can_create,
     if lost: print(f'[RED] {path.name}: the survey kept for this build is damaged (a sudden restart of the device?): surveyed again', flush=True)
     if path.exists() and not lost:
         existing = verified(path)
-        if existing.get('survey_revision', '') == version_key: return existing
+        if not outdated(existing, version_key): return existing
         if not can_create: raise StaleSurvey(f'{path}: survey tools changed; run the rewrite step again')
     elif not can_create: raise StaleSurvey(f'{path}: missing provisional profile; run the rewrite step again')
     facts = pg.facts_of(exe, romfs, (sysres, app))
@@ -188,7 +193,7 @@ def discover(root, app, version, exe, romfs, control_roots, nros, *, can_create,
         except OSError:
             if not path.is_dir(): raise
             existing = verified(path)
-            if existing.get('survey_revision', '') != version_key:
+            if outdated(existing, version_key):
                 # An APK update re-surveys this build. Invalidate the split first. If interrupted,
                 # the previous revision in game.tsv will cause another survey on the next rewrite.
                 # A split of the same rows stays: the tools' own source is in the revision, and a changed comment there made every game split and translate again (Dev 790).

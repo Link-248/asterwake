@@ -151,11 +151,10 @@ def main():
             g.values('source_build') != [[f'{m}={i}'] for m, i in observed.items()]):
         raise ValueError('the selected ExeFS changed after the profile survey; prepare this build again')
     # Pack rechecks on resume. Catch an obsolete survey here before scanning and translating the whole game.
-    if g.get('survey_revision', '') != android_profile.generator_revision():
+    if android_profile.outdated(g):
         print(f'[RED] {g.id}: survey tools changed; run the rewrite step again', file=sys.stderr, flush=True)
         raise SystemExit(4)
     api = g.get('graphics')
-    if api == 'ambiguous': raise ValueError(f'{g.id} imports multiple guest graphics APIs; the required renderer is ambiguous')
     if api in ('vulkan', 'gl'): return publish_none(g, Path(sys.argv[3]), [Path(p) for p in sys.argv[4:8]])
     # A provisional profile has no independently known list of shaders. Always scan the whole dump.
     os.environ['DM_SPLIT_TARGETED'] = '0'

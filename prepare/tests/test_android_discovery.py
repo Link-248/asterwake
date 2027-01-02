@@ -229,9 +229,31 @@ class Discovery(unittest.TestCase):
                          {'game': other.id, 'inputs': dmsh_chain.inputs(other), 'count': '0', 'none': '1'})
         self.assertTrue((self.root / 'pkg').is_dir() and all((self.root / n).is_file() for n in split_android.TABLES))
         self.assertIsNone(pack_android.pack_shaders(None, other, self.root, self.root / 'pack', None, generated=True))
-        android_profile.replace_value(other, 'graphics', 'ambiguous')
-        self.assertNotEqual(pack_android.run_in_process(REPO / 'prepare/pack/split_android.py', args, {'DM_GAME': other.id}, log), 0)
-        self.assertIn('multiple guest graphics APIs', log.read_text())
+
+    def test_game_with_nvn_and_vulkan(self):   # an engine built for both: the host answers both, and the files are searched for NVN shaders
+        (self.exe / 'main').write_bytes(module('both', ('nvnBootstrapLoader', 'vkCreateInstance', 'vkCmdDraw', 'scene_start')))
+        (self.exe / 'subsdk7').write_bytes(module('loader', (), ('vkCreateInstance', 'vkCmdDraw')))   # the console's Vulkan loader: would take every vk* call
+        g = self.discover()
+        self.assertEqual((g.get('graphics'), g.get('modules')), ('nvn', 'main subsdk1 subsdk4 sdk'))
+        args = [self.rom, self.exe / 'main', self.root / 'pkg', *[self.root / n for n in split_android.TABLES]]; log = self.root / 'split.log'
+        def split(rows):
+            def scan(require_complete=True):
+                (self.root / 'pkg').mkdir(exist_ok=True); (self.root / 'pkg/vs_a.bin').write_bytes(b'x')
+                for n in split_android.TABLES: (self.root / n).write_text(split_android.MAP_HEADER + rows if n == split_android.TABLES[0] else '')
+                return 0
+            with mock.patch('shader_split.main', scan): code = pack_android.run_in_process(REPO / 'prepare/pack/split_android.py', args, {'DM_GAME': g.id}, log)
+            self.assertEqual(code, 0, log.read_text())
+            return dict(r.split('\t') for r in g.table('split.tsv').read_text().splitlines())
+        stamp = split('')   # no NVN shader in the files: the game starts without a library, whichever interface it draws with
+        self.assertEqual((stamp['count'], stamp.get('none')), ('0', None))
+        self.assertEqual(split('vs_a.bin\t0\tvertex\t1111111111111111\tscene\n')['count'], '1')
+        # A profile of the tools that refused such a game: the search asks for a new survey, which makes it again
+        shutil.rmtree(g.dir)
+        with mock.patch.object(profile_guess, 'VK_DRAWS', frozenset()), mock.patch.object(android_profile, 'renderer', return_value='ambiguous'): g = self.discover()
+        self.assertEqual(g.get('modules'), 'main subsdk1 subsdk4 subsdk7 sdk')
+        self.assertEqual(pack_android.run_in_process(REPO / 'prepare/pack/split_android.py', args, {'DM_GAME': g.id}, log), 4, log.read_text())
+        with self.assertRaises(android_profile.StaleSurvey): android_profile.discover(self.profiles, TITLE, 0, self.exe, self.rom, [self.base], {}, can_create=False)
+        g = self.discover(); self.assertEqual((g.get('graphics'), g.get('modules')), ('nvn', 'main subsdk1 subsdk4 sdk'))
 
     def test_32bit_game(self):   # its code is translated (prepare/rewrite/arm32_module.py), the survey is the same
         p = self.exe / 'main.npdm'; b = bytearray(p.read_bytes()); b[0xc] = 0; p.write_bytes(b)
