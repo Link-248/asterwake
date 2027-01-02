@@ -29,12 +29,13 @@ static int test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mutex, const stru
     return pthread_cond_wait(cv, mutex);
 }
 static int record_sleep;
-static uint64_t requested_sleep_ns;
+static uint64_t requested_sleep_ns, wake_late_ns;
 static int test_nanosleep(const struct timespec *req, struct timespec *remaining) {
     if (!record_sleep) return nanosleep(req, remaining);
     uint64_t ns = (uint64_t)req->tv_sec * 1000000000 + req->tv_nsec;
     requested_sleep_ns += ns;
-    atomic_fetch_add(&poll_clock, ns);
+    atomic_fetch_add(&poll_clock, ns + wake_late_ns);
+    wake_late_ns = 0;
     return 0;
 }
 
@@ -86,6 +87,25 @@ static void *signaller(void *unused) {
     pthread_mutex_unlock(&G);
     uint64_t r[32] = {(uint64_t)&condition_key, 1}; svc_thread(0x1D, r);
     return NULL;
+}
+// A worker that stays asleep uses up the release budget. The final step and the
+// time to leave the SVC must both fit, even if a host sleep returned late.
+static void release_budget(void) {
+    record_sleep = 1;
+    for (int late = 0; late <= 7000; late += 7000) {
+        uint64_t start = test_now_ns() + 16000000;
+        atomic_store(&poll_clock, start);
+        _Atomic uint64_t *at = sleeper_enter(start + 100000);
+        assert(at);
+        wake_late_ns = late;
+        dm_guest_sleepers_pass();
+        assert(test_now_ns() == start + 1000000);
+        dm_guest_sleepers_pass();
+        assert(test_now_ns() == start + 1000000);
+        sleeper_leave(at);
+    }
+    record_sleep = 0;
+    puts("PASS: a release requests no sleep beyond the shared 1 ms budget");
 }
 int main(void) {
     alarm(20);
@@ -157,6 +177,7 @@ int main(void) {
         puts("PASS: the same with WaitSynchronization, and a signalled event is taken at once every time");
     }
     r[0] = ev_w; svc_thread(0x16, r); r[0] = ev_r; svc_thread(0x16, r);
+    release_budget();
 #ifdef __ANDROID__
     {   // a thread's wait condition variable keeps its deadline on the monotonic clock (WAIT_CLOCK): one on the wall clock would take this deadline, the
         // monotonic clock's now + 50 ms, for one long past (the wall clock is decades ahead) and return at once; a clock set back would leave it asleep instead

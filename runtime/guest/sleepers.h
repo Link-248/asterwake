@@ -40,21 +40,24 @@ static void sleep_yielded(uint64_t ns) {
     sleeper_leave(at);
 }
 
-// Called before guest memory is given back (hle_svc.c guest_release): the guest threads whose sleep is over, or is within SOON_NS, get to run first. Kirby Air Riders' film
-// worker polls a "finished" byte with SleepThread(100 us) (main+0x2ecff20). The thread that ends the film sets the byte and the game gives the block that holds it back. On
-// Horizon the sleep ends on time. Here it ends up to 0.1 ms late (timer slack) while the phone's core reaches the release sooner, and the worker's last read hit the released
-// block. Bounded: all releases together wait at most MOST_NS in each SPAN_NS, so a game that gives back thousands of blocks beside a polling thread, or one whose thread is
-// stopped in its sleep (SetThreadActivity), loses little. The caller holds g_map_lock, which guards the two counters
+// Give a worker polling a flag a chance to make its last read before the block goes.
+// Leaving the sleep does not mean the worker has read the flag. Count the extra
+// step for the way out of the SVC against the same budget as the sleep itself.
+// The caller holds g_map_lock, which guards the two counters.
 void dm_guest_sleepers_pass(void) {
     enum { SOON_NS = 200000, MOST_NS = 1000000, SPAN_NS = 16000000, STEP_NS = 20000 };
     static uint64_t span, spent;   // the start of the current span and what was waited in it
     uint64_t t0 = now_ns(), due[SLEEPERS]; int waiting = 0;
+    if (spent >= MOST_NS && t0 - span < SPAN_NS) return;
     for (int i = 0; i < SLEEPERS; i++) { due[i] = atomic_load(&g_sleepers[i]); if (due[i] > t0 + SOON_NS) due[i] = 0; waiting |= due[i] != 0; }
     if (!waiting) return;
     if (t0 - span >= SPAN_NS) { span = t0; spent = 0; }
-    if (spent >= MOST_NS) return;
-    for (int i = 0; i < SLEEPERS; i++)
-        while (due[i] && atomic_load(&g_sleepers[i]) == due[i] && spent + (now_ns() - t0) < MOST_NS) sleep_once(STEP_NS);
-    sleep_once(STEP_NS);   // a thread that just woke still has the way out of its system call before it
+    for (int i = 0;;) {
+        while (i < SLEEPERS && (!due[i] || atomic_load(&g_sleepers[i]) != due[i])) i++;
+        uint64_t used = spent + (now_ns() - t0);
+        if (used >= MOST_NS) break;
+        sleep_once(MOST_NS - used < STEP_NS ? MOST_NS - used : STEP_NS);
+        if (i == SLEEPERS) break;   // that was the step for leaving the SVC
+    }
     spent += now_ns() - t0;
 }

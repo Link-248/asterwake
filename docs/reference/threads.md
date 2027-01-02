@@ -350,10 +350,16 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 ### Memory given back while a short sleep ends
 
 - **Symptom:** one crash in many runs, a read of a block that was just given back (`fault alias: decommit NONE` with a start a moment before the fault), often when a film or a scene ends.
-- **Cause:** a worker polls a "finished" byte with `SleepThread(100 µs)`. Another thread sets the byte and the game then gives the block that holds it back (`UnmapPhysicalMemory`). On Horizon the sleep ends on time and the worker is gone before. Here it ends late by the host's timer slack (50 µs on Linux) and the wake-up.
-- **Fix:** `guest_release` (`hle_svc.c`) first lets the guest threads run whose sleep is over or ends within 0.2 ms (`dm_guest_sleepers_pass` in `sleepers.h`). Longer sleeps are not waited for, and all releases together wait at most 1 ms in each 16 ms.
-- **Found on:** Kirby Air Riders, `main+0x2ecff20`, at the end of a tutorial film. `t_release_sleepers` provokes it with the real system calls.
+- **Cause:** a worker polls a "finished" byte with `SleepThread(100 µs)`. Another thread sets the byte and the game then gives the block that holds it back (`UnmapPhysicalMemory`). The last read can race the release. Host timer slack or scheduling could delay the worker. The fault time in the log is taken after the fault hooks run and does not tell when the sleep ended.
+- **Mitigation:** `guest_release` (`hle_svc.c`) first gives threads whose sleep is over or ends within 0.2 ms a chance to run (`dm_guest_sleepers_pass` in `sleepers.h`). A worker leaves its slot before returning to the game, so the wait cannot guarantee that the last read has happened.
+- **Found on:** Kirby Air Riders, `main+0x2ecff20`, at the end of a tutorial film. `t_release_sleepers` exercises the race with the real system calls.
 - **Not covered:** a thread that polls with timed waits (an event or condition variable with a timeout) instead of sleeps.
+
+### Release waits over their budget
+
+- **Symptom:** a burst of memory releases beside a sleeping worker can ask for more than 1 ms of sleeps in one 16 ms period, even when every host sleep ends on time.
+- **Cause:** `dm_guest_sleepers_pass` checked the budget before each 20 µs sleep, then always asked for one more to let the worker return from its system call. A worker still asleep at 1 ms cost 1.02 ms. A step could also start with less than 20 µs left.
+- **Fix:** each step, including the last, uses only the time left in the shared budget. Once it is spent, releases skip the sleeper scan until the next period. The host can still wake a thread late. `t_pollwait` checks both punctual and late wakes with a controlled clock.
 
 ### Sleeps under 20 µs take the yield path
 
