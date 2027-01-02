@@ -98,6 +98,41 @@ class Prepare(unittest.TestCase):
             self.assertEqual(shaders.record_hashes(self.root, rows), {key: shaders.signature(['ps', shaders.digest(record)])})
             self.assertTrue(all(0 < c.args[1] <= 2 * window + mmap.ALLOCATIONGRANULARITY + 7 for c in mapped.call_args_list))
 
+    def test_package_windows_read_the_same_records_with_and_without_direct_reads(self):
+        import shader_job
+        empty = shader_program.EMPTY_RECORD
+        path = self.root / 'ps_test.bin'
+        path.write_bytes(b''.join(empty + bytes(i * 7919 % 70001) for i in range(120)) + b'end')
+        data = path.read_bytes()
+        expected = [m.start() for m in shader_job.MARKER.finditer(data)] + [len(data)]
+        def read():
+            fd, offsets = shader_job.record_index(path)
+            try:
+                for base, part, starts in shader_job.record_windows(fd, len(data)):
+                    for a, b in zip(starts, starts[1:]): self.assertEqual(part[a:b], data[base + a:base + b])
+            finally: os.close(fd)
+            return offsets
+        with patch.dict(os.environ, DM_PREPARE_WINDOW_MIB='1'):
+            self.assertEqual(read(), expected)
+            if not hasattr(os, 'O_DIRECT'): return
+            real, real_read, direct = os.open, os.preadv, []
+            def refused(name, flags, *a, **k):
+                if flags & os.O_DIRECT: raise OSError(22, 'no direct reads here')
+                return real(name, flags, *a, **k)
+            with patch.object(os, 'open', refused): self.assertEqual(read(), expected)
+            def opened(name, flags, *a, **k):
+                fd = real(name, flags & ~os.O_DIRECT, *a, **k)
+                if flags & os.O_DIRECT: direct.append(fd)
+                return fd
+            # Some file systems open the file and refuse the read, others stop in the middle of a block.
+            for part in (None, 5000):
+                def preadv(fd, buffers, offset, part=part):
+                    if fd not in direct: return real_read(fd, buffers, offset)
+                    if part is None: raise OSError(22, 'no direct reads here')
+                    return real_read(fd, [buffers[0][:part]], offset)
+                direct.clear()
+                with patch.object(os, 'open', opened), patch.object(os, 'preadv', preadv): self.assertEqual(read(), expected)
+
     def result(self, key):
         h = json.dumps(dict(key=key, inputs='old', st='ok', modules=[[0, 3, 3, 0]])).encode()
         p = self.root / (key + '.r')

@@ -1,6 +1,6 @@
 """A shader of the package → the translator's job: the record in the package file, the program's code and constants, what its control section says, and the meaning of
 the names the translator gives textures and samplers. vk_android_build.py builds the library with it."""
-import collections, mmap, os, re, struct, sys
+import collections, contextlib, mmap, os, re, struct, sys
 import dmsh_abi as abi, dmsh_ampere
 from archive_fields import read_window
 
@@ -9,25 +9,62 @@ RECORD_LIMIT = 16 << 20   # largest record eligible for a reuse proof
 MARKER = re.compile(b'BTCDBTCD')
 
 
+def _read_part(fd, direct, base, n):
+    """[base:base + n] of the file in memory of our own. direct reads past the system's file cache and needs whole aligned blocks; what it does not give, fd reads"""
+    gran = mmap.ALLOCATIONGRANULARITY
+    data = mmap.mmap(-1, (n + gran - 1) // gran * gran)
+    try:
+        with memoryview(data) as view:
+            at = 0
+            while at < n:
+                got = 0
+                if direct is not None and at % gran == 0:
+                    with contextlib.suppress(OSError), view[at:] as part: got = os.preadv(direct, [part], base + at)
+                if not got:
+                    with view[at:n] as part: got = os.preadv(fd, [part], base + at)
+                if not got: raise OSError('short shader package read')
+                at += got
+        return data
+    except BaseException:
+        data.close()
+        raise
+
+
+@contextlib.contextmanager
+def _file_parts(fd):
+    """read(base, n) of a package. Each page of a mapped file the search touches counts as in use in the system's file cache, and on the phone's SD card (FUSE) it cannot be
+    given back (posix_fadvise does nothing there). Pokemon Pokopia's 4.3 GB package filled the cache so on Resume, and Android ended the preparation with 8 GB available"""
+    if not hasattr(os, 'O_DIRECT') or not hasattr(os, 'preadv'):   # macOS, Windows
+        yield lambda base, n: mmap.mmap(fd, n, access=mmap.ACCESS_READ, offset=base)
+        return
+    try: direct = os.open(f'/proc/self/fd/{fd}', os.O_RDONLY | os.O_DIRECT)
+    except OSError: direct = None   # a file system without it: an ordinary read, whose pages the system takes back first
+    try: yield lambda base, n: _read_part(fd, direct, base, n)
+    finally:
+        if direct is not None: os.close(direct)
+
+
 def record_windows(fd, size):
-    """One mapped window with its base and local record offsets, including an end.
-    Look seven bytes ahead for split markers. Map back to the last marker too if
+    """One window in memory with its base and local record offsets, including an end.
+    Look seven bytes ahead for split markers. Go back to the last marker too if
     that record can still qualify for a proof. For larger records its local offset
     can be negative. The absolute offsets still count them in the package index."""
     window = read_window()
     last = None
-    for start in range(0, size, window):
-        end = min(size, start + window)
-        left = last if last is not None and start - last <= RECORD_LIMIT else start
-        base = left - left % mmap.ALLOCATIONGRANULARITY
-        pos = start if last is None else max(start, last + 8)
-        with mmap.mmap(fd, min(end + 7, size) - base, access=mmap.ACCESS_READ, offset=base) as data:
-            offsets = [m.start() for m in MARKER.finditer(data, pos - base)]
-            if last is not None: offsets.insert(0, last - base)
-            if not offsets: continue
-            last = base + offsets[-1]
-            if end == size: offsets.append(size - base)
-            if len(offsets) > 1: yield base, data, offsets
+    with _file_parts(fd) as read:
+        for start in range(0, size, window):
+            end = min(size, start + window)
+            left = last if last is not None and start - last <= RECORD_LIMIT else start
+            base = left - left % mmap.ALLOCATIONGRANULARITY
+            pos = start if last is None else max(start, last + 8)
+            n = min(end + 7, size) - base
+            with read(base, n) as data:
+                offsets = [m.start() for m in MARKER.finditer(data, pos - base, n)]
+                if last is not None: offsets.insert(0, last - base)
+                if not offsets: continue
+                last = base + offsets[-1]
+                if end == size: offsets.append(size - base)
+                if len(offsets) > 1: yield base, data, offsets
 
 
 def record_index(path):   # → (an open descriptor, the offsets of the package's records and its end): record k is bytes offsets[k]..offsets[k + 1]
