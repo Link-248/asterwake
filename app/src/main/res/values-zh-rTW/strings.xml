@@ -1521,9 +1521,10 @@
     <string name="game_mods_none">無</string>
     <string name="game_mods_on_of">已開啟 %1$d / %2$d</string>
     <string name="game_mods_on">開</string>
-    <string name="game_mods_note">以 .zip 匯入模組。替換檔案（romfs/），例如文本、貼圖或翻譯，在下次啟動時生效。程式碼模組（exefs/ 或 exefs_patches/ 中的 .ips 修補檔）需在「使用模組建置」後生效。遊戲傾印不會被修改。暫不支援替換著色器檔案的模組。</string>
+    <string name="game_mods_note">以 .zip 或資料夾匯入模組。替換檔案（romfs/），例如文本、貼圖或翻譯，在下次啟動時生效。程式碼模組（exefs/ 或 exefs_patches/ 中的 .ips 修補檔）需在「使用模組建置」後生效。遊戲傾印不會被修改。暫不支援替換著色器檔案的模組。</string>
     <string name="game_mods_title">模組 · %1$s</string>
     <string name="game_mods_import">匯入模組（.zip）…</string>
+    <string name="game_mods_import_folder">匯入模組資料夾…</string>
     <string name="game_mods_files">%1$d 個檔案</string>
     <string name="game_mods_turn_on">開啟</string>
     <string name="game_mods_turn_off">關閉</string>

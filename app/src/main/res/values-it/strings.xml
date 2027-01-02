@@ -1539,9 +1539,10 @@
     <string name="game_mods_none">Nessuna</string>
     <string name="game_mods_on_of">%1$d di %2$d attive</string>
     <string name="game_mods_on">Attiva</string>
-    <string name="game_mods_note">Importa una mod come .zip. I file sostitutivi (romfs/), come testo, texture o una traduzione, valgono dal prossimo avvio. Le mod di codice (exefs/ o patch .ips in exefs_patches/) valgono dopo «Compila con le mod». Il dump del gioco non viene modificato. Una mod che sostituisce file di shader non è ancora supportata.</string>
+    <string name="game_mods_note">Importa una mod come .zip o cartella. I file sostitutivi (romfs/), come testo, texture o una traduzione, valgono dal prossimo avvio. Le mod di codice (exefs/ o patch .ips in exefs_patches/) valgono dopo «Compila con le mod». Il dump del gioco non viene modificato. Una mod che sostituisce file di shader non è ancora supportata.</string>
     <string name="game_mods_title">Mod · %1$s</string>
     <string name="game_mods_import">Importa mod (.zip)…</string>
+    <string name="game_mods_import_folder">Importa cartella mod…</string>
     <string name="game_mods_files">%1$d file</string>
     <string name="game_mods_turn_on">Attiva</string>
     <string name="game_mods_turn_off">Disattiva</string>

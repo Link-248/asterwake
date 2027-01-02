@@ -35,6 +35,47 @@ public final class ModsTest {
         return file.isFile() && Arrays.equals(Files.readAllBytes(file.toPath()), entry.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** A folder on disk, as the file dialog hands it over */
+    private static Mods.Entry entry(File f, String name) {
+        return new Mods.Entry() {
+            @Override public String name() { return name; }
+            @Override public boolean folder() { return f.isDirectory(); }
+            @Override public List<Mods.Entry> children() { List<Mods.Entry> out = new ArrayList<>(); for (File k : Mods.children(f)) out.add(entry(k, k.getName())); return out; }
+            @Override public java.io.InputStream open() throws IOException { return Files.newInputStream(f.toPath()); }
+        };
+    }
+
+    /** Folders instead of zips: what is picked can be the mod, or its romfs, exefs or contents folder */
+    private static void folders(File tmp) throws IOException {
+        File root = new File(tmp, "folders/0400A3A01EE4C000"), from = new File(tmp, "picked");
+        for (String n : new String[] {"Mod/romfs/a.bin", "Mod/romfs/b/c.bin", "Mod/readme.txt", "Mod/.DS_Store", "Code/exefs/main", "contents/0400A3A01EE4C000/romfs/d.bin"}) {
+            File f = new File(from, n);
+            f.getParentFile().mkdirs();
+            Files.write(f.toPath(), n.getBytes(StandardCharsets.UTF_8));
+        }
+        new File(from, "Empty/sub").mkdirs();
+        long[] bytes = {0};
+        Mods.Imported whole = Mods.importFolder(entry(new File(from, "Mod"), "Mod"), root, n -> bytes[0] = n);
+        check(whole.files == 2 && whole.dir.getName().equals("Mod") && hasEntry(whole.dir, "a.bin", "Mod/romfs/a.bin") && hasEntry(whole.dir, "b/c.bin", "Mod/romfs/b/c.bin"), "a folder with romfs");
+        check(bytes[0] == "Mod/romfs/a.binMod/romfs/b/c.binMod/readme.txt".length(), "bytes copied: " + bytes[0]);
+        Mods.Imported data = Mods.importFolder(entry(new File(from, "Mod/romfs"), "romfs"), root, n -> {});
+        check(data.files == 2 && hasEntry(data.dir, "b/c.bin", "Mod/romfs/b/c.bin"), "the romfs folder itself");
+        check(Mods.codeMod(Mods.importFolder(entry(new File(from, "Code"), "Code"), root, n -> {}).dir), "a code mod");
+        check(Mods.codeMod(Mods.importFolder(entry(new File(from, "Code/exefs"), "exefs"), root, n -> {}).dir), "the exefs folder itself");
+        check(hasEntry(Mods.importFolder(entry(new File(from, "contents"), "contents"), root, n -> {}).dir, "d.bin", "contents/0400A3A01EE4C000/romfs/d.bin"), "the contents folder");
+        int before = Mods.list(root).size();
+        for (Mods.Entry bad : new Mods.Entry[] {entry(new File(from, "Empty"), "Empty"), new Mods.Entry() {
+            @Override public String name() { return "Bad"; }
+            @Override public boolean folder() { return true; }
+            @Override public List<Mods.Entry> children() { return Arrays.asList(entry(new File(from, "Mod/romfs/a.bin"), "../../evil.bin")); }
+            @Override public java.io.InputStream open() { return null; }
+        }}) {
+            boolean refused = false;
+            try { Mods.importFolder(bad, root, n -> {}); } catch (IOException e) { refused = true; }
+            check(refused && Mods.list(root).size() == before && root.list((d, n) -> n.startsWith(".")).length == 0, "refused, nothing left: " + bad.name());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         File tmp = Files.createTempDirectory("mods").toFile();
         File root = Mods.root(tmp, "0400A3A01EE4C000");
@@ -104,6 +145,8 @@ public final class ModsTest {
         Mods.remove(root, "../Flat");
         Mods.remove(root, ".");
         check(!new File(root, "Wrapped").exists() && new File(root, "Flat").isDirectory(), "remove one mod only");
+
+        folders(tmp);
 
         File code = new File(tmp, "code/0400A3A01EE4C000");
         Mods.Imported mixed = Mods.importZip(new ByteArrayInputStream(zip("Other/exefs/main", "Other/exefs/main.sha256", "Other/romfs/data/a")), code, "Mixed.zip");

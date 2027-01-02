@@ -1547,9 +1547,10 @@
     <string name="game_mods_none">Немає</string>
     <string name="game_mods_on_of">Увімкнено %1$d з %2$d</string>
     <string name="game_mods_on">Увімк.</string>
-    <string name="game_mods_note">Імпортуйте мод як .zip. Файли заміни (romfs/), як-от текст, текстури чи переклад, діють з наступного запуску. Моди коду (exefs/ або латки .ips в exefs_patches/) діють після «Зібрати з модами». Дамп гри не змінюється. Моди, які замінюють файли шейдерів, поки не підтримуються.</string>
+    <string name="game_mods_note">Імпортуйте мод як .zip або папку. Файли заміни (romfs/), як-от текст, текстури чи переклад, діють з наступного запуску. Моди коду (exefs/ або латки .ips в exefs_patches/) діють після «Зібрати з модами». Дамп гри не змінюється. Моди, які замінюють файли шейдерів, поки не підтримуються.</string>
     <string name="game_mods_title">Моди · %1$s</string>
     <string name="game_mods_import">Імпортувати мод (.zip)…</string>
+    <string name="game_mods_import_folder">Імпортувати папку мода…</string>
     <string name="game_mods_files">%1$d файлів</string>
     <string name="game_mods_turn_on">Увімкнути</string>
     <string name="game_mods_turn_off">Вимкнути</string>

@@ -1523,9 +1523,10 @@
     <string name="game_mods_none">없음</string>
     <string name="game_mods_on_of">%2$d개 중 %1$d개 켬</string>
     <string name="game_mods_on">켬</string>
-    <string name="game_mods_note">모드는 .zip으로 가져와요. 텍스트, 텍스처, 번역 같은 교체 파일(romfs/)은 다음 실행 때 적용돼요. 코드 모드(exefs/ 또는 exefs_patches/의 .ips 패치)는 ‘모드를 적용해 빌드’ 후에 적용돼요. 게임 덤프는 바뀌지 않아요. 셰이더 파일을 교체하는 모드는 아직 지원하지 않아요.</string>
+    <string name="game_mods_note">모드는 .zip이나 폴더로 가져와요. 텍스트, 텍스처, 번역 같은 교체 파일(romfs/)은 다음 실행 때 적용돼요. 코드 모드(exefs/ 또는 exefs_patches/의 .ips 패치)는 ‘모드를 적용해 빌드’ 후에 적용돼요. 게임 덤프는 바뀌지 않아요. 셰이더 파일을 교체하는 모드는 아직 지원하지 않아요.</string>
     <string name="game_mods_title">모드 · %1$s</string>
     <string name="game_mods_import">모드 가져오기(.zip)…</string>
+    <string name="game_mods_import_folder">모드 폴더 가져오기…</string>
     <string name="game_mods_files">파일 %1$d개</string>
     <string name="game_mods_turn_on">켜기</string>
     <string name="game_mods_turn_off">끄기</string>

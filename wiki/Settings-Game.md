@@ -85,7 +85,7 @@ Under **Files and mods**, every game has a **Cheats** switch (Experimental, off 
 - **Default:** off.
 
 ### Mods (experimental)
-- **What it does:** under **Files and mods** for every game. Imports a mod as a .zip: replacement data files (text, textures, a translation) apply at the next start; code mods (`exefs/`, `exefs_patches/` .ips) apply after **Build with mods**. See [Mods](Mods).
+- **What it does:** under **Files and mods** for every game. Imports a mod as a .zip or a folder: replacement data files (text, textures, a translation) apply at the next start; code mods (`exefs/`, `exefs_patches/` .ips) apply after **Build with mods**. See [Mods](Mods).
 - **Default:** none installed.
 
 ### Fast or Sharp

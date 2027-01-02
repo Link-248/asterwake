@@ -19,6 +19,8 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
 import android.text.format.Formatter;
 import android.widget.Toast;
@@ -31,13 +33,13 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Game settings' Mods row, for every game: a sheet that lists the game's mods (a tap turns one on or off or removes it) and imports a .zip as a
+ * Game settings' Mods row, for every game: a sheet that lists the game's mods (a tap turns one on or off or removes it) and imports a .zip or a folder as a
  * new one. The folders and the checks are Mods.java's; this class is the picker and the dialogs. Only &lt;files&gt;/mods/&lt;title ID&gt;/ is written, never a dump or a save.
  */
 public final class ModsUi {
     private ModsUi() {}
 
-    static final int PICK_MOD = 63;
+    static final int PICK_MOD = 63, PICK_MOD_FOLDER = 65;
     private static Import current;   // Home's main thread owns this slot, even when the activity is made again.
 
     static File root(Context c, String titleId) { return Mods.root(c.getFilesDir(), titleId); }
@@ -64,6 +66,7 @@ public final class ModsUi {
         List<String> items = new ArrayList<>();
         for (File f : mods) items.add(f.getName() + "  ·  " + Tx.s(off.contains(f.getName()) ? R.string.game_off : R.string.game_mods_on));
         items.add(Tx.s(R.string.game_mods_import));
+        items.add(Tx.s(R.string.game_mods_import_folder));
         List<File> code = ModVariant.enabled(a, g);
         int build = items.size();
         if (!code.isEmpty()) {
@@ -73,7 +76,7 @@ public final class ModsUi {
             if (ModBuildService.log(a, g).isFile()) items.add(Tx.s(R.string.common_details));
         }
         new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_mods_title, g.name)).setItems(items.toArray(new String[0]), (d, w) -> {
-            if (w == mods.size()) { pick(a, g); return; }
+            if (w == mods.size() || w == mods.size() + 1) { pick(a, g, w > mods.size()); return; }
             if (w >= build) {
                 if (w == build + 2) { a.launch(g); return; }
                 if (w == build + 3) { a.error(Logs.tail(ModBuildService.log(a, g), 4096)); return; }
@@ -101,7 +104,7 @@ public final class ModsUi {
         }).setNegativeButton(Tx.s(R.string.common_close), null).show();
     }
 
-    private static void pick(HomeScreen a, Game g) {
+    private static void pick(HomeScreen a, Game g, boolean folder) {
         if (a.pendingMod != null) return;
         if (current != null) {
             Toast.makeText(a, Tx.s(R.string.game_mods_title, current.game) + "\n" + current.progress(a), Toast.LENGTH_LONG).show();
@@ -112,7 +115,8 @@ public final class ModsUi {
         b.putString("game", g.name);
         a.pendingMod = b;
         try {
-            a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_MOD);
+            if (folder) a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), PICK_MOD_FOLDER);
+            else a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_MOD);
         } catch (RuntimeException e) {
             a.pendingMod = null;
             a.error(Tx.s(R.string.game_mods_refused, String.valueOf(e.getMessage())));
@@ -121,7 +125,7 @@ public final class ModsUi {
 
     /** Consume the original game's pick once, including on cancellation. */
     public static boolean documentResult(HomeScreen a, int request, int result, Intent data) {
-        if (request != PICK_MOD) return false;
+        if (request != PICK_MOD && request != PICK_MOD_FOLDER) return false;
         Bundle b = a.pendingMod;
         a.pendingMod = null;
         Uri doc = data == null ? null : data.getData();
@@ -129,7 +133,7 @@ public final class ModsUi {
         Import job = new Import(b);
         current = job;
         Context app = a.getApplicationContext();
-        new Thread(() -> job.read(app, doc), "mod-import").start();
+        new Thread(() -> job.read(app, doc, request == PICK_MOD_FOLDER), "mod-import").start();
         a.modTick();
         return true;
     }
@@ -164,11 +168,12 @@ public final class ModsUi {
             return Tx.s(R.string.home_unpack_progress, Formatter.formatFileSize(c, bytes));
         }
 
-        void read(Context app, Uri doc) {
+        void read(Context app, Uri doc, boolean folder) {
             try {
                 ContentResolver cr = app.getContentResolver();
                 Mods.Imported r;
-                try (InputStream in = cr.openInputStream(doc)) {
+                if (folder) r = Mods.importFolder(Picked.root(cr, doc), root(app, titleId), n -> bytes = n);
+                else try (InputStream in = cr.openInputStream(doc)) {
                     if (in == null) throw new IOException("the file cannot be opened");
                     r = Mods.importZip(in, root(app, titleId), name(cr, doc), n -> bytes = n);
                 }
@@ -177,6 +182,34 @@ public final class ModsUi {
                 failed = true;
                 message = Tx.s(R.string.game_mods_refused, String.valueOf(e.getMessage()));
             }
+        }
+    }
+
+    /** A file or folder below the one picked in Android's file dialog */
+    private static final class Picked implements Mods.Entry {
+        private static final String[] COLUMNS = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE};
+        final ContentResolver cr;
+        final Uri tree;
+        final String id, name;
+        final boolean folder;
+
+        Picked(ContentResolver cr, Uri tree, String id, String name, boolean folder) { this.cr = cr; this.tree = tree; this.id = id; this.name = name; this.folder = folder; }
+
+        static Picked root(ContentResolver cr, Uri tree) {
+            String id = DocumentsContract.getTreeDocumentId(tree);
+            return new Picked(cr, tree, id, ModsUi.name(cr, DocumentsContract.buildDocumentUriUsingTree(tree, id)), true);
+        }
+
+        @Override public String name() { return name; }
+        @Override public boolean folder() { return folder; }
+        @Override public InputStream open() throws IOException { return cr.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id)); }
+        @Override public List<Picked> children() throws IOException {
+            List<Picked> out = new ArrayList<>();
+            try (Cursor c = cr.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), COLUMNS, null, null, null)) {
+                if (c == null) throw new IOException("cannot list " + name);
+                while (c.moveToNext()) out.add(new Picked(cr, tree, c.getString(0), c.getString(1), Document.MIME_TYPE_DIR.equals(c.getString(2))));
+            }
+            return out;
         }
     }
 

@@ -1649,9 +1649,10 @@
     <string name="game_mods_none">None</string>
     <string name="game_mods_on_of">%1$d of %2$d on</string>
     <string name="game_mods_on">On</string>
-    <string name="game_mods_note">Import a mod as a .zip. Replacement files (romfs/), such as text, textures or a translation, apply at the next start. Code mods (exefs/, or .ips patches in exefs_patches/) apply after Build with mods. The game’s dump is not changed. Mods that replace shader files are not supported yet.</string>
+    <string name="game_mods_note">Import a mod as a .zip or a folder. Replacement files (romfs/), such as text, textures or a translation, apply at the next start. Code mods (exefs/, or .ips patches in exefs_patches/) apply after Build with mods. The game’s dump is not changed. Mods that replace shader files are not supported yet.</string>
     <string name="game_mods_title">Mods · %1$s</string>
     <string name="game_mods_import">Import mod (.zip)…</string>
+    <string name="game_mods_import_folder">Import mod folder…</string>
     <string name="game_mods_files">%1$d files</string>
     <string name="game_mods_turn_on">Turn on</string>
     <string name="game_mods_turn_off">Turn off</string>

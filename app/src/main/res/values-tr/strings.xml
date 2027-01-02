@@ -1531,9 +1531,10 @@
     <string name="game_mods_none">Yok</string>
     <string name="game_mods_on_of">%1$d / %2$d açık</string>
     <string name="game_mods_on">Açık</string>
-    <string name="game_mods_note">Modu .zip olarak içe aktarın. Metin, doku veya çeviri gibi yedek dosyalar (romfs/) bir sonraki başlatmada uygulanır. Kod modları (exefs/ veya exefs_patches/ içindeki .ips yamaları) “Modlarla derle” sonrasında uygulanır. Oyunun dökümü değişmez. Gölgelendirici dosyalarını değiştiren mod henüz desteklenmiyor.</string>
+    <string name="game_mods_note">Modu .zip veya klasör olarak içe aktarın. Metin, doku veya çeviri gibi yedek dosyalar (romfs/) bir sonraki başlatmada uygulanır. Kod modları (exefs/ veya exefs_patches/ içindeki .ips yamaları) “Modlarla derle” sonrasında uygulanır. Oyunun dökümü değişmez. Gölgelendirici dosyalarını değiştiren mod henüz desteklenmiyor.</string>
     <string name="game_mods_title">Modlar · %1$s</string>
     <string name="game_mods_import">Mod içe aktar (.zip)…</string>
+    <string name="game_mods_import_folder">Mod klasörü içe aktar…</string>
     <string name="game_mods_files">%1$d dosya</string>
     <string name="game_mods_turn_on">Aç</string>
     <string name="game_mods_turn_off">Kapat</string>

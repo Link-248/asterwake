@@ -1558,9 +1558,10 @@
     <string name="game_mods_none">Không có</string>
     <string name="game_mods_on_of">Đã bật %1$d/%2$d</string>
     <string name="game_mods_on">Bật</string>
-    <string name="game_mods_note">Nhập mod dưới dạng tệp .zip. Tệp thay thế (romfs/) như văn bản, kết cấu hoặc bản dịch áp dụng từ lần khởi động tiếp theo. Mod thay đổi mã (exefs/ hoặc bản vá .ips trong exefs_patches/) áp dụng sau khi chọn Tạo gói có mod. Bản trích xuất không thay đổi. Chưa hỗ trợ mod thay thế tệp shader.</string>
+    <string name="game_mods_note">Nhập mod dưới dạng tệp .zip hoặc thư mục. Tệp thay thế (romfs/) như văn bản, kết cấu hoặc bản dịch áp dụng từ lần khởi động tiếp theo. Mod thay đổi mã (exefs/ hoặc bản vá .ips trong exefs_patches/) áp dụng sau khi chọn Tạo gói có mod. Bản trích xuất không thay đổi. Chưa hỗ trợ mod thay thế tệp shader.</string>
     <string name="game_mods_title">Mod · %1$s</string>
     <string name="game_mods_import">Nhập mod (.zip)…</string>
+    <string name="game_mods_import_folder">Nhập thư mục mod…</string>
     <string name="game_mods_files">%1$d tệp</string>
     <string name="game_mods_turn_on">Bật</string>
     <string name="game_mods_turn_off">Tắt</string>

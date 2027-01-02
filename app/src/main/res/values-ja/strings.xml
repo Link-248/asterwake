@@ -1558,9 +1558,10 @@
     <string name="game_mods_none">なし</string>
     <string name="game_mods_on_of">%1$d/%2$d件がオン</string>
     <string name="game_mods_on">オン</string>
-    <string name="game_mods_note">MODを.zipでインポートします。テキスト、テクスチャ、翻訳などの差し替えファイル（romfs/）は次回起動時から反映されます。コードMOD（exefs/またはexefs_patches/内の.ipsパッチ）は「MODを適用してビルド」後に反映されます。ダンプは変更しません。シェーダーファイルを差し替えるMODにはまだ対応していません。</string>
+    <string name="game_mods_note">MODを.zipまたはフォルダーでインポートします。テキスト、テクスチャ、翻訳などの差し替えファイル（romfs/）は次回起動時から反映されます。コードMOD（exefs/またはexefs_patches/内の.ipsパッチ）は「MODを適用してビルド」後に反映されます。ダンプは変更しません。シェーダーファイルを差し替えるMODにはまだ対応していません。</string>
     <string name="game_mods_title">MOD · %1$s</string>
     <string name="game_mods_import">MODをインポート（.zip）…</string>
+    <string name="game_mods_import_folder">MODフォルダーをインポート…</string>
     <string name="game_mods_files">%1$dファイル</string>
     <string name="game_mods_turn_on">オンにする</string>
     <string name="game_mods_turn_off">オフにする</string>

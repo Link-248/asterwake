@@ -17,7 +17,7 @@ import java.util.zip.ZipInputStream;
 /**
  * Data mods, for every game: folders of replacement files laid over the game's RomFS by the host (DM_ROMFS_OVERLAY, a colon list:
  * the first folder that has a file wins, then the dump). Each mod is a folder of the player's own, &lt;files&gt;/mods/&lt;title ID&gt;/&lt;name&gt;/, made from a .zip
- * ({@link #importZip}); the dump and the save are never touched. No Android classes: ModsTest runs it on the JVM.
+ * ({@link #importZip}) or a folder ({@link #importFolder}); the dump and the save are never touched. No Android classes: ModsTest runs it on the JVM.
  * <ul>
  * <li>A data zip is laid out as the game's RomFS. The zip's own name or a version such as 2.0.1 can wrap it.
  *     A romfs folder on its own or beside a readme marks the root. Keep every path inside it.</li>
@@ -171,18 +171,55 @@ public final class Mods {
         return new Imported(top, files);
     }
 
+    /** A file or folder of a mod that is not a zip: Android's file dialog names them without paths (ModsUi) */
+    public interface Entry {
+        String name();
+        boolean folder();
+        List<? extends Entry> children() throws IOException;
+        InputStream open() throws IOException;
+    }
+
+    /** Puts a mod's files into an empty folder and gives their number */
+    private interface Source { int into(File dir) throws IOException; }
+
+    /** Copy a picked folder into root/<name>, as a zip that holds this one folder: whatever the player picked (the mod, its romfs, exefs or contents) is found the same way */
+    public static Imported importFolder(Entry folder, File root, java.util.function.LongConsumer copied) throws IOException {
+        String base = safeName(folder.name());
+        return place(root, base, dir -> {
+            Writer w = new Writer(dir, root, copied);
+            copy(folder, base, w);
+            return w.files;
+        });
+    }
+
+    private static void copy(Entry folder, String path, Writer w) throws IOException {
+        for (Entry e : folder.children()) {
+            String name = e.name();
+            if (name == null || name.isEmpty() || name.equals(".") || name.equals("..") || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) throw new IOException("a path outside the mod: " + name);
+            if (name.equals("__MACOSX") || name.equals(".DS_Store")) continue;
+            if (e.folder()) copy(e, path + "/" + name, w);
+            else try (InputStream in = e.open()) {
+                if (in == null) throw new IOException("the file cannot be opened: " + name);
+                w.write(path + "/" + name, in);
+            }
+        }
+    }
+
     /** Extract a zip into root/<name> (a name already taken gets " 2", " 3" …); nothing stays behind when it fails */
     public static Imported importZip(InputStream in, File root, String fileName) throws IOException {
         return importZip(in, root, fileName, bytes -> {});
     }
 
     public static Imported importZip(InputStream in, File root, String fileName, java.util.function.LongConsumer unpacked) throws IOException {
-        String base = safeName(fileName);
+        return place(root, safeName(fileName), dir -> extract(in, new Writer(dir, root, unpacked)));
+    }
+
+    private static Imported place(File root, String base, Source source) throws IOException {
         if (!root.isDirectory() && !root.mkdirs()) throw new IOException("the mods folder cannot be made");
         File tmp = new File(root, ".import-" + System.nanoTime());
         if (!tmp.mkdir()) throw new IOException("the mods folder cannot be written");
         try {
-            int files = extract(in, tmp, root, unpacked);
+            int files = source.into(tmp);
             File top = importRoot(tmp, root.getName());
             if (top != null && codeMod(top)) {
                 Files.write(new File(top, ".installation").toPath(), java.util.UUID.randomUUID().toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
@@ -191,7 +228,7 @@ public final class Mods {
                 top = data.dir;
                 files = data.files;
             }
-            if (files == 0) throw new IOException("the zip has no files");
+            if (files == 0) throw new IOException("the mod has no files");
             String name = base;
             for (int n = 2; new File(root, name).exists(); n++) name = base + " " + n;
             File dest = new File(root, name);
@@ -202,36 +239,55 @@ public final class Mods {
         }
     }
 
-    private static int extract(InputStream in, File dir, File storage, java.util.function.LongConsumer unpacked) throws IOException {
-        int files = 0;
-        long bytes = 0, checked = -SPACE_STEP;
-        byte[] buf = new byte[1 << 16];
-        String canon = dir.getCanonicalPath() + File.separator;
+    /** Writes a mod's files below one folder, and only there, within the limits above */
+    private static final class Writer {
+        final File dir, storage;
+        final String canon;
+        final java.util.function.LongConsumer written;
+        final byte[] buf = new byte[1 << 16];
+        long bytes, checked = -SPACE_STEP;
+        int files;
+
+        Writer(File dir, File storage, java.util.function.LongConsumer written) throws IOException {
+            this.dir = dir; this.storage = storage; this.written = written;
+            canon = dir.getCanonicalPath() + File.separator;
+        }
+
+        File inside(String path) throws IOException {
+            File out = new File(dir, path);
+            if (!out.getCanonicalPath().startsWith(canon)) throw new IOException("a path outside the mod: " + path);
+            return out;
+        }
+
+        void write(String path, InputStream in) throws IOException {
+            File out = inside(path), parent = out.getParentFile();
+            if (++files > MAX_FILES) throw new IOException("more than " + MAX_FILES + " files");
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("a folder cannot be made");
+            try (OutputStream o = Files.newOutputStream(out.toPath())) {
+                for (int k; (k = in.read(buf)) > 0; ) {
+                    if (bytes - checked >= SPACE_STEP) {
+                        if (storage.getUsableSpace() < KEEP_FREE + SPACE_STEP) throw new IOException("not enough free storage");
+                        checked = bytes;
+                    }
+                    bytes += k;
+                    o.write(buf, 0, k);
+                    written.accept(bytes);
+                }
+            }
+        }
+    }
+
+    private static int extract(InputStream in, Writer w) throws IOException {
         try (ZipInputStream z = new ZipInputStream(in)) {
             for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
                 String n = e.getName().replace('\\', '/');
                 if (n.startsWith("__MACOSX/") || n.endsWith(".DS_Store")) continue;
                 if (n.startsWith("/") || n.matches("^[A-Za-z]:.*")) throw new IOException("a path outside the mod: " + e.getName());
-                File out = new File(dir, n);
-                if (!out.getCanonicalPath().startsWith(canon)) throw new IOException("a path outside the mod: " + e.getName());
-                if (e.isDirectory()) { out.mkdirs(); continue; }
-                if (++files > MAX_FILES) throw new IOException("more than " + MAX_FILES + " files");
-                File parent = out.getParentFile();
-                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("a folder cannot be made");
-                try (OutputStream o = Files.newOutputStream(out.toPath())) {
-                    for (int k; (k = z.read(buf)) > 0; ) {
-                        if (bytes - checked >= SPACE_STEP) {
-                            if (storage.getUsableSpace() < KEEP_FREE + SPACE_STEP) throw new IOException("not enough free storage");
-                            checked = bytes;
-                        }
-                        bytes += k;
-                        o.write(buf, 0, k);
-                        unpacked.accept(bytes);
-                    }
-                }
+                if (e.isDirectory()) w.inside(n).mkdirs();
+                else w.write(n, z);
             }
         }
-        return files;
+        return w.files;
     }
 
     /** Remove a mod's folder */

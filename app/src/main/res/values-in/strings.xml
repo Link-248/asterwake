@@ -1558,9 +1558,10 @@
     <string name="game_mods_none">Tidak ada</string>
     <string name="game_mods_on_of">%1$d dari %2$d aktif</string>
     <string name="game_mods_on">Aktif</string>
-    <string name="game_mods_note">Impor mod sebagai file .zip. File pengganti (romfs/) seperti teks, tekstur, atau terjemahan berlaku saat game dimulai lagi. Mod kode (exefs/ atau patch .ips di exefs_patches/) berlaku setelah memilih Kompilasi dengan mod. Dump game tidak berubah. Mod yang mengganti file shader belum didukung.</string>
+    <string name="game_mods_note">Impor mod sebagai file .zip atau folder. File pengganti (romfs/) seperti teks, tekstur, atau terjemahan berlaku saat game dimulai lagi. Mod kode (exefs/ atau patch .ips di exefs_patches/) berlaku setelah memilih Kompilasi dengan mod. Dump game tidak berubah. Mod yang mengganti file shader belum didukung.</string>
     <string name="game_mods_title">Mod · %1$s</string>
     <string name="game_mods_import">Impor mod (.zip)…</string>
+    <string name="game_mods_import_folder">Impor folder mod…</string>
     <string name="game_mods_files">%1$d file</string>
     <string name="game_mods_turn_on">Aktifkan</string>
     <string name="game_mods_turn_off">Nonaktifkan</string>

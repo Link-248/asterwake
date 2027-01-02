@@ -1531,9 +1531,10 @@
     <string name="game_mods_none">Keine</string>
     <string name="game_mods_on_of">%1$d von %2$d an</string>
     <string name="game_mods_on">An</string>
-    <string name="game_mods_note">Importiere einen Mod als .zip. Ersatzdateien (romfs/), etwa Text, Texturen oder eine Übersetzung, gelten ab dem nächsten Start. Code-Mods (exefs/ oder .ips-Patches in exefs_patches/) gelten nach „Mit Mods bauen“. Der Dump des Spiels wird nicht verändert. Ein Mod, der Shader-Dateien ersetzt, wird noch nicht unterstützt.</string>
+    <string name="game_mods_note">Importiere einen Mod als .zip oder Ordner. Ersatzdateien (romfs/), etwa Text, Texturen oder eine Übersetzung, gelten ab dem nächsten Start. Code-Mods (exefs/ oder .ips-Patches in exefs_patches/) gelten nach „Mit Mods bauen“. Der Dump des Spiels wird nicht verändert. Ein Mod, der Shader-Dateien ersetzt, wird noch nicht unterstützt.</string>
     <string name="game_mods_title">Mods · %1$s</string>
     <string name="game_mods_import">Mod importieren (.zip)…</string>
+    <string name="game_mods_import_folder">Mod-Ordner importieren…</string>
     <string name="game_mods_files">%1$d Dateien</string>
     <string name="game_mods_turn_on">Einschalten</string>
     <string name="game_mods_turn_off">Ausschalten</string>

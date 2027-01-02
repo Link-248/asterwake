@@ -50,9 +50,9 @@ public class ModPickerTest extends Screen {
     }
 
     void pick(Game game) throws Exception {
-        var pick = ModsUi.class.getDeclaredMethod("pick", HomeScreen.class, Game.class);
+        var pick = ModsUi.class.getDeclaredMethod("pick", HomeScreen.class, Game.class, boolean.class);
         pick.setAccessible(true);
-        pick.invoke(null, this, game);
+        pick.invoke(null, this, game, false);
     }
 
     static byte[] zip(String... names) throws IOException {

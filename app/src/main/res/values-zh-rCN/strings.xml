@@ -1523,9 +1523,10 @@
     <string name="game_mods_none">无</string>
     <string name="game_mods_on_of">已开启 %1$d / %2$d</string>
     <string name="game_mods_on">开</string>
-    <string name="game_mods_note">以 .zip 导入模组。替换文件（romfs/），例如文本、贴图或翻译，在下次启动时生效。代码模组（exefs/ 或 exefs_patches/ 中的 .ips 补丁）需在“使用模组构建”后生效。游戏转储不会被修改。暂不支持替换着色器文件的模组。</string>
+    <string name="game_mods_note">以 .zip 或文件夹导入模组。替换文件（romfs/），例如文本、贴图或翻译，在下次启动时生效。代码模组（exefs/ 或 exefs_patches/ 中的 .ips 补丁）需在“使用模组构建”后生效。游戏转储不会被修改。暂不支持替换着色器文件的模组。</string>
     <string name="game_mods_title">模组 · %1$s</string>
     <string name="game_mods_import">导入模组（.zip）…</string>
+    <string name="game_mods_import_folder">导入模组文件夹…</string>
     <string name="game_mods_files">%1$d 个文件</string>
     <string name="game_mods_turn_on">开启</string>
     <string name="game_mods_turn_off">关闭</string>

@@ -1582,9 +1582,10 @@
     <string name="game_mods_none">Нет</string>
     <string name="game_mods_on_of">Включено: %1$d из %2$d</string>
     <string name="game_mods_on">Вкл.</string>
-    <string name="game_mods_note">Импортируйте мод в формате .zip. Заменённые файлы (romfs/), например текст, текстуры или перевод, применяются при следующем запуске. Моды кода (exefs/ или патчи .ips в exefs_patches/) применяются после команды «Собрать с модами». Дамп игры не меняется. Замена файлов шейдеров пока не поддерживается.</string>
+    <string name="game_mods_note">Импортируйте мод в формате .zip или папкой. Заменённые файлы (romfs/), например текст, текстуры или перевод, применяются при следующем запуске. Моды кода (exefs/ или патчи .ips в exefs_patches/) применяются после команды «Собрать с модами». Дамп игры не меняется. Замена файлов шейдеров пока не поддерживается.</string>
     <string name="game_mods_title">Моды · %1$s</string>
     <string name="game_mods_import">Импортировать мод (.zip)…</string>
+    <string name="game_mods_import_folder">Импортировать папку мода…</string>
     <string name="game_mods_files">Файлов: %1$d</string>
     <string name="game_mods_turn_on">Включить</string>
     <string name="game_mods_turn_off">Отключить</string>
