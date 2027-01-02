@@ -11,10 +11,11 @@ SHADER = '''#version 460
 #extension GL_EXT_samplerless_texture_functions : require
 layout(local_size_x = 1) in;
 layout(set = 0, binding = 0, std430) buffer B { uvec4 v[]; } b;
+layout(set = 0, binding = 1, std430) buffer C { uvec4 v[]; } c;   // never written
 layout(set = 1, binding = 0) uniform utexture2D pool[1 << 20];
 layout(set = 2, binding = 0, std430) buffer Seen { uint bits[]; } seen;
 void main() {
-    uint id = b.v[0].x, x = b.v[0].y; atomicOr(seen.bits[id >> 5], 1u << (id & 31u));
+    uint id = b.v[0].x, x = c.v[0].y; atomicOr(seen.bits[id >> 5], 1u << (id & 31u));
     b.v[1] = READS; b.v[2] = texelFetch(pool[id], ivec2(x & 0xFFFu, x >> 12), 0);
 }
 '''
@@ -47,6 +48,8 @@ class PoolLists(unittest.TestCase):
                 code = do('spirv-dis', d / 'b.spv')
                 self.assertIn('Offset 196608', code)   # behind the bitmap and the locks
                 self.assertEqual(code.count('OpSelect'), 3)   # the read, the size and the read at a fixed place, not the other fetch
+                self.assertIn('OpDecorate %c NonWritable', code)   # without it Mesa takes every buffer for written, as two variables share a binding
+                for written in '%b', '%seen': self.assertNotIn(f'OpDecorate {written} NonWritable', code)
                 self.assertEqual(code.count('DescriptorSet 2'), 2)   # no binding of its own, so no other pipeline layout
             for reads in 'uvec4(0)', 'uvec4(textureSize(pool[id], 0), 0, 0)':   # no list read, and a texture's size: left alone
                 compiled('vulkan1.1', reads); self.assertEqual(subprocess.run([d / 't', d / 'a.spv', d / 'b.spv']).returncode, 3)

@@ -16,6 +16,7 @@
 #include "vka_partshdr.h"
 #include "vka_lowram.h"
 #include "gpu/nvn_mtl.h"
+#include "vka_spvpatch.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>

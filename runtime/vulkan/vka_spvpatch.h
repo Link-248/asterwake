@@ -112,6 +112,7 @@ uint32_t *vka_spv_pool_fb(const uint32_t *w, size_t nw, uint32_t set, uint32_t t
 // word ID of a read-only table at byte `tab_at` of set `tab_set` binding `tab_binding`; a pool image's size is cut to the length. A malloc'd copy (*sites the reads and sizes); NULL: none, or no memory
 #define VKA_NO_LIST 0xFFFFFFC0u   // the word of an ID that names no list: start 0, no end
 #define VKA_LIST_AT ((VKA_WIDE_FIRST + VKA_WIDE_LOCKS) * 4u)   // where the host's table is: behind the bitmap and the locks, in their binding, so no pipeline layout changes with it
+#define VKA_LIST_CODE "lists read in place 3\n"   // what vka_spv_pool_lists writes: counted up when that changes, so that stored shader parts and compute pipelines are gone through again
 uint32_t *vka_spv_pool_lists(const uint32_t *w, size_t nw, uint32_t set, uint32_t tex_binding, uint32_t tab_set, uint32_t tab_binding, uint32_t tab_at, size_t *out_nw, int *sites);
 // A pixel shader's user inputs moved to other locations, or made constant, for another earlier stage than its own (vka_spvpatch.c vka_spv_input_remap): the input at location
 // L < 16 moves to nibble L of map, or with nibble 0xf becomes a Private (0, 0, 0, 1). A malloc'd copy (*out_nw words; *moved / *consts the original locations of each kind);

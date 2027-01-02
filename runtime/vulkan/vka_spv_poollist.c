@@ -5,20 +5,22 @@
 // A size asked of a pool image is the list's length the same way, in a module that reads a list: elsewhere it is an ordinary texture's, and the lookup for nothing cost Kirby Air
 // Riders, whose pixel shaders ask two sizes each, 4.7 ms of GPU time a frame
 #include "vka_spvpatch_parts.h"
-enum { PL_CompositeInsert = 82, PL_BitwiseOr = 197, PL_NonWritable = 24, PL_Restrict = 19 };
+enum { PL_CompositeInsert = 82, PL_BitwiseOr = 197, PL_NonWritable = 24, PL_Restrict = 19, PL_Aliased = 20, PL_ArrayLength = 68, PL_ExtInst = 12 };
+enum { ID_SET = 1, ID_BINDING = 2, ID_POOL = 3, ID_ALIASED = 4, ID_READONLY = 8, ID_WRITTEN = 16, ID_BUFFER = 32 };   // of a variable, in id[] (the last: of a struct type)
 typedef struct {
-    rl_mod m; size_t annot; uint8_t *pool; uint32_t nb, u32, tbool, pu, scb, rta, st, pst, tab, c0, c6, c14, c63, c3fff, cid, none; int mk_u32, mk_bool, mk_pu, bad; vec_t o;
+    rl_mod m; size_t annot; uint8_t *id; uint32_t nb, u32, tbool, pu, scb, rta, st, pst, tab, c0, c6, c14, c63, c3fff, cid, none; int mk_u32, mk_bool, mk_pu, bad; vec_t o;
 } pl_t;
 #define PLE(...) do { uint32_t x_[] = {__VA_ARGS__}; s->bad |= !put_n(&s->o, x_, sizeof x_ / 4); } while (0)
 static int pl_open(pl_t *s, const uint32_t *w, size_t nw, uint32_t set, uint32_t binding) {
     rl_mod *m = &s->m; *m = (rl_mod){.w = w, .nw = nw, .first_fn = nw, .bound = w[3], .at = calloc(w[3], 4)};
-    s->annot = nw; s->pool = calloc(w[3], 1); s->nb = w[3]; s->scb = w[1] >= 0x10300 ? SCStorageBuffer : SCUniform;
-    if (!m->at || !s->pool) return 0;
+    s->annot = nw; s->id = calloc(w[3], 1); s->nb = w[3]; s->scb = w[1] >= 0x10300 ? SCStorageBuffer : SCUniform;
+    if (!m->at || !s->id) return 0;
     for (size_t i = 5; i < nw; i += w[i] >> 16) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; if (!len || i + len > nw) return 0;
         if (op == OpFunction && m->first_fn == nw) m->first_fn = i;
         if (is_annot(op) && s->annot == nw) s->annot = i;
-        if (op == OpDecorate && len == 4 && w[i + 1] < w[3]) s->pool[w[i + 1]] |= w[i + 2] == DecDescriptorSet && w[i + 3] == set ? 1 : w[i + 2] == DecBinding && w[i + 3] == binding ? 2 : 0;
+        if (op == OpDecorate && len == 4 && w[i + 1] < w[3]) s->id[w[i + 1]] |= w[i + 2] == DecDescriptorSet && w[i + 3] == set ? ID_SET : w[i + 2] == DecBinding && w[i + 3] == binding ? ID_BINDING : 0;
+        if (op == OpDecorate && len == 3 && w[i + 1] < w[3]) s->id[w[i + 1]] |= w[i + 2] == PL_Aliased ? ID_ALIASED : w[i + 2] == PL_NonWritable ? ID_READONLY : w[i + 2] == DecBufferBlock ? ID_BUFFER : 0;
         int type = op >= OpTypeVoid && op <= OpTypeForwardPointer; uint32_t id = type ? w[i + 1] : no_result(op) || len < 3 ? 0 : w[i + 2];
         if (op == OpTypeForwardPointer || id >= w[3]) continue;
         m->at[id] = (uint32_t)i;
@@ -34,7 +36,7 @@ static uint32_t pl_index(const pl_t *s, uint32_t img) {   // the ID a pool image
     for (int k = 0; k < 6; k++) {
         uint32_t op = rl_op(&s->m, img), v = rl_w(&s->m, img, 3);
         if (op == OpImage || op == OpSampledImage || op == OpLoad || op == OpCopyObject) img = v;
-        else return (op == OpAccessChain || op == OpInBoundsAccessChain) && v < s->m.bound && s->pool[v] == 3 ? rl_w(&s->m, img, 4) : 0;
+        else return (op == OpAccessChain || op == OpInBoundsAccessChain) && v < s->m.bound && (s->id[v] & ID_POOL) == ID_POOL ? rl_w(&s->m, img, 4) : 0;
     }
     return 0;
 }
@@ -75,6 +77,27 @@ static void pl_length(pl_t *s, const uint32_t *in) {
     uint32_t list = pl_op2(s, RL_ULessThan, s->tbool, n, pl_op2(s, PF_ShiftRightLogical, s->u32, s->none, s->c6)); PLE(RLI(6, OpSelect), s->u32, y, list, n, u);
     y = pl_cast(s, t, s->u32, y); PLE(RLI(6, PL_CompositeInsert), vt, in[2], y, v, 0);
 }
+// The table and the bitmap of the pool reads are two variables of one binding. Mesa then cannot name the one the bitmap's writes go to and takes every buffer of the module for written:
+// Turnip reads them all the slow way (ldib for isam), 1.7 times the waiting for memory in the shaders of Stellar Blade. So the buffers the module never writes are marked, by Mesa's own
+// rule: not declared aliased, and no store, atomic or call reaches them
+static uint32_t pl_root(const pl_t *s, uint32_t id) {
+    for (uint32_t op; (op = rl_op(&s->m, id)) == OpAccessChain || op == OpInBoundsAccessChain || op == OpCopyObject;) id = rl_w(&s->m, id, 3);
+    return rl_op(&s->m, id) == OpVariable ? id : 0;
+}
+static void pl_written(pl_t *s) {
+    const uint32_t *w = s->m.w;
+    for (size_t i = s->m.first_fn; i < s->m.nw; i += w[i] >> 16) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; if (op == OpLoad || op == OpAccessChain || op == OpInBoundsAccessChain || op == OpCopyObject || op == PL_ArrayLength) continue;
+        for (uint32_t k = op == PL_ExtInst ? 5 : 1; k < len; k++) if (w[i + k] < s->m.bound) s->id[pl_root(s, w[i + k])] |= ID_WRITTEN;   // (a literal that reads like an ID marks one too many)
+    }
+}
+static void pl_readonly(pl_t *s) {
+    for (uint32_t v = 1; v < s->m.bound; v++) {
+        if (rl_op(&s->m, v) != OpVariable || s->id[v] & (ID_ALIASED | ID_READONLY | ID_WRITTEN)) continue;
+        uint32_t sc = rl_w(&s->m, v, 3), t = rl_w(&s->m, rl_w(&s->m, v, 1), 3); while (rl_op(&s->m, t) == OpTypeArray || rl_op(&s->m, t) == OpTypeRuntimeArray) t = rl_w(&s->m, t, 2);
+        if (sc == SCStorageBuffer || (sc == SCUniform && s->id[t] & ID_BUFFER)) PLE(RLI(3, OpDecorate), v, PL_NonWritable);
+    }
+}
 static void pl_names(pl_t *s) {
     if ((s->mk_u32 = !s->u32)) s->u32 = s->nb++;
     if ((s->mk_bool = !s->tbool)) s->tbool = s->nb++;
@@ -100,10 +123,10 @@ uint32_t *vka_spv_pool_lists(const uint32_t *w, size_t nw, uint32_t set, uint32_
     if (nw < 5 || w[0] != 0x07230203 || !pl_open(s, w, nw, set, tex_binding)) goto done;
     for (size_t i = s->m.first_fn; i < nw; i += w[i] >> 16) reads += (w[i] & 0xffff) == OpImageFetch && pl_list(s, w + i), sizes += pl_size(s, w + i);
     if (!reads) goto done;
-    pl_names(s); s->bad |= !put_n(&s->o, w, 5);
+    pl_written(s); pl_names(s); s->bad |= !put_n(&s->o, w, 5);
     for (size_t i = 5; i < nw && !s->bad; i += w[i] >> 16) {
         const uint32_t *in = w + i; uint32_t op = in[0] & 0xffff, len = in[0] >> 16;
-        if (i == s->annot) pl_decorate(s, tab_set, tab_binding, tab_at);
+        if (i == s->annot) pl_decorate(s, tab_set, tab_binding, tab_at), pl_readonly(s);
         if (i == s->m.first_fn) pl_declare(s);
         if (op == OpEntryPoint && w[1] >= 0x10400) s->bad |= !put(&s->o, RLI(len + 1, op)) || !put_n(&s->o, in + 1, len - 1) || !put(&s->o, s->tab);   // (its interface names every variable)
         else if (i > s->m.first_fn && op == OpImageFetch && pl_list(s, in)) pl_fetch(s, in);
@@ -113,5 +136,5 @@ uint32_t *vka_spv_pool_lists(const uint32_t *w, size_t nw, uint32_t set, uint32_
     if (!s->bad) { s->o.w[3] = s->nb; r = s->o.w; *out_nw = s->o.n; if (sites) *sites = reads + sizes; }
 done:
     if (!r) free(s->o.w);
-    free(s->m.at); free(s->pool); return r;
+    free(s->m.at); free(s->id); return r;
 }
