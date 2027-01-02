@@ -1210,6 +1210,7 @@
     <string name="game_chosen_new">scelto, nuovo</string>
     <string name="game_a_save_restore_or_swap">un ripristino o uno scambio del salvataggio che era stato fermato è stato prima completato</string>
     <string name="game_for_every_game_without_its">Per ogni gioco senza una propria mappatura, dal suo prossimo avvio.</string>
+    <string name="game_every_controller">Tutti i controller</string>
     <string name="game_needs_prepare_again_tail">" · richiede di nuovo Prepara"</string>
     <string name="game_drs_between">Tra %1$s e il 100 %% della finestra</string>
     <string name="game_as_in_settings">Come nelle Impostazioni: %1$s</string>

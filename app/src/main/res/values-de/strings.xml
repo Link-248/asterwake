@@ -1203,6 +1203,7 @@
     <string name="game_chosen_new">ausgewählt, neu</string>
     <string name="game_a_save_restore_or_swap">eine gestoppte Spielstand-Wiederherstellung oder ein gestoppter Austausch wurde zuerst abgeschlossen</string>
     <string name="game_for_every_game_without_its">Für jedes Spiel ohne eigene Belegung, ab seinem nächsten Start.</string>
+    <string name="game_every_controller">Jeder Controller</string>
     <string name="game_needs_prepare_again_tail">" · muss erneut vorbereitet werden"</string>
     <string name="game_drs_between">Zwischen %1$s und 100 %% des Fensters</string>
     <string name="game_as_in_settings">Wie in den Einstellungen: %1$s</string>

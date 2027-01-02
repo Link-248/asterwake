@@ -1210,6 +1210,7 @@
     <string name="game_chosen_new">elegido, nuevo</string>
     <string name="game_a_save_restore_or_swap">una restauración o cambio de partida que se había detenido se terminó primero</string>
     <string name="game_for_every_game_without_its">Para todos los juegos sin asignación propia, desde su próximo inicio.</string>
+    <string name="game_every_controller">Todos los mandos</string>
     <string name="game_needs_prepare_again_tail">" · necesita Preparar de nuevo"</string>
     <string name="game_drs_between">Entre el %1$s y el 100%% de la ventana</string>
     <string name="game_as_in_settings">Como en Ajustes: %1$s</string>

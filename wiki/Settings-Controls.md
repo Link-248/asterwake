@@ -61,7 +61,7 @@ Each connected gamepad is a player of its own; a left and a right Joy-Con can sh
 ## Button layout
 - **What it does:** one row per Switch button with the controller button that presses it. Tap a row, then press a button on the controller; it swaps with the one it replaces. **Save** stores it, **Reset to default** drops it. The on-screen controls are not changed.
 - **When to toggle:** when your controller's layout differs from the game's expectation.
-- **What to expect:** applies at the next start (the host reads it once). Settings has the default for every game; a game's own mapping wins.
+- **What to expect:** applies at the next start (the host reads it once). Settings has the default for every game; a game's own mapping wins. With a controller connected, Settings asks whether the mapping is for **Every controller** or only for that one. One controller's own mapping wins over the one for every controller, and a game's own wins over both. To change it later, connect that controller again.
 
 ## Xbox button letters
 - **What it does:** for Xbox-style layouts. **Off**, **Swap labels for X/Y and A/B** (the on-screen prompts are redrawn), or **Swap labels for X/Y, swap buttons A/B** (prompts for X/Y are redrawn and A and B are swapped by label).

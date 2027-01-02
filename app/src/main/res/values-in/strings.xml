@@ -1231,6 +1231,7 @@
     <string name="game_chosen_new">dipilih, baru</string>
     <string name="game_a_save_restore_or_swap">pemulihan atau pertukaran data simpanan yang terhenti diselesaikan dahulu</string>
     <string name="game_for_every_game_without_its">Untuk semua game tanpa pemetaan sendiri, berlaku saat game dimulai lagi.</string>
+    <string name="game_every_controller">Semua kontroler</string>
     <string name="game_needs_prepare_again_tail">" · perlu Siapkan ulang"</string>
     <string name="game_drs_between">Antara %1$s dan 100%% ukuran jendela</string>
     <string name="game_as_in_settings">Sesuai Setelan: %1$s</string>

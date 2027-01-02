@@ -1196,6 +1196,7 @@
     <string name="game_chosen_new">선택됨, 새 항목</string>
     <string name="game_a_save_restore_or_swap">중단된 세이브 복원 또는 교체를 먼저 마무리했어요</string>
     <string name="game_for_every_game_without_its">자체 매핑이 없는 모든 게임에 다음 실행부터 적용돼요.</string>
+    <string name="game_every_controller">모든 컨트롤러</string>
     <string name="game_needs_prepare_again_tail">" · 다시 준비 필요"</string>
     <string name="game_drs_between">창의 %1$s~100%%</string>
     <string name="game_as_in_settings">설정과 같음: %1$s</string>

@@ -8,6 +8,7 @@ import dev.nxnative.android.controllers.PadMotion;
 import dev.nxnative.android.controllers.PadOrder;
 import dev.nxnative.android.controllers.Rumble;
 import dev.nxnative.android.settings.PadPanel;
+import dev.nxnative.android.settings.Prefs;
 import dev.nxnative.android.settings.Setting;
 
 import android.content.Context;
@@ -72,6 +73,8 @@ public final class GamePads {
         order = new PadOrder(new PadOrder.Host() {
             @Override public int add(PadOrder.Pad p) {
                 int pl = Native.deviceAdded(p.id, p.name, PadKeys.usesThorLabels(InputDevice.getDevice(p.id)));
+                String own = Setting.BUTTON_MAP.own(act, act.titleId()) ? "" : Prefs.controllerMap(act, p.key);   // a game's own mapping holds for every controller
+                if (!own.isEmpty()) Native.deviceMap(p.id, own);
                 if (pl >= 0 && joys.paired(p.id)) Native.devicePair(p.id, true);
                 if (pl >= 0) padConnected(p.id);
                 return pl;

@@ -513,6 +513,9 @@ public final class Prefs {
     public static float motionFactor(Context c, String titleId) { return MOTION_PCT[motionSens(c, titleId)] / 100f; }
     /** null removes the game's own choice */
     public static void motionSens(Context c, String titleId, Integer v) { Setting.MOTION_SENSITIVITY.set(c, titleId, v == null ? null : MOTION_PCT[v]); }
+    /** A controller's own button mapping (PadMap's spec) by its descriptor, "" = none: it follows Settings' */
+    public static String controllerMap(Context c, String descriptor) { return of(c).getString("pad_map_of:" + descriptor, ""); }
+    public static void controllerMap(Context c, String descriptor, String spec) { put(c, "pad_map_of:" + descriptor, spec.isEmpty() ? null : spec); }
     /** A gamepad's sticks: the dead zone in percent of full tilt (DM_PAD_DEADZONE) and the sensitivity in percent (DM_PAD_STICK_SENS). Settings' default, then each
      *  game's own; read when the game starts, and passed only where it is not the host's own value */
     public static final int DEADZONE_DEFAULT = 10, DEADZONE_MAX = 50, STICK_DEFAULT = 100, STICK_MIN = 50, STICK_MAX = 200;

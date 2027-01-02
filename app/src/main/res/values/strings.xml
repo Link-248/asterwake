@@ -1299,6 +1299,7 @@
     <string name="game_chosen_new">chosen, new</string>
     <string name="game_a_save_restore_or_swap">a save restore or swap that was stopped was finished first</string>
     <string name="game_for_every_game_without_its">For every game without its own mapping, from its next start.</string>
+    <string name="game_every_controller">Every controller</string>
 
     <!-- second sweep: labels with values -->
     <string name="game_needs_prepare_again_tail">" · needs Prepare again"</string>

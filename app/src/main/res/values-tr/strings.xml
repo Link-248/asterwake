@@ -1203,6 +1203,7 @@
     <string name="game_chosen_new">seçildi, yeni</string>
     <string name="game_a_save_restore_or_swap">yarıda kalan bir kayıt geri yükleme veya değiştirme önce tamamlandı</string>
     <string name="game_for_every_game_without_its">Kendi eşlemesi olmayan her oyun için, bir sonraki başlatmadan itibaren.</string>
+    <string name="game_every_controller">Tüm kumandalar</string>
     <string name="game_needs_prepare_again_tail">" · yeniden hazırlanmalı"</string>
     <string name="game_drs_between">Pencerenin %1$s ila 100%% oranı arasında</string>
     <string name="game_as_in_settings">Ayarlar\'daki gibi: %1$s</string>

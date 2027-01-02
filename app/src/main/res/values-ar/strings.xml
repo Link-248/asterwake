@@ -1231,6 +1231,7 @@
     <string name="game_chosen_new">مختار، جديد</string>
     <string name="game_a_save_restore_or_swap">أُكملت أولًا عملية استعادة أو تبديل حفظ كانت قد توقفت</string>
     <string name="game_for_every_game_without_its">لكل لعبة ليس لها تعيين خاص، من بدئها التالي.</string>
+    <string name="game_every_controller">كل أذرع التحكم</string>
     <string name="game_needs_prepare_again_tail">" · يحتاج إلى إعادة التجهيز"</string>
     <string name="game_drs_between">بين %1$s و100%% من النافذة</string>
     <string name="game_as_in_settings">كما في الإعدادات: %1$s</string>

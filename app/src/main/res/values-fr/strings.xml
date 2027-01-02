@@ -1210,6 +1210,7 @@
     <string name="game_chosen_new">choisi, nouveau</string>
     <string name="game_a_save_restore_or_swap">une restauration ou un échange de sauvegarde de jeu interrompu a été terminé d\'abord</string>
     <string name="game_for_every_game_without_its">Pour tous les jeux sans mappage propre, dès leur prochain démarrage.</string>
+    <string name="game_every_controller">Toutes les manettes</string>
     <string name="game_needs_prepare_again_tail">" · nécessite Préparer à nouveau"</string>
     <string name="game_drs_between">Entre %1$s et 100%% de la fenêtre</string>
     <string name="game_as_in_settings">Comme dans Paramètres : %1$s</string>

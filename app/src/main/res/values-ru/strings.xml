@@ -1252,6 +1252,7 @@
     <string name="game_chosen_new">выбрано, новое</string>
     <string name="game_a_save_restore_or_swap">сначала завершено прерванное восстановление или замена сохранения</string>
     <string name="game_for_every_game_without_its">Для всех игр без собственного назначения кнопок, со следующего запуска.</string>
+    <string name="game_every_controller">Все контроллеры</string>
     <string name="game_needs_prepare_again_tail">" · требуется «Подготовить заново»"</string>
     <string name="game_drs_between">От %1$s до 100%% размера окна</string>
     <string name="game_as_in_settings">Как в настройках: %1$s</string>

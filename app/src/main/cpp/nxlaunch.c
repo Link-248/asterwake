@@ -41,6 +41,7 @@ void nxhost_env_changed(void);
 #pragma weak nxhost_input_motion
 #pragma weak nxhost_input_motion_side
 #pragma weak nxhost_input_device_pair
+#pragma weak nxhost_input_device_map
 #pragma weak nxhost_input_touch
 #pragma weak nxhost_input_mouse
 #pragma weak nxhost_input_keyboard
@@ -651,6 +652,10 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_devicePlayer(JNIEnv *env
     (void)env; (void)cls; return nxhost_input_device_player ? nxhost_input_device_player(device) : -1;
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_devicePair(JNIEnv *env, jclass cls, jint device, jboolean on) { (void)env; (void)cls; if (nxhost_input_device_pair) nxhost_input_device_pair(device, on); }   // JoyCons
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_deviceMap(JNIEnv *env, jclass cls, jint device, jstring spec) {   // PadMapUi: a controller's own mapping
+    (void)cls; if (!nxhost_input_device_map) return;
+    char *s = spec ? jstr(env, spec) : NULL; nxhost_input_device_map(device, s); free(s);
+}
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_deviceFirst(JNIEnv *env, jclass cls, jint device, jstring name) {   // PadOrder: this device is player 1
     (void)cls; if (!nxhost_input_device_first) return -1;
     char *n = name ? jstr(env, name) : NULL; int p = nxhost_input_device_first(device, n); free(n); return p;

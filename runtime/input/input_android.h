@@ -18,6 +18,8 @@ NXHOST_API int nxhost_input_device_first(int device, const char *name);
 // The device is two separate Joy-Con, a left and a right one whose events the launcher sends under one device id (JoyCons.java): the game sees a Joy-Con pair when it takes one
 // (dm_pad_pairs). Called after added, and with false when one of them goes. Buttons and sticks are let go
 NXHOST_API void nxhost_input_device_pair(int device, bool on);
+// The device's own button mapping, as DM_PAD_MAP's (input_map.h), in place of that one; empty or NULL: none. Called after added
+NXHOST_API void nxhost_input_device_map(int device, const char *spec);
 // KeyEvent from dispatchKeyEvent: keycode and down (ACTION_DOWN; repeats may be passed). True when it is a pad button: the launcher returns true and does not pass it on
 NXHOST_API bool nxhost_input_key(int device, int keycode, bool down);
 // MotionEvent from dispatchGenericMotionEvent (SOURCE_JOYSTICK / SOURCE_GAMEPAD): one axis (MotionEvent.AXIS_*), or every axis of one event at once (published once)

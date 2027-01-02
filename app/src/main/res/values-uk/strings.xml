@@ -1217,6 +1217,7 @@
     <string name="game_chosen_new">обрано, новий</string>
     <string name="game_a_save_restore_or_swap">перерване відновлення або підміну збереження спершу було завершено</string>
     <string name="game_for_every_game_without_its">Для кожної гри без власного призначення кнопок, із її наступного запуску.</string>
+    <string name="game_every_controller">Усі контролери</string>
     <string name="game_needs_prepare_again_tail">" · потрібне «Підготувати знову»"</string>
     <string name="game_drs_between">Від %1$s до 100%% вікна</string>
     <string name="game_as_in_settings">Як у Налаштуваннях: %1$s</string>

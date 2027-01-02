@@ -4,7 +4,9 @@ import dev.nxnative.android.R;
 import dev.nxnative.android.base.Tx;
 import dev.nxnative.android.library.Game;
 import dev.nxnative.android.settings.PadMap;
+import dev.nxnative.android.settings.Prefs;
 import dev.nxnative.android.settings.Setting;
+import dev.nxnative.android.ui.PadFocus;
 import dev.nxnative.android.ui.Ui;
 
 import android.app.Activity;
@@ -16,18 +18,46 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
  * The Button mapping editor (PadMap): a row per Switch button with the controller button that presses it; a tap waits for a press on the controller ("press a
  * button") and puts that button there, swapping with the one it replaces. Save stores the map (DM_PAD_MAP for the next start), Reset to default drops it.
- * Settings has the default for every game; a game's own (Game settings) wins. The on-screen controls are not changed.
+ * Settings has the default for every game and may have one for a single controller, which wins over it; a game's own (Game settings) wins over both. The on-screen controls are not changed.
  */
 public final class PadMapUi {
     private PadMapUi() {}
 
-    /** Settings › Button mapping: the default of every game */
+    /** Settings › Button mapping: for every controller, or for one of those connected */
     public static void forDefault(Activity a, Runnable done) {
+        List<InputDevice> pads = new ArrayList<>();
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice d = InputDevice.getDevice(id);
+            if (PadKeys.gamepadLike(d) && d.hasKeys(KeyEvent.KEYCODE_BUTTON_A)[0]) pads.add(d);
+        }
+        if (pads.isEmpty()) { forAll(a, done); return; }
+        String[] names = new String[pads.size() + 1];
+        names[0] = Tx.s(R.string.game_every_controller);
+        for (int i = 0; i < pads.size(); i++) {
+            String spec = Prefs.controllerMap(a, pads.get(i).getDescriptor());
+            names[i + 1] = pads.get(i).getName() + (spec.isEmpty() ? "" : " · " + PadMap.summary(spec, labelled(pads.get(i))));
+        }
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.common_button_mapping)).setItems(names, (x, w) -> { if (w == 0) forAll(a, done); else forController(a, pads.get(w - 1), done); })
+                .setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+    }
+
+    /** One controller's own, for every game without a mapping of its own; it starts from the common one */
+    private static void forController(Activity a, InputDevice pad, Runnable done) {
+        String key = pad.getDescriptor(), own = Prefs.controllerMap(a, key);
+        edit(a, Tx.s(R.string.common_button_mapping), pad.getName() + ": " + Tx.s(R.string.game_for_every_game_without_its), own.isEmpty() ? Setting.BUTTON_MAP.get(a) : own, labelled(pad),
+                spec -> { Prefs.controllerMap(a, key, spec); done.run(); }, Tx.s(R.string.game_reset_to_default), () -> { Prefs.controllerMap(a, key, ""); done.run(); });
+    }
+
+    private static int labelled(InputDevice pad) { return PadKeys.usesThorLabels(pad) ? 1 : 0; }
+
+    private static void forAll(Activity a, Runnable done) {
         edit(a, Tx.s(R.string.common_button_mapping), Tx.s(R.string.game_for_every_game_without_its), Setting.BUTTON_MAP.get(a), labelled(Setting.XBOX_LABELS.get(a)),
                 spec -> { Setting.BUTTON_MAP.set(a, spec); done.run(); }, Tx.s(R.string.game_reset_to_default), () -> { Setting.BUTTON_MAP.set(a, ""); done.run(); });
     }

@@ -1231,6 +1231,7 @@
     <string name="game_chosen_new">選択済み、新規</string>
     <string name="game_a_save_restore_or_swap">中断されたセーブの復元または入れ替えを先に完了しました</string>
     <string name="game_for_every_game_without_its">個別の割り当てがないすべてのゲームに次回起動時から適用します。</string>
+    <string name="game_every_controller">すべてのコントローラー</string>
     <string name="game_needs_prepare_again_tail">" · 再準備が必要です"</string>
     <string name="game_drs_between">ウィンドウの%1$s～100%%</string>
     <string name="game_as_in_settings">設定と同じ：%1$s</string>

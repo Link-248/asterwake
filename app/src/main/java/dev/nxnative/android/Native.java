@@ -177,6 +177,9 @@ public final class Native {
     /** The device is a left and a right Joy-Con together (JoyCons), or one of them again. After deviceAdded. */
     public static native void devicePair(int device, boolean on);
 
+    /** The device's own button mapping (PadMap's spec), in place of DM_PAD_MAP. After deviceAdded. */
+    public static native void deviceMap(int device, String spec);
+
     /** Rumble (Rumble.java): the listener's onRumble(player, intensity, sharpness) gets every change of a player's vibration; set once, before start. False without rumble in this host. */
     public static native boolean setRumbleListener(Object listener);
 

@@ -1231,6 +1231,7 @@
     <string name="game_chosen_new">đã chọn, mới</string>
     <string name="game_a_save_restore_or_swap">đã hoàn tất việc khôi phục hoặc hoán đổi dữ liệu lưu bị gián đoạn trước đó</string>
     <string name="game_for_every_game_without_its">Áp dụng cho mọi trò chơi chưa có cách gán nút riêng từ lần khởi động tiếp theo.</string>
+    <string name="game_every_controller">Mọi tay cầm</string>
     <string name="game_needs_prepare_again_tail">" · cần Chuẩn bị lại"</string>
     <string name="game_drs_between">Từ %1$s đến 100%% kích thước cửa sổ</string>
     <string name="game_as_in_settings">Như trong Cài đặt: %1$s</string>

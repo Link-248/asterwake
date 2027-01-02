@@ -1194,6 +1194,7 @@
     <string name="game_chosen_new">已選擇，新的</string>
     <string name="game_a_save_restore_or_swap">先完成了一次被中斷的存檔恢復或交換</string>
     <string name="game_for_every_game_without_its">適用於所有沒有專屬映射的遊戲，從其下次啟動起生效。</string>
+    <string name="game_every_controller">所有控制器</string>
     <string name="game_needs_prepare_again_tail">" · 需要重新準備"</string>
     <string name="game_drs_between">窗口的 %1$s 至 100%%</string>
     <string name="game_as_in_settings">與設定相同：%1$s</string>

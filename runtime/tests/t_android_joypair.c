@@ -189,6 +189,13 @@ int main(void) {
     for (int i = 0; i < 50; i++) resting_pads(LEAD, OTHER);
     CHECK(left_rate[0] == 0 && left_rate[1] == 0, "no persistent drift between opposite rest offsets");
     CHECK(nxhost_input_device_first(LEAD, "Joy-Con (L/R)") == 0 && pairs == 1, "and back");
+    // A mapping of player 2's own, which player 1 does not get; it goes with the controller, and a new device under a used entry has none
+    nxhost_input_device_map(OTHER, "BUTTON_L1=ZR,nonsense");
+    nxhost_input_key(OTHER, AK_BUTTON_L1, true); nxhost_input_key(LEAD, AK_BUTTON_L1, true); CHECK(pad_b[1] == DM_BTN_ZR && pad_b[0] == DM_BTN_L, "one controller's own mapping");
+    nxhost_input_key(OTHER, AK_BUTTON_L1, false); nxhost_input_key(LEAD, AK_BUTTON_L1, false); CHECK(pad_b[1] == 0, "its release too");
+    nxhost_input_device_first(OTHER, "Pad"); nxhost_input_key(OTHER, AK_BUTTON_L1, true); nxhost_input_key(LEAD, AK_BUTTON_L1, true); CHECK(pad_b[0] == DM_BTN_ZR && pad_b[1] == DM_BTN_L, "it follows the controller to player 1");
+    nxhost_input_key(OTHER, AK_BUTTON_L1, false); nxhost_input_key(LEAD, AK_BUTTON_L1, false); nxhost_input_device_first(LEAD, "Joy-Con (L/R)");
+    nxhost_input_device_map(OTHER, ""); nxhost_input_key(OTHER, AK_BUTTON_L1, true); CHECK(pad_b[1] == DM_BTN_L, "taken back"); nxhost_input_key(OTHER, AK_BUTTON_L1, false);
     // Rumble: one vibrator plays both motors, two play one each
     nxhost_rumble_callback(vibrate, NULL);
     motors(0, 0, 1); CHECK(settles(0, 1), "one vibrator: the right motor is felt on it"); CHECK(!settles(DM_PLAYERS, 1), "and nothing goes to the right half");

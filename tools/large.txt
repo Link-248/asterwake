@@ -1,4 +1,4 @@
-app/src/main/cpp/nxlaunch.c 860
+app/src/main/cpp/nxlaunch.c 865  # a button mapping for one controller
 app/src/main/java/dev/nxnative/android/GameActivity.java 905  # four lines call the new screen recording and focus log; the work is in ScreenRecording.java
 app/src/main/java/dev/nxnative/android/MainActivity.java 831
 app/src/main/java/dev/nxnative/android/MainActivity.java manage 88
@@ -47,7 +47,7 @@ app/src/main/java/dev/nxnative/android/play/TouchControls.java onToggle 65
 app/src/main/java/dev/nxnative/android/play/WebPage.java open 103
 app/src/main/java/dev/nxnative/android/saves/UsersUi.java players 86
 app/src/main/java/dev/nxnative/android/settings/AdvancedTable.java AdvancedTable 83
-app/src/main/java/dev/nxnative/android/settings/Prefs.java 803  # holding two touch buttons with one thumb
+app/src/main/java/dev/nxnative/android/settings/Prefs.java 806  # a button mapping for one controller
 app/src/main/java/dev/nxnative/android/settings/Profile.java 959  # each prepared game is searched once more when the search finds more
 app/src/main/java/dev/nxnative/android/ui/Ui.java 1244
 app/src/main/java/dev/nxnative/android/updates/ReleaseNotes.java inline 64
