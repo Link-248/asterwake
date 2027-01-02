@@ -173,7 +173,7 @@ runtime/media/hle_audren_svc.c stage_update 70
 runtime/media/hle_codec_video.c 1167
 runtime/media/hle_movie.c 1149  # a few lines from the joined area branches
 runtime/media/hle_movie.c md_rgba 80
-runtime/nvn/hle_nvncmd.c 1217  # a list built on the stack is lent memory: one small function beside its only caller
+runtime/nvn/hle_nvncmd.c 1227  # a second BeginRecording says once what it loses
 runtime/nvn/hle_nvncmd.c write_texels 65
 runtime/nvn/hle_nvnpool.c 876  # large pools stay unplaced until they are used, and a graphics step that stands still is ended
 runtime/nvn/hle_nvnpool.c NVN_NOPROTO 69

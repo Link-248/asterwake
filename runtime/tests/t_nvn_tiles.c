@@ -207,8 +207,20 @@ static void basic(void) {
     check("basic invalid range", 0);
 }
 
+// A second begin without an end: the handle is the first command after it, whether the first recording held commands or not
+static void begun_twice(void) {
+    begin();
+    CMD(BeginRecording)(&cb);
+    CMD(CopyBufferToBuffer)(&cb, base, base + 1024, 1024, 0);
+    const uint8_t *second = ((cmd_t *)&cb)->cur;
+    CMD(BeginRecording)(&cb);
+    CMD(CopyBufferToBuffer)(&cb, base, base + 512, 256, 0);
+    assert(second > list && (const uint8_t *)CMD(EndRecording)(&cb) == second);
+}
+
 int main(void) {
     exact_rows();
+    begun_twice();
     basic();
     invalid();
     if (!failures) vary_layout();

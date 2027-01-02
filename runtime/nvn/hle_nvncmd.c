@@ -262,9 +262,19 @@ static uint8_t *cmd_alloc(cmd_t *o, uint32_t size) { return cmd_alloc_keep(o, si
 // A recording starts with its first command, as in NVN: no BEGIN record, so an empty recording takes only its END. Games size command memory by GetCommandMemoryUsed
 // (nvn_obj.h draw_rec): Breath of the Wild sums one scratch recording per mesh and per shape and render pass into each model's prerecorded commands, and with an
 // 8-byte BEGIN on each of several hundred recordings a model came out a 4 KB page over its resource size table entry
+// A game that begins again without an end: what the first recording held belongs to no handle, so it is never drawn. Said once for a recording with commands and once for an empty one
+// (one game does it every frame, and a line each time pushed the rest out of its log)
+static void begin_again(const cmd_t *o) {
+    static _Atomic int said[2];
+    int lost = o->recording == 1;
+    if (atomic_fetch_add(&said[lost], 1)) return;
+    if (!lost) { LOGQ(nvn, "[nvn] BeginRecording re-entered with nothing recorded yet: nothing is lost"); return; }
+    op_hdr h; memcpy(&h, o->begin, sizeof h);
+    LOG("[RED] BeginRecording re-entered without EndRecording: the commands before it are not drawn (the first: op %u, %u bytes; %u bytes since AddCommandMemory; cmd=%p)", h.op, h.size, (unsigned)o->used, (const void *)o);
+}
 NVN(nvnCommandBufferBeginRecording, void, NVNcommandBuffer *c) {
     cmd_t *o = CB(c);
-    if (o->recording) LOG("[RED] BeginRecording re-entered");
+    if (o->recording) begin_again(o);
     o->line_width = 0;
     o->ctl_link = 0;
     o->recording = 2;   // 2: recording, no command yet (cmd_alloc sets begin)
