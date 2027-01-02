@@ -99,6 +99,12 @@ The replay on Vulkan (`runtime/vulkan`) and the Vulkan and OpenGL layers. Each e
 - **Fix:** `DM_VK_CUBE_VIEWS` (restart, default `1`; `0` restores the previous behaviour) uses the registered target, including a view override, on cube-compatible images. It selects a cube array for a complete six-face range with device support and takes a plain cube's explicit 0 + 1 as the first six faces. The direct path still uses the shader type. Storage images and 2D-array targets keep their existing interpretation.
 - **Found on:** [Bayonetta](../../titles/010076F0049A2000/README.md#found-on-this-game) on Android Vulkan (Adreno 740, Turnip: `modelshaderpls*` character shaders sample `32x32x6` `2D_ARRAY` lighting cubemaps through `CUBEMAP` views with `layers 0 + 1`, rendering Bayonetta pitch-black with `DM_VK_CUBE_VIEWS=0` and properly lit with `DM_VK_CUBE_VIEWS=1` at 59.4 fps / GPU 3.0 ms, 0 `[RED]`); also checked on [The Legend of Zelda: Breath of the Wild](../../titles/01007EF00011E000/README.md) on Turnip and the Qualcomm system driver with no regressions. The explicit cube case follows the [environment map registration](../../titles/0100ABF008968000/README.md), and the host fixture in `test_vka_texture_replay.py` checks view type, first face and count.
 
+### Missing changes in the texture trace
+
+- **Symptom:** `DM_VK_TEX_PEEK` shows only `view made` or only `view none` for a binding even when the result changes between draws.
+- **Cause:** The trace records whether a view was made in bit zero of its key. The duplicate filter set this bit on every key to keep zero available for an empty slot. Both results then matched the first line.
+- **Fix:** Reserve zero by remapping only the zero key. The trace can now report both outcomes once for the same shader, stage, binding and texture ID. A missing view can read as zeros while the draw still runs. Check the target, format and layer range on the `tex peek` line against the shader's requested shape.
+
 ### A 2D texture in a cube slot
 
 - **Cause:** a 2D texture bound where the shader declares a cube (a placeholder for an environment map) has no cube view. The same for a 2D array of fewer than six layers, which is how the host holds some NVN 2D textures. A uniform-controlled branch may choose a different cube input while the unused slot retains a 2D descriptor.

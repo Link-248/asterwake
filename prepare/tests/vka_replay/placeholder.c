@@ -33,7 +33,21 @@ VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type,
     return (VkImageView)(uintptr_t)++views;
 }
 
-int main(void) {
+uint64_t vka_frame(void) { return 1; }
+void vka_tex_id_peek(int id, char *b, size_t n) { snprintf(b, n, "slot %d", id); }
+
+static void peek_views(void) {
+    assert(tex_peek_new(0) && !tex_peek_new(0));   // an empty table slot must still remember a zero key
+    assert(setenv("DM_VK_TEX_PEEK", "all", 1) == 0);
+    vka_res r = {.tid=1, .dim=3};
+    for (int i = 0; i < 2; i++) {
+        tex_peek(0, 1, &r, (VkImageView)1, 0);
+        tex_peek(0, 1, &r, VK_NULL_HANDLE, 0);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "peek")) { peek_views(); return 0; }
     const uint8_t shapes[] = {1, 1 | DMSH_VK_DIM_ARRAY, 2, 3, 3 | DMSH_VK_DIM_ARRAY};
     const uint8_t classes[] = {0, DMSH_VK_DIM_SINT, DMSH_VK_DIM_UINT};
     for (int storage = 0; storage < 2; storage++)

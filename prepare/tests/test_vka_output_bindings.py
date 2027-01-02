@@ -5,6 +5,10 @@ from vka_replay import VKA, run_replay, texture_sources
 
 
 class OutputBindings(unittest.TestCase):
+    def test_texture_trace_reports_each_view_result_once(self):
+        lines = run_replay("placeholder", "peek", sources=(VKA.parent / "gpu/nvn_tex.c",), capture=True)
+        self.assertEqual([line.split(" view ")[-1] for line in lines.splitlines()], ["made: slot 1", "none: slot 1"])
+
     def test_unbound_numeric_classes_without_learned_formats(self):
         run_replay("placeholder", sources=(VKA.parent / "gpu/nvn_tex.c",))
 

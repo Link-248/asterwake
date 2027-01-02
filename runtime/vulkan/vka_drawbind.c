@@ -412,7 +412,7 @@ int tex_peek_on(uint64_t key) {
 }
 static int tex_peek_room(void) { return atomic_fetch_add(&g_tpeek_lines, 1) < VKA_ENV("DM_VK_TEX_PEEK_LINES", 400); }
 static int tex_peek_new(uint64_t h) {   // a line not logged yet (each binding, texture ID and outcome, each target and range: once a run)
-    static _Atomic uint64_t seen[8192]; h |= 1;
+    static _Atomic uint64_t seen[8192]; if (!h) h = UINT64_MAX;   // zero marks an empty slot. Bit 0 records whether a view was made
     for (uint32_t i = (uint32_t)(h ^ h >> 29) & 8191, n = 0; n < 8192; i = (i + 1) & 8191, n++) {
         uint64_t o = 0; if (atomic_compare_exchange_strong(&seen[i], &o, h)) return 1;
         if (o == h) return 0;
