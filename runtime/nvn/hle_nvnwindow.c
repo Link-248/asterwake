@@ -3,6 +3,7 @@
 extern const char *nvn_names[NVN_NFUNC];
 _Atomic uint64_t nvn_prof_ticks[NVN_NFUNC]; // DM_NVN_PROF: cumulative time of each function (cntvct counts)
 
+#include "nvn/present_crop.h"
 #include "gpu/nvn_capture.h"   // DM_NVN_CAPTURE hooks
 // Keep the page walk and its stack frame off the ordinary indexed draw path.
 static __attribute__((noinline)) void sparse_buffer_need(uint64_t, uint64_t);
@@ -567,19 +568,6 @@ static void fstep_tick(const win_t *o, int c) {
                     (unsigned long long)g_fs.stalls, FSTEP_STALL);
         t0 = t; v0 = vs; memset(held, 0, sizeof held);
     }
-}
-// The crop a present shows: the window's own (nvnWindowSetCrop), else the vi layer's (vi::SetLayerCrop, hle_vi.c); on the Switch both become the crop of the buffer queued to the layer.
-// Link's Awakening crops only its layer: in handheld mode it draws 1280x720 into its 1920x1080 window textures and crops the layer to that. A layer crop that does not fit the
-// texture is reported once and the whole texture shown, as before the layer crop was read here. lc receives the layer crop
-static const int *present_crop(const int win[4], int tw, int th, int lc[4]) {
-    if (win[2] || win[3]) return win;   // the window's own crop (present_crop_rect checks it)
-    dm_vi_layer_crop(lc);
-    if (!lc[2] || !lc[3]) return win;   // no layer crop either: the whole texture
-    if (lc[0] + lc[2] > tw || lc[1] + lc[3] > th) {
-        static int once; if (!once++) LOG("[RED] vi layer crop %d,%d %dx%d does not fit the window texture %dx%d: the present shows the whole texture", lc[0], lc[1], lc[2], lc[3], tw, th);
-        return win;
-    }
-    return lc;
 }
 NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     (void)q; win_t *o = (win_t *)w; o->presents++;

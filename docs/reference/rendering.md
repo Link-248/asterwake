@@ -537,14 +537,15 @@ After a GPU write to a linear 2D texture, the guest can wait for the copy back t
 
 - **Symptom:** in handheld mode the picture fills only two thirds of the screen's width and height, in the bottom-left corner (the top-left with the upper-left origin), the rest black.
 - **Cause:** the game keeps its 1920x1080 window textures in handheld mode, draws 1280x720 into them and crops through `vi::SetLayerCrop`, never `nvnWindowSetCrop`. The host recorded the layer crop (`hle_vi.c`) only for the Vulkan present ([Swapchain pre-transform and layer crop](#swapchain-pre-transform-and-layer-crop)); the NVN present read only the window's crop and showed the whole texture.
-- **Fix:** the NVN present shows the window's own crop when the game set one, else the vi layer crop (`present_crop` in `hle_nvn.c`); on the Switch both become the crop of the buffer queued to the layer. A layer crop that does not fit the window texture is reported once in red and the whole texture is shown, as before.
+- **Fix:** the NVN present shows the window's own crop when the game set one, else the vi layer crop (`present_crop` in `runtime/nvn/present_crop.h`); on the Switch both become the crop of the buffer queued to the layer. A layer crop that does not fit the window texture is reported once in red and the whole texture is shown, as before.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../titles/01006BB00C6F0000/README.md#rendering) (1.1.0, handheld mode).
 
 ### Repeated edge pixels in the presented picture
 
 - **Symptom:** The last column or row of a picture repeats in a wide band along the edge of the screen.
 - **Cause:** An explicit `nvnWindowSetCrop` takes precedence over the vi layer crop. If it extends beyond the window texture, `rot_copy` in `vka_present.c` maps part of the picture outside the source. Its sampler repeats the nearest edge texel there. An earlier pass can also leave the same pattern in the texture.
-- **Check:** Run `nxctl.sh screenshot` while the band is visible. The `ctl: present source` line gives the image size, view format and crop used for presentation. The PNG shows the source before display scaling. When the crop falls outside the image, the screenshot copies the whole image. A clean PNG and an oversized crop point to presentation. If the band is in the PNG, trace the writes to the window texture.
+- **Fix:** `present_crop` in `runtime/nvn/present_crop.h` shows only the part of the window's crop inside the texture and says so once in red (`window crop … does not fit the window texture`). Checked with `t_present_crop.c`, not yet in a game that did this.
+- **Check:** Run `nxctl.sh screenshot` while the band is visible. The `ctl: present source` line gives the image size, view format and crop used for presentation. The PNG shows the source before display scaling. When the crop falls outside the image, the screenshot copies the whole image. A clean PNG and the red line point to presentation in a build before the fix. If the band is in the PNG, trace the writes to the window texture.
 
 ## Blend, depth and stencil
 

@@ -149,6 +149,7 @@ run: $(B)/t_android_share $(B)/t_android_used $(B)/t_oodle_stream $(B)/t_languag
 	$(B)/t_android_rcgpu
 	$(B)/t_android_wbfollow
 	$(B)/t_nvn_levelof
+	$(B)/t_present_crop
 	$(B)/t_nvn_tiles
 	$(B)/t_android_pckeep
 	$(B)/t_android_reskeep
@@ -763,6 +764,9 @@ run: $(B)/t_android_rcgpu
 $(B)/t_nvn_levelof: t_nvn_levelof.c ../gpu/nvn_tex.c ../gpu/nvn_tex.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_nvn_levelof.c ../gpu/nvn_tex.c
 run: $(B)/t_nvn_levelof
+$(B)/t_present_crop: t_present_crop.c ../nvn/present_crop.h ../gpu/nvn_present.h ../base/log.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined $(GINC) -o $@ $<
+run: $(B)/t_present_crop
 # Record through the real entry points with a null device. The test reads the list without a driver.
 NVN_RECORDER = ../vulkan/tests/renderer_stub.c ../vulkan/tests/t_host_stubs.c ../base/host.c ../guest/crash.c ../guest/hle_bigstack.c \
                $(sort $(wildcard ../nvn/hle_nvn*.c ../nvn/nvn_*.S ../gpu/nvn_*.c))
