@@ -15,6 +15,9 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import android.util.Log;
 
 /**
@@ -36,31 +39,44 @@ public final class GameReturn {
 
     private GameReturn() {}
 
+    /**
+     * The game's start for an app or a shortcut that asked for it (FrontendLaunch): Stop goes back there, unless the command says return_to_frontend=false. The app's
+     * own package stands for a shortcut, which Android starts in this app's name; "" for a caller Android does not name
+     */
     public static Intent fromFrontend(Activity screen, Game g) {
-        Intent from = screen.getIntent();
         Intent play = new Intent(screen, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("title_id", g.titleId).putExtra("name", g.name).putExtra("game", g.gameDir).putExtra("pack", g.packDir);
-        if (from.getComponent() != null && (screen.getPackageName() + ".Launch").equals(from.getComponent().getClassName())) {
-            Bundle extras = from.getExtras();
-            // Frontends send either a string or a boolean. A typed getter warns on the other form.
-            @SuppressWarnings("deprecation")
-            Object request = extras == null ? null : extras.get(ProgramLaunch.RETURN_TO_FRONTEND);
-            if ("true".equals(request) || Boolean.TRUE.equals(request)) play.putExtra(ProgramLaunch.RETURN_TO_FRONTEND, true);
-        }
-        return play;
+        Bundle extras = screen.getIntent().getExtras();
+        // Frontends send either a string or a boolean. A typed getter warns on the other form.
+        @SuppressWarnings("deprecation")
+        Object request = extras == null ? null : extras.get("return_to_frontend");
+        if ("false".equals(request) || Boolean.FALSE.equals(request)) return play;
+        Uri from = screen.getReferrer();
+        return play.putExtra(ProgramLaunch.STARTER, from == null || from.getHost() == null ? "" : from.getHost());
     }
 
     public static void inherit(Intent screen, Intent run) {
-        screen.putExtra(ProgramLaunch.RETURN_TO_FRONTEND, run.getBooleanExtra(ProgramLaunch.RETURN_TO_FRONTEND, false));
+        screen.putExtra(ProgramLaunch.STARTER, run.getStringExtra(ProgramLaunch.STARTER));
     }
 
     public static Intent afterGame(Activity screen, boolean stopping) {
         Intent wait = new Intent(screen, ProgramLaunch.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 .putExtra(ProgramLaunch.END, true).putExtra(Programs.OLD_PID, android.os.Process.myPid());
-        // Only Stop honours a direct launch's request. Back on a failed start still leads to Home.
-        if (stopping && screen.getIntent().getBooleanExtra(ProgramLaunch.RETURN_TO_FRONTEND, false))
-            wait.putExtra(ProgramLaunch.RETURN_TO_FRONTEND, true);
-        return wait;
+        // Only Stop goes back to the starter. Back on a failed start still leads to Home.
+        return stopping ? wait.putExtra(ProgramLaunch.STARTER, screen.getIntent().getStringExtra(ProgramLaunch.STARTER)) : wait;
+    }
+
+    /**
+     * Brings the app that started the game forward as its icon does, the device's home screen for a shortcut or a frontend that is the home screen. By name, as the
+     * task below the game's is not always the starter's (GameActivity.backToHome). Null: nothing to open (adb, an app without an icon), the task below shows
+     */
+    static Intent starter(Context c, String from) {
+        if (from.isEmpty()) return null;
+        PackageManager pm = c.getPackageManager();
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ResolveInfo screen = pm.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+        if (from.equals(c.getPackageName()) || screen != null && from.equals(screen.activityInfo.packageName)) return home;
+        return pm.getLaunchIntentForPackage(from);
     }
 
     /** A game's screen is being started with these extras (Home's Play, a frontend): kept for {@link #back} */

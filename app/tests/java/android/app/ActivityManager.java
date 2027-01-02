@@ -8,7 +8,7 @@ public class ActivityManager {
     public void getMemoryInfo(MemoryInfo info) { info.totalMem = totalMem; }
     public boolean allowed = true;
     public boolean isActivityStartAllowedOnDisplay(android.content.Context c, int display, android.content.Intent i) { return allowed; }
-    public static class RecentTaskInfo { public int taskId = 1; }
+    public static class RecentTaskInfo { public int taskId = 1; public android.content.ComponentName topActivity; }
     public static class AppTask {
         public int moves;
         public RecentTaskInfo getTaskInfo() { return new RecentTaskInfo(); }

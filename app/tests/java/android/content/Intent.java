@@ -25,7 +25,9 @@ public class Intent implements Parcelable {
     public Uri getData() { return data; }
     public Intent setData(Uri uri) { data = uri; return this; }
     public Intent setType(String mime) { type = mime; return this; }
-    public Intent addCategory(String category) { return this; }
+    public static final String ACTION_MAIN = "android.intent.action.MAIN", CATEGORY_HOME = "android.intent.category.HOME";
+    public String category;
+    public Intent addCategory(String category) { this.category = category; return this; }
     public Intent() {}
     public Intent(Intent from) {
         extras.putAll(from.extras);

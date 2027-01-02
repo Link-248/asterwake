@@ -22,16 +22,16 @@ The extra `game` with the file's path is the most reliable form. The app opens g
 
 ## What happens
 
-1. When the game's card is ready to play, the game starts at once and nothing of the launcher is shown. That means the game is on Home, or its pack is found beside it as Add game finds it, and the pack fits: this game build, finished code, this app's shader library, no save backup or restore running. A new file that is ready gets its card added first. By default, **Stop the game** and Back on a failed start both open Asterwake Home.
+1. When the game's card is ready to play, the game starts at once and nothing of the launcher is shown. That means the game is on Home, or its pack is found beside it as Add game finds it, and the pack fits: this game build, finished code, this app's shader library, no save backup or restore running. A new file that is ready gets its card added first. Back on a failed start opens Asterwake Home.
 2. Anything that needs you opens Home with the game, as if you had tapped Play or picked it with Add game: no pack, Prepare, shaders to make or update, a pack that does not fit, All files access. After that, start it again from the frontend.
 
 All files access must be on (the app asks for it on Home).
 
-### Return to the frontend on Stop
+### After the game
 
-To resume the previous task after **Stop the game**, add `-e return_to_frontend true` (string) or `--ez return_to_frontend true` (boolean) to the `.Launch` command. This applies only to a game started directly by that command. Games started through Home, shortcuts and file managers keep their usual behaviour, as do failed starts. Resuming a running game keeps the choice from its original launch. If the game process fails to exit before the wait times out, Asterwake still requests Home.
+**Stop the game** goes back to where the game was started: to the frontend, to the device's home screen for a shortcut, and to Asterwake's Home for a game started there. A failed start leads to Home, and so does a game that Home had to ask about first. For a frontend's game to end on Home too, add `-e return_to_frontend false` (string) or `--ez return_to_frontend false` (boolean) to the `.Launch` command.
 
-Asterwake waits for the game to close, then leaves Android to show the task underneath. This is normally the frontend. If you switched apps, the frontend closed or another screen took focus, you may see a different app or the device's home screen.
+Asterwake waits for the game to close, then opens the frontend as its icon does. If Android does not name the app that started the game, or that app has no icon, whatever was open before the game shows. If you switched to another app meanwhile, nothing comes over it. If the game process fails to exit before the wait times out, Home opens.
 
 ## Home screen shortcuts
 
@@ -79,12 +79,6 @@ Then add a system that lists `.nup` files and uses it. Change `path` to your ROM
 
 `%ROMSAF%` needs ES-DE's ROM folder to be picked through its storage access. If it is not, pick the "(path)" command in the system's alternative emulators.
 
-To return on Stop, add `%EXTRA_return_to_frontend%=true` just before `</command>` with a space before the extra. For example, the path command becomes
-
-```xml
-<command label="Asterwake (path)">%EMULATOR_ASTERWAKE% %EXTRA_game%=%ROM% %EXTRA_return_to_frontend%=true</command>
-```
-
 ## Daijisho
 
 Daijisho has no screen for adding a player by hand. Its platforms are JSON files: the bundled ones come from its repository (`TapiocaFox/Daijishou`, `platforms/NintendoSwitch.json`), and it imports a platform file you give it. A Switch platform with Asterwake in its player list is that file with these entries added at the top of `playerList` and `revisionNumber` raised by one:
@@ -128,9 +122,9 @@ On Android 15, an explicit intent reaches an exported component that has intent 
 
 ## Code
 
-- `FrontendLaunch` (the alias's activity): reads the intent, checks the game as Play does (`ready`), then starts `GameActivity` with the optional `return_to_frontend` flag, or sends the game to Home (`MainActivity.fromFrontend`). It draws nothing and finishes after handing off the launch.
+- `FrontendLaunch` (the alias's activity): reads the intent, checks the game as Play does (`ready`), then starts `GameActivity` with the package that asked (`GameReturn.fromFrontend`), or sends the game to Home (`MainActivity.fromFrontend`). It draws nothing and finishes after handing off the launch.
 - `Frontend`: the plain-Java part (URIs, paths, cards, title IDs), checked on the JVM by `app/tests/test_android_frontend.py` (`FrontendJvmTest`).
-- `GameActivity.backToHome` starts `ProgramLaunch` to wait for cleanup. Only an opted-in Stop skips opening Home after the wait.
+- `GameActivity.backToHome` starts `ProgramLaunch` to wait for cleanup. After Stop it opens the starter again (`GameReturn.starter`), else Home.
 
 ## Status
 

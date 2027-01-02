@@ -12,6 +12,8 @@ public class Activity extends Context {
     public Intent getIntent() { return intent; }
     public void setIntent(Intent i) { intent = i; }
     public int request;
+    public android.net.Uri referrer;
+    public android.net.Uri getReferrer() { return referrer; }
     public Display display = displays.top;
     public int launchDisplay = -1, flagsAtFinish;
     public View content;
@@ -26,6 +28,8 @@ public class Activity extends Context {
     public void addContentView(View v, ViewGroup.LayoutParams p) { page.addView(v); }
     public View findViewById(int id) { return page; }
     protected void onCreate(Bundle state) {}
+    protected void onStart() {}
+    protected void onStop() {}
     protected void onResume() {}
     protected void onPause() {}
     protected void onDestroy() { destroyed = true; }

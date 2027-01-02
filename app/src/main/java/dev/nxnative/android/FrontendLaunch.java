@@ -35,7 +35,7 @@ import java.util.List;
  * folder) by a file:// or content:// URI, or the extras {@code game} (a path) or {@code title_id} (a game already on Home). Draws nothing of its own.
  * <p>
  * A game whose card and pack are ready to play starts at once (its card is added first when the frontend's file is new and its pack is found and fits), and when
- * it stops Home shows unless the frontend asked to return (GameActivity.backToHome). Anything that needs the user (no pack, Prepare, shaders to make or update, a pack that does
+ * it stops the app or home screen it came from shows again (GameReturn). Anything that needs the user (no pack, Prepare, shaders to make or update, a pack that does
  * not fit, All files access) goes to Home with the game, which asks as it does for a picked game. A frontend never chooses the pack or the save folder: those
  * extras stay adb's (MainActivity.fromIntent).
  */

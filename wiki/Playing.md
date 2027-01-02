@@ -33,7 +33,7 @@ On-screen buttons with a layout editor, gamepad support, and phone motion are av
 
 Frontends can send Asterwake a game file or title ID. Opening a new file by path needs **All files access**. Without it, a frontend can launch a file you already picked, an app copy by title ID or a game kept only as NX by its original path.
 
-- A game that is ready to play starts at once, with no launcher screen. When you stop it, the frontend comes back.
+- A game that is ready to play starts at once, with no launcher screen. When you stop it, the frontend comes back, or the home screen if you used a shortcut. A game you start in Asterwake ends in Asterwake.
 - If something needs you (no pack, Prepare, shaders to update, file access), Home opens with the game; fix it, then start again from the frontend.
 - On supported launchers, **Options** > **Files and mods** has **Add to home screen**, which pins a shortcut with its name and the game's picture: your own cover if you set one, else the game's own icon, else a plain tile with its first letter.
 - Frontends need no change of their own, but until one ships Asterwake in its emulator list you add it once by hand with the component `dev.asterwake.android/dev.asterwake.android.Launch`. Examples for ES-DE are in the project's FRONTENDS note in the repository (`platform/android/FRONTENDS.md`).

@@ -571,8 +571,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private static final long END_COVER_MS = 2000;
 
     /**
-     * By default every game ends on Home's screen, a frontend's too (the user's choice, 2026-11-27: a frontend's game used to end on the frontend, which on the Thor's
-     * own launcher looked as if the app had closed), started here by name before the game's task goes: the order of the tasks does not say so on a device whose second
+     * A game Home started ends on Home's screen, one that a frontend or a shortcut started goes back there (the user's choice, 2027-01-02). Either is started by
+     * name (ProgramLaunch, GameReturn.starter): the order of the tasks does not say so on a device whose second
      * screen takes the focus when the game starts. The Thor's ThorLowerScreen then brings the game's task forward the way Recents does (AppTask.moveToFront), which
      * puts the phone's home screen between the game's task and Home's, and Android trims Home's task (left out of Recents while the game shows,
      * GameReturn.homeInRecents) as one behind the home screen: 0.3.51-aw39 to aw41 ended a game on the phone's home screen. ActivityManager.moveTaskToFront moves no

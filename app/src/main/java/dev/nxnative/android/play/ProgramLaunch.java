@@ -43,8 +43,8 @@ public class ProgramLaunch extends Activity {
     private static final long FINISH_MS = 15000;
     /** The game ended without asking to start another program */
     public static final String END = "game_end";
-    /** A direct frontend launch can ask Stop to reveal the previous task once cleanup succeeds. */
-    public static final String RETURN_TO_FRONTEND = "return_to_frontend";
+    /** The package that started the game from outside the app, to go back to after Stop (GameReturn); none: Home */
+    static final String STARTER = "starter";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private long since;
     boolean mayKill = true;
@@ -91,11 +91,17 @@ public class ProgramLaunch extends Activity {
     /** The game's process is gone, and its memory free */
     void ended() {
         if (!getIntent().getBooleanExtra(END, false)) new Thread(this::resolve, "nx-program").start();
-        else if (getIntent().getBooleanExtra(RETURN_TO_FRONTEND, false)) {
-            LowerEnd.close();
-            PrepareLine.carryOn(this);
-            finish();
-        } else home();
+        else if (getIntent().getStringExtra(STARTER) != null) toStarter(getIntent().getStringExtra(STARTER));
+        else home();
+    }
+
+    private void toStarter(String from) {
+        LowerEnd.close();
+        PrepareLine.carryOn(this);
+        Intent to = visible && !GameReturn.gameNext(this) ? GameReturn.starter(this, from) : null;
+        try { if (to != null) startActivity(to); }
+        catch (RuntimeException e) { Log.w("nxnative", "back to " + from + ": " + e); }   // gone or not allowed: the task below shows
+        finish();
     }
 
     /** The program's pack, checked as a frontend's start is (reads files: off the main thread) */
