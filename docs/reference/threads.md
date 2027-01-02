@@ -343,9 +343,17 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 
 - **Symptom:** a 30 Hz game thread runs at 27 Hz, and whatever it paces comes out slow (cutscenes at 36 ms per frame instead of 33.3; gameplay was fine at 60).
 - **Cause:** Dread's sound thread (`main+0xf95b0`) reads a millisecond clock, updates, then sleeps "33 ms minus this round's work", so on the host its period was 36.9 ms. The cutscene loop renders a frame whenever the audio play position, which that thread refreshes, moves (`main+0x119a3d0`; the position is played samples ÷ sample rate of the cutscene's stream), so cutscenes ran at about 27 fps.
-- **Fix:** `SleepThread` sleeps three quarters of the remaining time per step until within 20 µs (`sleep_precise` in `hle_thread.c`). That tolerance applies after the first host sleep. The old check skipped the first sleep for a 20 µs request and let the game poll continuously in [Ocarina of Time on Thor](../../titles/0400486024DEC000/README.md#asterwake-on-adreno-740).
+- **Fix:** `SleepThread` sleeps three quarters of the remaining time per step until within 20 µs (`sleep_precise` in `sleepers.h`). That tolerance applies after the first host sleep. The old check skipped the first sleep for a 20 µs request and let the game poll continuously in [Ocarina of Time on Thor](../../titles/0400486024DEC000/README.md#asterwake-on-adreno-740).
 - **Found on:** [Metroid Dread](../../titles/010093801237C000/README.md): cutscenes at 33.3 ms, the sound thread at 33.2 ms. [Super Mario Bros. Wonder](../../titles/010015100B514000/README.md)'s frame-time p95 also went from 19.7 to 18.4 ms.
 - **Note:** timed waits (`WaitSynchronization`, condition variables) still use the host's own timeouts.
+
+### Memory given back while a short sleep ends
+
+- **Symptom:** one crash in many runs, a read of a block that was just given back (`fault alias: decommit NONE` with a start a moment before the fault), often when a film or a scene ends.
+- **Cause:** a worker polls a "finished" byte with `SleepThread(100 µs)`. Another thread sets the byte and the game then gives the block that holds it back (`UnmapPhysicalMemory`). On Horizon the sleep ends on time and the worker is gone before. Here it ends late by the host's timer slack (50 µs on Linux) and the wake-up.
+- **Fix:** `guest_release` (`hle_svc.c`) first lets the guest threads run whose sleep is over or ends within 0.2 ms (`dm_guest_sleepers_pass` in `sleepers.h`). Longer sleeps are not waited for, and all releases together wait at most 1 ms in each 16 ms.
+- **Found on:** Kirby Air Riders, `main+0x2ecff20`, at the end of a tutorial film. `t_release_sleepers` provokes it with the real system calls.
+- **Not covered:** a thread that polls with timed waits (an event or condition variable with a timeout) instead of sleeps.
 
 ### Sleeps under 20 µs take the yield path
 

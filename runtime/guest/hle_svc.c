@@ -54,6 +54,7 @@ extern int dm_gfx_fresh_alias(uintptr_t lo, size_t n) __attribute__((weak));
 __attribute__((weak)) void dm_host_shutdown(const char *why, int request_exit) { (void)why; (void)request_exit; _exit(0); }   // for programs without hle_lifecycle.c
 __attribute__((weak)) int dm_gfx_guest_open(void *lo, size_t n) { return mprotect(lo, n, PROT_READ | PROT_WRITE); }
 __attribute__((weak)) int dm_gfx_guest_release(uintptr_t lo, uintptr_t hi, int (*replace)(uintptr_t, uintptr_t)) { return replace(lo, hi); }
+__attribute__((weak)) void dm_guest_sleepers_pass(void) {}   // hle_thread.c (sleepers.h)
 static void *alias_windows_thread(void *arg);
 static void *regions_thread(void *arg);
 #if PLAT_ANDROID || defined(DM_TEST_ALIAS_HISTORY)
@@ -439,6 +440,7 @@ static int guest_replace_pages(uintptr_t lo, uintptr_t hi) {
     return 0;
 }
 static int guest_release(uintptr_t lo, uintptr_t hi) {
+    dm_guest_sleepers_pass();
     return dm_gfx_guest_release(lo, hi, guest_replace_pages);
 }
 // UnmapMemory moves a MapMemory's contents back to the source and leaves the destination (a thread's stack in the stack region) mapped, readable and resident: a game that

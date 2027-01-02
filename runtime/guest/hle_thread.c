@@ -37,6 +37,7 @@
 #define H_CUR_THREAD  0xFFFF8000u
 
 #include "handle_table.h"
+#include "sleepers.h"
 // Service-layer SystemEvent bindings (see hle_bind_system_event): guest SystemEventType address → the write-end handle of its kernel event.
 // An entry lives as long as that handle: CloseHandle on it removes the entry (se_unbind), so a SystemEvent destroyed and created again at the same address gets a new kernel event.
 // Entries used to stay forever: the second bind returned early, the new event was never created and signals went to the closed handle (or to whatever event reused its number).
@@ -1344,7 +1345,7 @@ static uint64_t yield_backoff_ns(uint64_t run_ns) {
 static void yield_for(thr_t *me, uint64_t run_ns, uint64_t short_sleep_ns) {
     uint64_t bo = yield_backoff_ns(run_ns);
     if (!bo) bo = short_sleep_ns;
-    if (bo) { me->nbackoff++; me->sleeping = 1; struct timespec ts = {0, (long)bo}; nanosleep(&ts, 0); me->sleeping = 0; }
+    if (bo) { me->nbackoff++; me->sleeping = 1; sleep_yielded(bo); me->sleeping = 0; }
     else sched_yield();
 }
 // One yield SVC of the calling thread (me may be NULL); regs = the guest registers at the SVC.
@@ -1477,17 +1478,6 @@ void dm_thread_cpu(char *out, size_t n, double secs) {
         o += (size_t)snprintf(out + o, n - o, "%s%#x '%s' priority %d %.0f ms/s%s", i ? ", " : "", top[i]->handle, thr_name(top[i], nb, sizeof nb), top[i]->prio, d[i], top[i]->host_owned ? " (host-created)" : "");
     if (!top[0] && o < n) snprintf(out + o, n - o, "none");
     pthread_mutex_unlock(&G);
-}
-// Sleep until dl (host monotonic ns) on time: macOS nanosleep / mach_wait_until carry timer slack; measured, 33 ms sleeps take about 36.4 ms, 5 ms take 6.1 ms, 1 ms take 1.26 ms (the same at any QoS).
-// Metroid Dread's sound thread sleeps "33 ms minus this round's work" (main+0xf95b0), and on the host its period became 36.9 ms; cutscenes render a frame whenever the audio play position that thread updates moves, so they ran at about 27 fps (30 on the Switch).
-// Each step sleeps only 3/4 of the remaining time (the slack is at most about 25%, so it never oversleeps), looping until the time is reached: a 33 ms sleep takes about 5 system calls with an error of tens of microseconds, and nothing spins
-static void sleep_precise(uint64_t dl) {
-    for (int i = 0; i < 16; i++) {
-        uint64_t now = now_ns();
-        if (now >= dl) return;   // never early: a sleep on Horizon lasts at least its time (Atmosphere's TestSvc, test_sleep_thread.cpp)
-        uint64_t rem = dl - now, s = rem < 100000 ? rem : rem - rem / 4;
-        struct timespec ts = {(time_t)(s / 1000000000u), (long)(s % 1000000000u)}; nanosleep(&ts, 0);
-    }
 }
 // A guest thread sleeps ns nanoseconds the way SleepThread does: on the guest clock under the deterministic clock, else on time (sleep_precise). Also for host hooks that stand for a
 // call which blocks on hardware (hle_net.c: Poll / Select with nothing to wait on)

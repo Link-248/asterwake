@@ -22,6 +22,7 @@ run: $(B)/t_android_share $(B)/t_android_used $(B)/t_oodle_stream $(B)/t_languag
 	$(B)/t_oodle_stream
 	$(B)/t_language
 	$(B)/t_heap_size
+	$(B)/t_release_sleepers
 	$(B)/t_touch
 	$(B)/t_gesture
 	$(B)/t_oe $(QUIET)
@@ -290,6 +291,10 @@ $(B)/t_pack_modules: t_pack_modules.c ../shell/pack_modules.h | $(B)
 $(B)/t_game_args: t_game_args.c ../shell/game_args.h | $(B)
 	$(CLANG) -O1 -Wall -Werror -fsanitize=undefined -o $@ t_game_args.c
 
+# memory given back while a thread's short sleep ends, through both real system calls
+run: $(B)/t_release_sleepers
+$(B)/t_release_sleepers: t_release_sleepers.c t_condvar_stub.c ../guest/hle_svc.c ../guest/hle_thread.c ../base/dm.h memory_profile/game_profile.h | $(B)
+	$(CLANG) $(MEM_FLAGS) -DDM_GAME_CORE_PREEMPT=0 -o $@ t_release_sleepers.c t_condvar_stub.c ../guest/hle_thread.c
 $(B)/t_heap_size: t_heap_size.c ../guest/hle_svc.c ../base/dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined $(GINC) -o $@ t_heap_size.c
 .PHONY: heap_size
@@ -457,7 +462,7 @@ $(B)/t_counter_gate: t_counter_gate.c ../guest/hle.c ../guest/thread.c ../guest/
 	$(CLANG) -O2 -Wall -Werror -Wno-unused-function -Wl,-dead_strip $(GINC) -o $@ t_counter_gate.c ../guest/hle.c ../guest/thread.c ../guest/entry.S
 $(B)/t_thread_regs: t_thread_regs.c ../guest/entry.S | $(B)
 	$(CLANG) -O1 -Wall -Werror -o $@ t_thread_regs.c ../guest/entry.S
-$(addprefix $(B)/,t_thread_answers t_thread_activity t_thread_close t_sync_wait t_sync_stress t_system_event t_arbitrate_lock t_condvar t_condvar_old t_preempt t_pollwait t_wake_order t_lockspin t_lead_lock t_qos_edges t_native_pause t_notify_sched t_sf t_audren_service): ../guest/handle_table.h ../guest/handles.h
+$(addprefix $(B)/,t_thread_answers t_thread_activity t_thread_close t_sync_wait t_sync_stress t_system_event t_arbitrate_lock t_condvar t_condvar_old t_preempt t_pollwait t_wake_order t_lockspin t_lead_lock t_qos_edges t_native_pause t_notify_sched t_sf t_audren_service t_release_sleepers): ../guest/handle_table.h ../guest/handles.h ../guest/sleepers.h
 run: $(B)/t_thread_answers
 run: $(B)/t_sync_wait $(B)/t_sync_stress $(B)/t_thread_activity
 $(B)/t_thread_activity: t_thread_activity.c t_condvar_stub.c ../guest/hle_thread.c ../base/dm.h | $(B)
