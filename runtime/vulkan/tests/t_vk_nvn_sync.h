@@ -146,6 +146,16 @@ static void g_levels(void) {
         lv_cpu(t, m, 5, 6, 0, 0x99); uint64_t o5, n5; const tex_t *y = (const tex_t *)t; sub_range(&y->d, &y->L, 5, 0, &o5, &n5); memset(m + o5 + 16, 0x77, 48); memset(out(0), 0xEE, K); begin(); sy_fresh();
         { NVNtextureView w; P(nvnTextureViewSetDefaults)(&w); P(nvnTextureViewSetLevels)(&w, 5, 1); to_buf(t, &w, 0, 0, 0, 4, 4, 1, 0); } submit(); T(*out(0) == sy_word(0x99), "the CPU wrote part of a small level past its first 16 bytes: its start reads %#x, expected %#x", *out(0), sy_word(0x99));
         lv_gpu(t, 1, 2, 0, 0x55); lv_cpu(t, m, 0, 8, 0, 0x66); lv_look(t, 0, 8, 0x66, 0, "the CPU wrote every level after the GPU's copies"); P(nvnTextureFinalize)(t); free(t);
+        // The memory's last user still writes it as a buffer: in the submission of the copies, or after them. Levels the CPU writes later arrive all the same
+        for (int late = 0; late < 2; late++) {
+            t = lv_tex(f, 1, &m); x = (const tex_t *)t; sub_range(&x->d, &x->L, 2, 0, &o, &n); if (late) { lv_gpu(t, 3, 8, 0, 0x22); begin(); }
+            else { memset(base + O_BUF, 0x22, 64 * K); begin(); }
+            P(nvnCommandBufferClearBuffer)(&cmd, (uintptr_t)m, (o + n) & ~(uint64_t)3, 0x88888888);
+            for (int l = 3; l < 8 && !late; l++) { NVNtextureView w; P(nvnTextureViewSetDefaults)(&w); P(nvnTextureViewSetLevels)(&w, l, 1); from_buf(t, &w, 0, 0, 0, 128 >> l, 128 >> l, 1, 0); }
+            barrier(); submit(); const char *n2 = late ? "a buffer write landed after the GPU copied the small levels" : "a buffer write was under way while the GPU copied the small levels";
+            lv_look(t, 0, 3, 0x88, 0x22, n2); lv_cpu(t, m, 0, 3, 0, 0x33); lv_look(t, 0, 3, 0x33, 0x22, n2);
+            lv_cpu(t, m, 1, 2, 0, 0x33); lv_gpu(t, 3, 4, 0, 0x22); lv_look(t, 0, 3, 0x33, 0x22, n2); P(nvnTextureFinalize)(t); free(t);
+        }
         t = lv_tex(f, 2, &m); lv_gpu(t, 0, 8, 1, 0x22); lv_cpu(t, m, 0, 8, 0, 0x33); lv_look(t, 0, 8, 0x33, 0, "the GPU copied one layer, the CPU wrote the other"); lv_look(t, 1, 0, 0, 0x22, "the GPU copied one layer, the CPU wrote the other");
         P(nvnTextureFinalize)(t); free(t);
     }

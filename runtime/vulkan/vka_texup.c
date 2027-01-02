@@ -893,7 +893,7 @@ void vka_tex_prepare(VkCommandBuffer cb) {
                 else if (a + maxsz <= w->lo || (keep && g_by_end[j] <= w->lo)) break;
                 if (w->lo >= a + im->L.size || im->gw_seen >= w->seq) continue;
                 // Keep GPU ownership, but a newer buffer write now supplies any future byte copy.
-                if (im->gpu_owned) { im->mip_pgen = 0; if (im->watch > 0) im->watch = -1; continue; }   // (nor can the CPU's writes be told from the GPU's any more: drawn_watch)
+                if (im->gpu_owned) { im->mip_pgen = 0; if (im->watch > 0 && !drawn_landed(im, w->lo, w->hi)) im->watch = -1; continue; }   // (nor can the CPU's writes be told from the GPU's any more: drawn_watch)
                 if (keep && !GW_TAKES(im)) continue;
                 tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
                 if (im->track) upload_tracked(im, &t, cb, 0); else upload_fill(im, &t, cb);

@@ -465,6 +465,7 @@ static inline int img_wb_kind(const vka_img *im) { return (im->d.flags & (NVN_TE
 enum { REUP_UNUSED_FRAMES = 120 };   // (reup_unused)
 void drawn_follow(vka_img *im, VkCommandBuffer cb);
 void drawn_watch(vka_img *im, const vka_sub *w);   // at a GPU write, g_tmu held
+int drawn_landed(vka_img *im, uint64_t lo, uint64_t hi);   // a buffer write of the GPU's into its storage is done; g_tmu held
 extern int g_drawn_due;
 int drawn_changed(const vka_img *im, const tex_t *t);   // how many samples differ; g_tmu held
 // The CPU wrote the texture's storage: uploaded at its first use, or again at the next submission unless the GPU has written it since (then the GPU's content wins)
