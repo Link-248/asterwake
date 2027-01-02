@@ -364,6 +364,7 @@ public final class SettingsPage {
         ctl.addView(padMap.view);
         ctl.addView(StickUi.deadzone(a, null, () -> {}).view);
         ctl.addView(StickUi.sensitivity(a, null, () -> {}).view);
+        ctl.addView(Setting.STICK_DPAD.toggle(a, null).view);
         upsRow = Setting.UPSCALER.row(a, v -> pick(Tx.s(R.string.common_upscaler), Tx.arr(R.array.arr_upscaler_modes), GameUpscaler.mode(a), w -> Setting.UPSCALER.set(a, w))).chevron(a);
         perf.addView(upsRow.view);
         sharpRow = Setting.SHARPNESS.row(a, v -> pick(Tx.s(R.string.common_fsr_sharpness), Tx.arr(R.array.arr_fsr_sharp), GameUpscaler.sharpIndex(Setting.SHARPNESS.get(a)),

@@ -40,6 +40,12 @@ Each connected gamepad is a player of its own; a left and a right Joy-Con can sh
 - **When to change them:** a higher dead zone for a stick that drifts, a lower one if small movements do nothing. A higher sensitivity if the character runs only with the stick right at its edge.
 - **What to expect:** read when a game starts.
 
+## Left stick as D-pad
+- **What it does:** the left stick of a controller also presses the D-pad, in eight directions and from half tilt on. The stick itself still moves. Settings > Controls, and per game.
+- **When to toggle:** for games that only read the D-pad. Leave it off for games that use the stick and the D-pad for different things.
+- **What to expect:** read when a game starts. The on-screen stick is not changed.
+- **Default:** off.
+
 ## Rumble
 - **What it does:** the game's vibration, on the controller or on the phone when there is no controller. Per game; Settings has the default.
 - **When to toggle:** off if it is too much or drains the battery faster for you (battery effect not measured yet).

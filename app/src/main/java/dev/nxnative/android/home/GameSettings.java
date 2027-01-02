@@ -669,6 +669,9 @@ public final class GameSettings {
                 .value(SettingLabels.ownLabel(Setting.RUMBLE.own(a, id), Setting.RUMBLE.get(a, id) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off))).chevron(a));
         controls.add(StickUi.deadzone(a, g, again));
         controls.add(StickUi.sensitivity(a, g, again));
+        controls.add(Setting.STICK_DPAD.row(a, v -> ownChoice(a, g, Setting.STICK_DPAD.title(), new String[] {Tx.s(R.string.game_on), Tx.s(R.string.game_off)}, Setting.STICK_DPAD.own(a, id) ? (Setting.STICK_DPAD.get(a, id) ? 0 : 1) : -1,
+                Setting.STICK_DPAD.get(a) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off), w -> Setting.STICK_DPAD.set(a, id, w < 0 ? null : w == 0), again))
+                .value(SettingLabels.ownLabel(Setting.STICK_DPAD.own(a, id), Setting.STICK_DPAD.get(a, id) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off))).note(Tx.s(R.string.help_stick_dpad)).chevron(a));
         controls.add(Setting.MOTION_SENSITIVITY.row(a, v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note(Tx.s(R.string.game_how_far_the_phone_s)).chevron(a));
         controls.add(Setting.XBOX_LABELS.row(a, v -> xbox(a, g, again)).value(Prefs.xboxLabel(Setting.XBOX_LABELS.get(a, id))).chevron(a));
         controls.add(Setting.PANEL_BUTTON.row(a, v -> ownChoice(a, g, Tx.s(R.string.common_open_the_in_game_panel), Tx.arr(R.array.arr_pad_open), Setting.PANEL_BUTTON.own(a, id) ? Setting.PANEL_BUTTON.get(a, id) : -1,

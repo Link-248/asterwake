@@ -1904,6 +1904,8 @@
     <string name="common_stick_sensitivity">Çubuk hassasiyeti</string>
     <string name="help_stick_dead_zone">Oyun fark etmeden önce çubuğun ne kadar oynadığı. Çubuk kayıyorsa artırın; bir sonraki başlangıçtan itibaren</string>
     <string name="help_stick_sensitivity">Yüksek değer tam eğime daha erken ulaşır; bir sonraki başlangıçtan itibaren</string>
+    <string name="common_stick_dpad">Sol çubuk yön tuşu olarak</string>
+    <string name="help_stick_dpad">Sol çubuk yön tuşlarına da basar; yalnızca yön tuşlarını kullanan oyunlar için; sonraki başlatmadan itibaren</string>
     <string name="game_memory_notice">Bellek bildirimi</string>
     <string name="game_memory_notice_hidden">Gizli</string>
     <string name="game_memory_notice_show">Bu oyun başlamadan önce yeniden göstermek için dokunun</string>

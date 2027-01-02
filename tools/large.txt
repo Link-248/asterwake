@@ -20,12 +20,12 @@ app/src/main/java/dev/nxnative/android/home/AddGames.java added 82
 app/src/main/java/dev/nxnative/android/home/GameChecks.java check 143
 app/src/main/java/dev/nxnative/android/home/GameChecks.java problem 75
 app/src/main/java/dev/nxnative/android/home/GameFilesPage.java gameTab 75
-app/src/main/java/dev/nxnative/android/home/GameSettings.java 1494  # its size on 2026-12-30, when the limits became exact
-app/src/main/java/dev/nxnative/android/home/GameSettings.java build 321
+app/src/main/java/dev/nxnative/android/home/GameSettings.java 1497  # the left stick as a D-pad
+app/src/main/java/dev/nxnative/android/home/GameSettings.java build 324  # the left stick as a D-pad
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java 1026
 app/src/main/java/dev/nxnative/android/home/GroupsHome.java buildInfo 63
 app/src/main/java/dev/nxnative/android/home/HomeDock.java dock 63
-app/src/main/java/dev/nxnative/android/home/SettingsPage.java buildSettingsInto 251
+app/src/main/java/dev/nxnative/android/home/SettingsPage.java buildSettingsInto 252  # the left stick as a D-pad
 app/src/main/java/dev/nxnative/android/home/StartGame.java launch 115
 app/src/main/java/dev/nxnative/android/library/DumpLayout.java 917  # the message that names the missing game data
 app/src/main/java/dev/nxnative/android/library/DumpLayout.java DumpLayout 94
@@ -47,7 +47,7 @@ app/src/main/java/dev/nxnative/android/play/TouchControls.java onToggle 65
 app/src/main/java/dev/nxnative/android/play/WebPage.java open 103
 app/src/main/java/dev/nxnative/android/saves/UsersUi.java players 86
 app/src/main/java/dev/nxnative/android/settings/AdvancedTable.java AdvancedTable 83
-app/src/main/java/dev/nxnative/android/settings/Prefs.java 801  # the overlay's power line
+app/src/main/java/dev/nxnative/android/settings/Prefs.java 802  # the left stick as a D-pad
 app/src/main/java/dev/nxnative/android/settings/Profile.java 959  # each prepared game is searched once more when the search finds more
 app/src/main/java/dev/nxnative/android/ui/Ui.java 1244
 app/src/main/java/dev/nxnative/android/updates/ReleaseNotes.java inline 64

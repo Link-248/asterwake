@@ -1936,6 +1936,8 @@
     <string name="common_stick_sensitivity">حساسية العصا</string>
     <string name="help_stick_dead_zone">المسافة التي تتحركها العصا قبل أن تلاحظها اللعبة. القيمة الأعلى تفيد عند انحراف العصا؛ من التشغيل التالي</string>
     <string name="help_stick_sensitivity">القيمة الأعلى تصل إلى أقصى إمالة أسرع؛ من التشغيل التالي</string>
+    <string name="common_stick_dpad">العصا اليسرى كأزرار اتجاه</string>
+    <string name="help_stick_dpad">تضغط العصا اليسرى أزرار الاتجاه أيضًا، للألعاب التي لا تستخدم سواها؛ من التشغيل التالي</string>
     <string name="game_memory_notice">تنبيه الذاكرة</string>
     <string name="game_memory_notice_hidden">مخفي</string>
     <string name="game_memory_notice_show">اضغط لإظهاره مجددًا قبل بدء هذه اللعبة</string>

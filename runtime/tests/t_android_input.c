@@ -44,6 +44,17 @@ static void t_pad(void) {
     nxin_stick(0.92f, 0, 0.9f, &lx, &ly); CHECK(lx > 0 && lx < DM_STICK_MAX, "the largest dead zone leaves a range: %d", lx);
     nxin_pad_key(&p, AK_BUTTON_B, 0, 0);
     // triggers: on above 0.5, off below 0.4; the gas / brake axes count too
+    {   // the left stick as a D-pad: off by default; eight directions, held until below 0.4, the stick still moves
+        nxin_pad s = {0}; int32_t x, y, u, v;
+        nxin_pad_axis(&s, AA_X, 1); nxin_pad_out(&s, 0.1f, &b, &x, &y, &u, &v); CHECK(!b && x == DM_STICK_MAX, "off: no D-pad");
+        s.stick_dpad = 1; nxin_pad_out(&s, 0.1f, &b, &x, &y, &u, &v); CHECK(b == DM_BTN_RIGHT && x == DM_STICK_MAX, "right, and the stick");
+        nxin_pad_axis(&s, AA_X, 0.45f); nxin_pad_out(&s, 0.1f, &b, &x, &y, &u, &v); CHECK(b == DM_BTN_RIGHT, "still held at 0.45");
+        nxin_pad_axis(&s, AA_X, 0.39f); nxin_pad_out(&s, 0.1f, &b, &x, &y, &u, &v); CHECK(!b, "let go below 0.4");
+        nxin_pad_axis(&s, AA_X, 0.45f); nxin_pad_out(&s, 0.1f, &b, &x, &y, &u, &v); CHECK(!b, "not pressed again below 0.5");
+        nxin_pad_axis(&s, AA_X, -0.6f); nxin_pad_axis(&s, AA_Y, -0.6f); nxin_pad_out(&s, 0.1f, &b, &x, &y, &u, &v); CHECK(b == (DM_BTN_LEFT | DM_BTN_UP), "a diagonal is two");
+        nxin_pad_axis(&s, AA_X, 0.2f); nxin_pad_axis(&s, AA_Y, 0.9f); nxin_pad_out(&s, 0.1f, &b, &x, &y, &u, &v); CHECK(b == DM_BTN_DOWN, "nearly straight is one");
+        nxin_pad_axis(&s, AA_X, 0); nxin_pad_axis(&s, AA_Y, 0); nxin_pad_axis(&s, AA_Z, 1); nxin_pad_out(&s, 0.1f, &b, &x, &y, &u, &v); CHECK(!b, "the right stick is left alone");
+    }
     {   // sensitivity: a half tilt past the dead zone doubles, a full one stays full, the direction and the dead zone stay
         nxin_pad s = {.sens = 2}; int32_t x, y, u, v;
         nxin_pad_axis(&s, AA_X, 0.3125f); nxin_pad_axis(&s, AA_RZ, -1); nxin_pad_axis(&s, AA_Z, 1);

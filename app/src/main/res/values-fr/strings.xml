@@ -1912,6 +1912,8 @@
     <string name="common_stick_sensitivity">Sensibilité du stick</string>
     <string name="help_stick_dead_zone">Distance parcourue par un stick avant que le jeu réagisse. Plus haut aide si un stick dérive ; dès le prochain démarrage</string>
     <string name="help_stick_sensitivity">Plus haut atteint l\'inclinaison maximale plus tôt ; dès le prochain démarrage</string>
+    <string name="common_stick_dpad">Stick gauche comme croix</string>
+    <string name="help_stick_dpad">Le stick gauche actionne aussi la croix directionnelle, pour les jeux qui n\'utilisent qu\'elle ; dès le prochain démarrage</string>
     <string name="game_memory_notice">Avis de mémoire</string>
     <string name="game_memory_notice_hidden">Masqué</string>
     <string name="game_memory_notice_show">Touchez pour l\'afficher à nouveau avant le démarrage de ce jeu</string>

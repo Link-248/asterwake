@@ -1920,6 +1920,8 @@
     <string name="common_stick_sensitivity">Czułość gałki</string>
     <string name="help_stick_dead_zone">Jak daleko przesuwa się gałka, zanim gra to zauważy. Więcej pomaga, gdy gałka dryfuje; od następnego uruchomienia</string>
     <string name="help_stick_sensitivity">Więcej szybciej daje pełne wychylenie; od następnego uruchomienia</string>
+    <string name="common_stick_dpad">Lewa gałka jako krzyżak</string>
+    <string name="help_stick_dpad">Lewa gałka naciska też krzyżak, dla gier, które używają tylko krzyżaka; od następnego uruchomienia</string>
     <string name="game_memory_notice">Powiadomienie o pamięci</string>
     <string name="game_memory_notice_hidden">Ukryte</string>
     <string name="game_memory_notice_show">Dotknij, aby znów je pokazać przed startem tej gry</string>

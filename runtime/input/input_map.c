@@ -111,6 +111,13 @@ static void stick_gain(float g, int32_t *x, int32_t *y) {
     float m = sqrtf((float)*x * (float)*x + (float)*y * (float)*y); if (m * g > DM_STICK_MAX) g = DM_STICK_MAX / m;   // the direction stays
     *x = (int32_t)lrintf((float)*x * g); *y = (int32_t)lrintf((float)*y * g);
 }
+// The left stick as a D-pad: pressed above half tilt until below 0.4, in eight equal directions
+static uint64_t stick_dpad(nxin_pad *p) {
+    float t = hypotf(p->lx, p->ly), part = t * 0.3827f;   // sin 22.5 degrees
+    p->dpad_on = p->stick_dpad && t > (p->dpad_on ? 0.4f : 0.5f);
+    if (!p->dpad_on) return 0;
+    return (p->lx < -part ? DM_BTN_LEFT : 0) | (p->lx > part ? DM_BTN_RIGHT : 0) | (p->ly < -part ? DM_BTN_UP : 0) | (p->ly > part ? DM_BTN_DOWN : 0);
+}
 void nxin_pad_out(nxin_pad *p, float dz, uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     p->lt_on = p->lt_on ? p->lt > 0.4f : p->lt > 0.5f;   // the trigger hysteresis is state
     p->rt_on = p->rt_on ? p->rt > 0.4f : p->rt > 0.5f;
@@ -118,7 +125,7 @@ void nxin_pad_out(nxin_pad *p, float dz, uint64_t *buttons, int32_t *lx, int32_t
     uint64_t b = p->keys | (p->lt_on ? mapped(m, SRC_L2, DM_BTN_ZL) : 0) | (p->rt_on ? mapped(m, SRC_R2, DM_BTN_ZR) : 0);
     if (p->hat_x < -0.5f) b |= mapped(m, SRC_LEFT, DM_BTN_LEFT); if (p->hat_x > 0.5f) b |= mapped(m, SRC_RIGHT, DM_BTN_RIGHT);
     if (p->hat_y < -0.5f) b |= mapped(m, SRC_UP, DM_BTN_UP); if (p->hat_y > 0.5f) b |= mapped(m, SRC_DOWN, DM_BTN_DOWN);
-    *buttons = b;
+    *buttons = b | stick_dpad(p);
     nxin_stick(p->lx, p->ly, dz, lx, ly); nxin_stick(p->rx, p->ry, dz, rx, ry);
     stick_gain(p->sens, lx, ly); stick_gain(p->sens, rx, ry);
 }

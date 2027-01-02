@@ -1912,6 +1912,8 @@
     <string name="common_stick_sensitivity">Sensibilidad del stick</string>
     <string name="help_stick_dead_zone">Cuánto se mueve un stick antes de que el juego lo note. Más ayuda si el stick se desvía solo; desde el próximo inicio</string>
     <string name="help_stick_sensitivity">Más alto llega antes a la inclinación máxima; desde el próximo inicio</string>
+    <string name="common_stick_dpad">Stick izquierdo como cruceta</string>
+    <string name="help_stick_dpad">El stick izquierdo también pulsa la cruceta, para juegos que solo usan la cruceta; desde el próximo inicio</string>
     <string name="game_memory_notice">Aviso de memoria</string>
     <string name="game_memory_notice_hidden">Oculto</string>
     <string name="game_memory_notice_show">Toca para volver a mostrarlo antes de iniciar este juego</string>

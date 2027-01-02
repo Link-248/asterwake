@@ -165,6 +165,8 @@ public final class Setting<T> {
     /** A stick's sensitivity in percent */
     public static final Setting<Integer> STICK_SENSITIVITY = both("stick_sens", Prefs.STICK_DEFAULT).fit(between(Prefs.STICK_MIN, Prefs.STICK_MAX))
             .row("🎚️", R.string.common_stick_sensitivity).becomes("DM_PAD_STICK_SENS");
+    /** The left stick presses the D-pad too, for games that read only the D-pad */
+    public static final Setting<Boolean> STICK_DPAD = both("stick_dpad", false).row("✚", R.string.common_stick_dpad).about(R.string.help_stick_dpad).becomes("DM_PAD_STICK_DPAD");
     /** How far turning the phone turns the game's aim, in percent */
     public static final Setting<Integer> MOTION_SENSITIVITY = game("motion_pct", Prefs.MOTION_PCT[Prefs.MOTION_DEFAULT])
             .row("🎯", R.string.game_motion_sensitivity).help(R.string.help_motion_aiming).becomes("DM_MOTION_SENS");

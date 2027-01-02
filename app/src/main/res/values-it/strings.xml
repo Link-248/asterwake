@@ -1912,6 +1912,8 @@
     <string name="common_stick_sensitivity">Sensibilità della levetta</string>
     <string name="help_stick_dead_zone">Quanto si muove una levetta prima che il gioco se ne accorga. Un valore più alto aiuta se la levetta va alla deriva; dal prossimo avvio</string>
     <string name="help_stick_sensitivity">Un valore più alto raggiunge prima l\'inclinazione massima; dal prossimo avvio</string>
+    <string name="common_stick_dpad">Levetta sinistra come croce direzionale</string>
+    <string name="help_stick_dpad">La levetta sinistra preme anche la croce direzionale, per i giochi che usano solo quella; dal prossimo avvio</string>
     <string name="game_memory_notice">Avviso memoria</string>
     <string name="game_memory_notice_hidden">Nascosto</string>
     <string name="game_memory_notice_show">Tocca per mostrarlo di nuovo prima dell\'avvio di questo gioco</string>

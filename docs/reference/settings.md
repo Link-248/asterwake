@@ -66,6 +66,7 @@ A value is kept under its key, and a game's own value under `key@title ID`. The 
 | Rumble | Rumble, on the controller or the phone | Settings, the game | on | `rumble` |  |
 | Stick dead zone | A stick's dead zone in percent of full tilt | Settings, the game | 10 | `pad_deadzone` | `DM_PAD_DEADZONE` |
 | Stick sensitivity | A stick's sensitivity in percent | Settings, the game | 100 | `stick_sens` | `DM_PAD_STICK_SENS` |
+| Left stick as D-pad | The left stick presses the D-pad too, for games that read only the D-pad | Settings, the game | off | `stick_dpad` | `DM_PAD_STICK_DPAD` |
 | Motion aiming | How far turning the phone turns the game's aim, in percent | the game | 50 | `motion_pct` | `DM_MOTION_SENS` |
 | Xbox button letters | An Xbox gamepad's letters: 0 off, 1 the game shows them, 2 it also takes A and B by their letters | Settings, the game | 0 | `xbox_buttons` | `DM_XBOX_LABELS` |
 | Open the in-game panel | How a controller opens the in-game panel (PadPanel) | Settings, the game | 0 | `panel_pad` |  |

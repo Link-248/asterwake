@@ -1895,6 +1895,8 @@
     <string name="common_stick_sensitivity">スティックの感度</string>
     <string name="help_stick_dead_zone">スティックをどれだけ倒すとゲームが反応するか。勝手に動くときは大きくします。次回起動時から反映されます</string>
     <string name="help_stick_sensitivity">大きいほど早く最大の傾きになります。次回起動時から反映されます</string>
+    <string name="common_stick_dpad">左スティックを方向ボタンに</string>
+    <string name="help_stick_dpad">左スティックで方向ボタンも押します。方向ボタンしか使えないゲーム向け。次回起動時から反映されます</string>
     <string name="game_memory_notice">メモリのお知らせ</string>
     <string name="game_memory_notice_hidden">非表示</string>
     <string name="game_memory_notice_show">タップすると、このゲームの起動前にまた表示します</string>

@@ -2003,6 +2003,8 @@
     <string name="common_stick_sensitivity">Stick sensitivity</string>
     <string name="help_stick_dead_zone">How far a stick moves before the game notices. Higher helps when a stick drifts; from the next start</string>
     <string name="help_stick_sensitivity">Higher reaches full tilt sooner; from the next start</string>
+    <string name="common_stick_dpad">Left stick as D-pad</string>
+    <string name="help_stick_dpad">The left stick also presses the D-pad, for games that only read the D-pad; from the next start</string>
     <string name="game_memory_notice">Memory notice</string>
     <string name="game_memory_notice_hidden">Hidden</string>
     <string name="game_memory_notice_show">Tap to show it again before this game starts</string>

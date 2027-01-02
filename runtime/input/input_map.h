@@ -40,6 +40,7 @@ typedef struct {
     float hat_x, hat_y, lt, rt;    // D-pad hat (-1, 0, 1) and the triggers (0..1)
     int lt_on, rt_on;              // the triggers as ZL / ZR, with hysteresis
     float sens;                    // DM_PAD_STICK_SENS: the sticks' tilt past the dead zone times this, at most full tilt; 0 = 1
+    int stick_dpad, dpad_on;       // DM_PAD_STICK_DPAD: the left stick presses the D-pad too (dpad_on: it does now, with hysteresis)
 } nxin_pad;
 int nxin_pad_key(nxin_pad *p, int keycode, int down, int labelled);   // 1 when the key is a pad button or a mapped source (the launcher then consumes the event)
 uint64_t nxin_pad_button(const nxin_pad *p, int keycode, int labelled);   // the Switch button a key presses on this pad (its map first), 0 for none

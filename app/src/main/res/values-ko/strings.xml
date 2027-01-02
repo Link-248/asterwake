@@ -1896,6 +1896,8 @@
     <string name="common_stick_sensitivity">스틱 감도</string>
     <string name="help_stick_dead_zone">스틱을 얼마나 움직여야 게임이 반응하는지. 스틱이 저절로 움직이면 높이세요, 다음 실행부터 적용</string>
     <string name="help_stick_sensitivity">높을수록 최대 기울기에 빨리 도달, 다음 실행부터 적용</string>
+    <string name="common_stick_dpad">왼쪽 스틱을 방향 버튼으로</string>
+    <string name="help_stick_dpad">왼쪽 스틱이 방향 버튼도 눌러요. 방향 버튼만 쓰는 게임용이며 다음 시작부터 적용돼요</string>
     <string name="game_memory_notice">메모리 알림</string>
     <string name="game_memory_notice_hidden">숨김</string>
     <string name="game_memory_notice_show">탭하면 이 게임을 시작하기 전에 다시 표시합니다</string>

@@ -1904,6 +1904,8 @@
     <string name="common_stick_sensitivity">Stick-Empfindlichkeit</string>
     <string name="help_stick_dead_zone">Wie weit sich ein Stick bewegt, bis das Spiel es merkt. Mehr hilft bei driftenden Sticks; ab dem nächsten Start</string>
     <string name="help_stick_sensitivity">Mehr erreicht den vollen Ausschlag früher; ab dem nächsten Start</string>
+    <string name="common_stick_dpad">Linker Stick als Steuerkreuz</string>
+    <string name="help_stick_dpad">Der linke Stick drückt auch das Steuerkreuz, für Spiele, die nur das Steuerkreuz kennen; ab dem nächsten Start</string>
     <string name="game_memory_notice">Speicherhinweis</string>
     <string name="game_memory_notice_hidden">Ausgeblendet</string>
     <string name="game_memory_notice_show">Tippen, um ihn vor dem Start dieses Spiels wieder zu zeigen</string>

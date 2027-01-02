@@ -1895,6 +1895,8 @@
     <string name="common_stick_sensitivity">Sensitivitas stik</string>
     <string name="help_stick_dead_zone">Seberapa jauh stik bergerak sebelum game merespons. Nilai lebih tinggi membantu jika stik bergeser sendiri. Berlaku saat game dimulai lagi</string>
     <string name="help_stick_sensitivity">Nilai lebih tinggi mencapai kemiringan penuh lebih cepat. Berlaku saat game dimulai lagi</string>
+    <string name="common_stick_dpad">Stik kiri sebagai D-pad</string>
+    <string name="help_stick_dpad">Stik kiri juga menekan D-pad, untuk game yang hanya memakai D-pad; mulai dari start berikutnya</string>
     <string name="game_memory_notice">Pemberitahuan memori</string>
     <string name="game_memory_notice_hidden">Disembunyikan</string>
     <string name="game_memory_notice_show">Ketuk untuk menampilkannya lagi sebelum game ini dimulai</string>

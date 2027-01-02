@@ -1919,6 +1919,8 @@
     <string name="common_stick_sensitivity">Чувствительность стика</string>
     <string name="help_stick_dead_zone">Насколько нужно сдвинуть стик, чтобы игра это заметила. Больше помогает, если стик дрейфует. Со следующего запуска</string>
     <string name="help_stick_sensitivity">Чем больше, тем раньше полный наклон. Со следующего запуска</string>
+    <string name="common_stick_dpad">Левый стик как крестовина</string>
+    <string name="help_stick_dpad">Левый стик нажимает и крестовину — для игр, где работает только она; со следующего запуска</string>
     <string name="game_memory_notice">Уведомление о памяти</string>
     <string name="game_memory_notice_hidden">Скрыто</string>
     <string name="game_memory_notice_show">Нажмите, чтобы снова показывать его перед запуском этой игры</string>

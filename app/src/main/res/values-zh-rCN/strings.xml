@@ -1896,6 +1896,8 @@
     <string name="common_stick_sensitivity">摇杆灵敏度</string>
     <string name="help_stick_dead_zone">摇杆移动多远游戏才会响应。摇杆漂移时可调高；下次启动生效</string>
     <string name="help_stick_sensitivity">越高越早达到最大倾斜；下次启动生效</string>
+    <string name="common_stick_dpad">左摇杆作为方向键</string>
+    <string name="help_stick_dpad">左摇杆同时按下方向键，适用于只支持方向键的游戏；下次启动时生效</string>
     <string name="game_memory_notice">内存提示</string>
     <string name="game_memory_notice_hidden">已隐藏</string>
     <string name="game_memory_notice_show">点按即可在此游戏启动前再次显示</string>

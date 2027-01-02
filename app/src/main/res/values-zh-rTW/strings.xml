@@ -1897,6 +1897,8 @@
     <string name="common_stick_sensitivity">搖桿靈敏度</string>
     <string name="help_stick_dead_zone">搖桿移動多遠遊戲才會回應。搖桿飄移時可調高；下次啟動生效</string>
     <string name="help_stick_sensitivity">越高越早達到最大傾斜；下次啟動生效</string>
+    <string name="common_stick_dpad">左搖桿作為方向鍵</string>
+    <string name="help_stick_dpad">左搖桿同時按下方向鍵，適用於只支援方向鍵的遊戲；下次啟動時生效</string>
     <string name="game_memory_notice">記憶體提示</string>
     <string name="game_memory_notice_hidden">已隱藏</string>
     <string name="game_memory_notice_show">點按即可在此遊戲啟動前再次顯示</string>

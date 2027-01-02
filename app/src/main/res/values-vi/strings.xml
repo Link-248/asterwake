@@ -1895,6 +1895,8 @@
     <string name="common_stick_sensitivity">Độ nhạy của cần</string>
     <string name="help_stick_dead_zone">Cần di chuyển bao xa thì trò chơi mới nhận. Tăng lên nếu cần bị trôi, áp dụng từ lần khởi động tiếp theo</string>
     <string name="help_stick_sensitivity">Cao hơn thì đạt độ nghiêng tối đa sớm hơn, áp dụng từ lần khởi động tiếp theo</string>
+    <string name="common_stick_dpad">Cần trái làm D-pad</string>
+    <string name="help_stick_dpad">Cần trái cũng nhấn D-pad, dành cho game chỉ dùng D-pad; từ lần khởi động sau</string>
     <string name="game_memory_notice">Thông báo bộ nhớ</string>
     <string name="game_memory_notice_hidden">Đã ẩn</string>
     <string name="game_memory_notice_show">Chạm để hiện lại trước khi trò chơi này bắt đầu</string>
