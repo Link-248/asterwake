@@ -143,6 +143,8 @@ uint32_t *vka_spv_vp_swizzle(const uint32_t *w, size_t nw, uint32_t swz, size_t 
 uint32_t *vka_spv_round_even(const uint32_t *w, size_t nw, int which, size_t *out_nw);
 // A compute module whose workgroups wait for one another in a loop, with a request for fair scheduling added: malloc'd (*out_nw words), NULL when there is nothing to do
 uint32_t *vka_spv_fair(const uint32_t *w, size_t nw, size_t *out_nw);
+// The twins a pixel shader's module can have (VKPT_CENTROID, VKPT_LATE), without making it: most have neither. vka_spv_pool_fb still decides about a late one
+int vka_spv_twins(const uint32_t *w, size_t nw, uint32_t alpha_spec);
 // A module without the Centroid marks of its inputs: malloc'd (*out_nw words), NULL when it has none
 uint32_t *vka_spv_centroid(const uint32_t *w, size_t nw, size_t *out_nw);
 // Integer results that follow from constants alone (the component of a constant buffer word in an array of records), written as those constants:

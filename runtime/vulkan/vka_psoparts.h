@@ -32,6 +32,7 @@ typedef struct {
 enum { PT_WARM = 128 };   // pairs whose shaders are read ahead of the plan at once (vka_partwarm.c)
 extern int g_pt_workers;
 void pt_warm(const ptpair *p, uint32_t n);
+void pt_warm_base(vka_shader *const *sh, uint32_t n);
 void pt_warm_end(void);
 void pt_load(const uint64_t *keys, uint32_t n);   // these shaders of the library made on all workers
 void pt_alive(void);

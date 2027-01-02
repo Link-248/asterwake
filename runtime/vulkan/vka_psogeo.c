@@ -97,6 +97,11 @@ static int try_group(ptplan *a, const vka_shlib *L, geo_group *b) {
     vka_shader *sh[VKA_NSTAGE] = {NULL, b->nf ? vka_shader_by_key(L->ent[b->f[0]].key) : NULL, vka_shader_by_key(L->ent[b->gs].key)};
     for (uint32_t i = 0; i < b->nv; i++) {
         uint32_t v = b->v[i], ends = 0;
+        if (!(i % PT_WARM)) {   // the workers make these names' modules. The last ones stay for the pixel parts below
+            vka_shader *next[1 + PT_WARM] = {sh[2]}; uint32_t n = 0;
+            while (n < PT_WARM && i + n < b->nv) { next[n + 1] = vka_shader_by_key(L->ent[b->v[i + n]].key); n++; }
+            pt_warm_base(next, n + 1);
+        }
         sh[0] = vka_shader_by_key(L->ent[v].key);
         uint32_t start = b->nf ? vs_units(sh) / VKA_PAD_UNITS : 0;
         if (start < PT_STARTS && first[start] == UINT32_MAX) first[start] = v;
@@ -129,7 +134,7 @@ int pt_geo_programs(ptplan *a) {
         if (!geo_inspect(L, i)) ok = 0;
         else if (L->interfaces[i].valid > 0) { b.gs = i; found++; ok = geo_partners(L, &b) && try_group(a, L, &b); }
     }
-    free(room);
+    pt_warm_end(); free(room);
     if (ok) VLOG("shader parts before play: %u geometry shaders, %u additional plain parts%s", found, a->total - before, a->total < a->limit ? "" : " (the limit)");
     return ok;
 }

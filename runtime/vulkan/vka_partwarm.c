@@ -17,7 +17,12 @@ void pt_alive(void) {
     if (!base || now - was < 30000000000ull || !atomic_compare_exchange_strong(&last, &was, now) || snprintf(path, sizeof path, "%s.plan", base) >= (int)sizeof path) return;
     vka_cache_replace(path, "1\n", 2);
 }
-static struct { vka_shader *sh[2 * PT_WARM]; int n; _Atomic int next; } g_warm;   // the planning thread's; the workers run only inside pt_warm
+static struct { vka_shader *sh[2 * PT_WARM]; int n; _Atomic int next; } g_warm;   // the planning thread's; the workers run only inside pt_warm and pt_warm_base
+static void *base_main(void *a) {
+    (void)a;
+    for (int i; (i = atomic_fetch_add(&g_warm.next, 1)) < g_warm.n;) vka_shader_module(g_warm.sh[i], DMSH_VK_MOD_BASE);
+    return NULL;
+}
 static void *warm_main(void *a) {
     (void)a;
     for (int i; (i = atomic_fetch_add(&g_warm.next, 1)) < g_warm.n;) {
@@ -25,7 +30,7 @@ static void *warm_main(void *a) {
         if (vka_shader_int_uses(s, &tex[0], &tex[1])) for (int k = 0; k < 2; k++) if (tex[k] && (!k || tex[1] != tex[0]))
             vka_shader_tex_module(s, &(vka_texmod_key){.variant = DMSH_VK_MOD_BASE, .frz = -1, .tex_u = tex[k]});
         if (vka_nvn_stage(s->e->stage) != 1) continue;
-        for (int v = DMSH_VK_MOD_UINT; v < DMSH_VK_MOD_DUAL; v++) if (vka_shlib_module(s->lib, s->e, v) && vka_shader_whole_form(s, v)) vka_shader_module(s, v);
+        for (int v = DMSH_VK_MOD_UINT; v < DMSH_VK_MOD_DUAL; v++) if (vka_shlib_module(s->lib, s->e, v) && vka_shader_whole_form(s, v)) { vka_shader_module(s, v); vka_shader_module(s, DMSH_VK_MOD_BASE); }   // (pt_pick compares the two)
         vka_shader_part_twins(s);
     }
     return NULL;
@@ -46,6 +51,14 @@ void pt_warm(const ptpair *p, uint32_t n) {
     if (!g_warm.n) return;
     vka_shader_pin(g_warm.sh, g_warm.n); atomic_store(&g_warm.next, 0);
     on_workers(warm_main, NULL, (uint32_t)g_warm.n);
+}
+// The plain modules of a geometry shader and its next vertex shaders (at most PT_WARM), which name their programs (pt_geo_programs)
+void pt_warm_base(vka_shader *const *sh, uint32_t n) {
+    pt_warm_end();
+    if (g_pt_workers < 2) return;
+    memcpy(g_warm.sh, sh, n * sizeof *sh); g_warm.n = (int)n;
+    vka_shader_pin(g_warm.sh, g_warm.n); atomic_store(&g_warm.next, 0);
+    on_workers(base_main, NULL, n);
 }
 // Where a game's files name no pairs, pt_any asks for every shader of its library, and making one unpacks and reads its module (make_new): minutes on one core before the plan
 // begins, in each process that goes on. The workers make them first. One made twice at once is kept once (sh_settle), and pt_any then asks in its own order, so the pairs are the same

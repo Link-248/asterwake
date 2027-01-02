@@ -828,12 +828,8 @@ static uint32_t *read_words(const vka_shlib *L, const dmsh_vk_entry *e, const dm
     return w;
 }
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) { return read_words(L, e, m, nb, err, errn, NULL); }
-// Remember the answer while the import is reading the output components. Most modules have no mark and need no second unpack.
-static uint8_t part_centroid(const uint32_t *w, size_t nb) {
-    size_t on; uint32_t *o = vka_spv_centroid(w, nb / 4, &on);
-    if (!o) return 2;
-    free(o); return 1;
-}
+// Remember what the import can tell from the words it reads anyway. Most pixel shaders have neither twin and need no module to say so.
+enum { TWINS_MAY = 4, TWINS_KNOWN = 8 };   // part_twins: with the twins a module could have, or with those it has
 static VkShaderModule spv_module_(VkDevice dev, const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, dmsh_vk_bind *legacy, dmsh_vk_entry *vin, vka_shader *inspect, int deferred) {
     if (deferred && !legacy && !fcomp && !vin) return VK_NULL_HANDLE;
     vka_stage_io *io = inspect && vka_importing && L->interfaces && (vin || fcomp) ? L->interfaces + (e - L->ent) : NULL;
@@ -847,7 +843,7 @@ static VkShaderModule spv_module_(VkDevice dev, const vka_shlib *L, const dmsh_v
         const dmsh_vk_bind *u = vka_unplaced(legacy, e->bind_count);
         if (u) { snprintf(err, errn, "a binding the build could not place (%u, descriptor type %u)", u->binding, u->desc); *why = err; free(w); return VK_NULL_HANDLE; }
     }
-    if (inspect && vka_importing && e->stage == DMSH_VK_STAGE_FS && !VKA_ENV("DM_VK_CENTROID", 0)) inspect->part_centroid = part_centroid(w, nb);
+    if (inspect && vka_importing && e->stage == DMSH_VK_STAGE_FS) inspect->part_twins = TWINS_MAY | vka_spv_twins(w, nb / 4, DMSH_VK_SPEC_ALPHA_FUNC);
     if (inspect && vka_importing && e->stage == DMSH_VK_STAGE_FS) inspect->part_whole = (uint16_t)(vka_spv_whole_outputs(w, nb / 4) + 1);
     if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp, &inspect->varyings)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw_rules.h)
     if (vin) {
@@ -1309,21 +1305,24 @@ int vka_shader_whole_form(vka_shader *s, int v) {
     }
     return ((s->part_whole - 1) & (v == DMSH_VK_MOD_UINT_MIXED ? s->e->uint_mask : s->e->fout_mask)) != 0;   // not when every output is an ordinary colour
 }
-int vka_shader_part_twins(vka_shader *s) {
-    int pool = 0;
-    if (vka_tex_pfb_flags() & VKA_PFB_EARLY) for (unsigned i = 0; i < s->e->bind_count; i++) if (s->b[i].kind == DMSH_VK_KIND_TEX_POOL) pool = 1;
-    if (!pool) {
-        if (VKA_ENV("DM_VK_CENTROID", 0)) return 0;
-        int mark = s->part_centroid;
-        if (!mark) {   // made before import, or the components were not read
-            size_t nb = 0; char err[256] = ""; uint32_t *w = base_words(s, &nb, err, sizeof err);
-            if (w) { mark = part_centroid(w, nb); free(w); }
-        }
-        if (mark != 1) return 0;
+int vka_shader_part_twins(vka_shader *s) {   // (two threads at once read the same answer)
+    uint8_t twins = s->part_twins;
+    if (!twins) {   // made before import
+        size_t nb = 0; char err[256] = ""; uint32_t *w = base_words(s, &nb, err, sizeof err);
+        if (!w) return 0;
+        twins = TWINS_MAY | vka_spv_twins(w, nb / 4, DMSH_VK_SPEC_ALPHA_FUNC); free(w);
     }
-    uint8_t bits;
-    vka_shader_pfb_pick(vka_shader_module(s, DMSH_VK_MOD_BASE), 1, 0, 2, &bits);
-    return bits;
+    if (twins & TWINS_MAY) {
+        int pool = 0, may = VKA_ENV("DM_VK_CENTROID", 0) ? 0 : twins & VKPT_CENTROID;
+        if (vka_tex_pfb_flags() & VKA_PFB_EARLY) for (unsigned i = 0; i < s->e->bind_count; i++) if (s->b[i].kind == DMSH_VK_KIND_TEX_POOL) pool = 1;
+        if (pool) may |= vka_tex_pfb_flags() & VKA_PFB_KILL ? VKPT_LATE : twins & VKPT_LATE;
+        twins = 0;
+        VkShaderModule m = may ? vka_shader_module(s, DMSH_VK_MOD_BASE) : VK_NULL_HANDLE;
+        if (may && !m) return 0;   // (no memory for it now: asked again)
+        if (m) vka_shader_pfb_pick(m, 1, 0, 2, &twins);
+        s->part_twins = twins |= TWINS_KNOWN;
+    }
+    return twins & ~TWINS_KNOWN;
 }
 int vka_shader_img_ok(vka_shader *s, uint64_t umask, uint64_t smask) { MOD_ASK(img_find(s->img, umask, smask), vka_shader_img_module(s, umask, smask)) }
 // A graphics stage's module with its float textures and images at the bindings of tex_u / tex_s (of its binding range) retyped as uint / int (vka_spv_img_retype), for

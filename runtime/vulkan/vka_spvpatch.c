@@ -621,6 +621,20 @@ uint32_t *vka_spv_fair(const uint32_t *w, size_t nw, size_t *out_nw) {
     if (!ok || !imported || !signalled) { free(o.w); return NULL; }
     o.w[3] += 2; *out_nw = o.n; return o.w;
 }
+int vka_spv_twins(const uint32_t *w, size_t nw, uint32_t alpha_spec) {
+    int centroid = 0, late = 1, kill = 0, alpha = 0;
+    for (size_t i = 5, len; i < nw; i += len) {
+        uint32_t op = w[i] & 0xffff;
+        if (!(len = w[i] >> 16) || i + len > nw) return 0;
+        if (op == OpDecorate && len == 3 && w[i + 2] == 16) centroid = 1;   // Centroid
+        else if (op == OpDecorate && len == 4 && w[i + 2] == DecSpecId && w[i + 3] == alpha_spec) alpha = 1;
+        else if (op == OpExecutionMode && len >= 3 && (w[i + 2] == PF_EarlyFragmentTests || w[i + 2] == PF_DepthReplacing || (w[i + 2] >= 14 && w[i + 2] <= 16))) late = 0;
+        else if (op == OpKill || op == OpTerminateInvocation || op == PF_Demote) kill++;
+        else if (op == OpImageWrite) late = 0;
+        if (!late && op == OpFunction) break;
+    }
+    return centroid | (late && kill <= alpha ? 2 : 0);
+}
 uint32_t *vka_spv_centroid(const uint32_t *w, size_t nw, size_t *out_nw) {
     *out_nw = 0;
     if (nw < 5 || w[0] != 0x07230203) return NULL;

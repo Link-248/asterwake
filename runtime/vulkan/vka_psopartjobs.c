@@ -85,6 +85,14 @@ static int pt_grow(void) {
     for (uint32_t i = 0; i < g_pt_n; i++) *pt_find(g_pt[i].id) = i + 1;
     return 1;
 }
+// pt_pick, but a whole-number colour form is the same module at every start of its descriptors: made once to name it
+static int pt_form_id(int kind, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, int fs, uint8_t *picked, uint64_t *code) {
+    uint64_t *known = fs && (kind == PT_UINT || kind == PT_MIXED) && !sh[7] && !sh[0]->memu ? &sh[1]->part_code[kind - PT_UINT] : NULL;
+    if (known && *known) { *code = *known; return 1; }
+    int ok = pt_pick(sh, lay, k, fs, picked, code);
+    if (known && ok > 0 && !*picked) *known = *code;
+    return ok;
+}
 // Return a bit per stage whose plain form was met for the first time, even if already on disk. Only that visit looks for other forms.
 static int pt_queue(ptplan *a, ptpair p, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const uint64_t layout[2], int stages, ptform f) {
     ptjob j = {.p = p, .form = f}; vka_gkey k; int first = 0;
@@ -102,7 +110,7 @@ static int pt_queue(ptplan *a, ptpair p, vka_shader *const sh[VKA_NSTAGE], const
         }
         uint8_t picked = 0; uint64_t code = 0;
         if (more || f.kind != PT_PLAIN) {
-            int ok = pt_pick(sh, lay, &k, i, &picked, &code);
+            int ok = pt_form_id(f.kind, sh, lay, &k, i, &picked, &code);
             if (ok < 0) return -1;
             if (!ok) { if (more) break; continue; }
         }

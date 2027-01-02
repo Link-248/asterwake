@@ -740,6 +740,11 @@ int main(void) {
         }
         x = vka_spv_pool_fb(SPV_TRI_FRAG, sizeof SPV_TRI_FRAG / 4, 1, 0, 2, 0, VKA_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
         CHECK(!x && !err[0], "pool reads: a module that reads no pool is left alone (%s)", err);
+        // What the import may leave out without making the module: never one that got early tests
+        CHECK(vka_spv_twins(SPV_PFB_FRAG, pn, 1) == 2 && !vka_spv_twins(SPV_PFB_DISCARD, dn, 1), "the late twin of a pool read is looked for, not behind a discard of its own");
+        uint32_t *e = vka_spv_pool_fb(SPV_PFB_FRAG, pn, 1, 0, 2, 0, VKA_PFB_EARLY, 1, &on, &sites, &early, err, sizeof err);
+        CHECK(e && early && !vka_spv_twins(e, on, 1), "a module with early tests of its own has no late twin");
+        free(e);
     }
     {   // vka_spv_input_remap: uv 5 -> 7, tint 6 -> 8, fade (location 0, read through an access chain) a constant (0, 0, 0, 1)
         size_t rn = sizeof SPV_REMAP_FRAG / 4, ron = 0; uint32_t mv = 0, cs = 0, v_uv = 0, v_fade = 0, v_tint = 0;
@@ -870,6 +875,7 @@ int main(void) {
         const uint32_t mark[6] = {3 << 16 | 71, SPV_TRI_VERT[at + 1], 16, 3 << 16 | 71, SPV_TRI_VERT[at + 1], 16};
         uint32_t *m = malloc((pn + 6) * 4); memcpy(m, SPV_TRI_VERT, at * 4); memcpy(m + at, mark, sizeof mark); memcpy(m + at + 6, SPV_TRI_VERT + at, (pn - at) * 4);
         uint32_t *x = vka_spv_centroid(m, pn + 6, &xn);
+        CHECK((vka_spv_twins(m, pn + 6, 1) & 1) && !(vka_spv_twins(SPV_TRI_VERT, pn, 1) & 1), "the import sees which module has a centroid mark");
         CHECK(x && xn == pn && !memcmp(x, SPV_TRI_VERT, pn * 4), "the centroid marks are gone and nothing else is (%zu of %zu words)", xn, pn);
         free(x); free(m);
         x = vka_spv_centroid(SPV_TRI_VERT, pn, &xn); CHECK(!x && !xn, "a module without a centroid mark is left alone"); free(x);

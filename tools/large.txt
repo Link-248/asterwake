@@ -257,7 +257,7 @@ runtime/vulkan/vka_psolib.c 882
 runtime/vulkan/vka_psolib.c lib_make 69
 runtime/vulkan/vka_psopartjobs.c pt_queue 71
 runtime/vulkan/vka_selftest.c nxhost_vk_selftest 143
-runtime/vulkan/vka_shader.c 2713  # which whole-number forms of a pixel shader the preparation needs
+runtime/vulkan/vka_shader.c 2712  # which whole-number forms of a pixel shader the preparation needs
 runtime/vulkan/vka_shader.c lib_load 66
 runtime/vulkan/vka_shader.c vka_prog_shaders 90
 runtime/vulkan/vka_spv_bcast.c vka_spv_half_bcast 66

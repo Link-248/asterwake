@@ -11,12 +11,12 @@
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "forms line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 enum { VKA_NSTAGE = 8, TYPED_ASK, VK_POLYGON_MODE_FILL = 0, PT_STARTS = 32 };
 typedef struct { uint64_t id; } vka_layout;
-typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed; dmsh_vk_entry *e; int lib, twins, colour, int_optional; uint32_t u, s; int gs_fx, tf, gs_in, gs_min; } vka_shader;
+typedef struct { uint64_t key, chash, tex, buf, joined, int_unmixed, part_code[2]; dmsh_vk_entry *e; int lib, twins, colour, int_optional; uint32_t u, s; int gs_fx, tf, gs_in, gs_min, memu; } vka_shader;
 static struct { int dev, cache_ctl, ssbo_units, memu, clip_ctl, vin_raw, vin_dyn, tex_raw, sample_shading, dual_src, raw_pages, paired_fs, twin_fs;
                 struct { uint8_t pipelineCacheUUID[16]; struct { uint32_t framebufferColorSampleCounts, framebufferDepthSampleCounts; } limits; } props; } V;
 enum { FIRST = 100, MANY = 720, OVER = 4097 };
 static vka_shader shs[FIRST + OVER]; static dmsh_vk_entry ent[FIRST + OVER];
-static int depth_only, typed, vin_reads, equal_modules, probes, change_module; static uint32_t g_pw_load_n;
+static int whole_picks, depth_only, typed, vin_reads, equal_modules, probes, change_module; static uint32_t g_pw_load_n;
 static vka_shlib discovery;
 static vka_shlib *vka_shader_geometry(void) { return discovery.geometry ? &discovery : NULL; }
 static uint8_t *g_pw_load; static size_t g_pw_load_len;
@@ -63,6 +63,7 @@ static int mock_pick(vka_shader *const *sh, const vka_layout *lay, const vka_gke
         if (equal_modules) v = v == 2 ? 1 : v == 3 ? 0 : v;
         uint64_t m[] = {v, *picked, fs ? 0 : k->vp_swz, fs ? 0 : k->vin_u, fs ? 0 : k->vin_s, k->tex_u[4 * fs], k->tex_s[4 * fs]};
         *code = 0;
+        whole_picks += fs && k->fs_variant == DMSH_VK_MOD_UINT;
         for (unsigned i = 0; i < sizeof m / sizeof *m; i++) if (m[i]) { *code = vka_pw_fnv(m, sizeof m, VKA_PW_FNV0); break; }
     }
     return 1;
@@ -271,6 +272,12 @@ static void *allocate(size_t n, size_t size) {
 #define __ANDROID__ 1
 int g_pt_workers;   // (vka_partwarm.c only makes modules earlier)
 void pt_warm(const ptpair *p, uint32_t n) { CHECK(n && n <= PT_WARM && p->vs); }
+static uint32_t warmed;
+void pt_warm_base(vka_shader *const *sh, uint32_t n) {
+    CHECK(n > 1 && n <= 1 + PT_WARM && sh[0]->e->stage == DMSH_VK_STAGE_GS);
+    for (uint32_t i = 1; i < n; i++) CHECK(sh[i]->e->stage == DMSH_VK_STAGE_VS);
+    warmed += n - 1;
+}
 void pt_warm_end(void) {}
 void pt_alive(void) {}
 static uint32_t loaded;
@@ -452,6 +459,9 @@ static void cases(void) {
         for (int i = 1; i <= 3; i++) CHECK(has(1, 3, (vka_gkey){.fs_variant = i}) == ((mask >> (i - 1) & 1) && (i < 3 || dual) && (i > 1 || !(mask & 2))));
     }
     reset(); shs[3].lib = 7; shs[3].colour = 1; plan(pair, 2, 2, 2); CHECK(!has(1, 3, (vka_gkey){.fs_variant = 1}) && !has(1, 3, (vka_gkey){.fs_variant = 2}));   // an ordinary colour
+    // At a second start of its descriptors the form has its own part, and its module is not made again to name it
+    reset(); shs[3].lib = 3; whole_picks = 0;
+    plan((ptpair[]){{.vs = 1, .fs = 3}, {.vs = 2, .fs = 3}}, 2, 6, 6); CHECK(has(1, 3, (vka_gkey){.fs_variant = 1}) && has(2, 3, (vka_gkey){.fs_variant = 1}) && whole_picks == 1);
     reset(); equal_modules = 1; shs[3].lib = 15;
     a = plan(pair, 2, 3, 3); CHECK(a.links == 2 && g_pt_n == 5);   // two stored names for base and two for the same output module
     for (int i = 0; i < 4; i++) CHECK(has(1, 3, (vka_gkey){.fs_variant = i}));
@@ -703,7 +713,7 @@ static void unnamed_geometry(void) {
 // descriptor start, without a part for each vertex shader with each pixel shader.
 static void crowded_geometry(void) {
     reset();
-    enum { VERTICES = 32, PIXELS = 160, N = 1 + VERTICES + PIXELS + 1 };
+    enum { VERTICES = PT_WARM + 32, PIXELS = 160, N = 1 + VERTICES + PIXELS + 1 };
     const dmsh_vk_header h = {.entry_count = N};
     vka_stage_io *io = calloc(N, sizeof *io); CHECK(io);
     discovery = (vka_shlib){.h = &h, .ent = ent + FIRST, .geometry = 1, .interfaces = io};
@@ -728,7 +738,7 @@ static void crowded_geometry(void) {
     CHECK(!follows(&layer, &(vka_stage_io){.colour = 1, .builtin = 1}));
     add(1, 3, (vka_gkey){.gl_depth = 1, .samples = 1, .topo = 3});
     ((pwrec *)g_pw_load)->key[2] = 6;
-    ptplan a; CHECK(pt_jobs(&a, NULL, 0, 0, 0, NULL));
+    ptplan a; warmed = 0; CHECK(pt_jobs(&a, NULL, 0, 0, 0, NULL) && warmed == VERTICES);
     CHECK(a.total == 2 + VERTICES + 2 * (PIXELS + 1) && a.left == a.total && a.job[0].p.vs == 1 && a.job[0].p.extra);
     int layers = 0;
     for (uint32_t i = 0; i < a.n; i++) layers += a.job[i].p.fs == FIRST + N - 1 && a.job[i].need[1];
