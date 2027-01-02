@@ -268,6 +268,8 @@
     <string name="settings_the_launcher_did_not_accept">Le lanceur n\'a pas accepté le raccourci.</string>
     <string name="settings_the_newest_log">Le journal le plus récent</string>
     <string name="settings_the_small_button_at_the">Le petit bouton en haut au centre qui masque les commandes à l\'écran</string>
+    <string name="settings_touch_roll">Deux boutons tactiles avec un pouce</string>
+    <string name="settings_touch_roll_note">Glissez d\'un bouton à l\'écran vers le suivant pour maintenir les deux ; dès le prochain démarrage d\'un jeu</string>
     <string name="settings_theme">Thème</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Ce lanceur ne peut pas épingler de raccourcis.</string>
     <string name="settings_this_release_has_no_notes">Cette version n\'a pas de notes.</string>

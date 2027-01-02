@@ -266,6 +266,8 @@
     <string name="settings_the_launcher_did_not_accept">啟動器未接受該快捷方式。</string>
     <string name="settings_the_newest_log">最新記錄檔</string>
     <string name="settings_the_small_button_at_the">頂部中央用於隱藏螢幕控制的小按鈕</string>
+    <string name="settings_touch_roll">單指按住兩個觸控按鍵</string>
+    <string name="settings_touch_roll_note">從一個螢幕按鍵滑向相鄰按鍵即可同時按住兩個；下次啟動遊戲時生效</string>
     <string name="settings_theme">主題</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">此啟動器無法固定快捷方式。</string>
     <string name="settings_this_release_has_no_notes">此版本沒有更新說明。</string>

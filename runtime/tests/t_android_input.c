@@ -118,6 +118,22 @@ static void t_touch(void) {
     nxin_touch_event(&t, AM_CANCEL, 0, 0, 0);
     nxin_touch_pad(&t, &b, &lx, &ly, &rx, &ry);
     CHECK(b == 0 && lx == 0 && ly == 0 && nxin_touch_fingers(&t, f, 16) == 0 && t.np == 0, "cancel lets everything go");
+    {   // DM_TOUCH_ROLL: a finger that slides from Y towards B holds both; off, its own button only
+        nxin_touch s; nxin_touch_init(&s); const nxhost_touch_control *Y = &s.c[ctl(&s, DM_BTN_Y)], *B = &s.c[ctl(&s, DM_BTN_B)];
+        #define AT(f) Y->x + (B->x - Y->x) * (f), Y->y + (B->y - Y->y) * (f)
+        #define HELD(what, want) nxin_touch_pad(&s, &b, &lx, &ly, &rx, &ry), ({ CHECK(b == (want), "roll, %s: %#llx", what, (unsigned long long)b); })
+        nxin_touch_event(&s, AM_DOWN, 1, AT(0)); nxin_touch_event(&s, AM_MOVE, 1, AT(1)); HELD("off", DM_BTN_Y); nxin_touch_event(&s, AM_UP, 1, AT(1)); HELD("off, let go", 0);
+        s.roll = 1;
+        nxin_touch_event(&s, AM_DOWN, 1, AT(0.3f)); HELD("within Y", DM_BTN_Y);
+        nxin_touch_event(&s, AM_MOVE, 1, AT(0.55f)); HELD("towards B", DM_BTN_Y | DM_BTN_B);
+        nxin_touch_event(&s, AM_MOVE, 1, AT(0.42f)); HELD("a little back", DM_BTN_Y | DM_BTN_B);
+        nxin_touch_event(&s, AM_MOVE, 1, AT(0.3f)); HELD("back on Y", DM_BTN_Y);
+        nxin_touch_event(&s, AM_MOVE, 1, AT(1)); HELD("on B", DM_BTN_Y | DM_BTN_B);
+        nxin_touch_event(&s, AM_POINTER_DOWN, 2, AT(1)); nxin_touch_event(&s, AM_MOVE, 1, AT(0)); HELD("a second finger holds B", DM_BTN_Y | DM_BTN_B);
+        nxin_touch_event(&s, AM_POINTER_UP, 1, AT(0)); HELD("the first lifts", DM_BTN_B);
+        nxin_touch_event(&s, AM_CANCEL, 0, 0, 0); HELD("cancel", 0);
+        nxin_touch_event(&s, AM_DOWN, 3, 0.5f, 0.5f); nxin_touch_event(&s, AM_MOVE, 3, AT(1)); HELD("a finger from the picture presses nothing", 0);
+    }
     // the D-pad by direction, with a dead spot in its centre
     int di = -1; for (int i = 0; i < t.n; i++) if (t.c[i].kind == NXT_DPAD) di = i;
     const nxhost_touch_control *D = &t.c[di];

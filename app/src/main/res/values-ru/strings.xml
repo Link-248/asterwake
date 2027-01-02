@@ -269,6 +269,8 @@
     <string name="settings_the_launcher_did_not_accept">Системная оболочка отклонила ярлык.</string>
     <string name="settings_the_newest_log">Последний журнал</string>
     <string name="settings_the_small_button_at_the">Маленькая кнопка вверху по центру, скрывающая экранные кнопки</string>
+    <string name="settings_touch_roll">Две сенсорные кнопки одним пальцем</string>
+    <string name="settings_touch_roll_note">Проведите от одной экранной кнопки к соседней, чтобы удерживать обе; со следующего запуска игры</string>
     <string name="settings_theme">Тема</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Эта оболочка не поддерживает закрепление ярлыков.</string>
     <string name="settings_this_release_has_no_notes">У этого выпуска нет описания.</string>

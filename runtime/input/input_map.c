@@ -215,7 +215,7 @@ static void release(nxin_touch *t, int ctl) {
     if (t->c[ctl].kind == NXT_STICK) t->sx[t->c[ctl].stick] = t->sy[t->c[ctl].stick] = 0;
 }
 static int in_game(const nxin_touch *t, float x, float y) { return x >= t->gx && y >= t->gy && x < t->gx + t->gw && y < t->gy + t->gh; }
-int nxin_touch_event(nxin_touch *t, int action, int id, float x, float y) {
+static int touch_event(nxin_touch *t, int action, int id, float x, float y) {
     int k = -1; for (int i = 0; i < t->np; i++) if (t->p[i].id == id) k = i;
     if (action == AM_CANCEL) {   // the whole gesture is gone
         int r = 0; for (int i = 0; i < t->np; i++) r |= t->p[i].ctl >= 0 ? 1 : t->p[i].ctl == -1 ? 2 : 0, release(t, t->p[i].ctl);
@@ -223,7 +223,7 @@ int nxin_touch_event(nxin_touch *t, int action, int id, float x, float y) {
     }
     if (action == AM_DOWN || action == AM_POINTER_DOWN) {
         if (k >= 0 || t->np >= 16) return 0;
-        nxin_pointer *p = &t->p[t->np++]; p->id = id; p->x = x; p->y = y; p->slot = -1;
+        nxin_pointer *p = &t->p[t->np++]; p->id = id; p->x = x; p->y = y; p->slot = -1; p->also = 0;
         p->ctl = t->enabled ? hit(t, x, y) : -1;
         if (p->ctl >= 0) { for (int i = 0; i < t->np - 1; i++) if (t->p[i].ctl == p->ctl) { p->ctl = -2; return 0; } drive(t, p); return 1; }   // a control has one pointer
         if (!in_game(t, x, y)) { p->ctl = -2; return 0; }
@@ -238,6 +238,31 @@ int nxin_touch_event(nxin_touch *t, int action, int id, float x, float y) {
     if (action == AM_MOVE) { if (p->ctl >= 0) drive(t, p); return r; }
     if (action == AM_UP || action == AM_POINTER_UP) { release(t, p->ctl); t->p[k] = t->p[--t->np]; return r; }
     return 0;
+}
+// The second button under a finger that left its own (roll): its own stays pressed, so a thumb holds one button and rolls onto the next. A thumb's middle moves only a few millimetres
+// when it rolls, so the second one is taken from half its radius outside its edge; it is let go a little later than it is taken
+#define ROLL_GRAB 1.5f
+static int also_of(const nxin_touch *t, const nxin_pointer *p) {
+    const nxhost_touch_control *c = p->ctl >= 0 ? &t->c[p->ctl] : NULL; float dx, dy;
+    if (!c || c->kind != NXT_BUTTON || dist(t, c, p->x, p->y, &dx, &dy) <= c->r * (p->also ? 0.9f : 1)) return 0;
+    int best = 0; float bd = 0;
+    for (int i = 0; i < t->n; i++) {
+        const nxhost_touch_control *o = &t->c[i]; if (i == p->ctl || o->kind != NXT_BUTTON) continue;
+        float d = dist(t, o, p->x, p->y, &dx, &dy) / o->r - (p->also == i + 1 ? 0.15f : 0);
+        if (d <= ROLL_GRAB && (!best || d < bd)) { best = i + 1; bd = d; }
+    }
+    return best;
+}
+int nxin_touch_event(nxin_touch *t, int action, int id, float x, float y) {
+    int r = touch_event(t, action, id, x, y);
+    if (!t->roll) return r;
+    for (int i = 0; i < t->n; i++) if (t->c[i].kind == NXT_BUTTON) t->pressed[i] = 0;
+    for (int i = 0; i < t->np; i++) {
+        nxin_pointer *p = &t->p[i]; p->also = also_of(t, p);
+        if (p->ctl >= 0 && t->c[p->ctl].kind == NXT_BUTTON) t->pressed[p->ctl] = t->c[p->ctl].buttons;
+        if (p->also) t->pressed[p->also - 1] = t->c[p->also - 1].buttons;
+    }
+    return r;
 }
 static int32_t axis(float v) { return (int32_t)lrintf(v * DM_STICK_MAX); }
 void nxin_touch_pad(const nxin_touch *t, uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {

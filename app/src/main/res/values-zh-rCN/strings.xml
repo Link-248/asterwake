@@ -266,6 +266,8 @@
     <string name="settings_the_launcher_did_not_accept">启动器未接受该快捷方式。</string>
     <string name="settings_the_newest_log">最新日志</string>
     <string name="settings_the_small_button_at_the">顶部中央用于隐藏屏幕控制的小按钮</string>
+    <string name="settings_touch_roll">单指按住两个触摸按键</string>
+    <string name="settings_touch_roll_note">从一个屏幕按键滑向相邻按键即可同时按住两个；下次启动游戏时生效</string>
     <string name="settings_theme">主题</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">此启动器无法固定快捷方式。</string>
     <string name="settings_this_release_has_no_notes">此版本没有更新说明。</string>

@@ -269,6 +269,8 @@
     <string name="settings_the_launcher_did_not_accept">Launcher nie przyjął skrótu.</string>
     <string name="settings_the_newest_log">Najnowszy log</string>
     <string name="settings_the_small_button_at_the">Mały przycisk na środku u góry, który ukrywa sterowanie na ekranie</string>
+    <string name="settings_touch_roll">Dwa przyciski dotykowe jednym kciukiem</string>
+    <string name="settings_touch_roll_note">Przesuń palec z jednego przycisku na ekranie w stronę drugiego, aby trzymać oba; od następnego uruchomienia gry</string>
     <string name="settings_theme">Motyw</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Ten launcher nie potrafi przypinać skrótów.</string>
     <string name="settings_this_release_has_no_notes">To wydanie nie ma notatek.</string>

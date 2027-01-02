@@ -266,6 +266,8 @@
     <string name="settings_the_launcher_did_not_accept">ランチャーがショートカットを受け付けませんでした。</string>
     <string name="settings_the_newest_log">最新ログ</string>
     <string name="settings_the_small_button_at_the">画面上のコントローラを隠すための上部中央の小さなボタンです</string>
+    <string name="settings_touch_roll">親指1本でタッチボタンを2つ押す</string>
+    <string name="settings_touch_roll_note">画面上のボタンから隣のボタンへ指をすべらせると両方を押し続けます。次回のゲーム起動時から反映されます</string>
     <string name="settings_theme">テーマ</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">このランチャーではショートカットを固定できません。</string>
     <string name="settings_this_release_has_no_notes">このリリースにノートはありません。</string>

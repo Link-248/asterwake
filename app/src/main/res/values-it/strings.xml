@@ -268,6 +268,8 @@
     <string name="settings_the_launcher_did_not_accept">Il launcher non ha accettato il collegamento.</string>
     <string name="settings_the_newest_log">Il log più recente</string>
     <string name="settings_the_small_button_at_the">Il piccolo tasto in alto al centro che nasconde i comandi su schermo</string>
+    <string name="settings_touch_roll">Due pulsanti touch con un pollice</string>
+    <string name="settings_touch_roll_note">Scorri da un pulsante sullo schermo verso il successivo per tenerli premuti entrambi; dal prossimo avvio di un gioco</string>
     <string name="settings_theme">Tema</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Questo launcher non può fissare collegamenti.</string>
     <string name="settings_this_release_has_no_notes">Questa versione non ha note.</string>

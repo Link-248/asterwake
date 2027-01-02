@@ -269,6 +269,8 @@
     <string name="settings_the_launcher_did_not_accept">Лаунчер не прийняв ярлик.</string>
     <string name="settings_the_newest_log">Найновіший лог</string>
     <string name="settings_the_small_button_at_the">Невелика кнопка вгорі по центру, яка ховає екранне керування</string>
+    <string name="settings_touch_roll">Дві сенсорні кнопки одним пальцем</string>
+    <string name="settings_touch_roll_note">Проведіть від однієї екранної кнопки до сусідньої, щоб утримувати обидві; з наступного запуску гри</string>
     <string name="settings_theme">Тема</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Цей лаунчер не підтримує закріплення ярликів.</string>
     <string name="settings_this_release_has_no_notes">Цей реліз не має приміток.</string>

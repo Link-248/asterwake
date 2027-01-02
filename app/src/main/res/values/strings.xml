@@ -282,6 +282,8 @@
     <string name="settings_the_launcher_did_not_accept">The launcher did not accept the shortcut.</string>
     <string name="settings_the_newest_log">The newest log</string>
     <string name="settings_the_small_button_at_the">The small button at the top centre that hides the on-screen controls</string>
+    <string name="settings_touch_roll">Two touch buttons with one thumb</string>
+    <string name="settings_touch_roll_note">Slide from one on-screen button towards the next to hold both; from the next start of a game</string>
     <string name="settings_theme">Theme</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">This launcher cannot pin shortcuts.</string>
     <string name="settings_this_release_has_no_notes">This release has no notes.</string>

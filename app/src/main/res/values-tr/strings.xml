@@ -267,6 +267,8 @@
     <string name="settings_the_launcher_did_not_accept">Başlatıcı kısayolu kabul etmedi.</string>
     <string name="settings_the_newest_log">En yeni günlük</string>
     <string name="settings_the_small_button_at_the">Ekran kontrollerini gizleyen, üst ortadaki küçük düğme</string>
+    <string name="settings_touch_roll">Tek parmakla iki dokunmatik düğme</string>
+    <string name="settings_touch_roll_note">İkisini birden basılı tutmak için bir ekran düğmesinden diğerine kaydırın; oyunun sonraki başlatılmasından itibaren</string>
     <string name="settings_theme">Tema</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Bu başlatıcı kısayol sabitleyemiyor.</string>
     <string name="settings_this_release_has_no_notes">Bu sürümün notu yok.</string>

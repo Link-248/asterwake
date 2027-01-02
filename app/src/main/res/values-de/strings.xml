@@ -267,6 +267,8 @@
     <string name="settings_the_launcher_did_not_accept">Der Launcher hat die Verknüpfung nicht akzeptiert.</string>
     <string name="settings_the_newest_log">Das neueste Log</string>
     <string name="settings_the_small_button_at_the">Die kleine Taste oben in der Mitte, die die Bildschirmsteuerung ausblendet</string>
+    <string name="settings_touch_roll">Zwei Touch-Tasten mit einem Daumen</string>
+    <string name="settings_touch_roll_note">Von einer Bildschirmtaste zur nächsten rutschen, um beide zu halten; ab dem nächsten Start eines Spiels</string>
     <string name="settings_theme">Design</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Dieser Launcher kann keine Verknüpfungen anheften.</string>
     <string name="settings_this_release_has_no_notes">Diese Version hat keine Hinweise.</string>

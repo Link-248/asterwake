@@ -62,6 +62,7 @@ A value is kept under its key, and a game's own value under `key@title ID`. The 
 |---|---|---|---|---|---|
 | On-screen buttons | On-screen controls: 0 only without a gamepad, 1 on, 2 off | Settings, the game | 0 | `mode` |  |
 | Show / hide button | The small button that shows or hides the on-screen controls | Settings | on | `button` |  |
+| Two touch buttons with one thumb | A finger that slides from one on-screen button towards another holds both | Settings | off | `touch_roll` | `DM_TOUCH_ROLL` |
 | Button layout | Which button does what (PadMap); empty: as printed on the gamepad | Settings, the game | empty | `pad_map` | `DM_PAD_MAP` |
 | Rumble | Rumble, on the controller or the phone | Settings, the game | on | `rumble` |  |
 | Stick dead zone | A stick's dead zone in percent of full tilt | Settings, the game | 10 | `pad_deadzone` | `DM_PAD_DEADZONE` |

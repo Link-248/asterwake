@@ -40,6 +40,12 @@ Each connected gamepad is a player of its own; a left and a right Joy-Con can sh
 - **When to change them:** a higher dead zone for a stick that drifts, a lower one if small movements do nothing. A higher sensitivity if the character runs only with the stick right at its edge.
 - **What to expect:** read when a game starts.
 
+## Two touch buttons with one thumb
+- **What it does:** hold one on-screen button and slide the thumb towards the next one: both are held until you slide back or lift it. For example, hold Y to run and roll onto B to jump. Settings > Controls.
+- **When to toggle:** if you play with the on-screen controls and a game needs two buttons under one thumb. Leave it off if you get presses you did not want.
+- **What to expect:** read when a game starts. Only buttons, not the D-pad or the sticks.
+- **Default:** off.
+
 ## Left stick as D-pad
 - **What it does:** the left stick of a controller also presses the D-pad, in eight directions and from half tilt on. The stick itself still moves. Settings > Controls, and per game.
 - **When to toggle:** for games that only read the D-pad. Leave it off for games that use the stick and the D-pad for different things.

@@ -266,6 +266,8 @@
     <string name="settings_the_launcher_did_not_accept">Peluncur tidak menerima pintasan.</string>
     <string name="settings_the_newest_log">Log terbaru</string>
     <string name="settings_the_small_button_at_the">Tombol kecil di tengah atas untuk menyembunyikan kontrol di layar</string>
+    <string name="settings_touch_roll">Dua tombol sentuh dengan satu jempol</string>
+    <string name="settings_touch_roll_note">Geser dari satu tombol di layar ke tombol berikutnya untuk menahan keduanya; mulai dari start game berikutnya</string>
     <string name="settings_theme">Tema</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Peluncur ini tidak dapat menyematkan pintasan.</string>
     <string name="settings_this_release_has_no_notes">Rilis ini tidak memiliki catatan.</string>

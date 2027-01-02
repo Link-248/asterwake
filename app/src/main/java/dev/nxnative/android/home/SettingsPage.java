@@ -337,6 +337,7 @@ public final class SettingsPage {
         rot.value(rotationLabel(Setting.ROTATION.get(a)));
         play.addView(rot.view);
         ctl.addView(Setting.TOUCH_BUTTON.toggle(a, null).view);
+        ctl.addView(Setting.TOUCH_ROLL.toggle(a, null).view);
         // How a controller opens the in-game panel (PadPanel); the panel opens by touch with a swipe in from the right edge or Back
         Ui.Setting padPanel = Setting.PANEL_BUTTON.row(a, null).chevron(a);
         padPanel.view.setOnClickListener(v -> new PadFocus.Builder(a).setTitle(Tx.s(R.string.common_open_the_in_game_panel))

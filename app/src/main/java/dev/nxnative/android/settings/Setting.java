@@ -156,6 +156,8 @@ public final class Setting<T> {
     public static final Setting<Integer> TOUCH_CONTROLS = both("mode", TouchMode.MODE_AUTO).in("touch_controls").fit(oneOf(TouchMode.MODE_NAMES.length)).row("🎮", R.string.common_on_screen_controls);
     /** The small button that shows or hides the on-screen controls */
     public static final Setting<Boolean> TOUCH_BUTTON = app("button", true).in("touch_controls").row("🔘", R.string.settings_show_hide_button).about(R.string.settings_the_small_button_at_the);
+    /** A finger that slides from one on-screen button towards another holds both */
+    public static final Setting<Boolean> TOUCH_ROLL = app("touch_roll", false).row("👍", R.string.settings_touch_roll).about(R.string.settings_touch_roll_note).becomes("DM_TOUCH_ROLL");
     /** Which button does what (PadMap); empty: as printed on the gamepad */
     public static final Setting<String> BUTTON_MAP = both("pad_map", "").row("🕹️", R.string.common_button_mapping).becomes("DM_PAD_MAP");
     /** Rumble, on the controller or the phone */

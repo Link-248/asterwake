@@ -54,7 +54,7 @@ static void publish_players(void) {   // under g_mu: who holds a player, and whi
     dm_pad_players(pad_slot_mask(&g_slots)); dm_pad_pairs(pairs);
 }
 
-static void touch_once(void) { if (!g_touch_init) { nxin_touch_init(&g_touch); g_touch_init = 1; } }
+static void touch_once(void) { if (!g_touch_init) { nxin_touch_init(&g_touch); g_touch_init = 1; const char *e = getenv("DM_TOUCH_ROLL"); g_touch.roll = e && atoi(e) > 0; } }
 static const void *owner(int device) { return (const void *)(intptr_t)((int64_t)device + 0x100000000ll); }   // never NULL, even for device 0
 static float deadzone(void) {
     if (g_dz < 0) { const char *e = getenv("DM_PAD_DEADZONE"); g_dz = e ? (float)atof(e) : 0.1f; }

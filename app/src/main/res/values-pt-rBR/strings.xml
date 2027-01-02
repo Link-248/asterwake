@@ -268,6 +268,8 @@
     <string name="settings_the_launcher_did_not_accept">O iniciador não aceitou o atalho.</string>
     <string name="settings_the_newest_log">Log mais recente</string>
     <string name="settings_the_small_button_at_the">O pequeno botão no centro da parte superior que oculta os controles na tela</string>
+    <string name="settings_touch_roll">Dois botões na tela com um polegar</string>
+    <string name="settings_touch_roll_note">Deslize de um botão na tela para o próximo para segurar os dois; a partir do próximo início de um jogo</string>
     <string name="settings_theme">Tema</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Este iniciador não permite fixar atalhos.</string>
     <string name="settings_this_release_has_no_notes">Esta versão não tem notas.</string>

@@ -382,6 +382,7 @@ DM_TIME	developer	Game			text			both
 DM_TIME_OFFSET	developer	Game			text			both							
 DM_TOUCH_DOCKED	developer	Input			text			both							
 DM_TOUCH_LOG	developer	Diagnostics			text			both							
+DM_TOUCH_ROLL	developer	Input			text			both		Settings > Two touch buttons with one thumb					
 DM_TZ	developer	Game			text			both							
 DM_UE_FPS_CVAR	developer	Performance			text			both							
 DM_UE_FREE_CHECK	developer	Diagnostics			text			both							

@@ -266,6 +266,8 @@
     <string name="settings_the_launcher_did_not_accept">런처가 바로가기를 받아들이지 않았어요.</string>
     <string name="settings_the_newest_log">최신 로그</string>
     <string name="settings_the_small_button_at_the">화면 컨트롤을 숨기는 상단 가운데의 작은 버튼</string>
+    <string name="settings_touch_roll">엄지 하나로 터치 버튼 두 개 누르기</string>
+    <string name="settings_touch_roll_note">화면 버튼에서 옆 버튼 쪽으로 밀면 둘 다 눌러요. 다음 게임 시작부터 적용돼요</string>
     <string name="settings_theme">테마</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">이 런처는 바로가기를 고정할 수 없어요.</string>
     <string name="settings_this_release_has_no_notes">이 릴리스에는 노트가 없어요.</string>

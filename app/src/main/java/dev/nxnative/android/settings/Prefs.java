@@ -522,6 +522,7 @@ public final class Prefs {
         if (dz != DEADZONE_DEFAULT) env.add("DM_PAD_DEADZONE=" + dz / 100f);
         if (sens != STICK_DEFAULT) env.add("DM_PAD_STICK_SENS=" + sens / 100f);
         if (Setting.STICK_DPAD.get(c, titleId)) env.add("DM_PAD_STICK_DPAD=1");
+        if (Setting.TOUCH_ROLL.get(c)) env.add("DM_TOUCH_ROLL=1");
     }
 
     /** The notice that a game wants more memory, hidden by the player for this game: what it was about (GameActivity.warnKey), "" = shown. A driver change shows it again */

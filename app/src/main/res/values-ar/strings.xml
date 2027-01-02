@@ -271,6 +271,8 @@
     <string name="settings_the_launcher_did_not_accept">لم يقبل المشغّل الاختصار.</string>
     <string name="settings_the_newest_log">أحدث سجل</string>
     <string name="settings_the_small_button_at_the">الزر الصغير في أعلى المنتصف الذي يخفي عناصر التحكم على الشاشة</string>
+    <string name="settings_touch_roll">زرّا لمس بإبهام واحد</string>
+    <string name="settings_touch_roll_note">مرّر من زر على الشاشة نحو الزر المجاور للضغط على الاثنين معًا؛ من التشغيل التالي للعبة</string>
     <string name="settings_theme">السمة</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">لا يستطيع هذا المشغّل تثبيت الاختصارات.</string>
     <string name="settings_this_release_has_no_notes">لا توجد ملاحظات لهذا الإصدار.</string>

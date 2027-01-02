@@ -266,6 +266,8 @@
     <string name="settings_the_launcher_did_not_accept">Trình khởi chạy đã từ chối lối tắt.</string>
     <string name="settings_the_newest_log">Nhật ký mới nhất</string>
     <string name="settings_the_small_button_at_the">Nút nhỏ ở giữa mép trên để ẩn các nút điều khiển trên màn hình</string>
+    <string name="settings_touch_roll">Hai nút cảm ứng bằng một ngón cái</string>
+    <string name="settings_touch_roll_note">Trượt từ một nút trên màn hình sang nút kế bên để giữ cả hai; từ lần khởi động game sau</string>
     <string name="settings_theme">Chủ đề</string>
     <string name="settings_this_launcher_cannot_pin_shortcuts">Trình khởi chạy này không thể ghim lối tắt.</string>
     <string name="settings_this_release_has_no_notes">Bản phát hành này không có ghi chú.</string>
