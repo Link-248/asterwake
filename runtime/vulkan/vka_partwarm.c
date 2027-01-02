@@ -36,4 +36,19 @@ void pt_warm(const ptpair *p, uint32_t n) {
     warm_main(NULL);
     for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
 }
+// The library's shaders made on all workers, before pt_any asks for each in turn. Making one unpacks and reads its module (make_new). The table they go in has its own lock, and one
+// made twice at once is kept once (sh_settle), so the pairs and their order stay the same
+typedef struct { const uint64_t *keys; uint32_t n; _Atomic uint32_t next; } pt_loads;
+static void *load_main(void *a) {
+    pt_loads *l = a;
+    for (uint32_t i; (i = atomic_fetch_add(&l->next, 1)) < l->n;) vka_shader_by_key(l->keys[i]);
+    return NULL;
+}
+void pt_load(const uint64_t *keys, uint32_t n) {
+    if (g_pt_workers < 2 || n < 2) return;
+    pt_loads l = {.keys = keys, .n = n}; pthread_t th[VKPG_CAP_MAX]; int nt = 0;
+    while (nt + 1 < g_pt_workers && nt + 1 < VKPG_CAP_MAX && (uint32_t)nt + 1 < n && !vka_compiler_thread(&th[nt], load_main, &l)) nt++;
+    load_main(&l);
+    for (int i = 0; i < nt; i++) pthread_join(th[i], NULL);
+}
 #endif

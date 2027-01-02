@@ -263,6 +263,8 @@ static void *allocate(size_t n, size_t size) {
 int g_pt_workers;   // (vka_partwarm.c only makes modules earlier)
 void pt_warm(const ptpair *p, uint32_t n) { CHECK(n && n <= PT_WARM && p->vs); }
 void pt_warm_end(void) {}
+static uint32_t loaded;
+void pt_load(const uint64_t *keys, uint32_t n) { CHECK(!n || keys[0]); loaded += n; }
 #include "vulkan/vka_psopartjobs.c"
 #include "vulkan/vka_psotwins.c"
 #include "vulkan/vka_psoparts.c"
