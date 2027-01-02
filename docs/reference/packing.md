@@ -26,6 +26,13 @@ The packer could read and write gigabytes without the launcher's pacing. Rapid f
 
 `ShaderLibraryPace` in `prepare/tests/test_pack_android.py` checks the timing and file contents on the host. Verify the effect on memory pressure separately with device logs.
 
+### A game that imports NVN and Vulkan was refused
+
+- **Symptom:** preparation stops at "Finding graphics" with `imports multiple guest graphics APIs` (apps up to 2.0.5).
+- **Cause:** an engine built for both graphics interfaces imports both, and the survey took the renderer as unknown.
+- **Fix:** such a game counts as NVN (`renderer` in `prepare/pack/android_profile.py`): its files are searched for NVN shaders, a search that finds none is no error, and the host answers both interfaces. A survey by an older app is made again (`outdated`).
+- **Found on:** Thief: The Dark Project Remastered, by its report. Checked with made-up modules, not with the game.
+
 ### A game whose shaders no reader finds could not be prepared
 
 - **Symptom:** Prepare stops with `no supported NVN shaders found for <title ID>`, and the log names the kinds of file it read (`no shaders: <n> .<ext> files from <magic>`).
